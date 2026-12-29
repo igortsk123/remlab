@@ -49,7 +49,7 @@ def _progon(tmp_path, f_paket, dop, suho=False):
 
 
 def _dop(usd, stroki):
-    return {'koshelek_clore': usd, 'stroka_direktoru': stroki.append}
+    return {'koshelek_clore': usd, 'stroka_direktoru': stroki.append, 'vzamen_clore': True}      # замена включена явным ключом (по умолчанию её нет)
 
 
 def test_net_mashiny_salad_ta_zhe_pachka_na_clore(tmp_path):
@@ -87,7 +87,7 @@ def test_clore_tozhe_bez_mashiny_zhdet_resursa(tmp_path):
 
 
 def test_bez_zameny_suho_clore_ploshchadka_i_drugaya_prichina(tmp_path):
-    for dop, suho in (({'koshelek_clore': 5.0}, True), ({'koshelek_clore': 5.0, 'ploshchadka': 'clore'}, False), ({'zapusk': object()}, False)):
+    for dop, suho in (({'koshelek_clore': 5.0, 'vzamen_clore': True}, True), ({'koshelek_clore': 5.0, 'vzamen_clore': True, 'ploshchadka': 'clore'}, False), ({'zapusk': object(), 'vzamen_clore': True}, False)):
         vyzovy = []
         _progon(tmp_path, _paket(vyzovy), dop, suho=suho)
         assert len(vyzovy) == 1, dop
@@ -105,7 +105,7 @@ def test_bez_zameny_suho_clore_ploshchadka_i_drugaya_prichina(tmp_path):
 ])
 def test_zamenu_otmenyaet_tolko_podmena_drajvera_svoego_shaga(tmp_path, monkeypatch, shag, podmenen, na_clore):
     monkeypatch.setattr(VZ, 'koshelek_usd', lambda dop: 5.0)          # настоящий кошелёк в тесте не читаем
-    kontekst = K.Kontekst(str(tmp_path), potolok=5.0, dop={podmenen: object(), 'stroka_direktoru': [].append})
+    kontekst = K.Kontekst(str(tmp_path), potolok=5.0, dop={podmenen: object(), 'stroka_direktoru': [].append, 'vzamen_clore': True})
     sost = [types.SimpleNamespace(nomer=n, tovar=types.SimpleNamespace(nomer=n, papka='')) for n in (N1, N2)]
     vyzovy = []
     R._vyzvat_paket(_paket(vyzovy), sost, kontekst, lambda *a: VZ.zamenit(*a, log=lambda s: None, shag=shag))
@@ -160,3 +160,38 @@ def test_itog_progona_iz_svodki_bez_klyucha_zameny(tmp_path, monkeypatch, capsys
     (tmp_path / 'spisok.txt').write_text('112923:40000000000000000001\n')
     assert R.main(['--spisok', str(tmp_path / 'spisok.txt'), '--papka', str(tmp_path / 'p'), '--suho']) == 0
     assert 'Clore по замене: 0.00 долл.' in capsys.readouterr().out
+
+
+# ───────────── замена на Clore по умолчанию ВЫКЛЮЧЕНА (29.12: прогон к1 сам ушёл на Clore) ─────────────
+@pytest.mark.parametrize('dop_dop', [
+    {},                                    # ключа нет
+    {'vzamen_clore': False},
+    {'vzamen_clore': 'true'},              # не булево true — тоже нет: деньги, только явное true
+    {'vzamen_clore': 1},
+    {'vzamen_clore': None},
+])
+def test_zamena_po_umolchaniyu_vyklyuchena_clore_ne_zovyom(tmp_path, monkeypatch, dop_dop):
+    obrashcheniya = []
+    monkeypatch.setattr(VZ, 'koshelek_usd', lambda dop: obrashcheniya.append('koshelek') or 99.0)     # ни кошелёк, ни Clore не трогаются
+    monkeypatch.setattr(VZ, 'soobschit', lambda dop, s: obrashcheniya.append('direktor') or '')
+    vyzovy = []
+    out, log = _progon(tmp_path, _paket(vyzovy), {'koshelek_clore': 99.0, **dop_dop})
+    assert vyzovy == [('salad', [N1, N2], False)]                         # f_paket (а за ним clore_driver) вызван один раз — на Salad
+    assert obrashcheniya == [] and 'Clore' not in log
+    assert out[N1].status == 'ne_provereno' and PM.zhdet_li(out[N1].prichina) and not out[N1].chisla.get('vzamen')   # без машины — ждёт Salad
+    assert not os.path.exists(os.path.join(str(tmp_path), VZ.ZHURNAL))
+
+
+def test_koshelek_po_umolchaniyu_ne_chitaetsya_realnyj_api_clore_ne_zovyom(tmp_path, monkeypatch):
+    """Ни ключа замены, ни `koshelek_clore` в dop: настоящий clore_api не импортируется и не вызывается."""
+    monkeypatch.setitem(sys.modules, 'clore_api', None)                      # import clore_api → ImportError: любое обращение к API Clore падает
+    vyzovy = []
+    out, _ = _progon(tmp_path, _paket(vyzovy), {})
+    assert [v[0] for v in vyzovy] == ['salad'] and PM.zhdet_li(out[N1].prichina)
+
+
+def test_kluch_vzamen_clore_dop_z203_bez_clore_i_zamena_vkluchaetsya_tolko_true(tmp_path):
+    assert VZ.RAZRESHENIE == 'vzamen_clore'
+    vyzovy, stroki = [], []
+    _progon(tmp_path, _paket(vyzovy), _dop(5.0, stroki))                      # с true — прежнее поведение
+    assert [v[0] for v in vyzovy] == ['salad', 'clore']

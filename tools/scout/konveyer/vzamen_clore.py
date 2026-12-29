@@ -68,6 +68,7 @@ def _zapisat(kontekst, log, stroka: str) -> None:
 
 
 # у «частей» площадка — свой ключ: `ploshchadka` у к3/к4 = clore относится к покраске, части при этом идут на Salad
+RAZRESHENIE = 'vzamen_clore'       # ключ dop: ровно true — тогда Salad-отказ без машины уходит на Clore; нет ключа или не true — ответ Salad остаётся как есть
 KLYUCHI = {'gen': 'ploshchadka', 'forma_t2': 'ploshchadka', 'chasti': 'chasti_ploshchadka'}
 # подменный драйвер в dop — ключ у каждого шага свой: clore_v_pasporta подменяет `zapusk` (формы из готовых файлов), а части идут на настоящем Salad
 KRYUKI = {'gen': 'zapusk', 'forma_t2': 'zapusk', 'chasti': 'chasti_zapusk'}
@@ -84,6 +85,8 @@ def zamenit(f_paket, tovary: list, kontekst, otvet: dict, log=print, shag: str =
 
 def _zamenit(f_paket, tovary: list, kontekst, otvet: dict, log, shag: str) -> dict:
     dop, klyuch = kontekst.dop or {}, KLYUCHI[shag]
+    if dop.get(RAZRESHENIE) is not True:        # по умолчанию замены НЕТ: Clore платный и по слову директора (29.12, 17:30 — прогон к1 сам ушёл на Clore); включает только явное true в dop
+        return otvet
     if kontekst.suho or str(dop.get(klyuch) or '') == 'clore':
         return otvet
     if dop.get(KRYUKI[shag]) and 'koshelek_clore' not in dop:    # настоящих машин при подменном драйвере ЭТОГО шага не заказывают

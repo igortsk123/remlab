@@ -79,7 +79,7 @@ def _progon(tmp_path, monkeypatch, usd, stroki):
         return {t.nomer: K.Rezultat('proshla', dollary=0.3, dollary_clore=0.3) for t in tovary}
 
     monkeypatch.setattr(G, 'run_paket', fake)
-    kontekst = K.Kontekst(papka_progona=str(tmp_path), potolok=2.0, dop={'gen_image': DIGEST, 'koshelek_clore': usd, 'stroka_direktoru': stroki.append})
+    kontekst = K.Kontekst(papka_progona=str(tmp_path), potolok=2.0, dop={'gen_image': DIGEST, 'koshelek_clore': usd, 'vzamen_clore': True, 'stroka_direktoru': stroki.append})
     log = []
     sost = [types.SimpleNamespace(nomer=n, tovar=types.SimpleNamespace(nomer=n, papka='')) for n in (N1, N2)]       # как run.py: _vyzvat_paket + замена на Clore + «ждёт ресурса»
     out = R._vyzvat_paket(G6.run_paket, sost, kontekst, lambda *a: VZ.zamenit(*a, log=log.append))

@@ -97,7 +97,7 @@ def test_salad_ne_dal_mashinu_forma_k5_uhodit_na_clore(tmp_path):
         return 0
 
     t, k = _sreda(tmp_path, zapusk)
-    k.dop.update({'ploshchadka': 'salad', 'koshelek_clore': 5.0, 'stroka_direktoru': stroki.append})
+    k.dop.update({'ploshchadka': 'salad', 'koshelek_clore': 5.0, 'vzamen_clore': True, 'stroka_direktoru': stroki.append})
     st = [type('S', (), {'nomer': NOMER, 'tovar': t})()]
     r = R._vyzvat_paket(F5.run_paket, st, k, lambda *a: VZ.zamenit(*a, log=lambda x: None, shag='forma_t2'))[NOMER]
     assert r.status == 'proshla' and r.chisla['vzamen'] and len(komandy) == 2 and not stroki, (r, komandy)
