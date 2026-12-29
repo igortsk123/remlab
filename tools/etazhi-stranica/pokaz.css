@@ -79,7 +79,7 @@ a{color:inherit;text-decoration:none}
 .sel li[aria-selected=true]{background:var(--t);font-weight:600}
 button,.sel li{-webkit-tap-highlight-color:transparent}
 .sel button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.yaz{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;padding:8px 0 16px}
+.yaz{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;padding:8px 14px 16px}   /* Д1-мелочь ПК: кнопка «Ссылка покупателю» стояла в 6px от края окна — поля 14px, как у .room и .flat */
 .prav{border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;padding:9px 16px;cursor:pointer}
 .plate:empty{display:none}
 #langniz{border:1px solid var(--line);border-radius:999px;padding:3px}

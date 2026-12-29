@@ -16,8 +16,9 @@ describe("шторка телефона: поля у ряда RU/EN и кноп�
     expect(phone(css)).toMatch(/\.room\{order:1;padding:0 14px 8px\}/);
     expect(phone(css)).toMatch(/\.flat\{order:2;[^}]*padding:14px 14px 4px\}/);
   });
-  it("общее правило ряда (ПК) — как было: без боковых полей, перенос строк, по центру", () => {
-    expect(css).toContain(".yaz{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;padding:8px 0 16px}");
+  it("общее правило ряда (ПК): боковые поля 14px, как у .room и .flat; перенос строк и центр сохранены", () => {
+    expect(css).toContain(".yaz{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;padding:8px 14px 16px}");
+    expect(css).not.toMatch(/\.yaz\{[^}]*padding:8px 0 16px/);
     expect(css.slice(0, css.indexOf("@media (max-width:700px){"))).not.toMatch(RULE);
   });
   it("боевой слой pokaz-sloy.json пересобран из этого css", () => {
