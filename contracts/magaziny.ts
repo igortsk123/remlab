@@ -145,9 +145,9 @@ export type Sostoyanie = z.infer<typeof sostoyanie>;
 export const stadiyaTovara = z.object({ stadiya, status: stadiyaStatus, tekst: z.string().nullable(), kogda: z.string().nullable() });
 export type StadiyaTovara = z.infer<typeof stadiyaTovara>;
 
-/** Тег спорного товара: короткое имя и причина словами. */
-export const teg = z.object({ tag: z.string(), prichina: z.string() });
-export type Teg = z.infer<typeof teg>;
+/** Проверка владельцем (TG 872): ждёт проверки — модель есть, приёмки нет; проверен; ждёт переделки — брак. `null` — не «Модель есть» или хранилище приёмки пока не подключено (экран: «нет данных»). */
+export const statusProverki = z.enum(["ozhidaet_proverki", "proveren", "ozhidaet_peredelki"]);
+export type StatusProverki = z.infer<typeof statusProverki>;
 
 export const tovar = z.object({
   /** `<mid>_<external_id>` — он же id модели на сайте. */
@@ -168,8 +168,7 @@ export const tovar = z.object({
   prichina: z.string().nullable(),
   /** У «Модель есть»: замечание вместо причины («нет в наличии», «ждёт оценки фото»); значок, не ✅ чистый (a5 § 9). */
   zamechanie: z.string().nullable(),
-  /** Теги спорного товара с причиной (❓537 №7; формат {tag, prichina} до ответа a5); пусто — тегов нет (снимок пока не отдаёт). */
-  tegi: z.array(teg),
+  status_proverki: statusProverki.nullable(),
   /** Сколько дней товар стоит на текущем этапе ведомости; `null` — снимок пока не отдаёт (экран: «нет данных»). */
   vozrast_v_etape_dnej: z.number().int().nullable(),
   /** Карточка товара в магазине (`direct_url`, с `?erid=`). */
@@ -182,9 +181,9 @@ export const tovaryZapros = z.object({
   q: z.string().trim().max(100).optional(),
   fid: z.string().max(64).optional(),
   nalichie: nalichie.optional(),
-  /** Только товары с этим тегом (точное совпадение). */
-  teg: z.string().trim().min(1).max(64).optional(),
   sostoyanie: sostoyanie.optional(),
+  /** Только товары с этим статусом проверки. */
+  status: statusProverki.optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
 export type TovaryZapros = z.infer<typeof tovaryZapros>;
@@ -198,8 +197,6 @@ export const tovaryOtvet = z.object({
   page: z.number().int(),
   per_page: z.number().int(),
   stranic: z.number().int(),
-  /** Какие теги есть у товаров магазина и сколько товаров с каждым (для фильтра), по убыванию; без тегов — пусто. */
-  tegi_v_magazine: z.array(z.object({ tag: z.string(), n: z.number().int() })).default([]),
   items: z.array(tovar),
 });
 export type TovaryOtvet = z.infer<typeof tovaryOtvet>;
@@ -207,6 +204,8 @@ export type TovaryOtvet = z.infer<typeof tovaryOtvet>;
 // ── Карточка товара ─────────────────────────────────────────────────────────
 
 export const tovarKarta = tovar.extend({
+  /** Кто и когда отметил товар («проверен» или «брак»); `null` — отметки нет. */
+  proverka: z.object({ kto: z.string(), kogda: z.string() }).nullable(),
   /** Тип товара (роль): «диван», «шкаф»… */
   tip: z.string().nullable(),
   /** Габариты, см; `null` — снимок c3 пока не отдаёт (экран: «нет данных»). */
@@ -310,8 +309,6 @@ export const snimokTovar = z.object({
   /** Баллы по шести стилям (ключи — русские названия), `{}` — «ждёт оценки»; сырые, не калиброванные (c3). */
   stili: z.record(z.string(), z.number()).default({}),
   stili_goden: z.array(z.string()).default([]),
-  /** Теги спорного товара; снимок c3 пока не отдаёт — пусто. */
-  tegi: z.array(teg).default([]),
   zamechanie: z.string().default(""),
   stadii: z.object({ vybor: snimokStadiya, zagruzka: snimokStadiya, gabarity: snimokStadiya, stili: snimokStadiya, model: snimokStadiya }),
   dostig: z.number().default(0),

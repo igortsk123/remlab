@@ -27,6 +27,7 @@ describe.skipIf(!DIR)("настоящий снимок c3 — замер руч�
     const list = magaziniOtvet.parse(await rl.json());
     note(`список магазинов (${list.magaziny.length} шт.)`, tl);
 
+    const karantin: string[] = [];
     let rows = 0, bad = 0, withCard = 0, csvBytes = 0, fidyCount = 0, filtered = 0;
     for (const mag of m.magaziny) {
       const mid = String(mag.mid);
@@ -41,6 +42,7 @@ describe.skipIf(!DIR)("настоящий снимок c3 — замер руч�
       const [rt, tt] = await ms(() => handleTovary(get("/"), mid, d));
       const page = tovaryOtvet.parse(await rt.json());
       expect(page.vsego, mag.magazin).toBe(mag.tovarov);
+      if (mag.status === "karantin") karantin.push(` `);
       note(`товары стр.1 ${mag.magazin} (${page.vsego} шт.)`, tt);
       if (t.tovary.length >= 5000) {
         const [rc, tc] = await ms(() => handleTovary(get("/"), mid, d, true));
@@ -56,7 +58,7 @@ describe.skipIf(!DIR)("настоящий снимок c3 — замер руч�
       filtered += page.items.length;
     }
     // eslint-disable-next-line no-console
-    console.log(["ЗАМЕР снимок c3", `магазинов ${m.magaziny.length}`, `товаров ${rows}`, `битых ${bad}`, `фидов ${fidyCount}`, `карточек проверено ${withCard}`, `на страницах ${filtered}`, `CSV ${csvBytes} симв.`, ...lines].join("\n  "));
+    console.log(["ЗАМЕР снимок c3", `магазинов ${m.magaziny.length}`, `товаров ${rows}`, `битых ${bad}`, `фидов ${fidyCount}`, `карточек проверено ${withCard}`, `на страницах ${filtered}`, `в карантине (неполный фид, товары на месте): `, `CSV ${csvBytes} симв.`, ...lines].join("\n  "));
     expect(bad).toBe(0);
     expect(slow).toEqual([]);
   }, 300_000);

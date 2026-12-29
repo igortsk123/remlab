@@ -20,6 +20,7 @@ import {
   type Sostoyanie,
   type StadiyaStatus,
   type StatusMagazina,
+  type StatusProverki,
   type Stil,
   type Svezhest,
   type Tovar,
@@ -27,6 +28,7 @@ import {
 } from "@/contracts/magaziny";
 import { frazaVedomosti, kodyDopuska, prichinyPoryadkom } from "@/lib/admin/magaziny/prichiny";
 import { toIso } from "@/lib/admin/magaziny/snimok";
+import { statusProverki, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 
 /** Через сколько часов снимок считается устаревшим (c3 § 3): магазины и фиды раз в час — 3 ч; товары раз в сутки — 26 ч. */
 export const FIDY_STALE_H = 3;
@@ -171,7 +173,7 @@ export function vozrastDnej(t: SnimokTovar, now: number | undefined): number | n
   return iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000)) : null;
 }
 
-export function mapTovar(t: SnimokTovar, now?: number): Tovar {
+export function mapTovar(t: SnimokTovar, now?: number, zapisi: Map<string, ProverkaZapis> | null = null): Tovar {
   const sost = SOSTOYANIE[t.sostoyanie];
   const tekst = t.prichina.trim() || null;
   const zam = t.zamechanie.trim() || tekst;
@@ -189,28 +191,21 @@ export function mapTovar(t: SnimokTovar, now?: number): Tovar {
     // у «Модель есть» то, что снимок называет причиной, — замечание (c2 п.3)
     prichina: sost === "model_est" ? null : tekst,
     zamechanie: sost === "model_est" ? zam : null,
-    tegi: t.tegi.map((x) => ({ tag: x.tag, prichina: x.prichina })),
+    status_proverki: statusProverki(sost, zapisi, t.model_id),
     ssylka_sait: t.ssylka,
   };
 }
 
-export type Filtr = { q?: string; fid?: string; nalichie?: Nalichie; sostoyanie?: Sostoyanie; teg?: string };
-
-/** Какие теги есть у товаров магазина и сколько товаров с каждым: по убыванию, при равенстве — по имени. */
-export function tegiVMagazine(rows: SnimokTovar[]): { tag: string; n: number }[] {
-  const c = new Map<string, number>();
-  for (const t of rows) for (const x of new Set(t.tegi.map((y) => y.tag))) c.set(x, (c.get(x) ?? 0) + 1);
-  return [...c].map(([tag, n]) => ({ tag, n })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag, "ru"));
-}
+export type Filtr = { q?: string; fid?: string; nalichie?: Nalichie; sostoyanie?: Sostoyanie; status?: StatusProverki };
 
 /** Товары магазина (файл уже его), подходящие под фильтры; порядок — как в снимке. */
-export function filtrTovarov(rows: SnimokTovar[], mid: number, f: Filtr): SnimokTovar[] {
+export function filtrTovarov(rows: SnimokTovar[], mid: number, f: Filtr, zapisi: Map<string, ProverkaZapis> | null = null): SnimokTovar[] {
   const q = f.q?.trim().toLocaleLowerCase("ru") ?? "";
   if (f.fid && f.fid !== fidIdOf(mid)) return [];
   return rows.filter((t) => {
     if (f.nalichie && NALICHIE[t.nalichie] !== f.nalichie) return false;
     if (f.sostoyanie && SOSTOYANIE[t.sostoyanie] !== f.sostoyanie) return false;
-    if (f.teg && !t.tegi.some((x) => x.tag === f.teg)) return false;
+    if (f.status && statusProverki(SOSTOYANIE[t.sostoyanie], zapisi, t.model_id) !== f.status) return false;
     if (q && !t.name.toLocaleLowerCase("ru").includes(q) && !(t.article ?? "").toLocaleLowerCase("ru").includes(q)) return false;
     return true;
   });
@@ -231,8 +226,9 @@ export function stiliOf(t: SnimokTovar, porog: number): TovarKarta["stili"] {
   return { porog, ocenki: order, ocenen_kogda: null };
 }
 
-export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog: number = STIL_POROG): TovarKarta {
-  const base = mapTovar(t, now);
+export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog: number = STIL_POROG, zapisi: Map<string, ProverkaZapis> | null = null): TovarKarta {
+  const base = mapTovar(t, now, zapisi);
+  const zap = zapisi?.get(t.model_id);
   const kod = t.vedomost.kod || null;
   // не годен / ждёт модели — причины из кода этапа; «модель не допущена» — все коды допуска по порядку справочника
   let prichiny: { kod: string; fraza: string }[] = [];
@@ -246,6 +242,7 @@ export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog:
     gabarity: null,   // снимок размеров не отдаёт (c3 § 5.3)
     stili: stiliOf(t, porog),
     stil: STIL_KEY[(t.stil ?? "").toLocaleLowerCase("ru")] ?? null,
+    proverka: zap ? { kto: zap.kto, kogda: zap.kogda } : null,
     nalichie_svedeniya: { osnovanie: t.proverka ? "kartochka" : t.nalichie === "unknown" ? "net" : "fid", provereno_kogda: toIso(t.proverka), fid_videl_kogda: toIso(t.videli) },
     status_kataloga: STATUS_KATALOGA.has(t.status) ? (t.status as TovarKarta["status_kataloga"]) : "active",
     fid_domain: fidDomain,

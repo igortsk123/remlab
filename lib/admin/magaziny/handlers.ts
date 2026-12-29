@@ -4,9 +4,10 @@
 
 import { TOVARY_PER_PAGE, tovaryZapros, type FidyOtvet, type TovarKartaOtvet, type TovaryOtvet } from "@/contracts/magaziny";
 import { isAdminRequest } from "@/lib/admin/session";
+import { hranilisheNePodklyucheno, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 import { readMagaziny, readTovary, snapshotDir } from "@/lib/admin/magaziny/snimok";
-import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv, tegiVMagazine } from "@/lib/admin/magaziny/view";
+import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
 
 export type Deps = {
   /** Проверка входа владельца; по умолчанию настоящая (cookie + список отозванных входов в базе). Тесты без базы подставляют свою. */
@@ -14,6 +15,8 @@ export type Deps = {
   /** Папка снимков; по умолчанию `CATALOG_SNAPSHOT_DIR`. */
   dir?: string;
   now?: number;
+  /** Хранилище отметок приёмки (a5); по умолчанию «не подключено»: статусы — null, статусы — null. */
+  store?: ProverkaStore;
 };
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: NO_STORE });
@@ -23,6 +26,15 @@ const MID_RE = /^\d{1,12}$/;
 
 async function gate(req: Request, d: Deps): Promise<Response | null> {
   return (await (d.isAdmin ?? isAdminRequest)(req)) ? null : notFound();
+}
+
+/** Отметки приёмки магазина; хранилище молчит или упало — null (статус неизвестен, список не падает). */
+async function zapisiOf(d: Deps, mid: number): Promise<Map<string, ProverkaZapis> | null> {
+  try {
+    return await (d.store ?? hranilisheNePodklyucheno).chitat(mid);
+  } catch {
+    return null;
+  }
 }
 
 const dirOf = (d: Deps): string => d.dir ?? snapshotDir();
@@ -62,7 +74,7 @@ export async function handleFidy(req: Request, midStr: string, d: Deps = {}): Pr
 function parseQuery(req: Request) {
   const sp = new URL(req.url).searchParams;
   const raw: Record<string, string> = {};
-  for (const k of ["q", "fid", "nalichie", "sostoyanie", "teg", "page"]) {
+  for (const k of ["q", "fid", "nalichie", "sostoyanie", "status", "page"]) {
     const v = sp.get(k);
     if (v !== null && v !== "") raw[k] = v;
   }
@@ -79,9 +91,10 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
     if (!f) return notFoundJson();
     const snimok = await readTovary(f.m.mid, dirOf(d));
     const rows = snimok?.tovary ?? [];
-    const found = filtrTovarov(rows, f.m.mid, z.data);
+    const zapisi = await zapisiOf(d, f.m.mid);
+    const found = filtrTovarov(rows, f.m.mid, z.data, zapisi);
     if (csv) {
-      const text = toCsv(found.slice(0, CSV_MAX).map((t) => mapTovar(t, nowOf(d))));
+      const text = toCsv(found.slice(0, CSV_MAX).map((t) => mapTovar(t, nowOf(d), zapisi)));
       const day = new Date(nowOf(d)).toISOString().slice(0, 10);
       return new Response(text, {
         headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="tovary-${f.m.magazin.replace(/[^A-Za-z0-9.-]/g, "_")}-${day}.csv"` },
@@ -97,8 +110,7 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
       page: z.data.page,
       per_page: TOVARY_PER_PAGE,
       stranic,
-      items: found.slice(from, from + TOVARY_PER_PAGE).map((t) => mapTovar(t, nowOf(d))),
-      tegi_v_magazine: tegiVMagazine(rows),
+      items: found.slice(from, from + TOVARY_PER_PAGE).map((t) => mapTovar(t, nowOf(d), zapisi)),
     };
     return json(body);
   } catch {
@@ -124,7 +136,7 @@ export async function handleKarta(req: Request, midStr: string, id: string, d: D
     const snimok = await readTovary(f.m.mid, dirOf(d));
     const t = snimok?.poId.get(id);
     if (!snimok || !t || t.mid !== f.m.mid) return notFoundJson();
-    const body: TovarKartaOtvet = { svezhest: svezhestOf(f.snimok.sdelano, snimok.sdelano, nowOf(d)), tovar: mapKarta(t, f.m.magazin, nowOf(d), f.snimok.stili_porog) };
+    const body: TovarKartaOtvet = { svezhest: svezhestOf(f.snimok.sdelano, snimok.sdelano, nowOf(d)), tovar: mapKarta(t, f.m.magazin, nowOf(d), f.snimok.stili_porog, await zapisiOf(d, f.m.mid)) };
     return json(body);
   } catch {
     return serverError();
