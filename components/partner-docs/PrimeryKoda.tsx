@@ -179,7 +179,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
       <Tabs selectedKey={lang} onSelectionChange={(k) => isLang(k) && (setLang(k), resetCopy())}>
         <TabList type="underline" size="sm" aria-label="Язык примера" className="overflow-x-auto">
           {LANGS.map((l) => (
-            <Tab key={l.id} id={l.id}>
+            <Tab key={l.id} id={l.id} className="max-md:min-h-11 max-md:items-center">
               {l.tab}
             </Tab>
           ))}
@@ -211,20 +211,15 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
               );
             })}
           </div>
-          <div aria-hidden className="flex items-center gap-1.5 text-xs text-tertiary md:hidden">
-            <b className="mr-1 font-semibold text-secondary">Шаг {step} из 4</b>
-            {STEPS.map((s) => (
-              <i key={s.n} className={`h-[7px] rounded-full ${s.n === step ? "w-[18px] bg-brand-solid" : "w-[7px] bg-quaternary/40"}`} />
-            ))}
-            <span className="ml-auto">листайте →</span>
-          </div>
+          {/* одна подсказка вместо «Шаг N из 4» + точек: выбранный шаг и так подсвечен, а лента обрезана краем — сказать, что её листают */}
+          <div className="text-xs text-tertiary md:hidden">Все 4 шага — листайте вбок →</div>
         </div>
 
         {/* код */}
         <div className="min-w-0 overflow-hidden rounded-xl border border-secondary bg-primary">
           <div className="flex items-center justify-between gap-2 border-b border-secondary bg-secondary py-2 pr-2 pl-3.5">
             <span className="font-mono text-xs font-semibold text-secondary">{info.file}</span>
-            <Button color="secondary" size="sm" iconLeading={copied ? Check : Copy01} onPress={() => void copy()}>
+            <Button color="secondary" size="sm" iconLeading={copied ? Check : Copy01} onPress={() => void copy()} className="min-h-11 md:min-h-0">
               <span aria-live="polite">{copied ? "Скопировано" : "Копировать"}</span>
             </Button>
           </div>

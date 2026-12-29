@@ -39,7 +39,7 @@ function Text({ inl }: { inl: Inline[] }) {
           const href = hrefOf(x.href);
           const out = /^https?:/.test(href);
           return (
-            <a key={i} href={href} {...(out ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="font-semibold text-brand-secondary underline-offset-2 hover:underline">
+            <a key={i} href={href} {...(out ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="py-3.5 font-semibold text-brand-secondary underline-offset-2 hover:underline md:py-0">
               {x.v}
             </a>
           );

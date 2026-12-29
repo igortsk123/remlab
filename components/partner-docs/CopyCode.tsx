@@ -12,12 +12,12 @@ export function CopyCode({ text, label }: { text: string; label?: string }) {
   const { copy, done, manual, closeManual } = useCopy(getText);
   return (
     <div className="overflow-hidden rounded-lg border border-secondary bg-secondary">
-      <div className="flex min-h-9 items-center justify-between border-b border-secondary pl-3">
+      <div className="flex min-h-11 items-center justify-between md:min-h-9 border-b border-secondary pl-3">
         <span className="text-xs font-medium text-tertiary">{label || "Пример"}</span>
         <button
           type="button"
           onClick={() => void copy()}
-          className="flex min-h-9 cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold text-tertiary hover:text-primary"
+          className="flex min-h-11 cursor-pointer items-center gap-1.5 px-3 md:min-h-9 text-xs font-semibold text-tertiary hover:text-primary"
         >
           {done ? <Check aria-hidden className="size-4 text-fg-success-primary" /> : <Copy01 aria-hidden className="size-4" />}
           <span aria-live="polite">{done ? "Скопировано" : "Копировать"}</span>

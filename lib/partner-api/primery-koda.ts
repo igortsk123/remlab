@@ -21,7 +21,7 @@ export const LANGS: readonly LangInfo[] = [
   { id: "php", tab: "PHP", file: "primer.php", mime: "text/x-php", run: "php primer.php plan.pdf flat-1024", need: "PHP 7.4+, curl", aria: "PHP", withOutput: false },
   { id: "csharp", tab: "C#", file: "Primer.cs", mime: "text/x-csharp", run: "dotnet run -- plan.pdf flat-1024", need: ".NET 6+", aria: "C#", withOutput: false },
 ];
-export const DEFAULT_LANG: Lang = "python";
+export const DEFAULT_LANG: Lang = "curl"; // как в «Быстром старте»: cURL везде первый (замечание c5 по n55)
 
 export const langInfo = (id: Lang): LangInfo => LANGS.find((l) => l.id === id)!;
 export const isLang = (v: unknown): v is Lang => LANGS.some((l) => l.id === v);

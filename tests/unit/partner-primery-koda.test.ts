@@ -26,7 +26,7 @@ describe("тексты примеров", () => {
       expect(l.run).toContain("plan.pdf flat-1024");
       expect(l.need.length).toBeGreaterThan(2);
     }
-    expect(DEFAULT_LANG).toBe("python");
+    expect(DEFAULT_LANG).toBe("curl");
   });
 
   it("в каждом примере ровно одна метка ключа, адрес и опрос раз в 30 с как в документации", () => {
@@ -135,14 +135,27 @@ describe("ключ: три вида плашки", () => {
 });
 
 describe("страница: вкладки, шаги, копирование, скачивание", () => {
-  it("пять вкладок, выбран Python; файл primer.py; запуск и «Копировать»", () => {
+  it("пять вкладок, по умолчанию cURL (как в «Быстром старте»); файл primer.sh; запуск и «Копировать»", () => {
     const h = html(props());
     for (const t of ["cURL", "Python", "JavaScript", "PHP", "C#"]) expect(h).toContain(`>${t}<`);
+    expect(h).toMatch(/role="tab"[^>]*data-selected="true"[^>]*>(?:<[^>]+>)*cURL/);
+    expect(h).toContain("primer.sh");
+    expect(h).toContain("bash primer.sh plan.pdf flat-1024");
+    expect(h).toContain("curl, jq");
+    expect(h).toContain("Копировать");
+  });
+  it("Python по выбору: файл primer.py, запуск и что нужно", () => {
+    const h = html(props({ initialLang: "python" }));
     expect(h).toMatch(/role="tab"[^>]*data-selected="true"[^>]*>(?:<[^>]+>)*Python/);
-    expect(h).toContain("primer.py");
     expect(h).toContain("python primer.py plan.pdf flat-1024");
     expect(h).toContain("Python 3.8+, requests");
-    expect(h).toContain("Копировать");
+  });
+  it("сенсорные цели на телефоне ≥ 44 px (замечание c5): вкладки языков, «Копировать», шаги, скачивание", () => {
+    const h = html(props());
+    expect(h.match(/max-md:min-h-11/g)?.length).toBe(5);              // по одному на каждую из пяти вкладок
+    expect(h).toMatch(/min-h-11 md:min-h-0[^>]*>(?:<[^>]+>)*(?:Копировать|Скопировано)/);
+    expect(h).toMatch(/<button[^>]*min-h-11 w-\[220px\]/);
+    expect(h).toContain("min-h-11 w-full md:min-h-0 md:w-auto");
   });
   it("смена языка: начальный язык меняет файл, код и запуск", () => {
     const h = html(props({ initialLang: "csharp" }));
@@ -155,17 +168,21 @@ describe("страница: вкладки, шаги, копирование, с
     const h = html(props({ initialStep: 3 }));
     for (const s of STEPS) { expect(h).toContain(s.title); expect(h).toContain(s.why); }
     expect(h.match(/aria-current="step"/g)?.length).toBe(1);
-    expect(h).toContain("Шаг 3 из 4");
+    // одна подсказка про ленту, а не «Шаг N из 4» + точки: выбранный шаг подсвечен (aria-current), лента обрезана краем
+    expect(h).toContain("листайте вбок");
+    expect(h).not.toContain("Шаг 3 из 4");
   });
-  it("«Скачать primer.py» вторично (не главная), «Все языки · .zip» ссылкой", () => {
+  it("«Скачать primer.sh» вторично (не главная), «Все языки · .zip» ссылкой", () => {
     const h = html(props());
-    expect(h).toContain("Скачать primer.py");
+    expect(h).toContain("Скачать primer.sh");
     expect(h).toContain("Все языки · .zip");
-    expect(h.indexOf("Копировать")).toBeLessThan(h.indexOf("Скачать primer.py"));
+    expect(h.indexOf("Копировать")).toBeLessThan(h.indexOf("Скачать primer.sh"));
   });
-  it("вывод со стенда — у Python и JavaScript, у PHP его нет", () => {
-    expect(html(props())).toContain("Вывод · стенд 29.12");
-    expect(html(props())).toContain("g5v5k80Lw5wenawNuxik9w");
+  it("вывод со стенда — у Python и JavaScript, у cURL и PHP его нет", () => {
+    expect(html(props({ initialLang: "python" }))).toContain("Вывод · стенд 29.12");
+    expect(html(props({ initialLang: "python" }))).toContain("g5v5k80Lw5wenawNuxik9w");
+    expect(html(props({ initialLang: "js" }))).toContain("Вывод · стенд 29.12");
+    expect(html(props())).not.toContain("Вывод · стенд");
     expect(html(props({ initialLang: "php" }))).not.toContain("Вывод · стенд");
   });
   it("копирование: в буфер — весь файл, с подставленным ключом", () => {
