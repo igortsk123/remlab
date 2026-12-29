@@ -17,7 +17,7 @@ import { realApi, type Api } from "@/components/admin/magaziny/api";
 import {
   DEFAULT_QUERY, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, noteOf, productHref, rangeText, rub, type ListQuery,
 } from "@/components/admin/magaziny/model";
-import { STATUS_LABEL, STATUS_ORDER, statusOf } from "@/components/admin/magaziny/proverka";
+import { STATUS_LABEL, STATUS_ORDER, itogOf, statusOf } from "@/components/admin/magaziny/proverka";
 import type { Fid, Nalichie, Sostoyanie, Tovar, TovaryOtvet } from "@/contracts/magaziny";
 
 const SOST_ITEMS: readonly { id: "all" | Sostoyanie; label: string }[] = [{ id: "all", label: "Все" }, ...SOST_ORDER.map((id) => ({ id, label: SOST_LABEL[id] }))];
@@ -70,7 +70,7 @@ export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number
                 <Table.Cell><Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill></Table.Cell>
                 <Table.Cell><StageRow stages={t.put3d} /></Table.Cell>
                 <Table.Cell>
-                  <div className="flex flex-col items-start gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} />}</div>
+                  <div className="flex flex-col items-start gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} itog={itogOf(t)} />}</div>
                 </Table.Cell>
               </Table.Row>
             )}
@@ -96,7 +96,7 @@ export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number
               </div>
               <div className="flex items-center justify-between gap-2">
                 <StageRow stages={t.put3d} />
-                <div className="flex flex-col items-end gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} />}</div>
+                <div className="flex flex-col items-end gap-0.5"><Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill><Reason t={t} />{t.sostoyanie === "model_est" && <StatusPlashka status={statusOf(t)} itog={itogOf(t)} />}</div>
               </div>
             </RowCard>
           ))}

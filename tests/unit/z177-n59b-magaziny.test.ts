@@ -18,7 +18,7 @@ const { FeedsList, ShopPage, ShopBody } = await import("@/components/admin/magaz
 const { ApiError, isNotFound } = await import("@/components/admin/magaziny/api");
 const { FeedPage, Chart } = await import("@/components/admin/magaziny/FeedView");
 const { ProductPage, ProductBody, PathPanel, StylesPanel } = await import("@/components/admin/magaziny/ProductView");
-const { Freshness, PathLegend, StageRow, Stats } = await import("@/components/admin/magaziny/bits");
+const { Freshness, PathLegend, StageRow, Stats, StatusPlashka: Z_Plashka } = await import("@/components/admin/magaziny/bits");
 
 const P = await import("@/components/admin/magaziny/proverka");
 const { ProverkaView, ProverkaPanel } = await import("@/components/admin/magaziny/ProverkaPanel");
@@ -740,16 +740,42 @@ describe("статус проверки, кнопки владельца, «из
       globalThis.fetch = real;
     }
   });
-  it("заглушка отметки — как настоящая: «Брак» → ждёт переделки → «Не брак» → ждёт проверки; «Не брак» у не-брака ничего не меняет; чужое состояние — 404", async () => {
-    const t = modelItems.find((x) => (x as { status_proverki?: string }).status_proverki === "ozhidaet_proverki")!;
+  it("заглушка отметки — как ручка a11: «Брак» → ждёт переделки → «Не брак» (в трёх статусах — проверен) → «Брак» снова; третий брак — замена; «Не брак» у не-брака ничего не меняет; чужое состояние — 404", async () => {
+    const ts = modelItems.filter((x) => (x as { status_proverki?: string }).status_proverki === "ozhidaet_proverki");
+    const t = ts[0]!;
     const b = await Z.zaglushkiApi.otmetka(TOV, t.id, "brak");
     expect(b.status_proverki).toBe("ozhidaet_peredelki");
-    expect(b.ok).toBe(true);
-    expect((await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak")).status_proverki).toBe("ozhidaet_proverki");
-    expect((await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak")).status_proverki).toBe("ozhidaet_proverki");
-    expect((await Z.zaglushkiApi.otmetka(TOV, t.id, "proveren")).status_proverki).toBe("proveren");
+    expect(P.itogOf(b)).toBe("brak");
+    const nb = await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak");
+    expect([nb.status_proverki, P.itogOf(nb)]).toEqual(["proveren", "ne_brak"]);
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak"))).toBe("ne_brak");
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak"))).toBe("brak");
+    await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak");
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak"))).toBe("zamena");
+    const u = ts[1]!;
+    expect((await Z.zaglushkiApi.otmetka(TOV, u.id, "proveren")).status_proverki).toBe("proveren");
     const nm = Z.queryTovary(TOV, M.DEFAULT_QUERY).items.find((x) => x.sostoyanie === "ne_goden")!;
     await expect(Z.zaglushkiApi.otmetka(TOV, nm.id, "proveren")).rejects.toThrow("404");
+  });
+  it("итог из пяти (договор с a11): плашки «Ожидает замены» и «Не брак», кнопки по итогу, итог читается из ответа и из товара, нет поля — из трёх статусов", () => {
+    expect(P.ITOG_LABEL).toEqual({ ozhidaet: "Ожидает проверки", proveren: "Проверен", brak: "Ожидает переделки", ne_brak: "Не брак", zamena: "Ожидает замены" });
+    expect(P.itogOf({ itog: "zamena", status_proverki: "ozhidaet_peredelki" })).toBe("zamena");
+    expect(P.itogOf({ status_proverki: "ozhidaet_peredelki" })).toBe("brak");
+    expect(P.itogOf({ itog: "мусор", status_proverki: "proveren" })).toBe("proveren");
+    expect(P.itogOf({})).toBeNull();
+    const z = view({ status: "ozhidaet_peredelki", itog: "zamena" });
+    expect(z).toContain("Ожидает замены");
+    expect(z).not.toContain("knopki-vladelca");
+    const n = view({ status: "proveren", itog: "ne_brak" });
+    expect(n).toMatch(/status-proverki.*?Не брак/s);   // плашка
+    expect(n).toContain(">Брак<");                  // повторный брак — кнопкой
+    expect(n).not.toContain(">Проверен<</span></button>");
+    expect(view({ status: "proveren", itog: "ne_brak", rol: "sotrudnik" })).not.toContain("knopki-vladelca");
+    expect(view({ status: "ozhidaet_peredelki" })).toContain("Ожидает переделки");
+    expect(view({ ask: "brak", status: "proveren", itog: "ne_brak" })).toContain("ожидает переделки или замены");
+    expect(view({ ask: "brak" })).toContain("Станет: ожидает переделки.");
+    const p = html(createElement(Z_Plashka, { status: "ozhidaet_peredelki", itog: "zamena" }));
+    expect(p).toContain("Ожидает замены");
   });
   it("список с фильтром статуса показывает числа по фильтру (naideno), а не по всему магазину", () => {
     const six = modelItems.slice(0, 6);
@@ -761,7 +787,7 @@ describe("статус проверки, кнопки владельца, «из
     const m = Z.karta(TOV, modelItems[0]!.id)!;
     const owner = html(createElement(ProductPage, { shopMid: TOV, domain: "tvoydom.ru", t: m, rol: "vladelec" }));
     expect(owner).toContain('data-testid="proverka"');
-    expect(owner).toMatch(/Ожидает проверки|Проверен/);
+    expect(owner).toMatch(/Ожидает проверки|Проверен|Ожидает переделки|Не брак|Ожидает замены/);   // заглушка помнит отметки соседних тестов
     const staff = html(createElement(ProductPage, { shopMid: TOV, domain: "tvoydom.ru", t: m }));
     expect(staff).toContain('data-testid="proverka"');
     expect(staff).not.toContain("knopki-vladelca");

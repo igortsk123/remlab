@@ -5,7 +5,7 @@ import type { Fid, Magazin, StadiyaStatus, Sostoyanie, Tovar, TovarKarta } from 
 import { STADII, TOVARY_PER_PAGE } from "@/contracts/magaziny";
 import { ApiError, type Api } from "@/components/admin/magaziny/api";
 import type { ListQuery } from "@/components/admin/magaziny/model";
-import { POSLE, type Deystvie, type StatusProverki } from "@/components/admin/magaziny/proverka";
+import { type Deystvie, type Itog, type StatusProverki } from "@/components/admin/magaziny/proverka";
 
 const NOW = new Date("2026-12-29T09:00:00Z");
 const iso = (hoursAgo: number): string => new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
@@ -55,8 +55,10 @@ function product(mid: number, i: number, feedCount: number, pool: Tpl[]): Tovar 
 const cache = new Map<number, Tovar[]>();
 // Статус проверки (ручка a14 его пока не отдаёт): у «Модель есть» — по чётности номера, отметки владельца хранятся в памяти заглушки; у остальных статуса нет.
 const otmetki = new Map<string, StatusProverki>();
+const itogi = new Map<string, Itog>();
+const braki = new Map<string, number>();
 const statusZ = (t: Tovar): StatusProverki | null => (t.sostoyanie !== "model_est" ? null : (otmetki.get(t.id) ?? (Number(t.id.split("_")[1]) % 2 === 0 ? "ozhidaet_proverki" : "proveren")));
-const withStatus = <T extends Tovar>(t: T): T => ({ ...t, status_proverki: statusZ(t) });
+const withStatus = <T extends Tovar>(t: T): T => ({ ...t, status_proverki: statusZ(t), ...(itogi.has(t.id) ? { itog: itogi.get(t.id) } : {}) });
 
 const all = (mid: number): Tovar[] => {
   const hit = cache.get(mid);
@@ -125,10 +127,13 @@ export const zaglushkiApi: Api = {
   otmetka: async (_mid: number, id: string, d: Deystvie) => {
     const t = Object.values(Object.fromEntries(SHOPS.flatMap((m) => all(m.id).map((x) => [x.id, x] as const)))).find((x) => x.id === id);
     if (!t || t.sostoyanie !== "model_est") throw new ApiError(404);
-    const now = statusZ(t);
-    // как настоящая ручка: «Не брак» у не-брака ничего не меняет; «Не брак» у брака — снова ждёт проверки
-    if (d !== "ne_brak" || now === "ozhidaet_peredelki") otmetki.set(id, POSLE[d]);
-    return { ok: true as const, id, status_proverki: statusZ(t) ?? POSLE[d], kto: "+7 ••• 12-34", kogda: "2026-12-29T20:00:00.000Z" };
+    // как ручка a11: «Проверен» — проверен; «Брак» — ждёт переделки, третий брак подряд — ждёт замены; «Не брак» — снят брак (в трёх статусах — проверен), у не-брака ничего не меняет
+    const it = itogi.get(id);
+    if (d === "proveren") { itogi.set(id, "proveren"); otmetki.set(id, "proveren"); }
+    else if (d === "brak") { const n = (braki.get(id) ?? 0) + 1; braki.set(id, n); itogi.set(id, n >= 3 ? "zamena" : "brak"); otmetki.set(id, "ozhidaet_peredelki"); }
+    else if (it === "brak") { itogi.set(id, "ne_brak"); otmetki.set(id, "proveren"); }
+    const otvet = { ok: true as const, id, status_proverki: statusZ(t) ?? ("ozhidaet_proverki" as const), itog: itogi.get(id) ?? (statusZ(t) === "proveren" ? "proveren" : "ozhidaet"), kto: "+7 ••• 12-34", kogda: "2026-12-29T20:00:00.000Z" };
+    return otvet;
   },
   tovar: async (mid, id) => {
     const k = karta(mid, id);

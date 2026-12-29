@@ -41,3 +41,21 @@ export const otmetkaOshibka = (status: number | null): string => {
   if (status === 404 || status === 403) return "Отметка недоступна для этого входа. Статус прежний.";
   return "Отметка не прошла. Статус прежний.";
 };
+
+// ── Точный итог владельца (договор с a11, Z177-n59и/n59н): `itog` в ответе отметки и, если ручка отдаёт, у товара ──
+// Трёх статусов `status_proverki` мало: «не брак» в них = «проверен», а третий «Брак» подряд — замена. `itog` читается свободно: нет поля — выводим из `status_proverki`.
+export type Itog = "ozhidaet" | "proveren" | "brak" | "ne_brak" | "zamena";
+export const ITOG_LABEL: Record<Itog, string> = { ozhidaet: "Ожидает проверки", proveren: "Проверен", brak: "Ожидает переделки", ne_brak: "Не брак", zamena: "Ожидает замены" };
+export const ITOG_COLOR: Record<Itog, "gray" | "success" | "error"> = { ozhidaet: "gray", proveren: "success", brak: "error", ne_brak: "success", zamena: "error" };
+/** Кнопки владельца по итогу: «Не брак» снят брак, но проверка пройдена — снова можно «Брак» (повторный брак; третий подряд ручка a11 превращает в замену); у «Ожидает замены» кнопок нет. */
+export const ITOG_KNOPKI: Record<Itog, readonly Deystvie[]> = { ozhidaet: ["proveren", "brak"], proveren: [], brak: ["ne_brak"], ne_brak: ["brak"], zamena: [] };
+export const itogOfStatus = (s: StatusProverki | null): Itog | null => (s === "ozhidaet_proverki" ? "ozhidaet" : s === "proveren" ? "proveren" : s === "ozhidaet_peredelki" ? "brak" : null);
+export const isItog = (v: unknown): v is Itog => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITOG_LABEL, v);
+/** Итог из ответа ручки или карточки товара: поле `itog`, иначе из `status_proverki`; ничего — `null` («нет данных»). */
+export const itogOf = (o: object | null | undefined): Itog | null => {
+  const v = (o as { itog?: unknown } | null | undefined)?.itog;
+  return isItog(v) ? v : itogOfStatus(statusOf(o));
+};
+/** Что станет после действия — для вопроса подтверждения (повторный «Брак» после «Не брак» может стать заменой). */
+export const stanet = (a: Deystvie, from: Itog | null): string =>
+  a === "brak" && from === "ne_brak" ? "ожидает переделки или замены" : ITOG_LABEL[a === "proveren" ? "proveren" : a === "brak" ? "brak" : "ne_brak"].toLowerCase();

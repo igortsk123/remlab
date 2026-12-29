@@ -16,7 +16,7 @@ import { Thumb } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
 import { ProverkaPanel } from "@/components/admin/magaziny/ProverkaPanel";
-import { statusOf, type Rol } from "@/components/admin/magaziny/proverka";
+import { itogOf, statusOf, type Rol } from "@/components/admin/magaziny/proverka";
 import type { MagaziniOtvet, Stil, TovarKarta, TovarKartaOtvet } from "@/contracts/magaziny";
 
 const CATALOG: Record<TovarKarta["status_kataloga"], { label: string; color: "success" | "warning" | "gray" }> = {
@@ -162,7 +162,7 @@ export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realA
           </div>
           {note && t.sostoyanie === "model_est" && <p className="flex items-center gap-2 rounded-xl bg-secondary px-4 py-3 text-sm text-secondary"><span aria-hidden className="size-2 shrink-0 rounded-full bg-utility-neutral-500" /><span><strong className="font-semibold text-primary">Замечание:</strong> {note}</span></p>}
           {t.zamechaniya.filter((z) => z !== note).length > 0 && <div className="flex flex-wrap items-center gap-1.5" data-testid="ogrehi"><span className="text-sm text-tertiary">Замечания:</span>{t.zamechaniya.filter((z) => z !== note).map((z) => <Pill key={z} color="gray">{z}</Pill>)}</div>}
-          {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} rol={rol} api={api} />}
+          {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} itog={itogOf(t)} rol={rol} api={api} />}
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
           <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
             {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}

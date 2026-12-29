@@ -10,7 +10,7 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { Pill } from "@/components/lk/upload-bits";
 import { cx } from "@/utils/cx";
 import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, STATUS_COLOR, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
-import { STATUS_COLOR as PROVERKA_COLOR, STATUS_LABEL, type StatusProverki } from "@/components/admin/magaziny/proverka";
+import { ITOG_COLOR, ITOG_LABEL, itogOfStatus, type Itog, type StatusProverki } from "@/components/admin/magaziny/proverka";
 import type { Magazin, StadiyaStatus } from "@/contracts/magaziny";
 
 export { Pill };
@@ -31,9 +31,10 @@ export function Stats({ items, className }: { items: { label: string; value: str
 }
 
 /** Плашка статуса проверки (только у «Модель есть»): нет данных — серая пометка «проверка: нет данных». */
-export function StatusPlashka({ status, className }: { status: StatusProverki | null; className?: string }) {
-  if (status === null) return <span className={cx("text-xs text-quaternary", className)} data-testid="status-net-dannyh">проверка: нет данных</span>;
-  return <span className={className} data-testid="status-proverki"><Pill color={PROVERKA_COLOR[status]}>{STATUS_LABEL[status]}</Pill></span>;
+export function StatusPlashka({ status, itog, className }: { status: StatusProverki | null; itog?: Itog | null; className?: string }) {
+  const v = itog ?? itogOfStatus(status);
+  if (v === null) return <span className={cx("text-xs text-quaternary", className)} data-testid="status-net-dannyh">проверка: нет данных</span>;
+  return <span className={className} data-testid="status-proverki"><Pill color={ITOG_COLOR[v]}>{ITOG_LABEL[v]}</Pill></span>;
 }
 
 const TONE: Record<"success" | "error" | "warning" | "gray", string> = {
