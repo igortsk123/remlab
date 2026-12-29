@@ -178,7 +178,7 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
   const head = (title: string, text: React.ReactNode) => (
     <div>
       <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">{title}</div>
-      <p className="mt-1.5 text-sm text-tertiary">{text}</p>
+      <p className="mt-3 text-sm leading-6 text-tertiary">{text}</p>
     </div>
   );
   const errorLine = error && (
@@ -256,18 +256,22 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
   if (step === "code") {
     return shell(
       <>
-        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота, нажмите «Start» и «Поделиться номером» — код придёт сразу. В это же поле подходит и постоянный код.</>)}
+        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота: код и кнопка входа уже ждут в чате. Если бот попросит номер — нажмите «Поделиться номером». В это же поле подходит и постоянный код.</>)}
         {openBot("Открыть бота в Телеграме")}
         {codeField("Код из Телеграма или постоянный код", "tg")}
         {errorLine}
         {blockedPlate}
         {submit("Войти")}
         <div className="flex flex-col">
-          <Button size="md" color="link-color" className="self-center" isDisabled={wait > 0 || busy || blocked} onPress={() => void requestCode()}>
-            {wait > 0 ? `Отправить код ещё раз через ${wait} с` : "Отправить код ещё раз"}
-          </Button>
-          <Button size="md" color="link-color" className="self-center" onPress={() => go("phone")}>Изменить номер</Button>
-          <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
+          {wait > 0 ? (
+            <p role="status" className="flex min-h-11 items-center justify-center text-sm text-secondary">Отправить код ещё раз можно через {wait} с</p>
+          ) : (
+            <Button size="md" color="link-color" className="min-h-11 self-center" isDisabled={busy || blocked} onPress={() => void requestCode()}>
+              Отправить код ещё раз
+            </Button>
+          )}
+          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("phone")}>Изменить номер</Button>
+          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
         </div>
       </>,
       () => void enter("tg"),
@@ -288,8 +292,8 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
         {blockedPlate}
         {submit("Готово — получить код")}
         <div className="flex flex-col">
-          <Button size="md" color="link-color" className="self-center" onPress={() => go("phone")}>Изменить номер</Button>
-          <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
+          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("phone")}>Изменить номер</Button>
+          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
         </div>
       </>,
       () => void requestCode(),
@@ -310,7 +314,7 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
           <Button
             size="md"
             color="link-color"
-            className="self-center"
+            className="min-h-11 self-center"
             onPress={() => {
               setNotice(null);
               go("phone");
@@ -332,9 +336,9 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
       {errorLine}
       {blockedPlate}
       {submit("Получить код в Телеграме")}
-      <Button size="md" color="link-color" className="self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
+      <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
       {noAccess}
-      <Button size="md" color="link-color" href={admin ? "/lk/vhod" : "/admin/vhod"} className="self-center" data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</Button>
+      <Button size="md" color="link-color" href={admin ? "/lk/vhod" : "/admin/vhod"} className="min-h-11 self-center" data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</Button>
     </>,
     () => void requestCode(),
   );
