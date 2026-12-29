@@ -589,3 +589,193 @@ def test_svobodno_ne_schitaet_zanyatyh_korotkie_i_mesto():
     out = []
     O.pechat(ss, [], [], out.append)
     assert 'свободно 2 (простой от 5 мин)' in out[0]
+
+
+
+# ───────────── Z180-n33 фаза 1: состояния окна, готовность к вводу, лестница 6/12/20, общая помеха ─────────────
+def _idle(prompt='❯ ', t='5:40 PM'):
+    return ['● Готово, сдал', f'✻ Cooked for 21s · done {t}', prompt, '  ⏵⏵ auto mode on (shift+tab to cycle)']
+
+
+def test_sostoyanie_vvod_szhatie_sudo_i_staraya_stroka_vvoda_ne_vvod():
+    assert O.sostoyanie(_idle('❯ набираю письмо'), '18:05') == ('vvod', 25, '● Готово, сдал')
+    assert O.sostoyanie(['❯ старое сообщение владельца', '● Ответ', '✻ Cooked for 9s · done 5:40 PM', '❯ ', '  ⏵⏵ auto'], '18:05')[0] == 'prostoj'      # ❯ в истории — не ввод
+    assert O.sostoyanie(['✻ Compacting conversation… (esc to interrupt)', '❯ '], '18:05')[0] == 'szhatie'
+    assert O.sostoyanie(['● Ставлю', '[sudo] password for pakar:'] + _idle()[1:], '18:05')[0] == 'sudo'
+    assert O.sostoyanie(_idle(), '18:05')[0] == 'prostoj'
+    assert O.sostoyanie(['❯ старое сообщение', '● Ответ', '✻ Cooked for 9s · done 5:40 PM', '  ⏵⏵ auto mode on'], '18:05')[0] == 'prostoj'      # последняя ❯ — из истории, под ней вывод
+
+
+def test_srok_fona_ostalos_proshlo_polnoch_i_net_sroka():
+    assert O.srok_fona(['● Жду прогон, до 22:40'], '18:05') == 275
+    assert O.srok_fona(['● Прогон идёт, срок 17:50'], '18:05') == -15
+    assert O.srok_fona(['● окончание 00:10'], '23:50') == 20 and O.srok_fona(['● ETA 23:50'], '00:10') == -20
+    assert O.srok_fona(['● Прогон идёт'], '18:05') is None and O.srok_fona(['● до 22:40'], 'мусор') is None
+
+
+def _fon(sroka):
+    return ['● Жду прогон' + sroka, '✻ Cooked for 21s · done 5:40 PM', '❯ ', '  ⏵⏵ auto mode on · 1 shell · ↓ to manage']
+
+
+def test_fon_so_srokom_ne_prostoj_bez_sroka_ne_budim_srok_proshel_zavis():
+    s = {x['okno']: x for x in O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a1', _fon(', до 18:30')), okno('work', 'remlab-a2', _fon('')), okno('work', 'remlab-a3', _fon(', до 17:50'))))}
+    assert s['work:remlab-a1']['vid'] == 'fon' and s['work:remlab-a1']['fon_srok'] == 25
+    assert s['work:remlab-a2']['vid'] == 'fon' and s['work:remlab-a2']['fon_srok'] is None
+    assert s['work:remlab-a3']['vid'] == 'prostoj' and s['work:remlab-a3']['minuty'] == 15      # срок вышел 15 мин назад, а не 25 от «done»
+    assert [x['okno'] for x in O.prostoi(list(s.values()))] == ['work:remlab-a3']
+
+
+def test_komanda_pinka_zanyato_szhatie_i_nabran_tekst_ne_budyat(fake_tmux):
+    log = fake_tmux['tmp'] / 'tmux.log'
+    kom = O.komanda_pinka('work:remlab-a8', 'проверка')
+    assert vypolnit(fake_tmux, kom, pane='✻ Compacting conversation… (esc to interrupt)\n❯ ') == 5
+    assert vypolnit(fake_tmux, kom, pane='✢ Manifesting… (3m 4s · ↓ 3.6k tokens)\n❯ ') == 5
+    assert vypolnit(fake_tmux, kom, pane='✻ Cooked for 9s · done 5:40 PM\n❯ набрано что-то') == 6
+    assert vypolnit(fake_tmux, kom, pane='❯ старое\n● Ответ\n✻ Cooked for 9s · done 5:40 PM\n❯ ') == 0      # история с ❯ — не помеха
+    assert 'send-keys -t work:remlab-a8 -l' in log.read_text(encoding='utf-8') and log.read_text(encoding='utf-8').count('Enter') == 1      # только последний вызов дошёл до ввода
+
+
+def _l_ved(adr=True):
+    return VED7 if adr else {}
+
+
+def test_lestnica_6_okno_12_vedushchij_s_prichinoj_20_direktoru_kazhdaya_odin_raz():
+    vyz = []
+
+    def zapusk(m, k, v):
+        vyz.append((m, k))
+        return 0
+
+    sost = {}
+    s = stroka(okno_='work:remlab-a8', mins=7, n='3', z='Z286')
+    s['last'] = '● Сдал Z286'
+    r = O.lestnica([s], VED7, {}, zapusk, 1e6, sost)
+    assert [x[0] for x in vyz] == ['algor'] and 'автопинок' in vyz[0][1] and r[0]['okno'] == 'отправлено' and r[0]['ved'] is None and r[0]['dir'] is None      # 7 мин — только окну
+    s['minuty'] = 13
+    r = O.lestnica([s], VED7, {}, zapusk, 1e6 + 360, sost)
+    assert [x[0] for x in vyz] == ['algor', 'common'] and r[0]['okno'] is None and 'remlab-c2' in vyz[1][1] and 'Причина: сдал, новой задачи нет' in vyz[1][1] and 'Сдал Z286' in vyz[1][1]
+    s['minuty'] = 21
+    r = O.lestnica([s], VED7, {}, zapusk, 1e6 + 840, sost)
+    assert len(vyz) == 2 and r[0]['okno'] is None and r[0]['ved'] is None      # окну и ведущему повторно не пишем
+    assert r[0]['dir'].startswith('❗ окно algor work:remlab-a8 (Z286) стоит 21 мин') and 'ведущему №3: да' in r[0]['dir'] and 'Сдал Z286' in r[0]['dir']
+
+
+def test_lestnica_vopros_vedushchemu_s_10_min_a_okno_beret_drugoe_i_ved_ne_opredelen():
+    vyz = []
+    sost = {}
+    s = stroka(okno_='work:remlab-a8', mins=11, n=None, z='')
+    s['last'] = '● ❓ жду ответа: какой вариант?'
+    r = O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, sost)
+    assert len(vyz) == 1 and 'вопрос ждёт ответа 11 мин' in vyz[0][1].replace('Твой вопрос ждёт', 'вопрос ждёт') and 'возьми другое дело' in vyz[0][1]
+    assert r[0]['ved'] == 'ведущий не определён'      # без ведущего: не молчим, директору уйдёт с 20 мин, а сейчас — в таблице
+    assert O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6 + 60, sost)[0]['ved'] is None and len(vyz) == 1      # без повторов
+    s2 = stroka(okno_='work:remlab-a9', mins=11, n='3', z='Z1')
+    s2['last'] = '● ❓ вопрос: как поступить?'
+    O.lestnica([s2], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, sost)
+    assert 'common' == vyz[-1][0] and 'Астру' in vyz[-1][1] and 'возьми' not in vyz[-1][1] and 'берёт другое дело' in vyz[-1][1]
+
+
+def test_lestnica_ne_dostavilos_povtor_na_sleduyushchem_obhode_i_sbros_kogda_okno_zanyalos():
+    sost = {}
+    s = stroka(mins=7)
+    assert O.lestnica([s], VED7, {}, lambda m, k, v: 6, 1e6, sost)[0]['okno'] == 'не отправлено: в строке ввода набран текст — не трогаю'
+    vyz = []
+    assert O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append(k) or 0, 1e6 + 300, sost)[0]['okno'] == 'отправлено' and len(vyz) == 1      # не дошло — пробуем снова
+    O.sbros_lestnicy([stroka(vid='zanyat', mins=None)], sost)
+    assert 'lest algor work:remlab-a8' not in sost
+    sost2 = {'lest algor work:remlab-a8': {'r1': 1, 'r2': 1, 'm': 40}}
+    s3 = stroka(mins=7)      # время простоя стало меньше — окно работало между обходами: лестница заново
+    assert O.lestnica([s3], VED7, {}, lambda m, k, v: 0, 5e6, sost2)[0]['okno'] == 'отправлено'
+
+
+def test_pomehi_sem_okon_odna_trevoga_na_mashinu_i_prichinu_bez_ozhidaniya():
+    ss = [stroka(okno_=f'work:remlab-a{i}', vid='mesto', mins=3) for i in range(1, 8)] + [stroka('common', 'common:remlab-c1', vid='sudo', mins=2), stroka('common', 'common:remlab-c2', vid='sudo', mins=2)]
+    assert len(O.pomehi_stroki(ss, None, 3)) == 2      # 7 окон без места и 2 с sudo — всего ДВЕ строки (по причине и машине)
+    r = dict(O.pomehi_stroki(ss, None, 3))
+    assert sorted(r) == ['dir mesto algor okna', 'dir sudo common']
+    assert '7 шт.' in r['dir mesto algor okna'] and '2 шт.' in r['dir sudo common'] and 'пароль sudo' in r['dir sudo common']
+    assert 'dir kopii' in dict(O.pomehi_stroki([], None, 11)) and 'dir kopii' not in dict(O.pomehi_stroki([], None, 10))
+
+
+def test_kopii_git_chislo_i_otkazy_i_zapis_direktoru_v_hod():
+    assert O.kopii_git(lambda m, k, v: (0, '12\n')) == 12
+    assert O.kopii_git(lambda m, k, v: (0, '')) is None and O.kopii_git(lambda m, k, v: (255, '12')) is None and O.kopii_git(lambda m, k, v: (0, 'мусор')) is None
+    vyz = []
+    sost = {}
+    zapusk = lambda m, k, v: vyz.append((m, k)) or 0
+    st = [('dir kopii', '❗ много копий (50%) git')]
+    assert O.pisat_direktoru(st, zapusk, sost, 1e6) == [(st[0][1], 'записано в ХОД')]
+    assert vyz[0][0] == 'pakardev' and 'ИИ-директор' in vyz[0][1] and O.HOD_FAJL in vyz[0][1] and '>>' in vyz[0][1]
+    assert O.pisat_direktoru(st, zapusk, sost, 1e6 + 59 * 60)[0][1] == 'недавно писали' and O.pisat_direktoru(st, zapusk, sost, 1e6 + 61 * 60)[0][1] == 'записано в ХОД'
+    assert O.pisat_direktoru(st, lambda m, k, v: 255, {}, 1e6)[0][1] == 'не записано (код 255)'
+
+
+def _main_lest(tmp_path, monkeypatch, capsys, okna, sost=None, vedushchiy_nedostupen=False):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    if sost is not None:
+        (tmp_path / 'st.json').write_text(json.dumps(sost), encoding='utf-8')
+    out = vyvod('18:05', *okna)
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append((m, k))
+        if k.startswith('find '):
+            return 0, '14\n', ''
+        if m == 'algor' and k == 'bash -s':
+            return 0, out, ''
+        if 'a5' in k and vedushchiy_nedostupen and 'send-keys' in k:
+            return 4, '', ''
+        return 0, '', ''
+
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main([]) == 0
+    return capsys.readouterr().out, calls
+
+
+def test_main_lestnica_do_kontsa_bez_povtornykh_soobshchenij_i_ne_trogaet_zanyatykh(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286'), okno('work', 'remlab-a2', BUSY), okno('work', 'remlab-a3', prostoj('5:40 PM')[:2] + ['❯ набираю'] + prostoj('5:40 PM')[3:]),
+            okno('work', 'remlab-a4', ['● Работаю', '✻ Compacting conversation… (esc to interrupt)', '❯ '])]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    sends = [c for c in calls if 'send-keys' in c[1]]
+    assert len(sends) == 2 and 'work:remlab-a8' in sends[0][1] and 'автопинок' in sends[0][1] and 'work:remlab-a5' in sends[1][1] and 'Причина' in sends[1][1]      # окну, затем (25 мин ≥ 12) ведущему a5
+    assert not any(('remlab-a2' in c[1] or 'remlab-a3' in c[1] or 'remlab-a4' in c[1]) and 'send-keys' in c[1] for c in calls)      # занят / набран текст / сжатие — не трогаем
+    assert any('ИИ-директор' in c[1] and 'стоит 25 мин' in c[1] for c in calls) and 'ЛЕСТНИЦА ПРОСТОЯ' in out and 'ДИРЕКТОРУ' in out      # 25 мин ≥ 20 — директору сразу
+    n = len(calls)
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna, sost=json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')))
+    assert not [c for c in calls2 if 'send-keys' in c[1] or 'printf' in c[1]]      # второй обход — ни одного повторного сообщения
+    assert 'окну: уже писали' in out2
+
+
+def test_main_vedushchij_nedostupen_ne_ostanavlivaet_lestnicu(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286')]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, vedushchiy_nedostupen=True)
+    assert 'не дошло (код 4)' in out and any('ИИ-директор' in c[1] and 'ведущему №' in c[1] and 'нет' in c[1] for c in calls)      # ведущий не получил — директору сказано
+    st = json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))
+    assert 'r2' not in st['lest algor work:remlab-a8']      # следующий обход попробует ещё раз
+
+
+def test_main_bez_pinkov_ne_pishet_ni_okna_ni_hod(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append(k)
+        return (0, vyvod('18:05', okno('work', 'remlab-a8', prostoj('5:40 PM'))), '') if k == 'bash -s' else (0, '', '')
+
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main(['--bez-pinkov']) == 0
+    assert not any('send-keys' in k or 'printf' in k for k in calls) and not (tmp_path / 'st.json').exists()
+
+
+def test_lestnica_okno_samo_vedushchee_vtoroj_stroki_emu_ne_pishem():
+    vyz = []
+    s = stroka(okno_="work:remlab-a2", mins=13, n=None, z="")
+    r = O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, {})
+    assert len(vyz) == 1 and r[0]["ved"] == "окно само ведущее" and r[0]["okno"] == "отправлено"      # ведущий №2 — само окно: одна строка, не две
