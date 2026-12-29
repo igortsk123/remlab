@@ -59,10 +59,12 @@ def kto_iz(tekst):
     return '?'
 
 
-def razobrat(stroki, now=None):
-    """Строки ХОД (в порядке файла) → [{'n': номер в списке (с 1), 'dt': aware(London), 'yavno': есть дата, 'kto': …, 'tekst': …}]; строки без метки в начале пропускаются."""
+def razobrat(stroki, now=None, kotva=None):
+    """Строки ХОД (в порядке файла) → [{'n': номер в списке (с 1), 'dt': aware(London), 'yavno': есть дата, 'kto': …, 'tekst': …}]; строки без метки в начале пропускаются.
+    kotva — когда файл дописывали в последний раз (mtime): день последней голой метки берём от неё, а не от «сейчас» — иначе тихая ночь (последняя строка вчера 22:30, сейчас 18:00)
+    даст вчерашней строке сегодняшнюю дату и «будущее» на 4,5 ч."""
     now = _aware(now) if now else seychas()
-    den = now.date()
+    den = (_aware(kotva) if kotva else now).date()
     pred = None
     out = []
     for i in range(len(stroki) - 1, -1, -1):
@@ -181,7 +183,13 @@ def storozh(fajl=None, now=None, zapisyvat=True, raz_min=RAZ_MIN, porog_min=PORI
     """Хвост ХОД → строка из будущего → пометка в ХОД (не чаще раза в raz_min мин; названные раньше строки не повторяем). → {'nashli': [...], 'pometka': строка|None}."""
     now = _aware(now) if now else seychas()
     fajl = fajl or HOD_FAJL
-    zapisi = razobrat(_chitat_hvost(fajl), now)
+    try:
+        kotva = datetime.fromtimestamp(os.stat(os.path.expanduser(fajl)).st_mtime, LONDON)
+    except OSError:
+        kotva = None
+    if kotva and kotva > now:
+        kotva = now
+    zapisi = razobrat(_chitat_hvost(fajl), now, kotva)
     bud = iz_budushchego(zapisi, now, porog_min)
     sost = _sost()
     nazvany = set(sost.get('nazvany', []))

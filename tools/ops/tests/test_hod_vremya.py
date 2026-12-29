@@ -174,15 +174,22 @@ def _sost(monkeypatch, tmp_path):
     monkeypatch.setattr(H, 'STATE', str(tmp_path / 'st.json'))
 
 
+def ST(fajl, now, **kw):
+    """Сторож при «часах» now: mtime файла ставим на now (как у живого файла, в который только что писали)."""
+    if os.path.exists(fajl):
+        os.utime(fajl, (now.timestamp(), now.timestamp()))
+    return H.storozh(fajl, now, **kw)
+
+
 def test_storozh_pometka_raz_v_chas(tmp_path, monkeypatch):
     _sost(monkeypatch, tmp_path)
     f = tmp_path / 'hod.txt'
     f.write_text('\n'.join(VECHER_29) + '\n', encoding='utf-8')
-    r = H.storozh(str(f), T('29.12 23:11'))
+    r = ST(str(f), T('29.12 23:11'))
     assert r['pometka'] and 'c4 [23:17] на 6 мин вперёд' in r['pometka'] and r['pometka'].startswith('[23:11] ⚠ ХОД-сторож')
     assert len(r['nashli']) == 1
     n = len(f.read_text(encoding='utf-8').split('\n'))
-    r2 = H.storozh(str(f), T('29.12 23:12'))                  # тот же час — тишина; сама пометка не считается «будущим»
+    r2 = ST(str(f), T('29.12 23:12'))                  # тот же час — тишина; сама пометка не считается «будущим»
     assert r2['pometka'] is None and len(f.read_text(encoding='utf-8').split('\n')) == n
 
 
@@ -190,14 +197,14 @@ def test_storozh_novaya_stroka_cherez_chas_staruyu_ne_povtoryaet(tmp_path, monke
     _sost(monkeypatch, tmp_path)
     f = tmp_path / 'hod.txt'
     f.write_text('\n'.join(VECHER_29) + '\n', encoding='utf-8')
-    H.storozh(str(f), T('29.12 23:11'))
+    ST(str(f), T('29.12 23:11'))
     with open(f, 'a', encoding='utf-8') as fh:
         fh.write('[23:20] c3 №6 ГОТОВО цифру\n[23:45] c2 №3 → ДИРЕКТОРУ: принят\n')
-    r = H.storozh(str(f), T('29.12 23:20'))                   # час ещё не прошёл — не пишем, но видим
+    r = ST(str(f), T('29.12 23:20'))                   # час ещё не прошёл — не пишем, но видим
     assert r['pometka'] is None and {x[0] for x in r['nashli']} == {'c2'}     # c4 [23:17] на часах 23:20 уже прошлое
     with open(f, 'a', encoding='utf-8') as fh:
         fh.write('[00:40] a8 → c2 · очередь пуста\n')
-    r = H.storozh(str(f), T('30.12 00:15'))                   # час прошёл; c4 и c2 уже прошлое; a8 [00:40] — вперёд на 25 мин
+    r = ST(str(f), T('30.12 00:15'))                   # час прошёл; c4 и c2 уже прошлое; a8 [00:40] — вперёд на 25 мин
     assert r['pometka'] and 'a8 [00:40]' in r['pometka'] and 'c4 [23:17]' not in r['pometka'] and 'c2 [23:45]' not in r['pometka']
 
 
@@ -206,7 +213,7 @@ def test_storozh_bez_zapisi(tmp_path, monkeypatch):
     f = tmp_path / 'hod.txt'
     f.write_text('\n'.join(UTRO_29) + '\n', encoding='utf-8')
     before = f.read_text(encoding='utf-8')
-    r = H.storozh(str(f), T('29.12 05:49'), zapisyvat=False)
+    r = ST(str(f), T('29.12 05:49'), zapisyvat=False)
     assert r['pometka'] is None and len(r['nashli']) == 1 and f.read_text(encoding='utf-8') == before
 
 
@@ -215,12 +222,12 @@ def test_storozh_vecher_28_ne_trogaet(tmp_path, monkeypatch):
     _sost(monkeypatch, tmp_path)
     f = tmp_path / 'hod.txt'
     f.write_text('\n'.join(VECHER_28) + '\nTue 29.12 23:21 №2 c7 → c6 · ПУНКТ 1 n35 готово\n', encoding='utf-8')
-    assert H.storozh(str(f), T('29.12 23:24')) == {'nashli': [], 'pometka': None}
+    assert ST(str(f), T('29.12 23:24')) == {'nashli': [], 'pometka': None}
 
 
 def test_storozh_net_fajla(tmp_path, monkeypatch):
     _sost(monkeypatch, tmp_path)
-    assert H.storozh(str(tmp_path / 'net.txt'), T('29.12 23:24')) == {'nashli': [], 'pometka': None}
+    assert ST(str(tmp_path / 'net.txt'), T('29.12 23:24')) == {'nashli': [], 'pometka': None}
 
 
 def test_polnoch_tolko_golye_metki():
@@ -255,10 +262,64 @@ def test_storozh_nazvannuyu_ne_povtoryaet_cherez_chas_poka_ona_eshche_vperedi(tm
     _sost(monkeypatch, tmp_path)
     f = tmp_path / 'hod.txt'
     f.write_text('[09:50] c1 №4 ГОТОВО\n[14:00] a6 · ЦВЕТ готов (метка на 4 ч вперёд)\n', encoding='utf-8')
-    assert 'a6 [14:00]' in H.storozh(str(f), T('29.12 10:00'))['pometka']
+    assert 'a6 [14:00]' in ST(str(f), T('29.12 10:00'))['pometka']
     n = len(f.read_text(encoding='utf-8').split('\n'))
-    r = H.storozh(str(f), T('29.12 11:05'))                   # час прошёл, метка всё ещё впереди, но уже названа
+    r = ST(str(f), T('29.12 11:05'))                   # час прошёл, метка всё ещё впереди, но уже названа
     assert len(r['nashli']) == 1 and r['pometka'] is None and len(f.read_text(encoding='utf-8').split('\n')) == n
+
+
+# ───────────── ложные срабатывания: границы суток, голые метки, тихая ночь, дата без дня недели
+def test_tihaya_noch_posledniya_stroka_vchera(tmp_path, monkeypatch):
+    """Последняя строка вчера 22:30, ХОД молчит до 18:00: от «сейчас» день был бы сегодняшний → «будущее» на 4,5 ч; от mtime файла — вчера."""
+    _sost(monkeypatch, tmp_path)
+    f = tmp_path / 'hod.txt'
+    f.write_text('[22:25] c1 №4 ГОТОВО\n[22:30] c2 №3 ГОТОВО\n', encoding='utf-8')
+    assert H.iz_budushchego(H.razobrat(['[22:25] c1 x', '[22:30] c2 y'], T('30.12 18:00')), T('30.12 18:00'))      # без якоря — ложное
+    os.utime(f, (T('29.12 22:30').timestamp(),) * 2)
+    assert H.storozh(str(f), T('30.12 18:00')) == {'nashli': [], 'pometka': None}
+    assert H.iz_budushchego(H.razobrat(['[22:25] c1 x', '[22:30] c2 y'], T('30.12 18:00'), T('29.12 22:30')), T('30.12 18:00')) == []
+
+
+def test_granitsa_sutok_23_58_00_02(tmp_path, monkeypatch):
+    _sost(monkeypatch, tmp_path)
+    f = tmp_path / 'hod.txt'
+    f.write_text('[23:55] a1 x\n[23:58] a2 y\n', encoding='utf-8')
+    assert ST(str(f), T('29.12 23:59')) == {'nashli': [], 'pometka': None}
+    with open(f, 'a', encoding='utf-8') as fh:
+        fh.write('[00:01] a3 z\n[00:02] a4 w\n')
+    assert ST(str(f), T('30.12 00:02')) == {'nashli': [], 'pometka': None}              # 00:01, 00:02 при 00:02 — не впереди; 23:55/23:58 — вчера
+    assert ST(str(f), T('30.12 00:00'))['nashli'] == []                                  # при 00:00 строки 00:01/00:02 впереди на 1–2 мин: ниже порога
+    with open(f, 'a', encoding='utf-8') as fh:
+        fh.write('[00:09] a5 v\n')
+    r = ST(str(f), T('30.12 00:02'))
+    assert [(x[0], x[1]) for x in r['nashli']] == [('a5', '00:09')]
+
+
+def test_mtime_pozzhe_chasov_ne_sdvigaet_den(tmp_path, monkeypatch):
+    """Файл дописали после «сейчас» (часы сторожа отстали/гонка): якорь не позже часов — иначе метка [23:55] уедет на завтра и пропадёт."""
+    _sost(monkeypatch, tmp_path)
+    f = tmp_path / 'hod.txt'
+    f.write_text('[23:40] c1 x\n[23:55] c4 №1 ГОТОВО\n', encoding='utf-8')
+    os.utime(f, (T('30.12 00:30').timestamp(),) * 2)
+    r = H.storozh(str(f), T('29.12 23:50'), zapisyvat=False)
+    assert [(x[0], x[1]) for x in r['nashli']] == [('c4', '23:55')]
+
+
+def test_zapisi_s_datoj_bez_dnya_nedeli():
+    """Настоящий формат ХОД 29.12: «29.12 07:28 🎨 менеджер 2 → …» (дата без дня недели) и «27.12 10:12 Z116-n8 ХОД: …»."""
+    z = H.razobrat(['27.12 10:12 Z116-n8 ХОД: нашёл исходники пятёрки (salad-r11, форма 16 МБ=699к граней + PNG',
+                    '29.12 07:28 🎨 менеджер 2 → директору · СМОТРЕЛ ГЛАЗАМИ B2 (листы n29 и n39, GPU)',
+                    '07:39 ТЕМА №3 «Личный кабинет и API» · итог ночи (c2): кабинет партнёра и API прошли'], T('29.12 07:40'))
+    assert [x['dt'] for x in z] == [T('27.12 10:12'), T('29.12 07:28'), T('29.12 07:39')]
+    assert H.iz_budushchego(z, T('29.12 07:40')) == []
+
+
+def test_hod_zapis_perenos_ne_dayet_prodolzheniya(tmp_path):
+    """Текст с переносами через hod-zapis — одна строка: продолжение «23:50 срок …» не станет отдельной записью с будущим временем."""
+    f = tmp_path / 'hod.txt'
+    H.dopisat('r14 №3 ГОТОВО\n23:50 срок продления\n(2) хвост', str(f), T('29.12 23:20'))
+    z = H.razobrat(f.read_text(encoding='utf-8').split('\n'), T('29.12 23:20'))
+    assert len(z) == 1 and z[0]['dt'] == T('29.12 23:20') and H.iz_budushchego(z, T('29.12 23:20')) == []
 
 
 def test_schet_tolko_zaprashivaemyj_den():
