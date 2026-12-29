@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""napr-napomni — см. napr.py (Z180-n16: слово владельца без ответа ведущего 2 ч → напоминание ведущему и директору; запускать из крона)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import napr  # noqa: E402
+
+sys.exit(napr.main('napomni'))

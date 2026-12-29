@@ -614,6 +614,104 @@ def cmd_otvet(args):
     return rc
 
 
+# ───────────────────────────── слово владельца без ответа ведущего: напоминание (Z180-n16; цель 5 направления №1, владелец TG 759) ─────────────────────────────
+NEOTVET_CHASOV = 2.0       # без ответа столько часов → строка ведущему в окно и директору (раз на слово)
+NEOTVET_OKNO = 48.0        # слова старше — не трогаем (давно разобраны вручную или потеряли смысл)
+
+
+def vremya_razbor(s):
+    try:
+        return datetime.strptime(s, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def otvechal_li(n, s):
+    """Ведущий направления n ответил владельцу в тему не раньше времени слова s? По журналу направления: kuda=vladelec, itog=dostavleno.
+    → True | False | None (журнал не читается — неизвестно, не напоминаем)."""
+    try:
+        with open(zhurnal_put(n), encoding='utf-8') as f:
+            for ln in f:
+                try:
+                    e = json.loads(ln)
+                except ValueError:
+                    continue
+                if e.get('kuda') == 'vladelec' and e.get('itog') == 'dostavleno' and str(e.get('t', '')) >= s:
+                    return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    return False
+
+
+def tolchok_direktoru(tekst):
+    """Строка директору в его окно (так же, как сторож CI: машина — из шапки плана). Не вышло — False (строка в ХОД всё равно пишется)."""
+    kom = okr('NAPR_DIREKTORU_KOM')
+    if kom:                                                    # для проб: команда, получающая строку на stdin
+        return zapusk('router', kom, tekst, taimaut=60)[0] == 0
+    try:
+        for p in (PROEKT + '/tools/direktor', PROEKT + '/tools/ops'):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        import kto as KTO
+        import ci_watch as CW
+        return bool(CW.Real().tmux(KTO.iz_plana(), tekst))
+    except Exception:  # noqa: BLE001 — любой сбой: окно директора не достали
+        return False
+
+
+def cmd_napomni(args):
+    """napr-napomni [--chasov X] [--proba]: слова владельца без ответа ведущего X часов (по умолчанию 2) → строка ведущему и директору, раз на слово.
+    Ответ — запись журнала направления «kuda=vladelec, itog=dostavleno» не раньше слова. --proba — только показать, ничего не слать и не помечать."""
+    proba = '--proba' in args
+    args = [a for a in args if a != '--proba']
+    try:
+        chasov = float(okr('NAPR_NEOTVET_CHASOV', NEOTVET_CHASOV))
+        okno = float(okr('NAPR_NEOTVET_OKNO', NEOTVET_OKNO))
+        if args[:1] == ['--chasov'] and len(args) == 2:
+            chasov = float(args[1])
+        elif args:
+            raise ValueError
+    except ValueError:
+        print('использование: napr-napomni [--chasov ЧАСОВ] [--proba]', file=sys.stderr)
+        return 2
+    os.environ.setdefault('NAPR_ACK_WAIT', '-1')              # напоминание приём не ждёт: ведущий отметит его сам
+    teper = datetime.now(timezone.utc)
+    nashlos = 0
+    for imya in sorted(os.listdir(vhod_papka())) if os.path.isdir(vhod_papka()) else []:
+        put = os.path.join(vhod_papka(), imya)
+        z = vhod_chitat(put)
+        t = vremya_razbor(z.get('vremya')) if z else None
+        if not z or t is None or (z.get('napomneno_ved') and z.get('napomneno_dir')):
+            continue
+        chasy = (teper - t).total_seconds() / 3600
+        if chasy < chasov or chasy > okno or otvechal_li(z['n'], z['vremya']) is not False:
+            continue
+        nashlos += 1
+        n, idv = str(z['n']), f'{z["chat"]}_{z["msg"]}'
+        slova = ' '.join(str(z.get('tekst') or '').split())[:100]
+        r = reestr_stroka(n)
+        metka = r['metka'] if r else f'направление {n}'
+        stroka = f'слово владельца без ответа {int(chasy)} ч: сообщение {z["msg"]} (тема №{n}, {z["vremya"]}) «{slova}». Ответь в ту же тему: napr-otvet {n} <файл>.'
+        if proba:
+            print(f'{metka}: {stroka}')
+            continue
+        if not z.get('napomneno_ved'):
+            tmp = sohranit_vhod(n, '⏰ Напоминание: ' + stroka, '-napomni')
+            if cmd_otpravit([n, tmp, '--id', f'napomni-{idv}', '--queue']) in (0, 17):
+                z['napomneno_ved'] = seychas()
+        if not z.get('napomneno_dir'):
+            tolchok = tolchok_direktoru(f'⏰ {metka}: {stroka}')
+            hod_stroka = f'[{london_chm()}] direktor-napr{n} БЕЗ ОТВЕТА {int(chasy)} ч: слово владельца {z["msg"]} в теме №{n}, ведущему {metka} напомнено: «{slova}»'
+            hod_rc = zapusk('pakardev', f'printf "%s\\n" {shlex.quote(hod_stroka)} >> {okr("NAPR_HOD", HOD_PUT)}', taimaut=60)[0]
+            if tolchok or hod_rc == 0:
+                z['napomneno_dir'] = seychas()
+        vhod_zapisat(put, z)
+    print(f'слов без ответа ≥ {chasov:g} ч: {nashlos}' + (' (проба — ничего не отправлено)' if proba else ''))
+    return 0
+
+
 # ───────────────────────────── ведущий нанимает рабочего (Z180-n2, К3; слово владельца TG 7617) ─────────────────────────────
 NANYAT_PUT = PROEKT + '/tools/direktor/napravleniya/napr-nanyat'
 HOD_PUT = '~/remlab-logs/T-20261225-proverka/hod.txt'
@@ -1055,9 +1153,9 @@ def cmd_spisok(_args):
 
 def main(rol, argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'prinyal': cmd_prinyal, 'neprinyatye': cmd_neprinyatye, 'marshrut': cmd_marshrut, 'vhod': cmd_vhod, 'spisok': cmd_spisok}.get(rol)
+    f = {'otpravit': cmd_otpravit, 'prijom': cmd_prijom, 'otvet': cmd_otvet, 'nanyat': cmd_nanyat, 'prinyal': cmd_prinyal, 'neprinyatye': cmd_neprinyatye, 'napomni': cmd_napomni, 'marshrut': cmd_marshrut, 'vhod': cmd_vhod, 'spisok': cmd_spisok}.get(rol)
     if not f:
-        print('роли: otpravit | prijom | otvet | nanyat | prinyal | neprinyatye | marshrut | vhod | spisok', file=sys.stderr)
+        print('роли: otpravit | prijom | otvet | nanyat | prinyal | neprinyatye | napomni | marshrut | vhod | spisok', file=sys.stderr)
         return 2
     return f(argv)
 
