@@ -475,6 +475,48 @@ def enrichment_gate(want: dict) -> dict:
     return keep
 
 
+def photo_hold(items: dict, chunk: int = 400) -> dict:
+    """Z191 п.2: {sku: хеш фото в ключе} → {sku: причина} для тех, кого в НОВУЮ генерацию пускать нельзя (`pool_gate.photo_hold_reason`).
+    Только чтение. БЕЗ «сбой → пускаем»: упал запрос — исключение, задания не ставятся и не выдаются (деньги важнее простоя)."""
+    if not items:
+        return {}
+    min_frame = MP.load_rules().get('min_cut_side_px')
+    held, skus = {}, sorted(items)
+    for i in range(0, len(skus), chunk):
+        part = skus[i:i + chunk]
+        lst = ','.join(q(s) for s in part)
+        got = {}
+        for r in db("select d.sku, coalesce(c.source_sha,''), (a.source_sha is not null)::int, coalesce(a.verdict,''), "
+                    "coalesce(a.metrics->'photo'->'frame_wh'->>0,''), coalesce(a.metrics->'photo'->'frame_wh'->>1,''), coalesce(d.source_sha,'') "
+                    "from mesh_demand d left join product_photo_current c on c.sku = d.sku "
+                    "left join photo_assessment a on a.source_sha = c.source_sha and a.assessor_version = "
+                    + q(ASSESSOR_VERSION) + f" where d.sku in ({lst})"):
+            if len(r) == 7:
+                got[r[0]] = r
+        for s in part:
+            r = got.get(s)
+            key = items[s] if items[s] is not None else (r[6] if r else '')    # None — хеш из спроса (планировщик), строка — хеш из ключа задания (выдача)
+            why = PG.photo_hold_reason(key, r[1] if r else '', bool(r and r[2] == '1'), r[3] if r else '', (r[4], r[5]) if r else None, min_frame)
+            if why:
+                held[s] = why
+    return held
+
+
+def photo_hold_say(held: dict, total: int, who: str) -> None:
+    """Причина блока — кодом в лог: строка на товар + итог по причинам; «ждёт маску» — отдельной строкой."""
+    for s in sorted(held)[:50]:
+        print(f'[photo-vorota] {who}: {s} не идёт в генерацию — {held[s]}', flush=True)
+    if len(held) > 50:
+        print(f'[photo-vorota] {who}: … и ещё {len(held) - 50} (строки по каждому — в `--photo-sukho`)', flush=True)
+    if held:
+        by = {}
+        for w in held.values():
+            by[w] = by.get(w, 0) + 1
+        wait = sum(v for k, v in by.items() if k in PG.PHOTO_WAIT_MASK)
+        print(f'[photo-vorota] {who}: задержано {len(held)} из {total} — ' + ', '.join(f'{k} {v}' for k, v in sorted(by.items(), key=lambda x: (-x[1], x[0])))
+              + f'; ждёт маску {wait} (маски не считаем, платного нет)', flush=True)
+
+
 def run() -> None:
     db(SCHEMA)
     # Приоритет 1 — то, что уже стоит в комплектах: их видно на витрине сегодня.
@@ -584,10 +626,13 @@ def export(path: str) -> None:
     if pin:
         rows = sorted(rows, key=lambda r: (pin.get(r[1], len(pin)),))
     jobs = []
+    rows = [r for r in rows if len(r) == 8]
+    held = photo_hold({r[1]: (r[0].split('|') + [''])[1] for r in rows})      # Z191 п.2: плохое/устаревшее фото в новую выдачу не идёт; задание остаётся queued
+    photo_hold_say(held, len(rows), 'export')
     for r in rows:
-        if len(r) != 8:
-            continue
         jk, sku, role, img, dims, name, verdict, av = r
+        if sku in held:
+            continue
         if verdict != 'ok':
             continue          # на карту — ТОЛЬКО прошедшее обрезку (Codex P2-11): «unknown»
             # в задании обходил бы весь этап; неоценённое остаётся спросом и ждёт маску

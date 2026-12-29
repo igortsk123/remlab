@@ -26,6 +26,37 @@ def enrichment_current(col: str = 'e.enrichment_status') -> str:
     return f"coalesce({col}, 'none') = 'current'"
 
 
+# Z191 п.2 · ворота «плохое и устаревшее фото не уходит в НОВУЮ генерацию». ОДНО правило для постановки заданий (`mesh_scheduler`) и выдачи на Salad
+# (`mesh_queue.export`). Ничего нового не придумано: вердикты выносит `photo_fit.verdict_from_metrics` (в `photo_assessment.verdict`), порог кадра — `min_cut_side_px`
+# из `rules/mesh-photo.json` (512, TG 1894), хеш — тот же SHA-256 байтов фото (`photo_hash`). Уже стоящие и готовые задания/модели не трогаются — задержанное просто не уходит.
+PHOTO_BAD_VERDICTS = ('collage', 'bad_cutout', 'tiny_object', 'photo_too_small')   # вердикты маски: коллаж, фон не отделён, предмет крошечный, вырезка мала
+PHOTO_WAIT_MASK = ('net_hesha', 'net_maski')                                       # «ждёт маску»: нет хеша текущего фото / нет оценки маски — отдельная строка отчёта, платного нет
+
+
+def photo_hold_reason(key_sha, cur_sha, assessed, verdict, frame_wh, min_frame=None):
+    """Причина, по которой задание НЕ уходит в новую генерацию, или None (пускаем). Чистая функция: тот же вход — тот же ответ, базы нет.
+    key_sha — хеш фото в ключе задания/спросе; cur_sha — хеш фото в карточке (`product_photo_current`); assessed — есть ли оценка маски на cur_sha;
+    verdict — её вердикт; frame_wh — (ширина, высота) кадра из метрик оценки; min_frame — порог короткой стороны кадра (None — не проверять).
+    Порядок: хеш → маска → вердикт → кадр; первая сработавшая причина — главная."""
+    if not cur_sha:
+        return 'net_hesha'                       # хеша текущего фото в карточке нет — сравнить не с чем, оценки нет
+    if key_sha and key_sha != cur_sha:
+        return 'hesh_ne_tot'                     # задание/спрос по ДРУГОМУ фото, чем в карточке сейчас — устарело
+    if not assessed:
+        return 'net_maski'                       # маска для текущего фото не считалась — «ждёт маску»
+    if verdict in PHOTO_BAD_VERDICTS:
+        return verdict
+    if verdict != 'ok':
+        return 'verdikt_' + (verdict or 'pust')   # любой иной, не «ok» (в том числе будущие) — не пускаем
+    try:
+        w, h = int(frame_wh[0]), int(frame_wh[1])
+    except (TypeError, ValueError, IndexError):
+        return None                              # размер кадра не записан — кадр по вердикту уже оценён, придумывать нечего
+    if min_frame and min(w, h) < int(min_frame):
+        return 'kadr_mal'
+    return None
+
+
 def current_skus(rows: dict, current: set) -> tuple[dict, dict]:
     """Разбор спроса: {sku: v} → (оставить, отложено); отложены те, кого нет в `current`. Чистая функция — для теста без базы."""
     keep = {k: v for k, v in rows.items() if k in current}

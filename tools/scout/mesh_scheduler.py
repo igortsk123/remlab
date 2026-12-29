@@ -29,7 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from mesh_queue import PIPELINE_VERSION, db, q, passport_observe, passport_report  # noqa: E402
+from mesh_queue import PIPELINE_VERSION, db, q, passport_observe, passport_report, photo_hold, photo_hold_say  # noqa: E402
 from render_strategy import asset_ready, base_role, strategy  # noqa: E402
 from mesh_ready import revision_current_sql  # noqa: E402
 import pool_gate as PG  # noqa: E402 — условие «обогащение актуально» (Z186)
@@ -137,7 +137,11 @@ def tiers() -> list[tuple[int, str, str]]:
 
 
 def main() -> int:
-    batch = tiers()[:DAILY]
+    allt = tiers()
+    # Z191 п.2: плохое/устаревшее фото в НОВОЕ задание не идёт — отбираем годных из всей очереди, а не режем уже выбранную партию (иначе слоты партии пропадают)
+    held = photo_hold({s: None for _t, s, _w in allt})        # None — хеш берётся из спроса (по нему и строится ключ нового задания)
+    photo_hold_say(held, len(allt), 'scheduler')
+    batch = [b for b in allt if b[1] not in held][:DAILY]
     if not batch:
         print('партия пуста — всё нужное уже готово или в работе')
         return 0
@@ -167,5 +171,39 @@ def main() -> int:
     return 0
 
 
+def photo_sukho() -> int:
+    """Z191 п.2 · СУХОЙ ПРОГОН ворот (только чтение): сколько уже стоящих заданий и сколько кандидатов очереди были бы задержаны — по причинам и магазинам.
+    Ничего не ставит, не выдаёт, в базу не пишет; счётчик паспортов отключён (`passport_observe` — пустышка)."""
+    global passport_observe
+    passport_observe = lambda *_a, **_k: None          # noqa: E731 — сухой прогон не пишет даже счётчик
+    jobs = [(r[0], r[1], r[2]) for r in db("select j.sku, j.status, j.job_key from mesh_jobs j") if len(r) == 3]
+    cand = [s for _t, s, _w in tiers()]
+    jh = photo_hold({s: (k.split('|') + [''])[1] for s, _st, k in jobs})
+    ch = photo_hold({s: None for s in cand})
+    allsku = sorted(set(jh) | set(ch))
+    shop = {}
+    for i in range(0, len(allsku), 400):
+        lst = ','.join(q(s) for s in allsku[i:i + 400])
+        for r in db(f"select shop_mid||':'||external_id, shop from products where shop_mid||':'||external_id in ({lst})"):
+            if len(r) == 2:
+                shop[r[0]] = r[1]
+
+    def table(held, keys, title):
+        by_r, by_s = collections.Counter(held[k] for k in keys if k in held), collections.Counter(shop.get(k, '—') for k in keys if k in held)
+        print(f'{title}: задержано {sum(by_r.values())} из {len(keys)}')
+        print('  по причинам: ' + (', '.join(f'{k} {v}' for k, v in by_r.most_common()) or '—'))
+        print('  ждёт маску: %d' % sum(v for k, v in by_r.items() if k in PG.PHOTO_WAIT_MASK))
+        print('  по магазинам: ' + (', '.join(f'{k} {v}' for k, v in by_s.most_common(15)) or '—'))
+    print(f'ВСЕГО заданий в таблице: {len(jobs)} (по статусам: ' + ', '.join(f'{k} {v}' for k, v in collections.Counter(st for _s, st, _k in jobs).most_common()) + ')')
+    for st in ('queued', 'submitted', 'running'):
+        keys = [s for s, x, _k in jobs if x == st]
+        if keys:
+            table(jh, keys, f'задания «{st}»')
+    table(ch, cand, 'кандидаты очереди (tiers)')
+    return 0
+
+
 if __name__ == '__main__':
+    if '--photo-sukho' in sys.argv:
+        raise SystemExit(photo_sukho())
     raise SystemExit(main())
