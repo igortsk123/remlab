@@ -97,17 +97,21 @@ def apply_decision(d: dict) -> str:
     gk, sku, verdict, did = d['generationKey'], d['sku'], d['verdict'], int(d['id'])
     if verdict not in KNOWN_VERDICTS:      # раньше любой вердикт кроме redo считался «нужна замена» и ОТВЯЗЫВАЛ модель (проект a5w2 Z259 §0 п.2)
         raise ValueError(f'неизвестный вердикт {verdict!r}: решение не применено (известны {", ".join(KNOWN_VERDICTS)})')
-    rows = db(f"select path, source_sha from mesh_generations where generation_key={q(gk)}")
-    if not rows or len(rows[0]) != 2:
+    rows = db(f"select path, source_sha, pipeline_version from mesh_generations where generation_key={q(gk)}")
+    if not rows or len(rows[0]) not in (2, 3):
         raise LookupError(f'поколение {gk} неизвестно на DEV')
-    path, sha16 = rows[0]
-    rk = f'{sku}|{sha16}|{PIPELINE_VERSION}'
+    path, sha16 = rows[0][:2]
+    # Z251 П1: версия конвейера — из СТРОКИ поколения (Hunyuan `v1`, конвейер к1 `k1v1`), не из константы: иначе вердикт по к1 ищет
+    # ревизию `…|v1` и не находит свою. Пустая — как раньше (`PIPELINE_VERSION`).
+    pl = (rows[0][2] if len(rows[0]) > 2 else '') or PIPELINE_VERSION
+    rk = f'{sku}|{sha16}|{pl}'
     rev_status = 'owner_reject' if verdict == 'redo' else 'replace_needed'
     sql = ['begin;']
-    if verdict == 'redo':
+    # Z251 П2: заявка на переделку (платная Salad-генерация Hunyuan) — только для поколения Hunyuan; переделку к1 решает дорога к1
+    if verdict == 'redo' and pl == PIPELINE_VERSION:
         sql.append(f"insert into mesh_rework_requests (prod_decision_id, sku, source_sha, pipeline_version, "
                    f"rejected_generation_key, manual_attempt_no) values ({did}, {q(sku)}, {q(sha16)}, "
-                   f"{q(PIPELINE_VERSION)}, {q(gk)}, {int(d['manualAttemptNo'])}) "
+                   f"{q(pl)}, {q(gk)}, {int(d['manualAttemptNo'])}) "
                    f"on conflict (prod_decision_id) do nothing;")
     sql.append(f"update mesh_generations set owner_verdict={q(verdict)}, owner_decision_id={did}, "
                f"owner_verdict_at=now(), owner_review=null, owner_review_at=null, owner_review_mark_id=null, "   # «ок» → «брак»: прежняя отметка не остаётся (Z177-n99в 2б-1)
@@ -128,7 +132,8 @@ def apply_decision(d: dict) -> str:
                                   **({'comment': note} if note else {})}, ensure_ascii=False))
     except OSError as e:
         print(f'  sidecar не записан для {gk}: {e}', flush=True)
-    journal(sku, verdict, f'решение {did}', gk, note)
+    journal(sku, verdict, f'решение {did}' + (f'; {pl}: ревизия отвергнута, заявка на переделку Hunyuan не поставлена'
+                                              if verdict == 'redo' and pl != PIPELINE_VERSION else ''), gk, note)
     return 'applied'
 
 
@@ -317,8 +322,10 @@ def current_items() -> list[dict]:
     rows = db("""
       with cur as (
         select distinct on (g.sku) g.sku, g.generation_key, g.source_sha, g.seed, g.generated_at, g.glb_sha
-          from mesh_generations g order by g.sku, g.generated_at desc, g.generation_key desc),
-      att as (select sku, count(*) as n, min(generated_at) as first_at from mesh_generations group by sku)
+          from mesh_generations g where g.pipeline_version = """ + q(PIPELINE_VERSION) + """
+         order by g.sku, g.generated_at desc, g.generation_key desc),
+      att as (select sku, count(*) as n, min(generated_at) as first_at from mesh_generations
+               where pipeline_version = """ + q(PIPELINE_VERSION) + """ group by sku)
       select c.sku, c.generation_key, c.source_sha, c.seed, to_char(c.generated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
              att.n, to_char(att.first_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
              coalesce(p.cat_role,''), regexp_replace(coalesce(p.name,''), E'[\\n\\r\\x1f]', ' ', 'g'),
