@@ -258,6 +258,45 @@ describe("магазин → Товары: пусто и фильтры", () => 
     expect(h).toContain("Ничего не найдено");
     expect(h).toContain("Сбросить фильтры");
   });
+  it("каждый фильтр по отдельности и вместе: пустой итог — «Ничего не найдено» + «Сбросить фильтры»; запрос уходит с этим фильтром; сброс возвращает всё", () => {
+    const q = M.DEFAULT_QUERY;
+    const cases: [string, M.ListQuery, string][] = [
+      ["поиск", { ...q, q: "такого-нет" }, "q="],
+      ["фид", { ...q, fid: "999-9" }, "fid=999-9"],
+      ["наличие", { ...q, nalichie: "нет" }, "nalichie="],
+      ["состояние", { ...q, sostoyanie: "ne_nuzhna" }, "sostoyanie=ne_nuzhna"],
+      ["проверка", { ...q, proverka: "proveren" }, "status=proveren"],
+      ["всё вместе", { ...q, q: "такого-нет", fid: "999-9", proverka: "ozhidaet_peredelki" }, "status=ozhidaet_peredelki"],
+    ];
+    for (const [name, query, param] of cases) {
+      expect(M.isFiltered(query), name).toBe(true);
+      expect(M.tovaryParams(M.toZapros(query)), name).toContain(param);
+      const empty = { ...page1, items: [], naideno: 0, stranic: 1 };
+      const h = body({ data: empty, rows: [], filtered: M.isFiltered(query) });
+      expect(h, name).toContain("Ничего не найдено");
+      expect(h, name).toContain("Сбросить фильтры");
+      expect(h, name).not.toContain("Товаров нет");
+    }
+    expect(M.isFiltered(M.DEFAULT_QUERY)).toBe(false);
+    expect(M.tovaryParams(M.toZapros(M.DEFAULT_QUERY))).toBe("page=1");
+  });
+  it("фильтр по проверке в заглушке: ни одного подходящего — пусто, а не весь магазин; у магазина без «Модель есть» статуса нет совсем", () => {
+    const none = Z.queryTovary(HOFF, { ...M.DEFAULT_QUERY, proverka: "proveren" });
+    expect(none.naideno).toBe(0);
+    expect(none.items).toHaveLength(0);
+    expect(none.vsego).toBeGreaterThan(0);
+    const h = body({ data: none, rows: [], filtered: true });
+    expect(h).toContain("Ничего не найдено");
+  });
+  it("ошибка списка при включённом фильтре: «Не загрузилось» с «Повторить», а не «Ничего не найдено»; пока грузится — «Загружаем»", () => {
+    const e = body({ data: null, rows: [], failed: true, filtered: true });
+    expect(e).toContain("Не загрузилось");
+    expect(e).toContain("Повторить");
+    expect(e).not.toContain("Ничего не найдено");
+    const l = body({ data: null, rows: [], failed: false, filtered: true });
+    expect(l).toContain("Загружаем");
+    expect(l).not.toContain("Ничего не найдено");
+  });
   it("без фильтров и без товаров — «Товаров нет», сбрасывать нечего", () => {
     const h = body({ data: { ...page1, items: [], naideno: 0, stranic: 1 }, rows: [], filtered: false });
     expect(h).toContain("Товаров нет");
