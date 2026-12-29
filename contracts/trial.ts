@@ -608,7 +608,7 @@ export const trialClaimIn = z.object({
   /** true — воркер умеет «Поправить рамкой» (`kind: "oblast"`, Z44 К10); без этого такие строки ему не отдаются. Независимо от `edit`. */
   oblast: z.boolean().optional(),
   /** "partner" — воркер заданий партнёров API (`lib/partner-api/lane.ts`, имя `papi-…`): берёт только их, без пересборок; при выключенном API — заданий нет. */
-  lane: z.literal("partner").optional(),
+  lane: z.enum(["partner", "reserve"]).optional(),
 });
 /** Аренда пересборки: `id` — id строки `trial_rebuilds` (не задания). */
 export const trialRebuildLeaseIn = z.object({ ...lease, spentUsd: spent, progress: trialRebuildProgressIn.optional() });

@@ -1,5 +1,5 @@
 import { trialClaimIn } from "@/contracts/trial";
-import { isPartnerWorkerId } from "@/lib/partner-api/lane";
+import { isPartnerWorkerId, isReserveWorkerId } from "@/lib/partner-api/lane";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { workerBound, workerGuard, workerInstanceConflict, workerInstanceRequired, workerInstanceSec, workerSingleOn } from "@/lib/trial/auth";
 import { fail, parseBody, trialJson } from "@/lib/trial/http";
@@ -24,6 +24,9 @@ export async function POST(req: Request): Promise<Response> {
   if (unbound) return unbound;
   // Воркер партнёров (`lib/partner-api/lane.ts`): API выключен — «заданий нет», в список живых воркеров не пишем (как на origin/main);
   // включён — имя и очередь должны совпасть (`papi-…` ⇔ lane=partner), иначе /try счёл бы его своим или он взял бы чужое.
+  // Z195-Э3: запасной исполнитель вне дома — имя `rezerv-…` ⇔ lane=reserve (всегда, не зависит от API партнёров); пересборок ему не отдаём, берёт только то, что дом не берёт (`lanePick`).
+  const reserveLane = body.lane === "reserve";
+  if (reserveLane !== isReserveWorkerId(body.workerId)) return fail(400, "worker_lane");
   const partnerLane = body.lane === "partner";
   if (partnerLane && !partnerApiOn()) return trialJson({ ok: true, job: null });
   if (partnerApiOn() && partnerLane !== isPartnerWorkerId(body.workerId)) return fail(400, "worker_lane");
@@ -35,6 +38,7 @@ export async function POST(req: Request): Promise<Response> {
     await touchWorker(body.workerId, body.version, pausedReason);
   }
   if (body.paused) return trialJson({ ok: true, job: null });
+  if (reserveLane) return trialJson({ ok: true, job: await claim(body.workerId, "reserve") });
   if (partnerLane) {
     // Z177 Д1: пересборки партнёрских заданий (правка агента, «Сохранить», «Подтвердить», рамка) — только за флагом `PARTNER_REBUILDS=1`; listing/reparse/furnish партнёру не отдаются
     if (partnerRebuildsOn() && body.rebuilds) {

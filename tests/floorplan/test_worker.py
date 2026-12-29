@@ -2067,3 +2067,64 @@ def test_heartbeat_server_5xx_counts_as_a_miss_for_the_retry_pace_but_is_not_a_n
     hb, w = _hb(tmp_path, [(503, None), (200, {'ok': True})])
     assert hb.beat() is False and hb.net_n == 0 and not hb.lost.is_set()
     assert hb.beat() is True
+
+
+# ── Z195-Э3: запасной исполнитель вне дома (TRIAL_WORKER_LANE=reserve, имя rezerv-…) ────────────────────────────────────────────────────────────────
+
+def test_z195_e3_rezerv_iz_okruzheniya():
+    c = wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'reserve', 'TRIAL_WORKER_ID': 'rezerv-cpu1', 'TRIAL_READER': 'etazhi'})
+    assert (c.lane, c.worker_id, c.pool_max, c.fon_mebel, c.partner_mebel) == ('reserve', 'rezerv-cpu1', 1, False, False)   # по одному (платное API), мебели и фото нет
+    with pytest.raises(ValueError, match='rezerv-'):
+        wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'reserve', 'TRIAL_WORKER_ID': 'dev-host', 'TRIAL_READER': 'etazhi'})          # имя не rezerv- — сервер не примет очередь
+    with pytest.raises(ValueError, match='rezerv-'):
+        wk.Cfg.from_env({'TRIAL_WORKER_ID': 'rezerv-cpu1'})                                                                  # имя запасного без очереди reserve — сервер вернёт 400
+    with pytest.raises(ValueError, match='Этажей'):
+        wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'reserve', 'TRIAL_WORKER_ID': 'rezerv-cpu1'})                                  # прежний путь вызывальщика не знает
+    with pytest.raises(ValueError, match='TRIAL_WORKER_LANE'):
+        wk.Cfg.from_env({'TRIAL_WORKER_LANE': 'rezerv'})
+
+
+def test_z195_e3_rezerv_svoi_papki_bez_perestroek_i_foto(tmp_path, monkeypatch):
+    r = wk.Worker(wk.Cfg(base=tmp_path / 'r', reader='etazhi', furnish=False, lane='reserve', worker_id='rezerv-x'), api=object())
+    monkeypatch.setenv('TRIAL_TOUR_WARM', '1')
+    monkeypatch.setenv('TRIAL_PARTNER_REBUILDS', '1')
+    monkeypatch.setenv('TRIAL_DORABOTKA', '1')
+    assert r.rebuild_skills() == {} and r._tour_mod() is None                      # пересборки и фото тура — дому; и при любых флагах
+    assert r.runs_base() == tmp_path / 'r' / 'reserve-runs' and r.bez_potolka() == {'bez_potolka': True}   # суточный счёт /try не его
+    r.potolok_at = 0
+    r.potolok_tick()                                                              # статуса суточного потолка у запасного нет
+    assert not (tmp_path / 'r' / 'etazhi-potolok.json').exists()
+
+
+def test_z195_e3_rezerv_claim_s_ocheredyu_i_okruzhenie_dom_molchit(prod, mk, monkeypatch):
+    """В claim — `lane: reserve` без ключей пересборок; процесс чтения получает TRIAL_DOM_MOLCHIT=1 (вызывальщик: online — сразу API по потолку 2, queue — с 23-го часа);
+    у воркера дома этой переменной нет (иначе он перестал бы ждать подписку)."""
+    seen = []
+    orig = wk.Worker.run_child
+
+    def spy(self, cmd, log_path, timeout_s, hb, env=None):
+        seen.append((self.cfg.lane, dict(env or {})))
+        return orig(self, cmd, log_path, timeout_s, hb, env)
+
+    monkeypatch.setattr(wk.Worker, 'run_child', spy)
+    monkeypatch.delenv('TRIAL_DOM_MOLCHIT', raising=False)
+    prod.add_job()
+    w = mk(worker_id='rezerv-test', lane='reserve')
+    w.loop(max_iter=2)
+    claims = prod.by('/api/trial/worker/claim')
+    assert claims and {k: v for k, v in claims[0].items() if k != 'instance'} == {'workerId': 'rezerv-test', 'version': wk.VERSION, 'paused': False, 'lane': 'reserve'}
+    assert seen and seen[0][0] == 'reserve' and seen[0][1]['TRIAL_DOM_MOLCHIT'] == '1' and seen[0][1]['TRIAL_UCHET_LEASE']   # учёт вызовов Э2 — по той же аренде
+    prod.reqs.clear()
+    seen.clear()
+    prod.add_job()
+    mk(worker_id='dev-home').loop(max_iter=2)
+    assert seen and 'TRIAL_DOM_MOLCHIT' not in seen[0][1]
+
+
+def test_z195_e3_rezerv_istochnik_tolko_u_zadanij_partnera(tmp_path):
+    r = wk.Worker(wk.Cfg(base=tmp_path / 'r', reader='etazhi', furnish=False, lane='reserve', worker_id='rezerv-x'), api=object())
+    (tmp_path / 'wd').mkdir()
+    assert r.istochnik_chteniya({'id': 'J1', 'partner': False}, tmp_path / 'wd') is None        # у людей пакета нет
+    assert r.istochnik_chteniya({'id': 'J1', 'partner': True}, tmp_path / 'wd') in ('subscription', 'api', 'api_home_down', 'record', 'cache')
+    t = wk.Worker(wk.Cfg(base=tmp_path / 't', reader='etazhi', furnish=False), api=object())
+    assert t.istochnik_chteniya({'id': 'J1', 'partner': True}, tmp_path / 'wd') is None         # воркер /try — как был

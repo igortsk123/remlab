@@ -34,6 +34,9 @@ export const TRIAL_WAIT_CAP_QUEUE_MIN = 24 * 60;
 export const TRIAL_ONLINE_API_AFTER_SEC = 120;
 export const TRIAL_QUEUE_API_FROM_SEC = 23 * 3600;
 export const TRIAL_QUEUE_FAIL_SEC = TRIAL_WAIT_CAP_QUEUE_MIN * 60;
+/** Запасной исполнитель вне дома (Z195-Э3, cpu1, имя `rezerv-…`): берёт задание, только если ни один домашний воркер не опрашивал сервер и не держал аренду дольше этого срока
+ *  (дом опрашивает раз в 2 с, аренда 60 с: 3 минуты тишины — не мигание сети, а отключение). Задание при этом уже ждёт дольше срока дома (online/человек — `TRIAL_ONLINE_API_AFTER_SEC`, queue — с 23-го часа). */
+export const TRIAL_RESERVE_HOME_SILENT_SEC = 180;
 export const TRIAL_TOMBSTONE_DAYS = 90; // «надгробие» (410) живёт ещё 90 дней после снятия результата
 
 /** Суточный потолок заданий на весь сайт: 300 (владелец 10.11, TG 744: с адреса 30 в сутки — общий 30 упёрся бы раньше адресного).

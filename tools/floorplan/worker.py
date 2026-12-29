@@ -28,6 +28,9 @@ TRIAL_FP_CACHE (кэш analyze стенда, по умолчанию нет).
 TRIAL_WORKER_LANE=partner — отдельный запуск для заданий партнёров API (план partner-api-01, ❓331, TG 4944): та же программа и снимок, имя только
 `papi-…` (TRIAL_WORKER_ID), берёт только задания партнёров (сервер, `lib/partner-api/lane.ts`), без пересборок, фона мебели и фото тура (ступень 1 —
 партнёру чертёж). Пусто или `try` — прежний воркер /try.
+TRIAL_WORKER_LANE=reserve — запасной исполнитель вне дома (Z195-Э3, cpu1; имя только `rezerv-…`): сервер отдаёт ему задания людей и партнёров, только когда дом отключён
+(`lib/partner-api/lane.ts: reservePick`), а читает он по API — подписочных учёток там нет, в окружении чтения стоит `TRIAL_DOM_MOLCHIT=1` (online — сразу API по потолку, queue — с 23-го часа).
+Только путь Этажей (`TRIAL_READER=etazhi`), без пересборок, фона мебели и фото тура; прогоны — в свою подпапку `reserve-runs`.
 Путь чтения (T-try-etazhi-1, ADR-0498): TRIAL_READER=legacy|etazhi (умолчание legacy — прежний `pipeline.py`). etazhi — чтение путём Этажей из снимка
 (`try_etazhi.py job`: проверка SHA256SUMS снимка перед каждым заданием, агент Opus по подписке, сторож, переходник в result.json); первый проход —
 только стены, фото тура нет; из пересборок — только `edit` (`etazhi_edit.EtazhiEdit`): правка окон и дверей владельца (С4 — одна версия «стены и
@@ -210,8 +213,16 @@ class Cfg:
             raise ValueError(f'TRIAL_READER={reader!r}: ждали legacy или etazhi')   # опечатка не должна молча дать прежний путь
         lane = (env.get('TRIAL_WORKER_LANE') or 'try').strip().lower()
         wid = env.get('TRIAL_WORKER_ID') or f'dev-{socket.gethostname()}'[:64]
-        if lane not in ('try', 'partner'):
-            raise ValueError(f'TRIAL_WORKER_LANE={lane!r}: ждали try или partner')       # опечатка не должна молча дать воркер /try
+        if lane not in ('try', 'partner', 'reserve'):
+            raise ValueError(f'TRIAL_WORKER_LANE={lane!r}: ждали try, partner или reserve')   # опечатка не должна молча дать воркер /try
+        if lane == 'reserve' and not wid.startswith('rezerv-'):
+            raise ValueError(f'TRIAL_WORKER_LANE=reserve, а TRIAL_WORKER_ID={wid!r}: имя запасного исполнителя — только rezerv-… (по нему сервер не считает его «домом»)')
+        if lane != 'reserve' and wid.startswith('rezerv-'):
+            raise ValueError(f'TRIAL_WORKER_ID={wid!r} начинается с rezerv-, а TRIAL_WORKER_LANE={lane!r}: сервер такое имя не принимает без очереди reserve')
+        if lane == 'reserve':
+            pool_max = 1                          # по одному, прямо в потоке цикла: платное API; пул считает окна подписок (`pool_limit`), а учёток на cpu1 нет — он стоял бы вечно
+        if lane == 'reserve' and reader != 'etazhi':
+            raise ValueError(f'TRIAL_WORKER_LANE=reserve, а TRIAL_READER={reader!r}: запасной исполнитель читает только путём Этажей (прежний путь вызывальщика не знает)')
         if lane == 'partner' and not wid.startswith('papi-'):
             raise ValueError(f'TRIAL_WORKER_LANE=partner, а TRIAL_WORKER_ID={wid!r}: имя воркера партнёров — только papi-… (по нему /try не считает его своим)')
         partner_mebel = lane == 'partner' and (env.get('TRIAL_PARTNER_MEBEL') or '').strip() == '1' and not (env.get(POVTOR) or '').strip()
@@ -231,7 +242,7 @@ class Cfg:
                    reader=reader, etazhi_snap=env.get('TRIAL_ETAZHI_SNAP') or None, etazhi_timeout_s=f('TRIAL_ETAZHI_TIMEOUT_S', 2400.0),
                    etazhi_furnish=env.get('TRIAL_ETAZHI_FURNISH', '1') != '0' and not povtor,   # повтор записи: мебели в записи нет — подтверждение без мебели
                    etazhi_nejroset=env.get('TRIAL_ETAZHI_FURNISH', '1') == '2' and not povtor,
-                   fon_mebel=fon_rule('mebel_srazu') and (lane != 'partner' or partner_mebel), partner_mebel=partner_mebel, fon_kamery=fon_rule('kamery_iz_proshloj'),
+                   fon_mebel=fon_rule('mebel_srazu') and (lane == 'try' or partner_mebel), partner_mebel=partner_mebel, fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
                    cards=env.get('TRIAL_CARDS', '1') != '0')
@@ -584,11 +595,11 @@ class Worker:
     def runs_base(self) -> Path:
         """Папка счёта прогонов агента (`etazhi-runs.jsonl`, фон-реестр). У воркера партнёров — своя подпапка: его прогоны не входят в 100 в сутки на /try (Z152, владелец TG 6329),
         даже если у двух воркеров одна `TRIAL_WORK_DIR`."""
-        return self.cfg.base / 'partner-runs' if self.cfg.lane == 'partner' else self.cfg.base
+        return self.cfg.base / 'partner-runs' if self.cfg.lane == 'partner' else self.cfg.base / 'reserve-runs' if self.cfg.lane == 'reserve' else self.cfg.base
 
     def bez_potolka(self) -> dict:
-        """Доп. аргумент ворот `queue_busy`: только у воркера партнёров (Z152) — суточного потолка нет; у воркера /try аргументов нет, вызов как был."""
-        return {'bez_potolka': True} if self.cfg.lane == 'partner' else {}
+        """Доп. аргумент ворот `queue_busy`: только у воркера партнёров (Z152) и запасного (Z195-Э3: дом отключён, суточный счёт подписок не его) — суточного потолка нет; у воркера /try аргументов нет, вызов как был."""
+        return {'bez_potolka': True} if self.cfg.lane in ('partner', 'reserve') else {}
 
     def etazhi_busy(self, now: float | None = None) -> str | None:
         """Потолок прогонов агента за сутки на ВСЮ /try и страж недели (`try_etazhi.queue_busy`). Счётчик лимита — не чаще раза в минуту."""
@@ -610,7 +621,7 @@ class Worker:
     def potolok_tick(self, now: float | None = None) -> None:
         """Статус суточного потолка → `<base>/etazhi-potolok.json` (его читает `progon_sotnya` ДО подачи пачки) и сторож 90 % ДЕЙСТВУЮЩЕГО потолка (`TRIAL_ETAZHI_DAY_CAP`
         этого процесса) → строка в журнал директора (`try_etazhi.trevoga_file`) и в журнал воркера. Только путь Этажей; не чаще раза в POTOLOK_EVERY_S; сбой записи не роняет цикл."""
-        if self.cfg.reader != 'etazhi' or getattr(self.cfg, 'lane', 'try') == 'partner':      # у воркера партнёров суточного потолка нет (Z152) — статуса и тревоги 90 % тоже
+        if self.cfg.reader != 'etazhi' or getattr(self.cfg, 'lane', 'try') in ('partner', 'reserve'):      # у воркера партнёров (Z152) и запасного (Z195-Э3) суточного потолка нет — статуса и тревоги 90 % тоже
             return
         now = time.time() if now is None else now
         if now - self.potolok_at < POTOLOK_EVERY_S:
@@ -795,7 +806,7 @@ class Worker:
             try:
                 st, body = self.api.call('POST', '/api/trial/worker/claim',
                                          {'workerId': self.cfg.worker_id, 'instance': INSTANCE, 'version': VERSION, 'paused': bool(pause), **({'pauseReason': str(pause)[:200]} if pause else {}),
-                                          **self.rebuild_skills(), **({'lane': 'partner'} if self.cfg.lane == 'partner' else {})},
+                                          **self.rebuild_skills(), **({'lane': self.cfg.lane} if self.cfg.lane in ('partner', 'reserve') else {})},
                                          read_max=CLAIM_READ_MAX)
             except NetError as e:
                 log(f'claim: {e}')
@@ -928,6 +939,8 @@ class Worker:
         if os.environ.get('TRIAL_TOUR_WARM', '0') != '1':                           # Z87-n3 шаг 7: и в повторе записи стенда фото заказываются — выключатель один, `TRIAL_TOUR_WARM=1`
             return None
         if self.cfg.lane == 'partner' and os.environ.get('TRIAL_PARTNER_FOTO') != '1':   # воркер партнёров: фото тура — только при TRIAL_PARTNER_FOTO=1 (Z177 Д3; иначе партнёру — чертёж)
+            return None
+        if self.cfg.lane == 'reserve':                                               # запасной вне дома: машины рендера у него нет — фото тура не заказывает (Z195-Э3)
             return None
         try:
             sc = str(HERE.parent / 'scout')
@@ -1111,7 +1124,8 @@ class Worker:
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
                                  env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL), **vyzyvalshchik.okruzhenie(job.get('vyzov')),   # + режим и возраст задания для вызывальщика (Z195-Э1)
-                                      'TRIAL_UCHET_ATTEMPT': str(lease['attempt']), 'TRIAL_UCHET_LEASE': str(lease['leaseToken']), 'TRIAL_WORKER_ID': self.cfg.worker_id})   # + аренда: общий учёт вызовов чтения (Z195-Э2)
+                                      'TRIAL_UCHET_ATTEMPT': str(lease['attempt']), 'TRIAL_UCHET_LEASE': str(lease['leaseToken']), 'TRIAL_WORKER_ID': self.cfg.worker_id,   # + аренда: общий учёт вызовов чтения (Z195-Э2)
+                                      **({'TRIAL_DOM_MOLCHIT': '1'} if self.cfg.lane == 'reserve' else {})})   # запасной взят потому, что дом отключён (Z195-Э3): вызывальщик не ждёт подписку
         if why == 'lost':
             self.done.append((jid, 'lost'))
             return
@@ -1303,6 +1317,8 @@ class Worker:
         if self.cfg.lane == 'partner':                                               # воркер партнёров (Z177 Д1): по умолчанию пересборок нет; правки агента (edit, «Сохранить» фоном, «Поправить рамкой») —
             if os.environ.get('TRIAL_PARTNER_REBUILDS') == '1' and self.cfg.reader == 'etazhi':   # только при TRIAL_PARTNER_REBUILDS=1 и на пути Этажей; listing/reparse/furnish партнёру сервер не отдаёт
                 return {'rebuilds': True, 'edit': True, 'fon': True, **oblast}
+            return {}
+        if self.cfg.lane == 'reserve':                                               # запасной (Z195-Э3): только новые задания, пересборки остаются дому
             return {}
         if self.cfg.furnish:
             return {'rebuilds': True, 'listing': True, 'edit': True, 'reparse': True, **({'fon': True} if self.cfg.reader == 'etazhi' else {}), **oblast}
@@ -1603,7 +1619,7 @@ class Worker:
     def istochnik_chteniya(self, lease: dict, wd: Path) -> str | None:
         """Источник ответа задания (`istochnik.opredelit`): запись стенда — по переменной повтора; платное — по тратам задания (`spent` > 0) и журналу переходов на API;
         иначе подписка. Только воркер партнёров: у воркера /try пакета нет, поле не шлём (прежнее поведение). Сбой определения — поля нет (сервер спишет как раньше), а не молчаливый «бесплатно»."""
-        if self.cfg.lane != 'partner':
+        if not (self.cfg.lane == 'partner' or (self.cfg.lane == 'reserve' and lease.get('partner') is True)):   # запасной — только у заданий партнёров (у людей пакета нет)
             return None
         try:
             avto = False
