@@ -115,6 +115,19 @@ def chastichnyj_vklyuchen(rules: dict | None = None) -> bool:
     return ((rules or load_rules()).get('chastichnyj_fajl') or {}).get('vklyucheno') is True
 
 
+def porog_propuska(svoj: float, rules: dict | None = None) -> float:
+    """Порог «магазин похудел — не трогаю» для каталогов комнат (room_catalog, hall_catalog; свой `shrink_ratio` в bedroom-/hall-roles.json, срез комнаты).
+    Рубильник «частичный файл» выключен — прежний `svoj` (поведение не меняется). Включён — не ниже `chastichnyj_fajl.shrink_ratio` (Z324, a9 Z317: load3 считал
+    файл на 75 % частичным, а комнаты при 0,7 тот же магазин брали и прятали пропавших за один прогон). Любая ошибка чтения правил — `svoj`."""
+    try:
+        r = rules or load_rules()
+        if (r.get('chastichnyj_fajl') or {}).get('vklyucheno') is not True:
+            return svoj
+        return max(svoj, float(r['chastichnyj_fajl']['shrink_ratio']))
+    except Exception:  # noqa: BLE001
+        return svoj
+
+
 def ne_snimat_vklyucheno(rules: dict | None = None) -> bool:
     """Запрет автоснятия/архива/скрытия по отсутствию в фиде. Любая ошибка чтения правил = выключено (как раньше)."""
     try:

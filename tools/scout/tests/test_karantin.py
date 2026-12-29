@@ -249,8 +249,23 @@ check('load3.py: FORCE_SHRINK работает как раньше', "forced_all
 rc_src = open(os.path.join(SCOUT, 'room_catalog.py'), encoding='utf-8').read()
 hc_src = open(os.path.join(SCOUT, 'hall_catalog.py'), encoding='utf-8').read()
 check('room_catalog.py и hall_catalog.py: скрытие пропавших (missing_runs+1) под запретом автоснятия', 'if done and not KAR.ne_snimat_vklyucheno():' in rc_src and 'if done and not C.KAR.ne_snimat_vklyucheno():' in hc_src)
+check('Z324: room_catalog.py и hall_catalog.py берут порог пропуска из karantin.porog_propuska, а не напрямую из правил комнаты',
+      "porog = KAR.porog_propuska(R['shrink_ratio'])" in rc_src and "porog = C.KAR.porog_propuska(R['shrink_ratio'])" in hc_src
+      and "< R['shrink_ratio'] * prev[m]" not in rc_src and "< R['shrink_ratio'] * prev[m]" not in hc_src)
 ksrc = open(os.path.join(SCOUT, 'karantin.py'), encoding='utf-8').read()
 check('karantin.py: чистый модуль — ни базы, ни процессов; кнопки «принять всё равно» нет', 'psql' not in ksrc.lower() and 'subprocess' not in ksrc and 'razreshenie' not in ksrc and 'FORCE_SLOVO' not in ksrc)
+
+# ---------------------------------------------------------------------------------------------------------------- Z324: общий порог пропуска для комнат
+check('Z324: рубильник «частичный файл» выключен → порог комнат прежний (0,7) — поведение не меняется', K.porog_propuska(0.7, OFF) == 0.7 and K.porog_propuska(0.7, SN) == 0.7
+      and K.porog_propuska(0.7, MAIN) == 0.7 and K.porog_propuska(0.5, OFF) == 0.5)
+check('Z324: «частичный файл» включён → не ниже 0,9 (комнаты и load3 решают одинаково)', K.porog_propuska(0.7, CH) == 0.9 and K.porog_propuska(0.7, ALL) == 0.9)
+check('Z324: свой порог комнаты выше карантинного — остаётся свой (0,95); ниже — поднимается до 0,9', K.porog_propuska(0.95, CH) == 0.95 and K.porog_propuska(0.5, CH) == 0.9)
+check('Z324: правил нет / битые → свой порог, не падает', K.porog_propuska(0.7, K.load_rules(os.path.join(TMP, 'net.json'))) == 0.7
+      and K.porog_propuska(0.7, {'chastichnyj_fajl': {'vklyucheno': True, 'shrink_ratio': 'x'}}) == 0.7)
+check('Z324: файл правил репозитория сегодня — порог комнат 0,7 (рубильники выключены)', K.porog_propuska(0.7) == 0.7)
+rb = json.load(open(os.path.join(SCOUT, 'rules', 'bedroom-roles.json'), encoding='utf-8'))
+rh = json.load(open(os.path.join(SCOUT, 'rules', 'hall-roles.json'), encoding='utf-8'))
+check('Z324: свои пороги комнат в bedroom-/hall-roles.json не тронуты (0,7)', rb['shrink_ratio'] == 0.7 and rh['shrink_ratio'] == 0.7)
 
 print('FAIL' if fails else 'OK')
 sys.exit(1 if fails else 0)

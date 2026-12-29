@@ -369,9 +369,10 @@ def run() -> int:
     prev = {int(r[0]): int(r[1]) for r in sql(
         f"select distinct on (shop_mid) shop_mid, accepted from room_catalog_runs where room='{ROOM}' and verdict='ok' "
         "order by shop_mid, run_at desc") if len(r) == 2}
-    skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < R['shrink_ratio'] * prev[m]}
+    porog = KAR.porog_propuska(R['shrink_ratio'])   # Z324: при включённом «частичном файле» — не ниже его порога (0,9), выключен — свой 0,7
+    skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < porog * prev[m]}
     for m in skip:
-        print(f'WARN:room_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {R["shrink_ratio"]}×{prev[m]}) — не трогаю', flush=True)
+        print(f'WARN:room_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {porog}×{prev[m]}) — не трогаю', flush=True)
     kc = kids_store_on(R)
     if kc and not sql("select 1 from information_schema.columns where table_name='room_catalog' and column_name='kids'"):
         print('ERROR:room_catalog: kids_store включён, а столбца kids нет — сначала миграция 015; прогон остановлен', flush=True)

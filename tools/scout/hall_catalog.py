@@ -146,9 +146,10 @@ def run(dry: bool = False) -> int:
     prev = {int(r[0]): int(r[1]) for r in C.sql(
         f"select distinct on (shop_mid) shop_mid, accepted from room_catalog_runs where room='{ROOM}' and verdict='ok' "
         "order by shop_mid, run_at desc") if len(r) == 2}
-    skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < R['shrink_ratio'] * prev[m]}
+    porog = C.KAR.porog_propuska(R['shrink_ratio'])   # Z324: как у спальни — один источник порога с карантином
+    skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < porog * prev[m]}
     for m in skip:
-        print(f'WARN:hall_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {R["shrink_ratio"]}×{prev[m]}) — не трогаю', flush=True)
+        print(f'WARN:hall_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {porog}×{prev[m]}) — не трогаю', flush=True)
     keep, gone = C.guarded(with_dims([o for o in offers if o['mid'] not in skip], R), R)
     print(C.guard_line(gone), flush=True)
     rows = rows_of(keep)
