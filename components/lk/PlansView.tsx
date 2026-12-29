@@ -262,7 +262,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                         <Table.Cell className="px-2"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
                         <Table.Cell className="px-2"><Tour p={p} wrap={who} left={who} /></Table.Cell>
                         <Table.Cell className="min-w-[200px] px-2 pr-4 text-right">
-                          <span className="inline-flex flex-col items-end gap-1">
+                          <span className="inline-flex flex-col items-stretch gap-1">{/* Z177-n47 ч.4: «Ссылка покупателя» — во всю ширину ряда «Чертёж · Редактор» под ней (ровный блок) */}
                             {p.buyerUrl && <Button size="sm" color="secondary" className={ACT_BTN} iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
                             {(p.canVector || a.editor) && (
                               <span className="inline-flex items-center justify-end gap-2">

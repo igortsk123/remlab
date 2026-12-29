@@ -59,6 +59,14 @@ describe("n47-4: кнопки в колонках действий таблиц 
   });
 });
 
+describe("n47-4б: «Задания» — «Ссылка покупателя» во всю ширину ряда «Чертёж · Редактор» (на 1600+ было 201 / 86 / 100 px)", () => {
+  it("стопка кнопок растягивает верхнюю кнопку, ряд под ней — ACT_BTN", () => {
+    const s = src(`${DIR}/PlansView.tsx`);
+    expect(s).toContain('<span className="inline-flex flex-col items-stretch gap-1">');
+    expect(s).not.toContain('<span className="inline-flex flex-col items-end gap-1">');
+  });
+});
+
 describe("n47-5: на широком экране ничего не вылезает", () => {
   it("в ячейках таблиц нет подписей «по ширине экрана» (min-[1600px]:, min-[1920px]:, 2xl: …)", () => {
     for (const f of files) for (const c of cells(src(f))) expect(c, f).not.toMatch(/\b(?:min-\[1[4-9]\d\dpx\]|min-\[2\d{3}px\]|2xl):(?:inline|block|flex)/);
