@@ -61,6 +61,8 @@ export const PRESETS = {
   admin: (ip: string) => ({ paid: false, rules: [{ key: `admin:ip:${ip}`, limit: ADMIN_LIMITS.listPerMin, windowSec: 60 }] }),
   // Выгрузки «Админ» в Excel/CSV (Z130 №9): тяжёлые запросы к базе — свой тесный потолок, число в `lib/admin/porogi.json`.
   adminExport: (ip: string) => ({ paid: false, rules: [{ key: `admin-export:ip:${ip}`, limit: ADMIN_LIMITS.exportPer10Min, windowSec: 600 }] }),
+  // Отметка владельца в Каталоге (Z177-n59ж): правки частые, но человеческие — число в `lib/admin/porogi.json`.
+  adminOtmetka: (ip: string) => ({ paid: false, rules: [{ key: `admin-otmetka:ip:${ip}`, limit: ADMIN_LIMITS.otmetkaPerMin, windowSec: 60 }] }),
   // Проба для агентов (agent-trial-01): загрузка плана — платный VLM на DEV, поэтому при сбое лимитера закрыто.
   // Суточный потолок на весь сайт (TRIAL_DAILY_CAP, 300) считается по созданным заданиям под замком в
   // `lib/trial/repo-create.ts` — счётчик здесь съедал бы потолок отказами (полная очередь, битый файл).

@@ -3,5 +3,6 @@
   "alertQty": 500,
   "dailyQty": 2000,
   "exportPer10Min": 10,
-  "listPerMin": 60
+  "listPerMin": 60,
+  "otmetkaPerMin": 60
 }
