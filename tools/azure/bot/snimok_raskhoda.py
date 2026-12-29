@@ -42,10 +42,12 @@ NACHALO_PERIODA = date(2026, 12, 21)          # старт кредита (вл�
 # Владелец 29.12 (TG 844/846): расход считаем САМИ — потребление × тарифы, а не по счёту Azure (он опаздывает). Службы с постоянной ценой часа — по тарифу,
 # часы с 00:00 UTC. Тарифы — розничный прайс Azure (Швеция, Linux), СВЕРЕНЫ со счётом закрытых суток 28.12 до цента:
 # API Management Developer 0,0658 × 24 = 1,58 · AI Search Basic 0,101 × 24 = 2,42 · App Service B3 Linux 0,071 × 24 = 1,70 ·
-# Container Registry Premium 1,6666/сут + Basic 0,1666/сут = 0,0763 в час (1,83 + хранение) · Front Door Standard 35/мес ÷ (24 × 31) = 0,04704.
+# Container Registry Premium 1,6666/сут + Basic 0,1666/сут = 0,0763 в час (1,83 + хранение) · Front Door Standard 35/мес ÷ (24 × 31) = 0,04704 ·
+# PostgreSQL Flexible Server 2 vCore (D2ds_v5) 0,187 + диск 0,0059 (остаток до счёта 28.12) = 0,193 · Managed Redis Balanced B3 0,068 × 2 узла (высокая доступность) = 0,136.
 # Службы с платой по использованию (GPT, хранилище, чтение листов, функции) — не здесь: GPT — по журналу токенов, остальные — по ставке закрытого дня.
 TARIF_SLUZHB = {'API Management': 0.0658, 'Azure Cognitive Search': 0.101, 'Azure App Service': 0.071,
-                'Container Registry': round(1.6666 / 24 + 0.1666 / 24, 4), 'Azure Front Door Service': round(35.0 / (24 * 31), 5)}
+                'Container Registry': round(1.6666 / 24 + 0.1666 / 24, 4), 'Azure Front Door Service': round(35.0 / (24 * 31), 5),
+                'Azure Database for PostgreSQL': 0.193, 'Redis Cache': 0.136}
 
 # цена часа машины, долл.; размеры CPU — один источник со сторожем (remlab_guard.CPU_RAZMERY); прочие размеры — не считаем сами (ставка по счёту)
 try:
@@ -126,6 +128,30 @@ def raschet_mashin(resursy: list[dict], now: datetime) -> tuple[float | None, li
     return (summa if est else None), bez
 
 
+def stavka_mashin_sejchas(resursy: list[dict]) -> float:
+    """Сумма цен часа РАБОТАЮЩИХ сейчас машин с известной ценой, долл./ч."""
+    return sum(CENA_CHASA[r.get('razmer') or ''] for r in resursy
+               if r.get('type') == 'microsoft.compute/virtualmachines' and CZ.razryad(r) == 'rabotaet' and (r.get('razmer') or '') in CENA_CHASA)
+
+
+def nakopit_mashiny(prev: dict | None, resursy: list[dict], now: datetime, mash_chasy: float | None) -> dict:
+    """Накопленный расход машин за сегодня: к прежнему итогу прибавляем (средняя ставка прошлого и этого обхода) × прошедшее время. Так смена размера посреди дня
+    (cpu1 D16 → D32 в 18:40) не обнуляет часы: после перезапуска «старт» новый, а деньги за часы до него уже записаны. Нет записи за сегодня — берём «часы × цена»."""
+    segodnya = now.astimezone(timezone.utc).strftime('%Y-%m-%d')
+    stavka = stavka_mashin_sejchas(resursy)
+    p = (prev or {}).get('mash_nakopl') or {}
+    if p.get('den') == segodnya and p.get('ts'):
+        try:
+            dt = (now.astimezone(timezone.utc) - datetime.fromisoformat(str(p['ts']).replace('Z', '+00:00'))).total_seconds() / 3600.0
+        except ValueError:
+            dt = 0.0
+        dt = min(max(dt, 0.0), 2.5)
+        usd = float(p.get('usd') or 0) + (float(p.get('stavka_chas') or 0) + stavka) / 2.0 * dt
+    else:
+        usd = float(mash_chasy or 0)
+    return {'den': segodnya, 'ts': utc_stroka(now), 'usd': round(max(usd, float(mash_chasy or 0)), 4), 'stavka_chas': round(stavka, 4)}
+
+
 def stavka_poslednego_dnya(schet: dict, imya: str, segodnya: str) -> float | None:
     """Ставка = счёт Azure за ближайший к сегодняшнему закрытый день, где сервис есть (и день не нулевой). Нет такого — None."""
     for d in sorted((x for x in schet if x < segodnya), reverse=True):
@@ -163,6 +189,9 @@ def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: di
     dolya = (now.astimezone(timezone.utc).hour + now.astimezone(timezone.utc).minute / 60.0) / 24.0
     prev_raschet = dict((prev or {}).get('dni_raschet') or {})
     mash, mash_bez = raschet_mashin(resursy, now)
+    mash_nakopl = nakopit_mashiny(prev, resursy, now, mash)
+    if mash is not None:
+        mash = mash_nakopl['usd']
     imena = sorted({k for d in schet.values() for k in d} | {CZ.GPT_SLUZHBA}, key=lambda x: x)
     servisy: dict = {}
     for imya in imena:
@@ -210,7 +239,7 @@ def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: di
                          'razmer': r.get('razmer') or '', 'kolvo': r.get('kolvo') or 1, 'usd_chas': CENA_CHASA.get(r.get('razmer') or '')})
     period = period_itogo(schet, prev_raschet, servisy, segodnya)
     return {'v': VERSIYA, 'sobrano': utc_stroka(now), 'dni': dni, 'segodnya': segodnya, 'servisy': servisy, 'rabotaet': rabotaet, 'period': period,
-            'mashiny_bez_ceny': mash_bez, 'dni_raschet': prev_raschet,
+            'mashiny_bez_ceny': mash_bez, 'dni_raschet': prev_raschet, 'mash_nakopl': mash_nakopl,
             'schet_azure_segodnya': round(sum(float(v) for v in (schet.get(segodnya) or {}).values()), 4),
             'popytka': utc_stroka(now), 'oshibka': None}
 

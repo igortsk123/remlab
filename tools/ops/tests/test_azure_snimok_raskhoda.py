@@ -65,7 +65,10 @@ def test_raschet_gpt_po_zhurnalu_i_mashiny_po_chasam():
 def test_stavka_dnya_i_ne_menshe_scheta():
     sn = SN.sobrat(None, SCHET, [VM], GPT, T0)
     redis = sn['servisy']['Redis Cache']['dni']['2026-12-28']
-    assert redis['metod'] == 'stavka' and abs(redis['usd'] - 0.76 * 0.75) < 0.01      # ставка 27.12 × 18/24
+    assert redis['metod'] == 'tarif' and abs(redis['usd'] - 0.136 * 18) < 0.01       # у Redis теперь тариф × часы (не ставка дня)
+    schet = dict(SCHET, **{'2026-12-27': dict(SCHET['2026-12-27'], Storage=2.4)})
+    st = SN.sobrat(None, schet, [VM], GPT, T0)['servisy']['Storage']['dni']['2026-12-28']
+    assert st['metod'] == 'stavka' and abs(st['usd'] - 2.4 * 0.75) < 0.01             # плата по использованию — ставка закрытого дня × 18/24
     assert sn['servisy']['Azure Cognitive Search']['dni'].get('2026-12-28') is not None  # ставка есть (0,6 за вчера)
 
 
@@ -86,6 +89,7 @@ def test_sluzhby_s_postoyannoj_cenoj_schitayutsya_po_tarifu_a_ne_po_schetu():
     assert abs(sn['servisy']['Azure Cognitive Search']['dni']['2026-12-28']['usd'] - 0.101 * 18) < 0.001
     # сверка с закрытыми сутками: тариф × 24 совпадает со счётом 27.12 до цента (API Management 1,58; Search 2,42)
     assert round(SN.TARIF_SLUZHB['API Management'] * 24, 2) == 1.58 and round(SN.TARIF_SLUZHB['Azure Cognitive Search'] * 24, 2) == 2.42
+    assert round(SN.TARIF_SLUZHB['Azure Database for PostgreSQL'] * 24, 2) == 4.63 and round(SN.TARIF_SLUZHB['Redis Cache'] * 24, 2) == 3.26   # счёт 28.12: 4,63 и 3,26
 
 
 def test_tarify_machin_i_stend_d2_ne_pust():
@@ -106,6 +110,19 @@ def test_ves_period_s_21_12_nashim_raschetom_i_schetom_za_ostalnye_dni():
     t = SE.ekran(sn, T0)
     assert f'**Весь период с 21.12 — всего ≈{pr["itogo"]:.0f} долл.**' in t
     assert 'Сверка со счётом Azure за сегодня' in t and 'расхождение' in t           # счёт — только проверка
+
+
+def test_smena_razmera_posredi_dnya_ne_obnulyaet_chasy():
+    """cpu1: D16 (0,736) до 18:00, потом D32 (1,472) со «стартом» 18:00; прошлый обход (17:00) записал накопленное. Должно быть не 1,472 × 0, а полная картина."""
+    t_prev = datetime(2026, 12, 28, 17, 0, tzinfo=timezone.utc)
+    vm16 = dict(VM, start='2026-12-28T00:00:00Z')
+    sn1 = SN.sobrat(None, SCHET, [vm16], GPT, t_prev)                       # 17 ч × 0,736 = 12,51
+    assert abs(sn1['servisy']['Virtual Machines']['dni']['2026-12-28']['usd'] - 0.736 * 17) < 0.01
+    vm32 = dict(VM, razmer='Standard_D32as_v5', start='2026-12-28T17:30:00Z')   # переехал на D32 в 17:30
+    sn2 = SN.sobrat(sn1, SCHET, [vm32], GPT, T0)                            # 18:00: часы от нового старта дали бы 0,5 × 1,472 = 0,74
+    usd = sn2['servisy']['Virtual Machines']['dni']['2026-12-28']['usd']
+    assert abs(usd - (0.736 * 17 + (0.736 + 1.472) / 2 * 1.0)) < 0.01 and usd > 12.5     # прежнее накопленное сохранено
+    assert sn2['mash_nakopl']['stavka_chas'] == 1.472
 
 
 def test_mashina_bez_ceny_ne_vydumyvaem():
