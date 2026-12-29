@@ -139,7 +139,12 @@ print('[7] планировщик: _queue гасит постановку при
 import mesh_scheduler as MS  # noqa: E402
 cap = []
 MS.db = lambda sql, *a, **k: (cap.append(sql), [])[1]
-MS._queue()
+_po = MS.passport_observe
+MS.passport_observe = lambda *a, **k: None      # счётчик теней ходит своим psql (docker exec) — в этой проверке не предмет, базы нет
+try:
+    MS._queue()
+finally:
+    MS.passport_observe = _po
 sql = cap[0]
 ok('условие — общее с готовностью (revision_current_sql)', MR.revision_current_sql('d.sku', 'd.source_sha', MS.PIPELINE_VERSION) in sql)
 ok('generated тоже гасит: проверки «только accepted» больше нет', "r.status='accepted'" not in sql and "'generated'" in sql)

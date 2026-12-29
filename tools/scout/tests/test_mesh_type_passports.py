@@ -491,7 +491,7 @@ def test_b():
         use_registry(path)
         MTP.reset_stats()
         sqls = []
-        saved = (MS.db, MS.tiers, PS.STORE)
+        saved = (MS.db, MS.tiers, PS.STORE, MS.photo_hold)
         MS._STAMP_WARNED.clear()
 
         def fq(sql, *a, **k):
@@ -505,11 +505,12 @@ def test_b():
             return []
         MS.db = fq
         MS.tiers = lambda: [(1, '1:11', 'тест')]
+        MS.photo_hold = lambda items: {}        # Z191 п.2: фото-ворота ходят в `db` очереди (живая база) — здесь они не предмет проверки, их гоняет test_z191_vorota
         PS.STORE = types.SimpleNamespace(db=lambda sql, timeout=None: fq(sql))     # _stamp_digest ходит через PS.timed_db → STORE.db (с потолком), тот же журнал SQL
         try:
             r, out = quiet(MS.main)
         finally:
-            MS.db, MS.tiers, PS.STORE = saved
+            MS.db, MS.tiers, PS.STORE, MS.photo_hold = saved
         return r, sqls, out
     ok_r, ok_sql, ok_out = run_main(old_path)
     br_r, br_sql, br_out = run_main(broken)
