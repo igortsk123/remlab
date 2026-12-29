@@ -47,6 +47,9 @@
   "app/api/admin/magaziny/[mid]/tovary/[id]": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/magaziny/[mid]/tovary/[id]/otmetka": {
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin; отметка — только роль владельца): не для рамки"
+  },
   "app/api/admin/partners": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
