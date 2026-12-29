@@ -3,6 +3,8 @@ import json
 import os
 import sys
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import mesh_card_dims as MD  # noqa: E402
@@ -141,3 +143,57 @@ def test_оба_ворота_в_одном_экспорте_задержанно
     assert '9:oba не идёт в генерацию — hesh_ne_tot' in out and 'ждёт размер: 9:oba' not in out
     # карточки задержанных по фото даже не читаются: лишнего запроса нет
     assert not any("'9:foto'" in q or "'9:oba'" in q for q in inner.seen)
+
+
+# ---------- Z187 ч.2: «ждёт проверки человеком» — тот же список ожидания ----------
+def test_ждёт_проверки_человеком_после_фото_и_размера_размеры_не_меняются(tmp_path, monkeypatch, capsys):
+    """Порядок ворот: фото-задержка → размер → проверка человеком. Годный проходит; в списке проверки с размером — ждёт проверки, без размера — «ждёт размер»."""
+    H = 'a' * 8
+    skus = ('9:ok', '9:prov', '9:prov-bez-razmera', '9:prov-foto')
+    rows = [[f'{s}|{H}|v1', s, 'диван', 'u', 'null', 'имя', 'ok', 'v1'] for s in skus]
+    cards = {'9:ok': (200, 90, 80, None), '9:prov': (210, 95, 85, None), '9:prov-foto': (200, 90, 80, None), '9:prov-bez-razmera': (None, None, None, None)}
+    inner = fake_db(cards)
+
+    def db(sql):
+        return rows if 'from mesh_jobs j' in sql else inner(sql)
+    review = {s: {'reshenie': 'проверить человеком', 'kod': 'P4', 'osnovanie': 'тест'} for s in ('9:prov', '9:prov-bez-razmera', '9:prov-foto')}
+    monkeypatch.setattr(MQ, 'db', db)
+    monkeypatch.setattr(MQ, 'size_guard', lambda: 0)
+    monkeypatch.setattr(MQ, 'photo_hold', lambda items: {'9:prov-foto': 'hesh_ne_tot'})
+    monkeypatch.setattr(MD, 'load_review', lambda path=None: review)
+    monkeypatch.setattr(MQ, 'passport_observe', lambda *a, **k: None)
+    monkeypatch.setattr(MQ, 'passport_report', lambda *a, **k: None)
+    path = str(tmp_path / 'batch.json')
+    MQ.export(path)
+    assert [j['sku'] for j in json.load(open(path, encoding='utf-8'))['jobs']] == ['9:ok']
+    wait = json.load(open(path + '.waiting-size.json', encoding='utf-8'))
+    assert {w['sku']: w['reason'] for w in wait['items']} == {'9:prov': MD.REVIEW, '9:prov-bez-razmera': MD.CARD_EMPTY}       # фото-задержанный сюда не попадает
+    assert wait['by_reason'] == {MD.REVIEW: 1, MD.CARD_EMPTY: 1} and wait['waiting_size'] == 2
+    w = [x for x in wait['items'] if x['sku'] == '9:prov'][0]
+    assert w['dims'] == {'w': 210.0, 'd': 95.0, 'h': 85.0, 'dia': None} and w['review']['kod'] == 'P4'                          # размеры карточки как есть, не угаданы
+    assert 'ждёт проверки человеком: 9:prov (диван)' in capsys.readouterr().out
+
+
+def test_список_проверки_читается_а_сбой_чтения_не_пускает_выдачу(tmp_path):
+    ok = tmp_path / 'r.json'
+    ok.write_text(json.dumps({'items': {'1:a': {'reshenie': 'править тип', 'kod': 'T1'}}}), encoding='utf-8')
+    assert MD.load_review(str(ok)) == {'1:a': {'reshenie': 'править тип', 'kod': 'T1'}}
+    assert MD.review_reason('1:a', MD.load_review(str(ok))) == MD.REVIEW and MD.review_reason('1:z', {}) == ''
+    bad = tmp_path / 'bad.json'
+    bad.write_text('{не json', encoding='utf-8')
+    noitems = tmp_path / 'ni.json'
+    noitems.write_text(json.dumps({'items': ['1:a']}), encoding='utf-8')
+    for p in (str(bad), str(noitems), str(tmp_path / 'нет.json')):
+        with pytest.raises(Exception):                        # «сбой → пускаем» нельзя: деньги важнее простоя
+            MD.load_review(p)
+
+
+def test_список_проверки_в_репозитории_только_решения_человеку_и_правка_типа():
+    d = json.load(open(MD.REVIEW_PATH, encoding='utf-8'))
+    items = d['items']
+    assert d['n'] == len(items) and len(items) > 0
+    assert {v['reshenie'] for v in items.values()} <= {'проверить человеком', 'править тип'}
+    assert all(':' in s and v['kod'] and v['osnovanie'] for s, v in items.items())
+    assert sum(1 for v in items.values() if v['kod'] == 'K1') == 19 and all(s.startswith('900001:') for s, v in items.items() if v['kod'] == 'K1')   # кровати hoff: спальное место меньше матраса (a5 ❓15 б)
+    assert 'hoff' in d['_edinica_hoff'] and 'верим с оговоркой' in d['_edinica_hoff']                                                              # единица hoff — пометка, не задержка (❓15 в)
+    assert not any(k in v for v in items.values() for k in ('w', 'd', 'h', 'dims', 'razmery'))        # размеров в списке нет: не подставляем и не угадываем

@@ -14,6 +14,7 @@
 import argparse
 import collections
 import csv
+import datetime
 import glob
 import json
 import os
@@ -479,6 +480,35 @@ def reshenie(r, pc, rules):
     return 'на проверку человеку', 'P4', 'вторых данных магазина (названия с тройкой) нет — сверка по странице магазина; нарушено: %s' % txt, ''
 
 
+# ---------- Z187 ч.2: список «ждёт проверки человеком» для ворот Z188 (mesh_card_dims.load_review) ----------
+HOLD_DECISIONS = {'на проверку человеку': 'проверить человеком', 'правка типа (меры не трогаем)': 'править тип'}
+
+
+def proverka_cheloveka(dec, snimok, kbad=()):
+    """Решения Z187 ч.1 → файл списка. Берутся ТОЛЬКО «на проверку человеку» (117) и «правка типа» (44); «оставить» и «нет в каталоге» — нет.
+    Размеры и тип в файл не меняются и не подставляются: только sku, решение, код и основание (из данных магазина), кандидат — если он есть у магазина."""
+    items = {}
+    for d in sorted(dec, key=lambda d: d['sku']):
+        res = HOLD_DECISIONS.get(d.get('решение'))
+        if not res:
+            continue
+        e = {'reshenie': res, 'kod': d['код'], 'magazin': d.get('магазин', ''), 'tip': d.get('тип', ''), 'osnovanie': (d.get('основание') or '')[:240]}
+        if d.get('кандидат_из_данных_магазина'):
+            e['kandidat'] = d['кандидат_из_данных_магазина']
+        items[d['sku']] = e
+    for k in sorted(kbad, key=lambda k: k['sku']):       # кровати, у которых спальное место из названия меньше матраса (a5 ❓15 б, 29.12): только проверка человеком
+        if k['sku'] not in items:
+            items[k['sku']] = {'reshenie': 'проверить человеком', 'kod': 'K1', 'magazin': k.get('магазин', ''), 'tip': 'кровать',
+                               'osnovanie': ('спальное место из названия %s больше габарита карточки %s: данные магазина противоречат друг другу'
+                                             % (k.get('спальное_место_из_названия', ''), k.get('карточка_дл_гл', '')))[:240]}
+    return {'_why': ('Z187 ч.2 (направление №7): карточки, у которых размеры нарушают правило «магазин × тип» (по данным магазина), ждут проверки человеком — '
+                     'в НОВУЮ генерацию не идут (`mesh_queue.export` → `.waiting-size.json`, причина `ждёт_проверки_человеком`); размеры не меняются и не угадываются, '
+                     'готовые модели не трогаются. Читает `mesh_card_dims.load_review`; пересчёт — `tools/scout/z187_pravila.py`. Убрать sku из списка — решение человека.'),
+            '_edinica_hoff': ('hoff.ru: единица «см» в значениях не названа магазином — по распределению чисел «верим с оговоркой», выше не поднимать (a5 ❓15 в); '
+                              'это пометка, а не задержка: товары hoff по ней не задерживаются, в каталог ничего не меняется'),
+            '_snimok': snimok, 'n': len(items), 'po_resheniyu': dict(collections.Counter(v['reshenie'] for v in items.values())), 'items': items}
+
+
 # ---------- main ----------
 def write_tsv(path, rows, cols):
     with open(path, 'w', encoding='utf-8', newline='') as fh:
@@ -499,6 +529,7 @@ def main():
     ap.add_argument('--z136', default=os.path.expanduser('~/remlab-logs/T-20261225-proverka/z136'))
     ap.add_argument('--z185', default=os.path.expanduser('~/remlab-logs/T-20261229-z185/z185-izmeneniya.tsv'))
     ap.add_argument('--z188', default=os.path.expanduser('~/remlab-logs/T-20261229-z188/z188-problemnye.tsv'))
+    ap.add_argument('--snimok', default='', help='дата снимка в файле списка (по умолчанию сегодня)')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:
@@ -570,6 +601,10 @@ def main():
     dcols = ['sku', 'магазин', 'тип', 'название', 'правила', 'в_264', 'каталог_ш_г_в', 'карточка_дл_гл_в', 'название_тройка', 'источник_каталога', 'явный_размер_магазина', 'в_индексе', 'в_наличии', 'готовых_ревизий',
              'решение', 'код', 'основание', 'кандидат_из_данных_магазина']
     write_tsv(os.path.join(a.out, 'narushiteli-resheniya.tsv'), dec, dcols)
+    prov = proverka_cheloveka(dec, a.snimok or datetime.date.today().isoformat(), kbad)
+    with open(os.path.join(a.out, 'razmery-proverka-cheloveka.json'), 'w', encoding='utf-8') as fh:
+        json.dump(prov, fh, ensure_ascii=False, indent=1)
+    summ['ждёт_проверки_человеком'] = {'всего': prov['n'], **prov['po_resheniyu']}
     summ['решения_нарушителей'] = dict(collections.Counter(d['решение'] for d in dec))
     summ['решения_нарушителей_264'] = dict(collections.Counter(d['решение'] for d in dec if d.get('в_264') == 'да'))
     summ['коды_нарушителей'] = dict(collections.Counter(d['код'] for d in dec))

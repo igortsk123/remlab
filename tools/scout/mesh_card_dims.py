@@ -71,6 +71,31 @@ def block_reason(dims, role=None) -> str:
     return AXIS_EMPTY
 
 
+# ------------------------------------------------------------------ Z187 ч.2: «ждёт проверки человеком» (тот же список ожидания, что и «ждёт размер»)
+# Товары, у которых размеры карточки нарушают правило «магазин × тип» (Z187 ч.1: 117 «на проверку человеку» + 44 «правка типа»), в НОВУЮ генерацию не идут,
+# пока человек не решил: тот же путь, что `block_reason` (`mesh_queue.export` → `.waiting-size.json`), новых выключателей и ключей ворот нет. Размеры не
+# меняются и не угадываются; готовые модели не трогаются (ворота — только на выдачу новой генерации). Список — `rules/razmery-proverka-cheloveka.json`
+# (пересчёт — `z187_pravila.py`, снимок на дату в файле); убрать товар из списка = решение человека (правка файла видна в diff).
+REVIEW = 'ждёт_проверки_человеком'
+REVIEW_PATH = os.environ.get('SCOUT_RAZMERY_PROVERKA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'razmery-proverka-cheloveka.json')
+
+
+def load_review(path=None) -> dict:
+    """{sku: {'reshenie', 'kod', 'osnovanie', …}} из файла списка. БЕЗ «сбой → пускаем»: нет файла/битый JSON/нет `items` — исключение, выдача не идёт
+    (деньги важнее простоя, как у фото-ворот)."""
+    with open(path or REVIEW_PATH, encoding='utf-8') as f:
+        d = json.load(f)
+    items = d.get('items') if isinstance(d, dict) else None
+    if not isinstance(items, dict):
+        raise ValueError(f'{path or REVIEW_PATH}: нет словаря items')
+    return items
+
+
+def review_reason(sku, review) -> str:
+    """'' — человеку не нужно; иначе `REVIEW`. Вызывать ПОСЛЕ `block_reason` (нет размера — причина «ждёт размер» главнее)."""
+    return REVIEW if sku in review else ''
+
+
 def missing_axes(dims) -> list:
     d = norm(dims)
     if required_ok(d):
@@ -211,6 +236,8 @@ def _selftest() -> int:
     chk('подушка (канон: декор без размеров)', block_reason({'w': 40}, 'подушка'), '')
     chk('плед без высоты 2 из 3', block_reason({'w': 40, 'd': 40}, 'плед'), '')
     chk('диван 2 из 3', block_reason({'w': 200, 'd': 90}, 'диван'), AXIS_EMPTY)
+    chk('review есть', review_reason('1:a', {'1:a': {}}), REVIEW)
+    chk('review нет', review_reason('1:b', {'1:a': {}}), '')
     print(f'mesh_card_dims selftest: ошибок {bad}')
     return 1 if bad else 0
 

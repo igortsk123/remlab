@@ -655,6 +655,7 @@ def export(path: str) -> None:
     photo_hold_say(held, len(rows), 'export')
     # Z188: размеры карточки главнее записанных в спросе (спрос мог устареть); читаем только не задержанных по фото
     card = MD.load_card([r[1] for r in rows if r[1] not in held], db)
+    review = MD.load_review()     # Z187 ч.2: «ждёт проверки человеком» — после фото и размера, тем же списком ожидания; нет файла/битый — исключение, выдачи нет
     for r in rows:
         jk, sku, role, img, dims, name, verdict, av = r
         if sku in held:
@@ -668,6 +669,12 @@ def export(path: str) -> None:
             waiting.append({'sku': sku, 'role': role, 'reason': why, 'missing': MD.missing_axes(dims_cm), 'dims': dims_cm})
             print(f'[mesh_queue] ждёт размер: {sku} ({role}) — {why}, нет осей {",".join(MD.missing_axes(dims_cm)) or "всех"}', flush=True)
             continue
+        rev = MD.review_reason(sku, review)
+        if rev:           # Z187 ч.2: размеры карточки нарушают правило «магазин × тип» — решает человек; размеры не меняем и не угадываем
+            waiting.append({'sku': sku, 'role': role, 'reason': rev, 'missing': [], 'dims': dims_cm,
+                            'review': {k: review[sku].get(k) for k in ('reshenie', 'kod', 'osnovanie', 'kandidat') if review[sku].get(k)}})
+            print(f'[mesh_queue] ждёт проверки человеком: {sku} ({role}) — {review[sku].get("reshenie")} {review[sku].get("kod")}', flush=True)
+            continue
         jobs.append({'sku': sku, 'mid': int(sku.split(':')[0]), 'eid': sku.split(':')[1],
                      'role': role, 'name': name, 'image_url': img,
                      'dims_cm': dims_cm,
@@ -678,8 +685,12 @@ def export(path: str) -> None:
                'skus': len(jobs), 'jobs': jobs},
               open(path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     if waiting:
-        json.dump({'source': 'mesh_queue', 'waiting_size': len(waiting), 'items': waiting}, open(path + '.waiting-size.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-        print(f'[mesh_queue] ждут размер (не ушли в генерацию): {len(waiting)} → {path}.waiting-size.json', flush=True)
+        by_reason: dict = {}
+        for w in waiting:
+            by_reason[w['reason']] = by_reason.get(w['reason'], 0) + 1
+        json.dump({'source': 'mesh_queue', 'waiting_size': len(waiting), 'by_reason': by_reason, 'items': waiting}, open(path + '.waiting-size.json', 'w', encoding='utf-8'),
+                  ensure_ascii=False, indent=1)
+        print(f'[mesh_queue] ждут размер или проверки человеком (не ушли в генерацию): {len(waiting)} {by_reason} → {path}.waiting-size.json', flush=True)
     npin = sum(1 for jb in jobs if jb['sku'] in pin)
     print(f'[mesh_queue] экспорт {len(jobs)} заданий → {path}'
           + (f'; из них закреплённых владельцем первыми: {npin}' if npin else ''), flush=True)
