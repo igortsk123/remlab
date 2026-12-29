@@ -148,6 +148,13 @@
   "app/api/health": {
    "GET": "open"
   },
+  "app/api/internal/read-spend": {
+   "GET": "closed: служебная: внутренний ключ приложения, снаружи 404"
+  },
+  "app/api/internal/read-switch": {
+   "GET": "closed: служебная: внутренний ключ приложения, снаружи 404",
+   "POST": "closed: служебная: внутренний ключ приложения, снаружи 404"
+  },
   "app/api/internal/retention": {
    "POST": "closed: служебная: внутренний ключ приложения, снаружи 404"
   },
@@ -293,6 +300,9 @@
   },
   "app/api/lk/login": {
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
+  },
+  "app/api/lk/login/link": {
+   "POST": "closed: вход в кабинет партнёра (по ссылке из бота): не для рамки"
   },
   "app/api/lk/login/verify": {
    "POST": "closed: вход в кабинет партнёра (по телефону): не для рамки"
@@ -468,6 +478,9 @@
   "app/api/trial/[id]/zadaniya": {
    "GET": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна",
    "POST": "closed: ручка агента (ключ k) или служебная: рамке покупателя не нужна"
+  },
+  "app/api/trial/worker/call": {
+   "POST": "closed: служебная: вызывальщик чтения (внутренний ключ), снаружи 404"
   },
   "app/api/trial/worker/[id]/input": {
    "GET": "closed: служебная: воркер DEV (Bearer-токен)"
