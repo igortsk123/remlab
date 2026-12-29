@@ -78,13 +78,13 @@ export function PathPanel({ t }: { t: TovarKarta }) {
 
 /** Шесть стилей: балл 0–10 и «✓ прошёл» по порогу. Нет балла — «нет данных» (не выдуманное число); не оценён целиком — «не оценён». */
 export function StylesPanel({ t }: { t: TovarKarta }) {
-  // Баллов конвейер пока не отдаёт (stili = null): порог и шесть строк остаются, в каждой «нет данных» — не выдуманные числа.
+  // stili = null — товар «ждёт оценки» (≈2 480 активных): порог и шесть строк остаются, в каждой «нет данных». Порог 6,6 — наш единый из кода, владелец его не утверждал (a5 §9): подпись «наш порог».
   const stili = t.stili ?? { porog: 6.6, ocenen_kogda: null, ocenki: (Object.keys(STIL_LABEL) as Stil[]).map((s) => ({ stil: s, ocenka: null, proshel: null })) };
   const { porog, ocenki, ocenen_kogda } = stili;
   return (
     <Panel>
       <div className="flex items-center justify-between px-5 pt-4 text-xs text-tertiary">
-        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)} · сырой балл` : t.stili ? "сырой балл" : "оценок пока нет"}</span><span>порог {String(porog).replace(".", ",")}</span>
+        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)} · сырой балл` : t.stili ? "сырой балл" : "оценок пока нет"}</span><span>наш порог {String(porog).replace(".", ",")}</span>
       </div>
       <ul className="flex flex-col gap-1 px-5 pb-4 pt-2">
         {ocenki.map((o) => (
