@@ -1,9 +1,11 @@
 """Z180-n17 (владелец TG 792): obhod_rabochie — обход окон remlab на четырёх машинах. Разбор окна (занят / простаивает N мин / вставка / диалог / оболочка),
 выбор окон remlab, адресат строки (ведущий направления рабочего), рассылка не чаще раза в 20 мин, машина без ответа — строка ❗, а не молчаливый ноль. tmux и ssh — подставные."""
+import json
 import os
 import stat
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -15,8 +17,8 @@ BUSY = ['● Правлю тест', '✢ Manifesting… (3m 4s · ↓ 3.6k toke
 IDLE = ['● Готово, сдал', '✻ Cooked for 21s · done {t}', '❯ ', '  ⏵⏵ auto mode on (shift+tab to cycle)']
 
 
-def okno(s, n, tail, z='', cwd=REMLAB, i='@1'):
-    return f'@@@W|{s}|{n}|{i}|{cwd}\n' + '\n'.join(tail) + f'\n@@@Z\n{z}\n'
+def okno(s, n, tail, z='', cwd=REMLAB, i='@1', zm=''):
+    return f'@@@W|{s}|{n}|{i}|{cwd}\n' + '\n'.join(tail) + f'\n@@@Z\n{z}\n@@@M\n{zm}\n'
 
 
 def vyvod(now, *okna):
@@ -205,3 +207,47 @@ def test_komanda_pinka_net_okna_dialog_i_uspeh(fake_tmux):
 
 def test_snippet_zapros_vseh_okon_s_cwd_i_briefom():
     assert 'list-windows -a' in O.SNIPPET and 'pane_current_path' in O.SNIPPET and 'рабочий' in O.SNIPPET and '@@@NOW' in O.SNIPPET
+
+
+def test_z_iz_chastogo_upominaniya_kogda_brifa_net_v_prokrutke(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net-takogo.tsv'),))
+    out = vyvod('18:05', okno('work', 'remlab-a15', prostoj('5:40 PM'), zm='     14 Z177'), okno('work', 'remlab-a3', prostoj('5:40 PM'), zm='      3 Zabc'),
+                okno('work', 'remlab-a4', prostoj('5:40 PM'), z='[рабочий a4 algor] Z166', zm='  9 Z177'), okno('work', 'remlab-a9', prostoj('5:40 PM'), zm='  2 Z9999'))
+    s = {x['okno']: x for x in O.sobrat('algor', out)}
+    assert s['work:remlab-a15']['z'] == 'Z177' and s['work:remlab-a15']['napravlenie'] == '3'      # реестра нет — направление по таблице деления Astra
+    assert s['work:remlab-a3']['z'] == '' and s['work:remlab-a9']['z'] == ''                      # мусор вместо номера — не угадываем
+    assert s['work:remlab-a4']['z'] == 'Z166' and s['work:remlab-a4']['napravlenie'] == '1'       # бриф главнее упоминаний
+
+
+def test_snippet_upominaniya_z_v_lyubom_registre():
+    assert '@@@M' in O.SNIPPET and 'grep -oiE' in O.SNIPPET and 'tr z Z' in O.SNIPPET
+
+
+def test_pomoshchnik_vedushchego_pinaetsya_cherez_ego_vedushchego():
+    ved = {'7': ('algor', 'work:remlab-a5'), '2': ('algor', 'work:remlab-a2')}
+    s = dict(mashina='algor', okno='work:remlab-a5w2', napravlenie=None)
+    assert O.adresat(s, ved) == ('7', 'algor', 'work:remlab-a5')
+    assert O.adresat(dict(mashina='router', okno='work:remlab-a5w2', napravlenie=None), ved) is None      # чужая машина — не угадываем
+    assert O.adresat(dict(mashina='algor', okno='work:remlab-a9', napravlenie=None), ved) is None
+
+
+def test_napravlenie_iz_nomera_v_brife_kogda_z_net_v_reestre(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net-takogo.tsv'),))
+    out = vyvod('18:05', okno('work', 'remlab-a4', prostoj('5:40 PM'), z='[рабочий a4 №7 от a5] Z228'), okno('work', 'remlab-a2', prostoj('5:40 PM'), z='[рабочий a2 algor] Z9999'))
+    s = {x['okno']: x for x in O.sobrat('algor', out)}
+    assert s['work:remlab-a4']['z'] == 'Z228' and s['work:remlab-a4']['napravlenie'] == '7'
+    assert s['work:remlab-a2']['z'] == 'Z9999' and s['work:remlab-a2']['napravlenie'] is None
+
+
+def test_json_dlya_obhod_sobytie_kak_u_starogo_skripta(monkeypatch, capsys):
+    out = vyvod('18:05', okno('work', 'remlab-a1', prostoj('5:40 PM')[:3] + ['  ⏵⏵ auto mode on · 1 shell · ↓ to manage']), okno('work', 'remlab-a2', BUSY, z='[рабочий a2 algor] Z1'))
+    monkeypatch.setattr(O, 'MASHINY', ('algor', 'common'))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=0: (0, out, '') if m == 'algor' else (1, '', ''))
+    assert O.main(['--json']) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d['down'] == ['common']
+    r = {x['who']: x for x in d['rows']}
+    assert set(r) == {'algor remlab-a1', 'algor remlab-a2'}
+    assert r['algor remlab-a1']['st'] == 'простаивает 25 мин' and r['algor remlab-a2']['st'] == 'занят'
+    assert set(r['algor remlab-a1']) == {'who', 'st', 'last', 'wait', 'fon'} and r['algor remlab-a1']['wait'] is None
+    assert r['algor remlab-a1']['fon'] is True and r['algor remlab-a2']['fon'] is False

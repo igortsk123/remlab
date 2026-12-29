@@ -25,8 +25,11 @@ SNIPPET = r'''echo "@@@NOW $(date +%H:%M)"
 tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_current_path}' 2>/dev/null | while IFS='|' read -r s n i p; do
   echo "@@@W|$s|$n|$i|$p"
   tmux capture-pane -p -t "$i" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -16
+  buf=$(tmux capture-pane -p -S -2000 -t "$i" 2>/dev/null)
   echo "@@@Z"
-  tmux capture-pane -p -S -2000 -t "$i" 2>/dev/null | grep -o '\[рабочий [^]]*\] Z[0-9]*' | tail -1
+  printf '%s\n' "$buf" | grep -o '\[рабочий [^]]*\] Z[0-9]*' | tail -1
+  echo "@@@M"
+  printf '%s\n' "$buf" | grep -oiE '\bz[0-9]{2,3}\b' | tr z Z | tail -60 | sort | uniq -c | sort -rn | head -1
 done
 '''
 
@@ -36,7 +39,8 @@ VSTAVKA = re.compile(r'❯ \[Pasted text #\d+')
 DIALOG = ('Enter to confirm', 'Esc to cancel', 'Do you want to', 'trust this folder')
 OBOLOCHKA = re.compile(r'@\S+:\S*\$\s*$')
 IMYA_REMLAB = re.compile(r'remlab-[a-z]\d+\w*')
-BRIF = re.compile(r'\[рабочий (\S+) (\S+)\] (Z\d+)')
+FON = re.compile(r'· \d+ (shell|monitor|agent|task|background task)s?\b')      # незаконченная фоновая задача в подвале окна: окно не бросило работу, а ждёт
+BRIF = re.compile(r'\[рабочий ([^\]]*)\] (Z\d+)')
 
 
 def _okna_imena():
@@ -66,16 +70,20 @@ def razbor(vyvod):
             seichas = ln[7:].strip()
         elif ln.startswith('@@@W|'):
             p = ln.split('|', 4)
-            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='')
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='')
             okna.append(tek)
             rezhim = 'tail'
         elif ln.startswith('@@@Z'):
             rezhim = 'z'
+        elif ln.startswith('@@@M'):
+            rezhim = 'm'
         elif tek is not None:
             if rezhim == 'tail':
                 tek['tail'].append(ln)
-            elif ln.strip():
+            elif ln.strip() and rezhim == 'z':
                 tek['z'] = ln.strip()
+            elif ln.strip():
+                tek['zm'] = ln.split()[-1]          # самый частый номер Zn среди последних упоминаний в окне (запасной способ: бриф уже вышел из прокрутки)
     return seichas, okna
 
 
@@ -103,18 +111,34 @@ def sostoyanie(tail, seichas_hm):
     return 'zhdet', None, last
 
 
+def napravlenie_po_deleniyu(z):
+    """Z177 → '3' по таблице деления Astra (ad2/../astra/delenie-astra-1228.tsv): новые Z (Z195, Z217…) в реестре могут быть без 9-го поля; нет в таблице — None."""
+    try:
+        p = PROEKT + '/tools/direktor/astra'
+        if p not in sys.path:
+            sys.path.insert(0, p)
+        import delenie
+        with open(p + '/delenie-astra-1228.tsv', encoding='utf-8') as f:
+            n = delenie.po_zadache(delenie.chitat(f.read())).get(z)
+        return str(n) if n else None
+    except Exception:  # noqa: BLE001 — таблицы нет или она неразборчива: направление не определено
+        return None
+
+
 def napravlenie_zadachi(z):
-    """Z177 → '3' по 9-му полю zadachi.tsv; не нашли — None."""
+    """Z177 → '3' по 9-му полю zadachi.tsv, затем по таблице деления Astra; не нашли — None."""
     for put in ZADACHI:
         try:
             with open(os.path.expanduser(put), encoding='utf-8') as f:
                 for ln in f:
                     p = ln.rstrip('\n').split('\t')
                     if p and p[0] == z:
-                        return p[8].strip() if len(p) > 8 and p[8].strip().isdigit() else None
+                        if len(p) > 8 and p[8].strip().isdigit():
+                            return p[8].strip()
+                        break
         except OSError:
             continue
-    return None
+    return napravlenie_po_deleniyu(z)
 
 
 def vedushchie(put=None):
@@ -140,8 +164,10 @@ def sobrat(mashina, vyvod):
             continue
         vid, mins, last = sostoyanie(o['tail'], seichas)
         mz = BRIF.search(o['z'])
-        z = mz.group(3) if mz else ''
-        stroki.append(dict(mashina=mashina, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=napravlenie_zadachi(z) if z else None))
+        z = mz.group(2) if mz else (o['zm'] if re.fullmatch(r'Z\d{2,3}', o.get('zm', '')) else '')
+        mn = re.search(r'№(\d)', mz.group(1)) if mz else None      # «[рабочий a4 №7 от a5] Z228»: ведущий сам вписал своё направление в бриф — запасной путь, пока Z нет в реестре
+        fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
+        stroki.append(dict(mashina=mashina, fon=fon, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -157,6 +183,11 @@ def adresat(s, ved):
     n = s.get('napravlenie')
     if n and n in ved:
         return (n, *ved[n])
+    mw = re.fullmatch(r'(.*remlab-[a-z]\d+)w\d+', s['okno'])         # помощник ведущего (a5w1 → a5): строка — его ведущему
+    if mw:
+        for n, (m, ok) in ved.items():
+            if m == s['mashina'] and ok == mw.group(1):
+                return n, m, ok
     return None
 
 
@@ -261,6 +292,10 @@ def main(argv=None):
         return rc, out
 
     stroki, oshibki = opros(zapusk_vyvod)
+    if '--json' in argv:        # для obhod-sobytie (кроме него вызова нет): окна как есть, без пинков; who — «машина имя-окна», как у старого скрипта
+        print(json.dumps(dict(rows=[dict(who=f'{s["mashina"]} {s["okno"].split(":", 1)[-1]}', st=podpis(s) if s['vid'] != 'zhdet' else 'ждёт ввода', last=s['last'],
+                                        wait=None, fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
+        return 0
     itogi = []
     spisok = prostoi(stroki)
     if bez_pinkov:
