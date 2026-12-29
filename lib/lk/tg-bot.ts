@@ -50,12 +50,12 @@ export function lkTgSender(): Sender | null {
   }
   const token = lkTgToken();
   if (!token) return null;
-  return async (chatId, text, markup, opts) => {
+  const post = async (chatId: number, text: string, markup: unknown, html: boolean): Promise<boolean> => {
     try {
       const res = await fetch(`${API}/bot${token}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}), ...(opts?.html ? { parse_mode: "HTML" } : {}) }),
+        body: JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}), ...(html ? { parse_mode: "HTML" } : {}) }),
         signal: AbortSignal.timeout(10_000),
       });
       const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
@@ -63,6 +63,13 @@ export function lkTgSender(): Sender | null {
     } catch {
       return false;
     }
+  };
+  return async (chatId, text, markup, opts) => {
+    const html = !!opts?.html;
+    if (await post(chatId, text, markup, html)) return true;
+    // Telegram может не принять кнопку-ссылку (закрытый/внутренний адрес стенда): код важнее — шлём его без кнопки, со словами «введите на сайте».
+    const hasUrlButton = !!markup && JSON.stringify(markup).includes('"url"');
+    return hasUrlButton ? post(chatId, `${text}\nВведите его на сайте.`, undefined, html) : false;
   };
 }
 

@@ -457,4 +457,26 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(m.reply_markup?.inline_keyboard).toBeUndefined();
     expect(JSON.stringify(out)).not.toContain("rem-lab.online");
   });
+
+  it("Telegram не принял кнопку-ссылку (внутренний адрес стенда): тот же код уходит вторым запросом без кнопки, со словами «Введите его на сайте»", async () => {
+    delete process.env.LK_TG_OUTBOX;
+    process.env.LK_TG_TOKEN = "t-n76";
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_u: unknown, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init!.body!));
+      return new Response(JSON.stringify({ ok: bodies.length > 1 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { lkTgSender } = await import("@/lib/lk/tg-bot");
+    const ok = await lkTgSender()!(5, "Код для входа: <code>123456</code>", { inline_keyboard: [[{ text: "Войти в кабинет", url: "https://192.168.0.44:8443/lk/vhod/t/x" }]] }, { html: true });
+    vi.unstubAllGlobals();
+    delete process.env.LK_TG_TOKEN;
+    expect(ok).toBe(true);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]!.reply_markup).toBeDefined();
+    expect(bodies[1]!.reply_markup).toBeUndefined();
+    expect(String(bodies[1]!.text)).toContain("<code>123456</code>");
+    expect(String(bodies[1]!.text)).toContain("Введите его на сайте");
+    expect(bodies[1]!.parse_mode).toBe("HTML");
+  });
 });
