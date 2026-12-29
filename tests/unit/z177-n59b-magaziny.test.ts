@@ -471,6 +471,14 @@ describe("карточка товара", () => {
     expect(p).toContain("Замечание:");
     expect(p).toContain("сейчас нет в наличии");
   });
+  it("огрехи ведомости (zamechaniya[]) видны на карточке, без дубля с «Замечание»", () => {
+    const m = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items.find((t) => t.sostoyanie === "model_est")!.id)!;
+    const p = html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: { ...m, zamechanie: "описание устарело", zamechaniya: ["описание устарело", "ждёт оценки фото"] } }));
+    expect(p).toContain('data-testid="ogrehi"');
+    expect(p).toContain("ждёт оценки фото");
+    expect(p.split("описание устарело").length - 1).toBe(1);
+    expect(html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: { ...m, zamechaniya: [] } }))).not.toContain('data-testid="ogrehi"');
+  });
 });
 
 describe("мелочи", () => {
