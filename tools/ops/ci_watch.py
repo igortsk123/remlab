@@ -10,6 +10,9 @@
   красный дольше 30 мин   повтор раз в час («CI всё ещё красный N ч: …»), не чаще
   красный → зелёный   одна строка «CI снова зелёный» (Telegram + толчок)
   API не ответил      МОЛЧА (код 2, строка в журнал крона) — это не тревога, состояние не меняется
+  29.12 (ложная ❗ «коммит 1bfb4169 с 26.12», главный был зелёный): тревога — ТОЛЬКО по голове main (решающий прогон — коммита-головы; прогон прежнего коммита
+                      красный, а голова ещё в пути/без прогона — тишина, ждём) и новая тревога — только по СВЕЖЕМУ прогону (не старше FRESH_MAX_H часов); уже идущий красный
+                      повторяется как раньше. Что видел обход (голова, 3 новейших прогона) — в журнал крона при каждой новой тревоге.
 
 ХВОСТ ОШИБКИ (T-20261119-103, владелец 19.11, TG 2109/2115: «чинить за минуты, а не 30 мин вслепую»). К первому сообщению и к часовому повтору сторож
 добавляет выжимку `gh run view <id> --log-failed`: по каждому упавшему job (до 3) — «job: шаг» и последние ≤15 строк с `##[error]|Error|FAIL|Traceback|assert`
@@ -51,6 +54,7 @@ ALERT = os.path.join(REPO_ROOT, 'tools', 'scout', 'alert.sh')
 LONDON = ZoneInfo('Europe/London')
 REPEAT_AFTER_MIN = 30        # красный дольше этого — повторяем
 REPEAT_EVERY_SEC = 3600      # …и не чаще раза в час
+FRESH_MAX_H = 24             # НОВАЯ тревога — только по прогону не старше стольких часов (29.12: ❗ по прогону трёхдневной давности)
 # машина директора → как достучаться до её tmux (вкладка ведущего remlab) — из tools/direktor/kto.py
 HOSTS = {m: v.ssh for m, v in KTO.MASHINY.items()}
 TMUX_WINDOW = {m: v.okno for m, v in KTO.MASHINY.items()}
@@ -259,6 +263,29 @@ def _dur(sec: float) -> str:
     return CS._hours(sec / 3600) if sec >= 3600 else f'{max(1, round(sec / 60))} мин'
 
 
+def ne_po_golove(v: dict, head) -> str:
+    """Причина промолчать | ''. Красный считается по прогону ГОЛОВЫ main: решающий прогон другого коммита при известной голове — старая новость, голова ещё решит сама (29.12, 1bfb4169)."""
+    sha = (v['last'].get('head_sha') or '')
+    if head and sha and sha != head:
+        return f'решающий прогон {v["last"].get("id")} — коммит {sha[:8]}, а голова main {head[:8]}: жду прогон головы'
+    return ''
+
+
+def nesvezhij(v: dict, now: datetime) -> str:
+    """Причина промолчать | '': прогон старше FRESH_MAX_H часов — НОВУЮ тревогу по нему не поднимаем."""
+    try:
+        vozrast = (now - CS._ts(v['last']['created_at'])).total_seconds()
+    except (KeyError, ValueError, TypeError):
+        return ''
+    return f'прогон {v["last"].get("id")} создан {v["last"].get("created_at")} — старше {FRESH_MAX_H} ч' if vozrast > FRESH_MAX_H * 3600 else ''
+
+
+def vidno_obhodu(runs: list, head, v: dict) -> str:
+    """Строка в журнал при новой тревоге: что обход видел (чтобы ложную тревогу можно было разобрать по следам)."""
+    nov = '; '.join(f'{r.get("id")} {r.get("name")} {r.get("status")}/{r.get("conclusion")} {r.get("created_at")} {(r.get("head_sha") or "")[:8]}' for r in runs[:3])
+    return f'ci_watch: обход видел: прогонов {len(runs)}, голова {(head or "?")[:8]}, решающий {v["last"].get("id")} {(v["last"].get("head_sha") or "")[:8]}; новейшие: {nov}'
+
+
 def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=None, show_log: bool = False) -> int:
     """Один обход. 0 — обработано; 2 — API не ответил (молча, состояние не тронуто). `tail_fn(run_id, repo) → (хвост, причина)` — подмена gh в проверках; `show_log` — `--status`: показать выжимку."""
     tail_fn = tail_fn or failed_tail
@@ -267,7 +294,8 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
     except Exception as e:  # noqa: BLE001 — сеть, лимит, плохой JSON: не тревога
         print(f'ci_watch: API не ответил ({type(e).__name__}: {str(e)[:80]}) — молчу, состояние прежнее')
         return 2
-    v = CS.verdict(runs, jobs_of=CS.jobs_reader(repo, runs), head_sha=CS.golova(repo))   # Z117 п. А: отменённый за красный job — красный; 25.12: отменена голова main — не зелёный
+    head = CS.golova(repo)
+    v = CS.verdict(runs, jobs_of=CS.jobs_reader(repo, runs), head_sha=head)   # Z117 п. А: отменённый за красный job — красный; 25.12: отменена голова main — не зелёный
     if v['state'] == 'unknown':
         print(f'ci_watch: нет завершённых прогонов — {v.get("why", "")}; молчу')
         return 2
@@ -297,6 +325,11 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
         return _tail[0]
 
     if v['state'] == 'red':
+        pochemu = ne_po_golove(v, head)
+        if pochemu:                                                                      # 29.12: красный не по голове main — тишина, состояние прежнее
+            print(f'ci_watch: красный не по голове main — молчу: {pochemu}')
+            print(vidno_obhodu(runs, head, v))                                           # след для разбора: что именно пришло от API
+            return 0
         if show_log:
             tail_block()
         steps = []
@@ -310,6 +343,12 @@ def tick(actor, plan_text: str, now: datetime, repo: str, st_path: str, tail_fn=
         red_sec = (now - CS._ts(since_iso)).total_seconds()
         key = f'red:{first["id"]}'
         if old != 'red' or st.get('red_key') != key or not st.get('last_alert'):      # первое сообщение (или прошлое не дошло)
+            staryj = nesvezhij(v, now)
+            if staryj:                                                                   # 29.12: новая тревога — только по свежему прогону
+                print(f'ci_watch: новая тревога не поднята — молчу: {staryj}')
+                print(vidno_obhodu(runs, head, v))
+                return 0
+            print(vidno_obhodu(runs, head, v))
             text = f'❗ CI красный: {what} · коммит {sha} · с {_london(since_iso)} (прогонов подряд {v["n"]}). Выкладка стоит, пока красный.' + tail_block()
             if actor.tg(text):
                 st.update(state='red', red_key=key, since=since_iso, last_alert=now.timestamp(), last_sha=sha, last_text=text)
@@ -618,7 +657,15 @@ def _selftest() -> int:
     put([_run(41, 'eeee', 'cancelled', '2026-11-18T15:30:00Z'), _run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')], nastoyashchij)
     a = Dry()
     tick(a, plan, at(10), 'o/r', sp8)
-    check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'e2e (5): Run pnpm e2e' in a.sent[0][1], 'шаг упал ДО отмены — настоящий красный, тревога', a.sent)
+    check(a.sent == [] and load_state(sp8).get('state') == 'green', '29.12: красный по прогону НЕ головы (голова — другой коммит, прогона нет) — тишина, ждём голову', (a.sent, load_state(sp8)))
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({'sha': 'eeee' * 10}, f)
+    put([_run(41, 'eeeeeeee', 'cancelled', '2026-11-18T15:30:00Z'), _run(40, 'zzzz', 'success', '2026-11-18T15:00:00Z')], nastoyashchij)
+    a = Dry()
+    tick(a, plan, at(10), 'o/r', sp8)
+    check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'e2e (5): Run pnpm e2e' in a.sent[0][1], 'шаг упал ДО отмены, прогон головы — настоящий красный, тревога', a.sent)
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({}, f)                                                                     # дальше — проверки без головы (Re-run читает job'ы по номеру попытки)
     # a1 по 04887da57: Re-run того же прогона — job'ы читаются по номеру попытки (и для решения по отменённому, и для «какой шаг упал»)
     zapros = []
     nastoyashchij2 = nastoyashchij
@@ -632,6 +679,41 @@ def _selftest() -> int:
         CS.fetch = fetch0
     dzh = [z for z in zapros if '/jobs' in z]
     check(dzh and all('/runs/41/attempts/2/jobs' in z for z in dzh) and len(dzh) >= 2, 'job’ы прогона с Re-run читаются по номеру попытки и в решении, и в «упавшем шаге»', dzh)
+    # 29.12 (ложная ❗ «коммит 1bfb4169 с 26.12 00:11», голова main была зелёной): красный прогон прежнего коммита при зелёной/иной голове — тишина
+    golova_ = 'a1b2' * 10
+    with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
+        json.dump({'sha': golova_}, f)
+    sp10 = os.path.join(d, 'state10.json')
+    put([{**_run(50, 'a1b2', 'success', '2026-11-18T11:30:00Z'), 'head_sha': golova_}])
+    tick(Dry(), plan, at(0), 'o/r', sp10)
+    staryj_krasnyj = {**_run(51, 'dead', 'failure', '2026-11-18T11:50:00Z'), 'head_sha': 'dead' * 10}
+    put([staryj_krasnyj, {**_run(50, 'a1b2', 'success', '2026-11-18T11:30:00Z'), 'head_sha': golova_}])
+    a = Dry()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        tick(a, plan, at(1), 'o/r', sp10)
+    check(a.sent == [] and load_state(sp10).get('state') == 'green' and 'не по голове' in buf.getvalue(), 'красный прогон прежнего коммита, голова другая — тишина, состояние зелёное, причина в журнале', (a.sent, buf.getvalue()))
+    krasnaya_golova = {**_run(52, 'a1b2', 'failure', '2026-11-18T11:55:00Z'), 'head_sha': golova_}
+    put([krasnaya_golova, staryj_krasnyj])
+    a = Dry()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        tick(a, plan, at(2), 'o/r', sp10)
+    check([k for k, _ in a.sent] == ['tg', 'tmux:common'] and 'коммит a1b2a1b2' in a.sent[0][1] and 'обход видел' in buf.getvalue(), 'красный прогон ГОЛОВЫ — тревога, в журнал — что обход видел', (a.sent, buf.getvalue()))
+    # новая тревога — только по свежему прогону (старше суток — тишина); уже идущий красный повторяется как раньше
+    sp11 = os.path.join(d, 'state11.json')
+    put([{**_run(60, 'a1b2', 'failure', '2026-11-15T00:11:00Z'), 'head_sha': golova_}])
+    a = Dry()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        tick(a, plan, at(0), 'o/r', sp11)
+    check(a.sent == [] and not load_state(sp11).get('state') and 'старше' in buf.getvalue(), 'новая тревога по прогону трёхдневной давности — тишина (состояние не заведено)', (a.sent, load_state(sp11), buf.getvalue()))
+    sp12 = os.path.join(d, 'state12.json')
+    put([{**_run(61, 'a1b2', 'failure', '2026-11-18T11:50:00Z'), 'head_sha': golova_}])
+    tick(Dry(), plan, at(0), 'o/r', sp12)
+    a = Dry()
+    tick(a, plan, at(26 * 60), 'o/r', sp12)                                               # красный держится больше суток: повтор идёт
+    check(len(a.sent) == 2 and 'всё ещё красный' in a.sent[0][1], 'красный держится больше суток — повтор «всё ещё красный» не глохнет', a.sent)
     with open(os.path.join(d, 'head.json'), 'w', encoding='utf-8') as f:
         json.dump({}, f)
     print(f'ci_watch selftest: ошибок {len(bad)}')
