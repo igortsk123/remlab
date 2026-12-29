@@ -11,6 +11,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num } from "@/lib/admin/partners-view";
 import { FILE_DAMAGED } from "@/lib/trial/steps";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 export const MAX_MB = 15;
 // Фото с iPhone (HEIC/HEIF) сервер принимает и сам переводит в JPEG (Z106, Z134): без них в `accept` окно выбора файла серит такие снимки.
@@ -114,7 +115,7 @@ function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose
         {none ? "В пакете не осталось планировок — пополните пакет." : `Планировка спишется из пакета, как и при отправке с сайта. Осталось ${num(remaining)}.`}
       </p>
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         {none ? (
           <Button size="md" color="primary" href="/lk/limit" className="w-full sm:w-auto">Пополнить пакет</Button>
@@ -159,7 +160,7 @@ function VectorBody({ target, onClose }: { target: VectorTarget; onClose: () => 
           </>
         )}
       </div>
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Закрыть</Button>
         <Button size="md" color="secondary" href={`${base}?format=json&download=1`} download className="w-full sm:w-auto" isDisabled={broken}>Скачать JSON</Button>
         <Button size="md" color="primary" href={`${base}?format=svg&download=1`} download className="w-full sm:w-auto" isDisabled={broken}>Скачать SVG</Button>

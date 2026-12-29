@@ -17,6 +17,7 @@ import { ROLE_LABEL, STAFF_NAME_MAX, type Company, type StaffRole } from "@/lib/
 import { NewKeyDialog, ShownDialog, call, type KeyOwner, type Shown } from "@/components/lk/KeyDialogs";
 import type { CompanyData, StaffItem } from "@/lib/lk/company";
 import { fmtStamp } from "@/lib/lk/plans-view";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 type Data = CompanyData & { meId: number | null };
 
@@ -301,7 +302,7 @@ function EditForm({ company, onClose, onSaved }: { company: Company; onClose: ()
       <Input label="ОГРН" inputMode="numeric" placeholder="13 цифр; у ИП — ОГРНИП, 15" value={f.ogrn} onChange={set("ogrn")} isInvalid={error === "bad_ogrn"} hint={field("bad_ogrn")} />
       <Input label="Юридический адрес" placeholder="Индекс, область, город, улица, дом" value={f.address} onChange={set("address")} isInvalid={error === "bad_address"} hint={field("bad_address")} />
       {error && !["bad_name", "bad_inn", "bad_kpp", "bad_ogrn", "bad_address"].includes(error) && <p role="alert" className="text-sm font-medium text-error-primary">{ERRORS[error] ?? ERRORS.server}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Отмена</Button>
         <Button type="submit" size="md" color="primary" isLoading={busy} className="w-full sm:w-auto">Сохранить</Button>
       </div>
@@ -355,7 +356,7 @@ function AddForm({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Data)
         </fieldset>
       )}
       {error && !phoneErr && error !== "bad_name" && <p role="alert" className="text-sm font-medium text-error-primary">{ERRORS[error] ?? ERRORS.server}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Отмена</Button>
         <Button type="submit" size="md" color="primary" isLoading={busy} className="w-full sm:w-auto">Добавить</Button>
       </div>

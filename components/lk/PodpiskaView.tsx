@@ -17,6 +17,7 @@ import { moscowToday, ruDate } from "@/lib/subscription/calendar";
 import { SUB_ERRORS, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 import type { SubView } from "@/lib/subscription/repo";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 const rub = (n: number): string => `${num(Math.round(n))}\u00a0₽`;
 const kopToRub = (k: number): string => `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: k % 100 ? 2 : 0 }).format(k / 100)}\u00a0₽`;
@@ -97,7 +98,7 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
         </div>
       )}
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         {onCancel && <Button type="button" size="md" color="secondary" onPress={onCancel} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>}
         <Button type="submit" size="md" color="primary" isLoading={saving} isDisabled={qty === null || !dayOk || (mode === "new" && !first)} className="w-full sm:w-auto">
           {mode === "new" ? "Оформить подписку" : "Сохранить изменения"}

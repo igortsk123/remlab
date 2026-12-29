@@ -11,6 +11,7 @@ import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num } from "@/lib/admin/partners-view";
 import { REASON_MAX, REASON_MIN, rubles, ruDay } from "@/lib/lk/ledger-view";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 export type PayInvoice = { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string };
 
@@ -62,7 +63,7 @@ function Shell({ open, label, onClose, children }: { open: boolean; label: strin
 
 function Actions({ onClose, saving, ok, disabled, danger = false }: { onClose: () => void; saving: boolean; ok: { label: string; go: () => void }; disabled?: boolean; danger?: boolean }) {
   return (
-    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+    <div className={DLG_ACTIONS}>
       <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
       <Button type="button" size="md" color={danger ? "primary-destructive" : "primary"} onPress={ok.go} isLoading={saving} isDisabled={disabled} className="w-full sm:w-auto">{ok.label}</Button>
     </div>

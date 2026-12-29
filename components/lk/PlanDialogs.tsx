@@ -10,6 +10,7 @@ import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num } from "@/lib/admin/partners-view";
 import { LABEL_MAX, cleanLabel, fmtDate } from "@/lib/lk/plans-view";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 type Target = { id: string; short: string; label: string | null; yourNumber: string };
 
@@ -74,7 +75,7 @@ function RevokeForm({ target, onClose, onDone }: { target: Target; onClose: () =
       <p className="text-sm font-semibold text-primary">Результат и ссылка на 3D-тур этой планировки перестанут открываться сразу — и у вас, и у покупателей.</p>
       <p className="text-sm text-tertiary">Вернуть тур нельзя: понадобится отправить планировку заново, и она уменьшит пакет.</p>
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         <Button type="button" size="md" color="primary-destructive" onPress={() => void go()} isLoading={saving} className="w-full sm:w-auto">Снять публикацию</Button>
       </div>
@@ -133,7 +134,7 @@ function ExtendForm({ target, remaining, onClose, onDone }: { target: ExtendTarg
         За продление спишется 1 планировка из пакета. {empty ? "В пакете их не осталось — сначала пополните пакет." : `Сейчас в пакете ${num(remaining)}, останется ${num(remaining - 1)}.`}
       </p>
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         <Button type="button" size="md" color="primary" onPress={() => void go()} isLoading={saving} isDisabled={empty || !target.tourUntil} className="w-full sm:w-auto">Продлить, спишется 1</Button>
       </div>
@@ -192,7 +193,7 @@ function LabelForm({ target, onClose, onDone }: { target: Target; onClose: () =>
         hint={problem ?? "Любой ваш номер или заметка. Пусто — покажем номер, который пришёл от вашего сайта."}
       />
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         <Button type="submit" size="md" color="primary" isDisabled={clean === undefined} isLoading={saving} className="w-full sm:w-auto">Сохранить</Button>
       </div>

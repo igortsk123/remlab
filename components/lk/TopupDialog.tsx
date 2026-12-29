@@ -13,6 +13,7 @@ import { num, parseSize } from "@/lib/admin/partners-view";
 import USLOVIYA from "@/lib/lk/usloviya.json";
 import { MAX_SIZE, QUICK, plan, quote } from "@/lib/lk/limit-view";
 import { checkBuyer, digits, type Buyer } from "@/lib/lk/buyer";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 export type SentRequest = { id: number; nomer: string; qty: number; unit: number; sum: number };
 
@@ -125,7 +126,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
         <p className="text-sm text-tertiary">
           Оплатите по реквизитам из счёта в течение {USLOVIYA.oplataRabDnej} рабочих дней. В назначении платежа укажите номер счёта. Планировки появятся в лимите, как только оплата придёт.
         </p>
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <div className={DLG_ACTIONS}>
           <Button size="md" color="secondary" onPress={() => onSent(sent)} className="w-full sm:w-auto">
             Закрыть
           </Button>
@@ -190,7 +191,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
         </p>
       )}
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">
           Отмена
         </Button>

@@ -10,6 +10,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { KEY_LABEL_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 export const KEY_ERRORS: Record<string, string> = {
   bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
@@ -67,7 +68,7 @@ export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: 
               </div>
               <p className="select-all break-all rounded-lg bg-secondary px-4 py-3 font-mono text-sm font-semibold text-primary" aria-label={isKey ? "Ключ" : "Секрет"}>{shown.value}</p>
               {!isKey && <p className="text-sm text-tertiary">Положите его в настройки программы вашего сайта. Прежний секрет подписывает ещё 24 часа — успеете заменить без пропусков.</p>}
-              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+              <div className={DLG_ACTIONS}>
                 <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Готово</Button>
                 <Button
                   type="button"
@@ -139,7 +140,7 @@ function NewKeyForm({ onClose, onCreated, staff }: { onClose: () => void; onCrea
       </div>
       <Input label="Название" placeholder="Например, сайт" value={text} onChange={setText} isInvalid={!!problem} hint={problem ?? "Чтобы потом узнать ключ в списке. Можно оставить пустым."} />
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         <Button type="submit" size="md" color="primary" isDisabled={clean === undefined} isLoading={saving} className="w-full sm:w-auto">Создать ключ</Button>
       </div>
@@ -189,7 +190,7 @@ export function RevokeForm({ target, onClose, onDone }: { target: { id: string; 
         </>
       )}
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
         <Button type="button" size="md" color="primary-destructive" onPress={() => void go()} isLoading={saving} className="w-full sm:w-auto">Отозвать ключ</Button>
       </div>

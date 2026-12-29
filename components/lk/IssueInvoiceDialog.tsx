@@ -16,6 +16,7 @@ import { num, parseSize } from "@/lib/admin/partners-view";
 import { MAX_SIZE, plan, quote } from "@/lib/lk/limit-view";
 import { checkBuyer, digits } from "@/lib/lk/buyer";
 import type { IssueOption } from "@/lib/lk/limit";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 
 /** Подпись под неактивной «Выставить»: договора нет — счёт не выставляется (то же правило, что «Пополнить» у партнёра). */
 export const NO_CONTRACT_ADMIN = "Сначала внесите договор: Партнёры → карточка → Пакет";
@@ -141,7 +142,7 @@ function Form({ onClose, onDone }: Omit<Props, "open">) {
         </div>
         <p className="text-md font-semibold text-primary">{p?.name}: {plan(sent.qty)} × {sent.unit}&nbsp;₽ = {num(sent.sum)}&nbsp;₽</p>
         <p className="text-sm text-tertiary">Счёт — в «Ждут оплаты». Когда оплата придёт, нажмите «Оплачен»: планировки уйдут в пакет партнёра.</p>
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <div className={DLG_ACTIONS}>
           <Button size="md" color="secondary" onPress={() => onDone(sent)} className="w-full sm:w-auto">Закрыть</Button>
           <InvoiceLink id={sent.id} href={adminInvoiceUrl(sent.id)} primary />
         </div>
@@ -198,7 +199,7 @@ function Form({ onClose, onDone }: Omit<Props, "open">) {
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
 
       <div className="flex flex-col gap-2">
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <div className={DLG_ACTIONS}>
           <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>
           <Button type="submit" size="md" color="primary" isDisabled={!p || noContract || qty === null} isLoading={saving} className="w-full sm:w-auto" data-testid="vystavit-knopka">Выставить</Button>
         </div>
