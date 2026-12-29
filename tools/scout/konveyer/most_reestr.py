@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -39,7 +40,7 @@ KLYUCH = 'k1'
 PIPELINE = 'k1v1'
 ORIGIN = 'konveyer-k1'
 STATUS = 'accepted'
-SKLAD = '~/remlab-logs/konveyer-75/prinyato/k1'
+SKLAD = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k1')      # без тильды в константе: реестр и галерея читают склад по абсолютному пути (ч.5, Z208 №6)
 NOMER = re.compile(r'^\d{3,7}:\d{6,25}$')
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
@@ -77,14 +78,17 @@ def _polozhitelnoe(v) -> bool:
         return False
 
 
-def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None, naiti=None) -> dict:
+def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None, naiti=None, nomer_arg: str | None = None) -> dict:
     """→ {'nomer', 'prinyato', 'prichiny': [код], 'predupr': [код], 'zapis': {…} | None, 'glb': путь | None}. Ничего не пишет.
-    `kartochka` — {'w_cm','d_cm','h_cm','cat_role','image_url_hd'}; `foto` — {'url','sha'} текущего фото магазина; `naiti` — как `reshenie_cheloveka.naiti`."""
+    `kartochka` — {'w_cm','d_cm','h_cm','cat_role','image_url_hd'}; `foto` — {'url','sha'} текущего фото магазина; `naiti` — как `reshenie_cheloveka.naiti`;
+    `nomer_arg` — номер, по которому выбраны карточка и фото (аргумент): номер в паспорте другой — отказ `nomer_pasporta_ne_sovpadaet` (Z208 №4)."""
     naiti = naiti or RC.naiti
     nomer = str(pasport.get('nomer') or '')
     vhod = pasport.get('vhod') or {}
     r = {'nomer': nomer, 'papka': papka, 'prinyato': False, 'prichiny': [], 'predupr': [], 'zapis': None, 'glb': None}
     pr = r['prichiny']
+    if nomer_arg is not None and nomer != nomer_arg:
+        pr.append(f'nomer_pasporta_ne_sovpadaet: в паспорте {nomer or "пусто"}, спрошен {nomer_arg}')
     if (pasport.get('put') or {}).get('put') != 'odno':
         pr.append('ne_odno_foto')
     pochemu = P.pochemu_ne_gotovo(papka, pasport)
@@ -118,7 +122,9 @@ def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None,
     else:
         osnovanie = 'po_dogovoru_image_url_hd'
         r['predupr'].append('foto_adres_ne_zapisan')
-        if kartochka and kartochka.get('image_url_hd') and not adres_odin(kartochka['image_url_hd'], foto.get('url')):
+        if kartochka and not kartochka.get('image_url_hd'):
+            r['predupr'].append('net_image_url_hd_foto_ne_sverena')       # главной картинки карточки нет — сверять не с чем: не тихо (Z208 №5)
+        elif kartochka and not adres_odin(kartochka['image_url_hd'], foto.get('url')):
             pr.append('foto_izmenilos')
     for z in pasport.get('shagi') or []:
         if z.get('status') not in ('proshla', 'ne_primenyaetsya'):
@@ -175,6 +181,67 @@ def na_sklad(sklad: str, zapis: dict, glb: str) -> str:
     _atomno(os.path.join(kuda, 'manifest.json'), json.dumps(manifest(zapis), ensure_ascii=False, indent=1).encode('utf-8'))
     _atomno(os.path.join(kuda, 'sha256.txt'), f'{sha}  model.glb\n'.encode('utf-8'))
     return kuda
+
+
+def _perepisat_status(kuda: str, status: str, pochemu: str) -> None:
+    mp = os.path.join(kuda, 'manifest.json')
+    with open(mp, encoding='utf-8') as f:
+        man = json.load(f)
+    man['registry_status'] = status
+    man['otzyv'] = pochemu
+    _atomno(mp, json.dumps(man, ensure_ascii=False, indent=1).encode('utf-8'))
+
+
+def kandidaty_otzyva(sklad: str, naiti=None) -> list[dict]:
+    """Принятые мостом файлы на складе, о которых человек теперь думает иначе (Z208 №2): последняя строка о ЭТОМ файле — «брак» → `owner_reject`; «проверить», «?»,
+    слово не человека или человек больше о нём не судит → `replace_needed`. Статус `accepted` остаётся, только пока слово «годен» человека жив. Ничего не пишет."""
+    naiti = naiti or RC.naiti
+    out = []
+    for mp in sorted(glob.glob(os.path.join(os.path.expanduser(sklad), '*', '*', 'manifest.json'))):
+        try:
+            with open(mp, encoding='utf-8') as f:
+                man = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if man.get('registry_origin') != ORIGIN or man.get('registry_status') != STATUS:
+            continue
+        kuda = os.path.dirname(mp)
+        res = naiti(KLYUCH, str(man.get('sku') or ''), [os.path.join(kuda, 'model.glb')])
+        if res and res.get('vid') == 'ok' and str(res.get('kto') or '').lower() in SK.ODOBRYAYUT:
+            continue
+        if res and res.get('vid') == 'brak':
+            novyj, why = 'owner_reject', 'человек поставил «брак»: ' + str(res.get('pochemu') or '')[:80]
+        else:
+            novyj, why = 'replace_needed', ('слово человека «%s»' % res.get('vid') if res else 'слова человека о файле больше нет')
+        out.append({'sku': man.get('sku'), 'kuda': kuda, 'status': novyj, 'pochemu': why})
+    return out
+
+
+def otozvat(sklad: str, naiti=None) -> list[dict]:
+    """Снять `accepted` в манифестах склада по `kandidaty_otzyva`; файл не удаляется. Реестр подхватит статус при следующем `ingest_registry`."""
+    itog = kandidaty_otzyva(sklad, naiti)
+    for x in itog:
+        _perepisat_status(x['kuda'], x['status'], x['pochemu'])
+    return itog
+
+
+def vytesnit(sklad: str, zapis: dict) -> list[str]:
+    """Принят второй файл того же товара (другой `job_id`): прежние `accepted` того же товара → `replace_needed` (Z208 №8). Текущей в реестре и так служит новейшая модель
+    (по mtime файла, а им только что записан новый), но у старой не должно оставаться «принято»."""
+    out = []
+    for mp in sorted(glob.glob(os.path.join(os.path.expanduser(sklad), zapis['sku'].replace(':', '_'), '*', 'manifest.json'))):
+        kuda = os.path.dirname(mp)
+        if os.path.basename(kuda) == zapis['job_id']:
+            continue
+        try:
+            with open(mp, encoding='utf-8') as f:
+                man = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if man.get('registry_origin') == ORIGIN and man.get('registry_status') == STATUS:
+            _perepisat_status(kuda, 'replace_needed', 'принят другой файл этого товара: ' + zapis['job_id'])
+            out.append(kuda)
+    return out
 
 
 # ───────────── печать ─────────────
@@ -241,19 +308,31 @@ def main(argv: list | None = None) -> int:
     kart, foto = iz_bazy(sorted(set(nomera)))
     itogi = []
     for nomer in nomera:
-        puti = pasporta(nomer)
-        if not puti:
-            itogi.append({'nomer': nomer, 'prinyato': False, 'prichiny': ['net_pasporta_k1'], 'predupr': [], 'zapis': None, 'glb': None})
-        for p in puti:
-            with open(p, encoding='utf-8') as f:
-                pas = json.load(f)
-            itogi.append(reshit(os.path.dirname(p), pas, kart.get(nomer), foto.get(nomer)))
+        try:                                                            # сбой одного номера не прерывает остальных: причина — в итог (Z208 №7)
+            puti = pasporta(nomer)
+            if not puti:
+                itogi.append({'nomer': nomer, 'prinyato': False, 'prichiny': ['net_pasporta_k1'], 'predupr': [], 'zapis': None, 'glb': None})
+            for p in puti:
+                with open(p, encoding='utf-8') as f:
+                    pas = json.load(f)
+                itogi.append(reshit(os.path.dirname(p), pas, kart.get(nomer), foto.get(nomer), nomer_arg=nomer))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            itogi.append({'nomer': nomer, 'prinyato': False, 'prichiny': [f'oshibka_nomera: {type(e).__name__}: {str(e)[:120]}'], 'predupr': [], 'zapis': None, 'glb': None})
     print('\n'.join(tablica(itogi)))
     if a.sklad:
         for r in itogi:
             if r['prinyato']:
-                print('склад:', na_sklad(a.sklad, r['zapis'], r['glb']))
+                try:
+                    print('склад:', na_sklad(a.sklad, r['zapis'], r['glb']))
+                    for k in vytesnit(a.sklad, r['zapis']):
+                        print('  заменён прежний принятый файл этого товара:', k)
+                except (OSError, ValueError) as e:                      # чужой файл на месте — отказ по номеру, остальные идут дальше
+                    print(f"склад: {r['nomer']} · ОТКАЗ записи: {str(e)[:200]}")
+        for x in otozvat(a.sklad):
+            print(f"отзыв: {x['sku']} → {x['status']} ({x['pochemu']})")
     else:
+        for x in kandidaty_otzyva(SKLAD):
+            print(f"отозвался бы: {x['sku']} → {x['status']} ({x['pochemu']})")
         print('(сухой прогон: на диск и в базу ничего не записано)')
     return 0
 

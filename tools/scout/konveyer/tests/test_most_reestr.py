@@ -267,6 +267,92 @@ def test_ingest_registry_dopolnitelnyj_sklad_po_umolchaniyu_vyklyuchen():
     assert IR.dop_sklady({'INGEST_SRC_EXTRA': '/a/b:/c'}) == ['/a/b', '/c']
 
 
+# ───────────── ч.5 (ревью Z208): отзыв, номер паспорта, пустой адрес, пути, сбой по номеру, второй файл ─────────────
+def _na_sklade(tmp_path):
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    sklad = str(tmp_path / 'sklad')
+    return M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb')), sklad, r, papka, sha
+
+
+def test_otzyv_brak_i_proverka_snimayut_accepted_a_ok_ostavlyaet(tmp_path):
+    kuda, sklad, r, papka, sha = _na_sklade(tmp_path)
+    assert M.kandidaty_otzyva(sklad, _naiti(CHELOVEK_OK)) == []                         # слово «годен» человека живо — ничего не меняется
+    for otvet, status in (({**CHELOVEK_OK, 'vid': 'brak'}, 'owner_reject'), ({**CHELOVEK_OK, 'vid': 'proverka'}, 'replace_needed'),
+                          ({**CHELOVEK_OK, 'kto': 'программа'}, 'replace_needed'), (None, 'replace_needed')):
+        k = M.kandidaty_otzyva(sklad, _naiti(otvet))
+        assert [(x['sku'], x['status']) for x in k] == [(NOMER, status)]
+    assert json.load(open(os.path.join(kuda, 'manifest.json'), encoding='utf-8'))['registry_status'] == 'accepted'      # сам расчёт ничего не пишет
+
+
+def test_otozvat_pishet_status_v_manifest_i_ne_udalyaet_fajl(tmp_path):
+    from tools.scout.salad import ingest_registry as IR
+    kuda, sklad, r, papka, sha = _na_sklade(tmp_path)
+    M.otozvat(sklad, _naiti({**CHELOVEK_OK, 'vid': 'brak', 'pochemu': 'кривой'}))
+    man = json.load(open(os.path.join(kuda, 'manifest.json'), encoding='utf-8'))
+    assert man['registry_status'] == 'owner_reject' and 'кривой' in man['otzyv'] and os.path.isfile(os.path.join(kuda, 'model.glb'))
+    assert IR.scan(sklad, {})[0][0]['status'] == 'owner_reject'                          # реестр увидит отзыв
+    assert M.otozvat(sklad, _naiti({**CHELOVEK_OK, 'vid': 'brak'})) == []                # повтор: уже не accepted — второй раз не трогаем
+
+
+def test_reestr_ne_perezapisyvaet_status_k1_accepted_iz_manifesta():
+    from tools.scout.salad import ingest_registry as IR
+    assert IR.revision_status('replace_needed', 'g1', 'g1', 'accepted', 'konveyer-k1') == 'replace_needed'
+    assert IR.revision_status('failed', 'g1', 'g1', 'accepted', 'konveyer-k1') == 'failed'
+    assert IR.revision_status('failed', 'g1', 'g2', 'accepted', 'konveyer-k1') == 'accepted'       # новая модель — чистый лист
+    assert IR.revision_status('failed', 'g1', 'g1', 'accepted', 'salad-pilot') == 'accepted'       # прочие происхождения — как раньше
+    assert IR.revision_status('generated', 'g1', 'g1', 'generated') == 'generated'
+    assert "excluded.origin like 'konveyer-%'" in IR._revision_upsert('r', 's', 'h', None, 'accepted', {}, None, None)
+
+
+def test_nomer_pasporta_dolzhen_sovpast_s_argumentom(tmp_path):
+    papka, pas, data, sha = _papka(tmp_path, foto_url=ADRES_ORIGINAL)
+    r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK), nomer_arg='112923:999')
+    assert r['prinyato'] is False and r['prichiny'][0].startswith('nomer_pasporta_ne_sovpadaet') and '112923:999' in r['prichiny'][0]
+    assert M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK), nomer_arg=NOMER)['prinyato'] is True
+
+
+def test_net_image_url_hd_ne_tiho(tmp_path):
+    r = _reshit(tmp_path, kart={**KARTOCHKA, 'image_url_hd': None})[0]                   # адрес вырезки не записан, главной картинки карточки нет
+    assert r['prinyato'] is True and 'net_image_url_hd_foto_ne_sverena' in r['predupr'] and 'foto_adres_ne_zapisan' in r['predupr']
+    assert 'net_image_url_hd_foto_ne_sverena' in '\n'.join(M.tablica([r]))
+
+
+def test_sklad_konstanta_bez_tildy_i_dop_sklady_absolyutnye(monkeypatch):
+    from tools.scout.salad import ingest_registry as IR
+    assert not M.SKLAD.startswith('~') and os.path.isabs(M.SKLAD)
+    assert IR.dop_sklady({'INGEST_SRC_EXTRA': '~/x:rel/p:/a'}) == [os.path.expanduser('~/x'), '/a']
+
+
+def test_vtoroj_prinyatyj_fajl_togo_zhe_tovara_vytesnyaet_pervyj(tmp_path):
+    kuda1, sklad, r1, papka1, sha1 = _na_sklade(tmp_path / 'a')
+    d = tmp_path / 'b'
+    d.mkdir()
+    r2, papka2, pas2, data2, sha2 = _reshit(d, foto_url=ADRES_ORIGINAL, glb=_glb(300))
+    kuda2 = M.na_sklad(sklad, r2['zapis'], os.path.join(papka2, 'glb.glb'))
+    assert kuda1 != kuda2
+    assert M.vytesnit(sklad, r2['zapis']) == [kuda1]
+    man1 = json.load(open(os.path.join(kuda1, 'manifest.json'), encoding='utf-8'))
+    man2 = json.load(open(os.path.join(kuda2, 'manifest.json'), encoding='utf-8'))
+    assert man1['registry_status'] == 'replace_needed' and man2['registry_status'] == 'accepted'
+    assert M.vytesnit(sklad, r2['zapis']) == []
+
+
+def test_main_sboj_odnogo_nomera_ne_preryvaet_ostalnyh(tmp_path, monkeypatch, capsys):
+    papka, pas, data, sha = _papka(tmp_path, foto_url=ADRES_ORIGINAL)
+    monkeypatch.setattr(M, 'iz_bazy', lambda nomera: ({NOMER: KARTOCHKA}, {NOMER: FOTO}))
+    monkeypatch.setattr(M, 'RC', type('RC', (), {'naiti': staticmethod(lambda *a, **k: CHELOVEK_OK), '_nastrojka': staticmethod(lambda: {})}))
+
+    def pasporta(nomer, n=None):
+        if nomer == '112923:1':
+            raise OSError('диск не читается')
+        return [os.path.join(papka, 'pasport.json')]
+    monkeypatch.setattr(M, 'pasporta', pasporta)
+    monkeypatch.setattr(M, 'SKLAD', str(tmp_path / 'pusto'))                          # настоящий склад в тесте не читаем
+    assert M.main(['--nomer', '112923:1', '--nomer', NOMER]) == 0
+    t = capsys.readouterr().out
+    assert 'oshibka_nomera: OSError' in t and 'ПРИНЯТО' in t                         # первый упал — причина в итоге, второй обработан
+
+
 # ───────────── привязка: кто главнее на одно и то же фото ─────────────
 def _rev(pipeline, status='generated', key=None):
     return {'revision_key': key or f'x|ph|{pipeline}', 'sha16': 'ph', 'pipeline': pipeline, 'status': status,
