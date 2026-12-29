@@ -70,6 +70,14 @@ function Actions({ onClose, saving, ok, disabled, danger = false }: { onClose: (
   );
 }
 
+/** Почему «Оплата пришла» пока неактивна — словами под кнопкой (находка a6 Д-3: бледная кнопка без объяснения). Всё заполнено — null. */
+export function payBlocker(hasInvoice: boolean, payNo: string, date: string): string | null {
+  if (!hasInvoice) return "Выберите счёт, по которому пришла оплата.";
+  if (date === "") return "Укажите дату оплаты — тогда кнопка станет активной.";
+  if (payNo.trim() === "") return "Впишите № платёжки — тогда кнопка станет активной.";
+  return null;
+}
+
 const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date());
 
 // ───────── Оплата пришла ─────────
@@ -106,6 +114,7 @@ function PayForm({ partnerId, partnerName, invoices, preselect, onClose, onDone 
     onDone(`Счёт № ${inv.nomer} оплачен: ${partnerName} +${num(inv.qty)} планировок.`);
   }
 
+  const whyNot = payBlocker(inv !== null, payNo, date);
   return (
     <div className="flex flex-col gap-4 p-5 sm:p-6">
       <div className="flex items-start justify-between gap-4">
@@ -137,6 +146,7 @@ function PayForm({ partnerId, partnerName, invoices, preselect, onClose, onDone 
         </>
       )}
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
+      {invoices.length > 0 && whyNot && <p className="text-sm text-tertiary" data-testid="oplata-pochemu">{whyNot}</p>}
       {invoices.length > 0 && <Actions onClose={onClose} saving={saving} ok={{ label: inv ? `Оплата пришла — добавить ${num(inv.qty)}` : "Оплата пришла", go: () => void go() }} disabled={!inv || payNo.trim() === "" || date === ""} />}
     </div>
   );
