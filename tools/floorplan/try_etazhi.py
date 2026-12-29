@@ -2165,7 +2165,12 @@ DENGI_TREVOGA_S = 6 * 3600                                                      
 def prichina_ozhidaniya(why: str) -> str:
     """Почему задание ждёт: dengi — на счёте API нет денег (ждать бесполезно, пока владелец не пополнит), podpiska — лимит или неделя подписки (пройдёт сам).
     Слово «quota» стоит в обоих текстах (по нему opus_agent откладывает задание), поэтому деньги проверяются первыми (Z120, слабое место 3)."""
-    return 'dengi' if DENGI_RX.search(why or '') else 'podpiska'
+    w = why or ''
+    if '[api_no_money]' in w or DENGI_RX.search(w):
+        return 'dengi'
+    if '[api_rate_limit]' in w or SHLYUZ_RX.search(w):                          # Z195-Э2: 429 шлюза — не лимит подписки (код ошибки, не слова: `read_errors`)
+        return 'api_limit'
+    return 'podpiska'
 
 
 def trevoga_dengi(why: str, env=os.environ, now: float | None = None, run=None) -> str:
@@ -2224,10 +2229,11 @@ def collect(ctx: Ctx) -> dict:
     if not otvet_gotov(d):
         wait, why = _reason_of_refusal(ctx)
         if wait:
-            if prichina_ozhidaniya(why) == 'dengi':
+            prichina = prichina_ozhidaniya(why)
+            if prichina == 'dengi':
                 trevoga_dengi(why)
                 raise EtazhiError('waiting_capacity', True, f'etazhi: нет денег на API — {why}', 1800)
-            if SHLYUZ_RX.search(why or ''):                                            # 429 шлюза Vercel — не лимит подписки (Z195-Э1): не путать причину, пройдёт сам, повтор скоро
+            if prichina == 'api_limit':                                          # 429 шлюза Vercel — не лимит подписки (Z195-Э1): не путать причину, пройдёт сам, повтор скоро
                 raise EtazhiError('waiting_capacity', True, f'etazhi: лимит шлюза API (429), подписка ни при чём — {why}', 300)
             import vyzyvalshchik
             raise EtazhiError('waiting_capacity', True, f'etazhi: лимит подписки — {why}', vyzyvalshchik.povtor_s())   # online ждёт минуту, queue — не дольше границ 23/24 ч; без режима задания — 1800 как было

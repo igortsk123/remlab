@@ -27,8 +27,7 @@ export async function POST(req: Request): Promise<Response> {
   const b = await parseBody(req, body);
   if (b instanceof Response) return b;
   if (b.op === "open") {
-    const { op: _op, ...c } = b;
-    const r = await openCall(c);
+    const r = await openCall({ id: b.id, jobId: b.jobId, workerId: b.workerId, key: b.key, phase: b.phase, path: b.path, reason: b.reason, transition: b.transition, attempt: b.attempt, leaseToken: b.leaseToken });
     return r.ok ? trialJson({ ok: true, again: r.again }) : trialJson({ ok: false, code: r.code }, r.code === "lease_lost" ? 409 : 200);
   }
   if (b.op === "event") {

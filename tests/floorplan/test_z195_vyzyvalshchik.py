@@ -228,4 +228,4 @@ def test_429_shlyuza_ne_limit_podpiski():
     assert te.SHLYUZ_RX.search('API Vercel: rate limit, HTTP 429')
     assert not te.SHLYUZ_RX.search('лимит подписки: 5-hour limit reached')
     assert not te.SHLYUZ_RX.search(U.OTVET_NET_ZAPASA + ' (x)')
-    assert te.prichina_ozhidaniya('API Vercel: rate limit, HTTP 429') == 'podpiska'      # ждёт само (как было), но причина названа верно — в `collect`
+    assert te.prichina_ozhidaniya('API Vercel: rate limit, HTTP 429') == 'api_limit'      # Z195-Э2: причина названа кодом шлюза, не подпиской (collect ждёт 300 с)

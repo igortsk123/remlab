@@ -1110,7 +1110,8 @@ class Worker:
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
-                                 env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL), **vyzyvalshchik.okruzhenie(job.get('vyzov'))})   # + режим и возраст задания для вызывальщика (Z195-Э1)
+                                 env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL), **vyzyvalshchik.okruzhenie(job.get('vyzov')),   # + режим и возраст задания для вызывальщика (Z195-Э1)
+                                      'TRIAL_UCHET_ATTEMPT': str(lease['attempt']), 'TRIAL_UCHET_LEASE': str(lease['leaseToken']), 'TRIAL_WORKER_ID': self.cfg.worker_id})   # + аренда: общий учёт вызовов чтения (Z195-Э2)
         if why == 'lost':
             self.done.append((jid, 'lost'))
             return

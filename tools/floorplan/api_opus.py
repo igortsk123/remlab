@@ -341,8 +341,27 @@ def _otkaz(model: str, why: str) -> tuple:
     return 1, _sobytiya({'subtype': 'error', 'is_error': True, 'result': why}, model), why
 
 
-def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, key_get=klyuch, perehod: bool = False) -> tuple:
-    """Один вызов по API вместо `claude -p`. → (rc, stdout, stderr)."""
+def _uchet_op(uchet, fn: str, *a, **kw):
+    """Обращение к серверу учёта: недоступен → None (событие/закрытие не роняют чтение — деньги уже потрачены, строка расхода в журнале есть)."""
+    import vyzovy_uchet as VU
+    try:
+        return getattr(uchet, fn)(*a, **kw)
+    except VU.UchetNedostupen as e:
+        sys.stderr.write('api_opus: учёт вызовов недоступен (%s): %s\n' % (fn, e))
+        return None
+
+
+def _kod(why_in: dict, tekst: str) -> str:
+    """Слово кода для текста ошибки: `[api_server]` — рядом с прежними словами (по ним `opus_agent` откладывает задание)."""
+    import read_errors
+    return read_errors.classify(dict(why_in, text=tekst))['code']
+
+
+def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, key_get=klyuch, perehod: bool = False, uchet=None) -> tuple:
+    """Один вызов по API вместо `claude -p`. → (rc, stdout, stderr).
+    Общий учёт (Z195-Э2): перед запросом — `open` на сервере (аренда, потолок переходов, один открытый запрос), события `request_sent`/`answer_received`, итог `close` с кодом ошибки.
+    `uchet` не дан — берётся из окружения (`vyzovy_uchet.iz_okruzheniya`); нет — как до Э2. Настроен, но не отвечает — платного вызова нет (`api_ledger`)."""
+    import vyzovy_uchet as VU
     r = rules()
     model = r['model']
     try:
@@ -355,7 +374,7 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
                              'usage': {'input_tokens': 0, 'output_tokens': 0}}, model), ''
     key = key_get()
     if not key:
-        return _otkaz(model, 'API Vercel: нет ключа %s' % KEY_NAME)
+        return _otkaz(model, 'API Vercel: [api_no_key] нет ключа %s' % KEY_NAME)
     srok_fakt = float(r['srok_s'])
     try:
         import srok_vniz
@@ -365,11 +384,29 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
     if ost is not None:                                                                  # срок вниз (Z120): поток не должен жить дольше, чем раннер агента; до крайнего часа мало — не платим
         srok_fakt = min(srok_fakt, ost - float(r.get('srok_zapas_s') or 0))
         if srok_fakt < float(r.get('srok_min_api_s') or 0):
-            return _otkaz(model, 'API Vercel: не успеваем — до срока вызова осталось %d с' % ost)
+            return _otkaz(model, 'API Vercel: [api_no_time] не успеваем — до срока вызова осталось %d с' % ost)
     body = telo(msg, _arg(argv, '--system-prompt'), _arg(argv, '--effort'), r, env)
     out = {'id': None, 'text': [], 'usage': {}, 'stop_reason': None, 'konec': False}
     why = None
+    kod = 'api_unknown'
     cid = uuid.uuid4().hex
+    if uchet is None:
+        uchet = VU.iz_okruzheniya(env)
+    if uchet is not None:                                                                  # общий учёт: сервер решает, можно ли платить (потолок, аренда, один запрос)
+        import hashlib
+        zad = env.get('TRIAL_OPUS_ZADANIE') or ''
+        otvet = None
+        try:
+            otvet = uchet.open({'id': cid, 'jobId': zad, 'workerId': (env.get('TRIAL_WORKER_ID') or '')[:64], 'attempt': int(env.get('TRIAL_UCHET_ATTEMPT') or 0),
+                                'leaseToken': env.get('TRIAL_UCHET_LEASE') or '', 'key': hashlib.sha256(data.encode('utf-8')).hexdigest()[:32], 'phase': env.get('TRIAL_OPUS_FAZA') or '',
+                                'path': 'api', 'reason': (env.get('TRIAL_OPUS_PRICHINA') or '')[:300], 'transition': bool(perehod or str(env.get('TRIAL_OPUS_AVTO') or '') == '1')})
+        except VU.UchetNedostupen as e:
+            return _otkaz(model, 'API Vercel: [api_ledger] учёт вызовов недоступен, платный вызов не идёт — %s' % e)
+        if not otvet.get('ok'):
+            kod = otvet.get('code') or 'api_cap'
+            if kod == 'api_cap':
+                return _otkaz(model, 'API Vercel: [api_cap] потолок — по этому заданию на API уже ушло столько вызовов после отказа учётных записей, сколько разрешено, дальше не платим')
+            return _otkaz(model, 'API Vercel: [%s] вызов не открыт сервером учёта' % kod)
     vt = vhod_tokenov(msg, _arg(argv, '--system-prompt'))
     zapisat({'vid': 'nachalo', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': cid, 'model': body['model'], 'perehod': perehod, 'vhod_tokenov': vt, 'srok_s': round(srok_fakt),
              'ocenka_usd': round(vt * r['ceny_za_1m_usd']['input'] / 1e6, 6)}, env)      # до запроса: убьют процесс — расход всё равно виден (stroki_trat)
@@ -389,9 +426,13 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
     try:
         req = urllib.request.Request(URL, data=json.dumps(body).encode(),
                                      headers={'Authorization': 'Bearer %s' % key, 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01'})
+        if uchet is not None:
+            _uchet_op(uchet, 'event', cid, 'request_sent')                                 # запрос уходит сейчас: с этой секунды вызов в счёте, даже если ответа не будет
         with opener(req, timeout=300) as resp:
             box.append(resp)
             chitat_potok(resp, out, time.time() + srok_fakt)
+        if uchet is not None:
+            _uchet_op(uchet, 'event', cid, 'answer_received', {'stop': out.get('stop_reason')})
     except urllib.error.HTTPError as e:
         # слова «quota» / «rate limit» — по ним `opus_agent` откладывает задание («очередь занята»), а не проваливает
         slovo = {402: ': нет денег на счёте (quota)', 429: ': rate limit'}.get(e.code)
@@ -400,11 +441,15 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
                 slovo = ': ' + e.read()[:200].decode('utf-8', 'replace')
             except Exception:  # noqa: BLE001 — тело ошибки необязательно
                 slovo = ''
-        why = 'API Vercel%s, HTTP %d' % (slovo, e.code)
+        kod = _kod({'via': 'api', 'status': e.code}, '')
+        why = 'API Vercel [%s]%s, HTTP %d' % (kod, slovo, e.code)
     except Obryv as e:
-        why = 'API Vercel: %s' % e
+        kod = _kod({'via': 'api'}, str(e))
+        why = 'API Vercel: [%s] %s' % (kod, e)
     except Exception as e:  # noqa: BLE001 — закрытый по сроку поток бросает что угодно (ValueError, IncompleteRead…)
-        why = 'API Vercel: срок ответа вышел' if srok[0] else ('API Vercel: сеть — %s' % type(e).__name__ if isinstance(e, OSError) else 'API Vercel: сбой чтения — %s' % type(e).__name__)
+        kod = _kod({'via': 'api', 'kind': 'timeout' if srok[0] else ('network' if isinstance(e, OSError) else 'unknown')}, '')
+        why = ('API Vercel: [%s] срок ответа вышел' % kod) if srok[0] else ('API Vercel: [%s] сеть — %s' % (kod, type(e).__name__) if isinstance(e, OSError)
+                                                                               else 'API Vercel: [%s] сбой чтения — %s' % (kod, type(e).__name__))
     finally:
         taimer.cancel()
     u = out['usage']
@@ -413,6 +458,9 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
              'effort': body['output_config']['effort'], 'input': int(u.get('input_tokens') or 0), 'output': int(u.get('output_tokens') or 0),
              'cache_read': int(u.get('cache_read_input_tokens') or 0), 'cache_write': int(u.get('cache_creation_input_tokens') or 0), 'usd': usd,
              'ok': why is None, 'oshibka': why}, env)
+    if uchet is not None:                                                                  # итог в общий учёт; не вышло — чтение не роняем (деньги потрачены, строка расхода уже в журнале)
+        _uchet_op(uchet, 'close', cid, ok=why is None, errorCode=None if why is None else kod, usd=usd, tokensIn=int(u.get('input_tokens') or 0),
+                  tokensOut=int(u.get('output_tokens') or 0), requestSent=True)
     if why:
         return _otkaz(model, why)
     return 0, _sobytiya({'subtype': 'success', 'is_error': False, 'result': ''.join(out['text']), 'stop_reason': out['stop_reason'], 'usage': u,
