@@ -33,6 +33,9 @@ const profil = (): BrowserContextOptions => {
   const { defaultBrowserType: _t, ...ostalnoe } = d;
   return ostalnoe;
 };
+// Прогон по СТЕНДУ (Z183, цели №5): LIVE_BASE_URL=https://<адрес стенда>, LIVE_STEND_KUKA_FILE=<файл 600 с одним значением куки `rt_k` личной ссылки; значение не печатается>;
+// самоподписанный УЦ стенда — ignoreHTTPSErrors только при этой переменной; браузер в другой сети — LIVE_PROXY=socks5://127.0.0.1:<порт> (см. playwright.live.config.ts).
+const STEND_FILE = process.env.LIVE_STEND_KUKA_FILE || "";
 const phone: BrowserContextOptions = { ...profil(), viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "ru-RU" };
 
 // три места вызова `.look(` у страницы, как на проде (до правки) → как в копии (после): тип указателя — третьим аргументом
@@ -53,7 +56,8 @@ test.beforeAll(() => {
 });
 
 async function otkryt(browser: import("@playwright/test").Browser, url: string): Promise<{ page: Page; tour: Frame; close: () => Promise<void>; patched: () => number }> {
-  const ctx = await browser.newContext({ ...phone, extraHTTPHeaders: LIVE_CHECK_HEADERS });
+  const ctx = await browser.newContext({ ...phone, extraHTTPHeaders: LIVE_CHECK_HEADERS, ...(STEND_FILE ? { ignoreHTTPSErrors: true } : {}) });
+  if (STEND_FILE) await ctx.addCookies([{ name: "rt_k", value: readFileSync(STEND_FILE, "utf8").trim(), url: new URL(process.env.LIVE_BASE_URL ?? "").origin + "/", httpOnly: true, secure: true, sameSite: "Lax" }]);
   const page = await ctx.newPage();
   // WebKit: события пальца шлёт `palecSint` не от настоящего указателя — захват указателя страницей (`setPointerCapture`) на таком id падает; в движке он для жеста не нужен
   if (browser.browserType().name() !== "chromium") await page.addInitScript(() => { Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}; });
@@ -200,6 +204,12 @@ for (const url of URLS) {
         const m4 = await metki(tour), dX = sdvig(m3, m4, "x");
         say(`палец вправо 120px: метки по горизонтали ${dX === null ? "нет видимых" : dX.toFixed(0) + "px"}`);
         if (dX !== null) expect.soft(dX, "горизонталь: предметы едут ВПРАВО за пальцем").toBeGreaterThan(5);
+
+        // 3б. палец влево — зеркально: предметы едут ВЛЕВО за пальцем
+        await palec(page, [t.cx + 60, t.cy], [t.cx - 60, t.cy]);
+        const m4l = await metki(tour), dXl = sdvig(m4, m4l, "x");
+        say(`палец влево 120px: метки по горизонтали ${dXl === null ? "нет видимых" : dXl.toFixed(0) + "px"}`);
+        if (dXl !== null) expect.soft(dXl, "горизонталь: предметы едут ВЛЕВО за пальцем").toBeLessThan(-5);
 
         // 4. мышь вниз — как было (взгляд вниз, предметы едут вверх)
         const p5 = await poza(tour), m5 = await metki(tour);
