@@ -157,9 +157,9 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", no
       <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
         <div className="md:w-72 md:shrink-0"><Input size="md" placeholder="Название или артикул" icon={SearchLg} value={text} onChange={setText} aria-label="Название или артикул" /></div>
         <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap">
-          <div className="md:w-44"><NativeSelect selectClassName="pr-9" aria-label="Фид" size="md" value={query.fid} onChange={(e) => setQuery((p) => ({ ...p, fid: e.target.value, page: 1 }))} options={feedOptions} /></div>
-          <div className="md:w-48"><NativeSelect selectClassName="pr-9" aria-label="Наличие" size="md" value={query.nalichie} onChange={(e) => setQuery((p) => ({ ...p, nalichie: e.target.value as ListQuery["nalichie"], page: 1 }))} options={NAL_OPTIONS} /></div>
-          <div className="md:w-64"><NativeSelect selectClassName="pr-9" aria-label="Проверка" size="md" value={query.proverka} onChange={(e) => setQuery((p) => ({ ...p, proverka: e.target.value as ListQuery["proverka"], page: 1 }))} options={proverkaOptions} /></div>
+          <div><NativeSelect selectClassName="pr-9" aria-label="Фид" size="md" value={query.fid} onChange={(e) => setQuery((p) => ({ ...p, fid: e.target.value, page: 1 }))} options={feedOptions} /></div>
+          <div><NativeSelect selectClassName="pr-9" aria-label="Наличие" size="md" value={query.nalichie} onChange={(e) => setQuery((p) => ({ ...p, nalichie: e.target.value as ListQuery["nalichie"], page: 1 }))} options={NAL_OPTIONS} /></div>
+          <div><NativeSelect selectClassName="pr-9" aria-label="Проверка" size="md" value={query.proverka} onChange={(e) => setQuery((p) => ({ ...p, proverka: e.target.value as ListQuery["proverka"], page: 1 }))} options={proverkaOptions} /></div>
         </div>
       </div>
       <FilterGroup label="Состояние" items={SOST_ITEMS} value={query.sostoyanie} onChange={(v) => setQuery((p) => ({ ...p, sostoyanie: v, page: 1 }))} />

@@ -700,7 +700,7 @@ describe("статус проверки, кнопки владельца, «из
     expect(q).toContain(">Отметить брак<");
     expect(q).not.toContain("Да, отметить");
     expect(q).toContain("Отмена");
-    expect(q).toContain("sm:w-52");   // обе кнопки вопроса — одной ширины
+    expect(q.split("sm:w-48").length - 1).toBe(2);   // обе кнопки вопроса — одной ширины
     expect(q).not.toContain("knopki-vladelca");
     expect(view({ ask: "proveren" })).toContain(">Отметить проверенным<");
     expect(view({ ask: "ne_brak", status: "ozhidaet_peredelki" })).toContain(">Снять брак<");

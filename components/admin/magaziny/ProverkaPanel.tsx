@@ -34,9 +34,9 @@ export function ProverkaView({ status, rol, ask, msg, busy, onAsk, onYes, onNo }
       {ask && (
         <div role="alertdialog" aria-label="Подтверждение отметки" className="flex flex-col gap-2 rounded-xl border border-secondary px-4 py-3" data-testid="podtverzhdenie">
           <p className="text-sm text-primary">{`Отметить «${KNOPKA_LABEL[ask]}»? Станет: ${STATUS_LABEL[POSLE[ask]].toLowerCase()}.`}</p>
-          <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0 [&>*]:sm:w-52" data-testid="podtverzhdenie-knopki">
-            <Button size="md" color={ask === "brak" ? "primary-destructive" : "primary"} isDisabled={busy} onPress={onYes}>{PODTVERDI_LABEL[ask]}</Button>
-            <Button size="md" color="secondary" isDisabled={busy} onPress={onNo}>Отмена</Button>
+          <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="podtverzhdenie-knopki">
+            <Button size="md" color={ask === "brak" ? "primary-destructive" : "primary"} isDisabled={busy} onPress={onYes} className="sm:w-48">{PODTVERDI_LABEL[ask]}</Button>
+            <Button size="md" color="secondary" isDisabled={busy} onPress={onNo} className="sm:w-48">Отмена</Button>
           </div>
         </div>
       )}
