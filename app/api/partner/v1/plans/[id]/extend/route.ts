@@ -1,5 +1,6 @@
 import { actorFromApiKey } from "@/lib/access/actor";
 import { jobAccess } from "@/lib/access/jobs";
+import { can } from "@/lib/access/roles";
 import { papiFail, papiJson } from "@/lib/partner-api/http";
 import { extendTour } from "@/lib/partner-api/limit";
 import { validId } from "@/lib/trial/http";
@@ -14,6 +15,11 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   const who = await actorFromApiKey(req);
   if ("res" in who) return who.res;
+  // Z177-n46 (решение директора): продлевает тот, у кого есть право plans.extend (`lib/access/roles.ts`, как в кабинете) — ключ компании и администратор;
+  // личный ключ агента — нет: 403 forbidden_perm до тела и до списания
+  // (остановленная компания — прежний ответ company_stopped, а не «нет права»: у неё права урезаны до чтения)
+  if (who.actor.readOnly) return papiFail(403, "company_stopped");
+  if (!can(who.actor, "plans.extend")) return papiFail(403, "forbidden_perm");
   const { id } = await ctx.params;
   // необязательный `Idempotency-Key`: повтор с тем же ключом не спишет вторую планировку (Z130 №4); без него — окно повтора на тот же тур
   const rawKey = req.headers.get("idempotency-key");
@@ -38,7 +44,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     }
   }
   if (!validId(id)) return papiFail(404, "not_found");
-  const acc = await jobAccess(who.actor, id, "view");   // ключ агента продлевает только свои задания; чужое той же компании — 403 forbidden_perm
+  const acc = await jobAccess(who.actor, id, "view");   // чужая компания — 404; право продлевать проверено выше
   if (!acc.ok) return papiFail(acc.status, acc.error);
   const r = await extendTour(who.partner.partnerId, id, expectedUntil, rawKey ?? undefined);
   if (r.ok) return papiJson({ id, expiresAt: r.expiresAt, remaining: r.remaining, extendedDays: r.days });

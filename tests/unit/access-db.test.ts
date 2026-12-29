@@ -194,13 +194,48 @@ describe.skipIf(!URL)("агент компании и права — Z177 зон
     expect(await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, k2), ctx))).toEqual([403, "forbidden_perm"]);
     expect((await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, k1), ctx)))[1]).not.toBe("forbidden_perm");
     expect(await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, ko), ctx))).toEqual([404, "not_found"]);
-    // продление: чужой агент — 403 и ничего не списано; чужая компания — 404
+    // продление (Z177-n46, директор 29.12): личный ключ агента НЕ продлевает — ни своё, ни чужое: 403 forbidden_perm, ничего не списано; чужая компания — 404
     expect(await balance()).toBe(5);
     expect(await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, k2), ctx))).toEqual([403, "forbidden_perm"]);
+    expect(await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, k1), ctx))).toEqual([403, "forbidden_perm"]);   // автор-агент — тоже нет
     expect(await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, ko), ctx))).toEqual([404, "not_found"]);
     expect(await balance()).toBe(5);
     expect((await pg`select count(*)::int as n from partner_limit_ledger where partner_id = ${p.id} and kind = 'extend'`)[0]!.n).toBe(0);
-    expect((await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, k1), ctx)))[1]).not.toBe("forbidden_perm");   // автору — не отказ по правам
+  });
+
+  it("Z177-n46: продлевает только ключ компании (право plans.extend, lib/access/roles.ts) — 200 и −1; агент личным ключом — 403, ничего не списано; бухгалтер — права нет", async () => {
+    const p = await make();
+    const a1 = await agent(p.id, false, true);
+    const k1 = ((await (await newKey(p.cookie, { label: "A1", staffId: a1 })).json()) as { key: string }).key;
+    const kc = ((await (await newKey(p.cookie, { label: "компания" })).json()) as { key: string }).key;
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty) values (${p.id}, 'paid', 5)`;
+    const tail = "ext46".padEnd(18, "x");
+    await job(tail, p.id, a1);
+    const id = P + tail;
+    await pg`update trial_jobs set result_expires_at = now() + interval '30 days' where id = ${id}`;
+    const ctx = { params: Promise.resolve({ id }) };
+    const rq = (k: string) => new Request(`https://x.test/api/partner/v1/plans/${id}/extend`, { method: "POST", headers: { authorization: `Bearer ${k}`, "x-forwarded-for": ip() } });
+    const balance = async () => Number((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${p.id}`)[0]!.n);
+    const until = async () => String((await pg`select result_expires_at::text as t from trial_jobs where id = ${id}`)[0]!.t);
+    const before = await until();
+    const ra = await L.apiExt.POST(rq(k1), ctx);
+    expect([ra.status, ((await ra.json()) as { error?: string }).error]).toEqual([403, "forbidden_perm"]);
+    expect([await balance(), await until()]).toEqual([5, before]);   // агент: журнал и срок те же
+    const rc = await L.apiExt.POST(rq(kc), ctx);
+    const jc = (await rc.json()) as { remaining?: number; extendedDays?: number };
+    expect([rc.status, jc.remaining, jc.extendedDays]).toEqual([200, 4, 365]);
+    expect(await balance()).toBe(4);
+    expect(await until()).not.toBe(before);
+    // права — из одной таблицы lib/access/roles.ts: у бухгалтера и агента plans.extend нет, у ключа компании и администратора — есть
+    const { can } = await import("@/lib/access/roles");
+    const who = (role: "admin" | "accountant" | "agent" | "company_key") => ({ role, staffId: role === "company_key" ? null : 1, canTry: true, canApi: true });
+    expect(["admin", "accountant", "agent", "company_key"].map((r) => can(who(r as "admin"), "plans.extend"))).toEqual([true, false, false, true]);
+    // личный ключ бухгалтера не действует вовсе (ключ сотрудника — только агенту с API): 401, ничего не списано
+    const [acc] = await pg`insert into partner_staff (partner_id, phone, role, name) values (${p.id}, ${"7914" + String(1000000 + ++n)}, 'accountant', 'Бух') returning id`;
+    const kb = "pk_test_" + "b".repeat(40);
+    await pg`insert into partner_keys (partner_id, key_hash, label, staff_id) values (${p.id}, ${L.papi.apiKeyHash(kb)}, 'бух', ${Number(acc!.id)})`;
+    expect((await L.apiExt.POST(rq(kb), ctx)).status).toBe(401);
+    expect(await balance()).toBe(4);
   });
 
   it("личный ключ агента: выпускает админ агенту с API; принимается, пока агент активен и с API; снять флаг / остановить — нет; вернуть — снова да", async () => {
