@@ -1083,3 +1083,15 @@ def test_main_hook_esc_okny_i_odna_stroka_direktoru_a_vedushchemu_nichego(tmp_pa
     n = len(calls)
     out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna, sost=json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')))
     assert not [c for c in calls2 if 'Escape' in c[1] or 'printf' in c[1]]      # второй круг: ни Esc, ни ХОД повторно
+
+
+def test_snimok_sboj_ne_molchit_oshibka_v_stroke_direktoru_i_kod_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'o.sqlite'))
+    import ochered_rabochih as Q
+    monkeypatch.setattr(Q, 'otkryt', lambda put=None: (_ for _ in ()).throw(OSError('диск полон')))
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, [okno('work', 'remlab-a8', BUSY)])
+    assert O.SNIMOK_OSHIBKA == 'OSError: диск полон'
+    assert any('ИИ-директор' in c[1] and 'снимки очереди' in c[1] and 'диск полон' in c[1] for c in calls)
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st2.json'))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, vyvod('18:05', okno('work', 'remlab-a8', BUSY)), '') if k == 'bash -s' else (0, '', ''))
+    assert O.main(['--snimok']) == 1 and 'ОШИБКА записи: OSError: диск полон' in capsys.readouterr().out

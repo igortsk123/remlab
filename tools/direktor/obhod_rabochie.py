@@ -740,9 +740,14 @@ def chitat_hod(zapusk_vyvod):
     return out if rc == 0 and isinstance(out, str) else ''
 
 
+SNIMOK_OSHIBKA = None      # причина последнего сбоя записи снимков (r14: не глотать молча) — печатается и уходит директору строкой
+
+
 def zapisat_snimok(stroki, ved, hod):
     """Z180-n33 фаза 2: снимок состояния окон для мер часовой сводки (очередь рабочих, таблица snimki). Только на router и только если очередь доступна;
-    любой сбой — молча мимо: обход от очереди не зависит. → число записанных окон."""
+    сбой обход не роняет (от очереди он не зависит), но причина — в SNIMOK_OSHIBKA и в строке директору. → число записанных окон."""
+    global SNIMOK_OSHIBKA
+    SNIMOK_OSHIBKA = None
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
@@ -754,7 +759,8 @@ def zapisat_snimok(stroki, ved, hod):
             sn.append(dict(s, napravlenie=adr[0] if adr else s.get('napravlenie')))
         Q.zapisat_snimki(Q.otkryt(), sn, veduschie=veduschie)
         return len(sn)
-    except Exception:      # noqa: BLE001
+    except Exception as e:      # noqa: BLE001
+        SNIMOK_OSHIBKA = f'{type(e).__name__}: {e}'[:200]
         return 0
 
 
@@ -793,8 +799,9 @@ def main(argv=None):
     hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
     if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
         hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
-        print(f'снимок: {zapisat_snimok(stroki, ved, hod)} окон')
-        return 0
+        n = zapisat_snimok(stroki, ved, hod)
+        print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
+        return 1 if SNIMOK_OSHIBKA else 0
     if bez_pinkov:
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -803,11 +810,11 @@ def main(argv=None):
     sost = sostoyanie_pinkov()
     sbros_lestnicy(stroki, sost)
     rows = lestnica(stroki, ved, hod, zapusk, teper, sost)
+    zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
-    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
+    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
     zapisat_pinki(sost)
-    zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)
     return 0
 
