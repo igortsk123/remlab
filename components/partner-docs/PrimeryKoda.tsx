@@ -195,11 +195,12 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
       <div className="grid min-w-0 gap-3 md:grid-cols-[260px_minmax(0,1fr)] md:items-start md:gap-5">
         {/* шаги: на ПК столбик, на телефоне ряд с прокруткой и «Шаг N из 4» */}
         <div className="flex min-w-0 flex-col gap-2">
-          <ol className="flex list-none gap-1.5 overflow-x-auto p-0 md:flex-col md:overflow-visible">
+          {/* div, не ol/li: общие стили сайта вне слоёв возвращают цифры и отступы списка — как в «Документации API» у абзацев */}
+          <div role="list" className="flex gap-1.5 overflow-x-auto md:flex-col md:overflow-visible">
             {STEPS.map((s) => {
               const cur = s.n === step;
               return (
-                <li key={s.n} className="flex-none md:flex-auto">
+                <div role="listitem" key={s.n} className="flex-none md:flex-auto">
                   <button
                     type="button"
                     aria-current={cur ? "step" : undefined}
@@ -212,10 +213,10 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
                     </span>
                     <span className="pl-[30px] text-xs text-tertiary">{s.why}</span>
                   </button>
-                </li>
+                </div>
               );
             })}
-          </ol>
+          </div>
           <div aria-hidden className="flex items-center gap-1.5 text-xs text-tertiary md:hidden">
             <b className="mr-1 font-semibold text-secondary">Шаг {step} из 4</b>
             {STEPS.map((s) => (
@@ -233,7 +234,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
               <span aria-live="polite">{copied ? "Скопировано" : "Копировать"}</span>
             </Button>
           </div>
-          <div ref={codeRef} tabIndex={0} aria-label={`Код примера на ${info.aria}`} className="relative max-h-[360px] overflow-auto py-2 font-mono text-xs leading-6 md:max-h-[420px]">
+          <div ref={codeRef} tabIndex={0} aria-label={`Код примера на ${info.aria}`} className="relative max-h-[360px] overflow-auto py-2 font-mono text-xs leading-5 md:max-h-[420px]">
             {lines.map((ln, i) => {
               const n = i + 1;
               const hl = inStep(lang, step, n);
@@ -260,7 +261,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
         <Button color="secondary" size="md" iconLeading={Download01} onPress={() => download(info.file, info.mime + ";charset=utf-8", fileText(lang, apiKey))} className="w-full md:w-auto">
           Скачать {info.file}
         </Button>
-        <Button color="link-color" size="md" onPress={() => download(ZIP_NAME, "application/zip", makeZip(zipFiles(apiKey)) as BlobPart)} className="w-full md:w-auto">
+        <Button color="link-color" size="md" onPress={() => download(ZIP_NAME, "application/zip", makeZip(zipFiles(apiKey)) as BlobPart)} className="min-h-11 w-full md:min-h-0 md:w-auto">
           Все языки · .zip
         </Button>
       </div>

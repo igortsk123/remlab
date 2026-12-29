@@ -173,7 +173,8 @@ export const tocLabel = (text: string): string => text.split(/ \(`/)[0]!.replace
 /** «Примеры кода» (Z177-n55): карточка стоит сразу после «Быстрого старта» и есть в оглавлении под тем же номером. */
 export const PRIMERY_ID = "primery-koda";
 const AFTER_SECTION = "Быстрый старт";
-const DEFAULT_PRIMERY = { serverNone: false, canCreate: false, keysHref: "/lk/klyuchi" };
+/** Открытая страница без входа: ссылок в кабинет нет (кабинет передаёт свой `primery` с адресом раздела ключей). */
+const DEFAULT_PRIMERY = { serverNone: false, canCreate: false, keysHref: null };
 const withPrimery = (items: { id: string; text: string }[]): { id: string; text: string }[] => {
   const i = items.findIndex((t) => tocLabel(t.text) === AFTER_SECTION);
   const p = { id: PRIMERY_ID, text: "Примеры кода" };

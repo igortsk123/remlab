@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import React, { createElement } from "react";
@@ -179,6 +179,9 @@ describe("страница: вкладки, шаги, копирование, с
     expect(h.indexOf("Быстрый старт")).toBeLessThan(h.indexOf("Примеры кода"));
     expect(h.indexOf("Примеры кода")).toBeLessThan(h.lastIndexOf("Все методы"));
     expect(h).toContain('href="#primery-koda"');
+    // открытая страница без входа: ни одной ссылки в кабинет (Caddy на rem-lab пропускает только /partner/api)
+    expect(h).not.toMatch(/href="\/lk\//);
+    expect(h).not.toContain("Ключи →");
   });
 });
 
@@ -189,12 +192,14 @@ describe(".zip без пакетов", () => {
   it("архив читается обычным unzip: пять файлов, содержимое совпадает", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "primery-zip-"));
     const z = path.join(dir, "a.zip");
-    writeFileSync(z, makeZip(zipFiles(NEW_KEY), new Date(Date.UTC(2026, 11, 29, 12, 0, 0))));
     let list = "";
     try {
+      writeFileSync(z, makeZip(zipFiles(NEW_KEY), new Date(Date.UTC(2026, 11, 29, 12, 0, 0))));
       list = execFileSync("python3", ["-I", "-c", "import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print('\\n'.join(n+'|'+str(len(z.read(n))) for n in z.namelist()))", z], { encoding: "utf8" });
     } catch (e) {
       throw new Error("python3 не прочитал архив: " + String(e));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });   // свой каталог теста — убираем за собой
     }
     const names = list.trim().split("\n").map((l) => l.split("|")[0]);
     expect(names).toEqual(LANGS.map((l) => l.file));
