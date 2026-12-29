@@ -6,7 +6,10 @@
 «esc to interrupt»/таймер «… (3m 4s» — занят; «done ЧЧ:ММ AM|PM» — простаивает с этого времени (по часам той же машины).
 Простой ≥ 5 мин → строка ведущему направления этого рабочего в его окно (направление: брифовая строка «[рабочий … ] Zn» из панели → 9-е поле zadachi.tsv → sessii.tsv),
 повтор по одному окну — не чаще раза в 20 мин; директору — сводка «окно → ведущий → простой мин» (вывод скрипта, его читает хук obhod-napominanie).
-Окно ведущего простаивает — строка ему самому. Рабочий без найденной Z — строка только в сводке («ведущий не определён»)."""
+Окно ведущего простаивает — строка ему самому. Рабочий без найденной Z — строка только в сводке («ведущий не определён»).
+
+Z180-n27: ведущий окна — из живых источников, не таблицей. По силе: (1) шапки в панели окна — «[рабочий aN №K от aM] Z…» (№K — направление, aM — окно ведущего) и «[ведущий №K …]» в сообщении ведущего;
+(2) Z → направление (реестр, таблица деления); (3) ХОД на pakardev (последние ~1500 строк): «ЧЧ:ММ c2 → d1, a14 · …» — окно ведущего (из sessii.tsv) стоит перед стрелкой, рабочие — после, позднее упоминание побеждает."""
 import datetime
 import json
 import os
@@ -30,6 +33,8 @@ tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_curr
   printf '%s\n' "$buf" | grep -o '\[рабочий [^]]*\] Z[0-9]*' | tail -1
   echo "@@@M"
   printf '%s\n' "$buf" | grep -oiE '\bz[0-9]{2,3}\b' | tr z Z | tail -60 | sort | uniq -c | sort -rn | head -1
+  echo "@@@V"
+  printf '%s\n' "$buf" | grep -o '\[ведущий №[0-9][^]]*\]' | tail -1
 done
 '''
 
@@ -41,6 +46,10 @@ OBOLOCHKA = re.compile(r'@\S+:\S*\$\s*$')
 IMYA_REMLAB = re.compile(r'remlab-[a-z]\d+\w*')
 FON = re.compile(r'· \d+ (shell|monitor|agent|task|background task)s?\b')      # незаконченная фоновая задача в подвале окна: окно не бросило работу, а ждёт
 BRIF = re.compile(r'\[рабочий ([^\]]*)\] (Z\d+)')
+OT_VEDUSHCHEGO = re.compile(r'\bот\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])')      # «[рабочий a4 №7 от a5]» → a5
+HOD_CMD = 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt'
+HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2})(?:\s*№\d)?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»
+HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
 
 
 def _okna_imena():
@@ -70,18 +79,22 @@ def razbor(vyvod):
             seichas = ln[7:].strip()
         elif ln.startswith('@@@W|'):
             p = ln.split('|', 4)
-            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='')
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='')
             okna.append(tek)
             rezhim = 'tail'
         elif ln.startswith('@@@Z'):
             rezhim = 'z'
         elif ln.startswith('@@@M'):
             rezhim = 'm'
+        elif ln.startswith('@@@V'):
+            rezhim = 'v'
         elif tek is not None:
             if rezhim == 'tail':
                 tek['tail'].append(ln)
             elif ln.strip() and rezhim == 'z':
                 tek['z'] = ln.strip()
+            elif ln.strip() and rezhim == 'v':
+                tek['v'] = ln.strip()
             elif ln.strip():
                 tek['zm'] = ln.split()[-1]          # самый частый номер Zn среди последних упоминаний в окне (запасной способ: бриф уже вышел из прокрутки)
     return seichas, okna
@@ -155,6 +168,33 @@ def vedushchie(put=None):
     return res
 
 
+def korotkoe(okno):
+    """'work:remlab-a14' → 'a14'; 'рабочие:r13' → 'r13'."""
+    return re.sub(r'^remlab-', '', (okno or '').split(':', 1)[-1])
+
+
+def ucheniki_iz_hod(tekst, ved):
+    """Z180-n27: текст ХОД (последние строки) → {окно рабочего 'a14': направление '3'}. Ведущий — окно из vedushchie() перед стрелкой, рабочие — список после неё;
+    строки идут по порядку — позднее упоминание перезаписывает раннее; окна самих ведущих в ученики не пишем; строки, где перед стрелкой не ведущий, пропускаем."""
+    po_oknu = {korotkoe(ok): n for n, (_m, ok) in ved.items()}
+    res = {}
+    for ln in (tekst or '').splitlines():
+        m = HOD_STROKA.match(ln.strip())
+        n = po_oknu.get(m.group('ved')) if m else None
+        if not n:
+            continue
+        rest, pos = m.group('rest'), 0
+        while True:
+            c = HOD_CEL.match(rest, pos)
+            if not c or c.end() == pos:
+                break
+            pos = c.end()
+            w = c.group('w')
+            if w and w not in po_oknu:
+                res[w] = n
+    return res
+
+
 def sobrat(mashina, vyvod):
     """Строки таблицы одной машины: dict(mashina, okno 'сессия:окно', vid, minuty, last, z, napravlenie)."""
     seichas, okna = razbor(vyvod)
@@ -167,7 +207,9 @@ def sobrat(mashina, vyvod):
         z = mz.group(2) if mz else (o['zm'] if re.fullmatch(r'Z\d{2,3}', o.get('zm', '')) else '')
         mn = re.search(r'№(\d)', mz.group(1)) if mz else None      # «[рабочий a4 №7 от a5] Z228»: ведущий сам вписал своё направление в бриф — запасной путь, пока Z нет в реестре
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
-        stroki.append(dict(mashina=mashina, fon=fon, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
+        mv = re.search(r'№(\d)', o.get('v', ''))
+        stroki.append(dict(mashina=mashina, fon=fon, ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -175,11 +217,18 @@ def prostoi(stroki, porog=PORIG_MIN):
     return [s for s in stroki if (s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] >= porog)]
 
 
-def adresat(s, ved):
-    """Кому строка про простой окна s: ведущий её направления; окно само ведущее — оно же. → (N, машина, 'сессия:окно') или None."""
+def adresat(s, ved, hod=None):
+    """Кому строка про простой окна s: ведущий её направления; окно само ведущее — оно же. hod — {окно: N} из ucheniki_iz_hod, последний запасной путь. → (N, машина, 'сессия:окно') или None."""
     for n, (m, ok) in ved.items():
         if m == s['mashina'] and ok == s['okno']:
             return n, m, ok
+    n = s.get('vedN')                                                    # (1) «[ведущий №K …]» в панели
+    if n and n in ved:
+        return (n, *ved[n])
+    if s.get('ot'):                                                      # (1) «[рабочий aN №K от aM]»: aM — окно ведущего
+        for n, (m, ok) in ved.items():
+            if korotkoe(ok) == s['ot']:
+                return n, m, ok
     n = s.get('napravlenie')
     if n and n in ved:
         return (n, *ved[n])
@@ -188,6 +237,9 @@ def adresat(s, ved):
         for n, (m, ok) in ved.items():
             if m == s['mashina'] and ok == mw.group(1):
                 return n, m, ok
+    n = (hod or {}).get(korotkoe(s['okno']))                             # (3) ХОД: кого ведущий называл после стрелки
+    if n and n in ved:
+        return (n, *ved[n])
     return None
 
 
@@ -222,12 +274,12 @@ def zapisat_pinki(d):
         pass
 
 
-def razoslat(spisok, ved, zapusk, teper, povtor_min=POVTOR_MIN, sost=None):
+def razoslat(spisok, ved, zapusk, teper, povtor_min=POVTOR_MIN, sost=None, hod=None):
     """Строки ведущим по списку простоев. zapusk(машина, команда, вход) → код. Не чаще раза в povtor_min мин на окно. → [(строка простоя, адресат, итог)]."""
     sost = sostoyanie_pinkov() if sost is None else sost
     itogi = []
     for s in spisok:
-        adr = adresat(s, ved)
+        adr = adresat(s, ved, hod)
         if not adr:
             itogi.append((s, None, 'ведущий не определён'))
             continue
@@ -321,6 +373,15 @@ def pechat(stroki, oshibki, itogi, pech=print):
         pech('❗ ни одного окна рабочих не найдено')
 
 
+def chitat_hod(zapusk_vyvod):
+    """ХОД с pakardev одним запросом за обход → текст; недоступен (любая ошибка) — '' (обход не падает, окна без ведущего остаются «не определён»)."""
+    try:
+        rc, out = zapusk_vyvod('pakardev', HOD_CMD, '')
+    except Exception:  # noqa: BLE001
+        return ''
+    return out if rc == 0 and isinstance(out, str) else ''
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     bez_pinkov = '--bez-pinkov' in argv
@@ -340,10 +401,12 @@ def main(argv=None):
         return 0
     itogi = []
     spisok = prostoi(stroki)
+    ved = vedushchie()
+    hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
     if bez_pinkov:
-        itogi = [(s, adresat(s, vedushchie()), 'не пинали (--bez-pinkov)') for s in spisok]
+        itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
     else:
-        itogi = razoslat(spisok, vedushchie(), lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], teper)
+        itogi = razoslat(spisok, ved, lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], teper, hod=hod)
     pechat(stroki, oshibki, itogi)
     return 0
 

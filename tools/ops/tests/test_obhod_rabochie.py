@@ -23,8 +23,8 @@ BUSY = ['● Правлю тест', '✢ Manifesting… (3m 4s · ↓ 3.6k toke
 IDLE = ['● Готово, сдал', '✻ Cooked for 21s · done {t}', '❯ ', '  ⏵⏵ auto mode on (shift+tab to cycle)']
 
 
-def okno(s, n, tail, z='', cwd=REMLAB, i='@1', zm=''):
-    return f'@@@W|{s}|{n}|{i}|{cwd}\n' + '\n'.join(tail) + f'\n@@@Z\n{z}\n@@@M\n{zm}\n'
+def okno(s, n, tail, z='', cwd=REMLAB, i='@1', zm='', v=''):
+    return f'@@@W|{s}|{n}|{i}|{cwd}\n' + '\n'.join(tail) + f'\n@@@Z\n{z}\n@@@M\n{zm}\n@@@V\n{v}\n'
 
 
 def vyvod(now, *okna):
@@ -227,6 +227,187 @@ def test_z_iz_chastogo_upominaniya_kogda_brifa_net_v_prokrutke(tmp_path, monkeyp
 
 def test_snippet_upominaniya_z_v_lyubom_registre():
     assert '@@@M' in O.SNIPPET and 'grep -oiE' in O.SNIPPET and 'tr z Z' in O.SNIPPET
+
+
+# ───────────── Z180-n27: ведущий окна из живых источников (шапка → Z → ХОД) ─────────────
+VED7 = {'1': ('router', 'рабочие:r13'), '2': ('algor', 'work:remlab-a2'), '3': ('common', 'common:remlab-c2'), '4': ('common', 'common:remlab-c1'),
+        '5': ('router', 'рабочие:r12'), '6': ('common', 'common:remlab-c3'), '7': ('algor', 'work:remlab-a5')}
+
+# строки ХОД как они есть (формат — «ведущий → рабочие · текст», время с «[]» и без, номер сообщения, №K после окна) → кого и чьим учеником записываем
+HOD_STROKI = [
+    ('19:00 c2 → a8, a14, a11, a10, c1 …', {'a8': '3', 'a14': '3', 'a11': '3', 'a10': '3'}),                  # c1 — сам ведущий, в ученики не идёт
+    ('19:50 c2 → d1, a14, a16 · очередь выдана', {'d1': '3', 'a14': '3', 'a16': '3'}),
+    ('19:55 c2 → a11, a8, a16 · решение директора по отметкам принято', {'a11': '3', 'a8': '3', 'a16': '3'}),
+    ('19:46 c2 → директору, c3 · базу для d1 поднимать НЕ нужно: d1 держит свою', {}),                         # адресное слово пропущено, c3 — ведущий, d1 после «·» — текст
+    ('19:51 c2 → директору · a11 не стоял: сделал защиту', {}),                                                 # «·» обрывает список
+    ('19:47 c2 → директору, a14, ведущим, a16 · итог', {'a14': '3', 'a16': '3'}),                               # адресные слова не рвут список
+    ('[19:57] №90 · c2 → a14 · n17 готово', {'a14': '3'}),                                                      # номер сообщения перед ведущим
+    ('[19:43] c1 №4 → r13 №1, r14: n18б уже внутри пакета C', {'r14': '4'}),                                    # r13 №1 — ведущий
+    ('[19:52] c1 №4 → c3 №6, a5 №7, c2 №3: порядок очередей изменён', {}),                                     # одни ведущие
+    ('19:31 c1 → a1: принято в очередь', {'a1': '4'}),
+    ('19:20 a5 №7 → a9, a12, a3 · очередь на вечер', {'a9': '7', 'a12': '7', 'a3': '7'}),
+    ('19:21 a5 №7 → a5w1, a5w2 · помощники', {'a5w1': '7', 'a5w2': '7'}),
+    ('19:30 a2 → a7, a13, c4 · разбор', {'a7': '2', 'a13': '2', 'c4': '2'}),
+    ('[19:30] №5 r12 → a4 · проверь тур', {'a4': '5'}),                                                         # «№5» перед окном — номер направления
+    ('19:33 c2 → a8 и a14 готово', {'a8': '3', 'a14': '3'}),
+    ('19:34 c2 → a14-n59 ветка не окно', {}),
+    ('[19:56] №5 r12 → директору: ❓498 принято', {}),
+    ('19:51 a5 №7 → директору: a9 запущена (esc-статус работает)', {}),                                         # после «:» — текст
+    ('[19:35] c3 №6 → хозяевам папок на cpu1 (a7, c4, a2, a4)', {}),                                           # постороннее слово — стоп
+    ('19:42 a8 → c2: n56 цикл 2 читающая приёмка готова', {}),                                                  # перед стрелкой рабочий — не ведущий
+    ('[19:51] a11 → a14: подключи otmetkaDopusk', {}),
+    ('[19:54] №90 · c4 → a2 · n17 НОЖКИ ЦВЕТОМ С ФОТО', {}),                                                    # №90 — номер сообщения, c4 — рабочий
+    ('[19:54] a1 → c1, c2 · cpu1 свободно 14 ГБ', {}),
+    ('19:42 a9 №7 для a5 Z264 готово: файл', {}),
+    ('просто текст без стрелки c2 → a8', {}),
+]
+
+
+@pytest.mark.parametrize('stroka_hod, ozhidanie', HOD_STROKI)
+def test_ucheniki_iz_hod_kazhdaya_stroka(stroka_hod, ozhidanie):
+    assert O.ucheniki_iz_hod(stroka_hod, VED7) == ozhidanie
+
+
+def test_ucheniki_iz_hod_pozdnee_upominanie_pobezhdaet():
+    t = '19:00 c2 → a14, a8 · раз\n19:30 c1 → a14 · два\n19:40 a2 → a8 · три\n[19:50] a5 №7 → a14\n'
+    assert O.ucheniki_iz_hod(t, VED7) == {'a14': '7', 'a8': '2'}
+    assert O.ucheniki_iz_hod('19:30 c1 → a14\n19:00 c2 → a14\n', VED7) == {'a14': '3'}      # по порядку строк в файле, не по цифрам времени (ночью часы идут по кругу)
+
+
+def test_ucheniki_iz_hod_vedushchij_ne_uchenik_dazhe_pri_upominanii():
+    r = O.ucheniki_iz_hod('19:00 c2 → c1, a5, r13, r12, c3, a2, a14\n', VED7)
+    assert r == {'a14': '3'}
+
+
+def test_ucheniki_iz_hod_pustoj_i_net_vedushchih():
+    assert O.ucheniki_iz_hod('', VED7) == {} and O.ucheniki_iz_hod(None, VED7) == {}
+    assert O.ucheniki_iz_hod('19:00 c2 → a14\n', {}) == {}
+
+
+def test_ucheniki_iz_hod_okno_vedushchego_bez_remlab_i_s_nim():
+    ved = {'3': ('common', 'common:remlab-c2'), '1': ('router', 'рабочие:r13')}
+    assert O.ucheniki_iz_hod('19:00 c2 → a1\n19:01 r13 → a2\n', ved) == {'a1': '3', 'a2': '1'}
+
+
+def dlya_hod(okno_, **kw):
+    return dict(mashina=kw.pop('mashina', 'algor'), okno=okno_, vid='prostoj', minuty=25, last='', z=kw.pop('z', ''), napravlenie=kw.pop('n', None), **kw)
+
+
+def test_adresat_zapasnoj_put_po_hod():
+    hod = O.ucheniki_iz_hod('19:00 c2 → a8, a14, a10, a11\n19:01 c1 → a1\n19:02 a2 → a7, a13, c4\n19:03 r12 → a4\n19:04 a5 №7 → a3, a9, a12\n', VED7)
+    assert O.adresat(dlya_hod('work:remlab-a14'), VED7, hod) == ('3', 'common', 'common:remlab-c2')
+    assert O.adresat(dlya_hod('work:remlab-a1'), VED7, hod) == ('4', 'common', 'common:remlab-c1')
+    assert O.adresat(dlya_hod('work:remlab-a13'), VED7, hod) == ('2', 'algor', 'work:remlab-a2')
+    assert O.adresat(dlya_hod('work:remlab-a4'), VED7, hod) == ('5', 'router', 'рабочие:r12')
+    assert O.adresat(dlya_hod('work:remlab-a3'), VED7, hod) == ('7', 'algor', 'work:remlab-a5')
+    assert O.adresat(dlya_hod('common:remlab-a10'), VED7, hod) == ('3', 'common', 'common:remlab-c2')       # окно на другой машине: ведущий тот же
+    assert O.adresat(dlya_hod('work:remlab-a99'), VED7, hod) is None
+    assert O.adresat(dlya_hod('work:remlab-a14'), VED7) is None and O.adresat(dlya_hod('work:remlab-a14'), VED7, {}) is None
+
+
+def test_adresat_hod_ne_sil_nee_reestra_pomoshchnika_i_samogo_vedushchego():
+    hod = {'a14': '2', 'a5w1': '2', 'a2': '1'}
+    assert O.adresat(dlya_hod('work:remlab-a14', n='3'), VED7, hod)[0] == '3'                                  # реестр/деление сильнее ХОД
+    assert O.adresat(dlya_hod('work:remlab-a5w1'), VED7, hod)[0] == '7'                                        # помощник — ведущему по имени
+    assert O.adresat(dlya_hod('work:remlab-a2'), VED7, hod)[0] == '2'                                          # окно само ведущее — строка ему
+    assert O.adresat(dlya_hod('work:remlab-a14'), VED7, {'a14': '9'}) is None                                  # направления нет среди ведущих — не угадываем
+
+
+def test_shapka_ot_aM_silnee_hod_i_reestra():
+    out = vyvod('18:05', okno('work', 'remlab-a14', prostoj('5:40 PM'), z='[рабочий a14 №3 от c2] Z177'), okno('work', 'remlab-a3', prostoj('5:40 PM'), z='[рабочий a3 №7 от a5] Z228'),
+                okno('work', 'remlab-a9', prostoj('5:40 PM'), z='[рабочий a9 algor] Z9999'))
+    s = {x['okno']: x for x in O.sobrat('algor', out)}
+    assert s['work:remlab-a14']['ot'] == 'c2' and s['work:remlab-a3']['ot'] == 'a5' and s['work:remlab-a9']['ot'] is None
+    hod = {'a3': '3', 'a14': '1', 'a9': '4'}                                                                   # ХОД спорит с шапкой — выигрывает шапка
+    assert O.adresat(s['work:remlab-a14'], VED7, hod) == ('3', 'common', 'common:remlab-c2')
+    assert O.adresat(s['work:remlab-a3'], VED7, hod) == ('7', 'algor', 'work:remlab-a5')
+    assert O.adresat(s['work:remlab-a9'], VED7, hod) == ('4', 'common', 'common:remlab-c1')                    # шапки «от» нет — ХОД
+    reestr = dict(s['work:remlab-a3'], napravlenie='1')                                                        # реестр говорит 1, шапка — a5: шапка (1) сильнее Z (2)
+    assert O.adresat(reestr, VED7, hod) == ('7', 'algor', 'work:remlab-a5')
+
+
+def test_shapka_vedushchij_nomer_iz_soobshcheniya_vedushchego():
+    out = vyvod('18:05', okno('work', 'remlab-a11', prostoj('5:40 PM'), v='[ведущий №3 c2]'), okno('work', 'remlab-a12', prostoj('5:40 PM'), v=''))
+    assert '@@@V' in O.SNIPPET and "grep -o '\\[ведущий №" in O.SNIPPET
+    s = {x['okno']: x for x in O.sobrat('algor', out)}
+    assert s['work:remlab-a11']['vedN'] == '3' and s['work:remlab-a12']['vedN'] is None
+    assert O.adresat(s['work:remlab-a11'], VED7, {'a11': '4'}) == ('3', 'common', 'common:remlab-c2')
+    assert O.adresat(dlya_hod('work:remlab-a11', vedN='9'), VED7, {'a11': '4'})[0] == '4'                    # №K не из ведущих — не берём, идём дальше по источникам
+
+
+def test_ot_aM_ne_ves_tekst_i_ne_vetka():
+    assert O.OT_VEDUSHCHEGO.search('a4 №7 от a5').group(1) == 'a5'
+    assert O.OT_VEDUSHCHEGO.search('a4 №7 от remlab-c2').group(1) == 'c2'
+    assert O.OT_VEDUSHCHEGO.search('a4 №7 от a5w1').group(1) == 'a5w1'
+    assert O.OT_VEDUSHCHEGO.search('a4 algor') is None and O.OT_VEDUSHCHEGO.search('a4 от a5-n3') is None
+
+
+def test_razoslat_pinaet_po_hod_a_bez_hod_pishet_ne_opredelen(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    vyzovy = []
+
+    def zapusk(m, kom, vhod):
+        vyzovy.append((m, kom))
+        return 0
+
+    s = dlya_hod('work:remlab-a14', z='')
+    assert O.razoslat([s], VED7, zapusk, 1e6)[0][2] == 'ведущий не определён' and vyzovy == []
+    r = O.razoslat([s], VED7, zapusk, 1e6, hod={'a14': '3'})[0]
+    assert r[1] == ('3', 'common', 'common:remlab-c2') and r[2] == 'отправлено' and vyzovy[0][0] == 'common' and 'remlab-c2' in vyzovy[0][1]
+
+
+def test_chitat_hod_nedostupen_ne_padaet():
+    assert O.chitat_hod(lambda m, k, v: (0, '19:00 c2 → a14\n')) == '19:00 c2 → a14\n'
+    assert O.chitat_hod(lambda m, k, v: (20, '')) == '' and O.chitat_hod(lambda m, k, v: (1, 'мусор')) == ''
+    assert O.chitat_hod(lambda m, k, v: (0, None)) == ''
+
+    def upal(m, k, v):
+        raise OSError('нет связи')
+
+    assert O.chitat_hod(upal) == ''
+    vyz = []
+    O.chitat_hod(lambda m, k, v: vyz.append((m, k)) or (0, ''))
+    assert vyz == [('pakardev', 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt')]
+
+
+def _main_bez_pinkov(tmp_path, monkeypatch, capsys, hod_otvet):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    out = vyvod('18:05', okno('work', 'remlab-a14', prostoj('5:40 PM')), okno('work', 'remlab-a8', prostoj('5:40 PM')), okno('work', 'remlab-a2', prostoj('5:40 PM')))
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append(m)
+        return (0, out, '') if m == 'algor' else hod_otvet
+
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main(['--bez-pinkov']) == 0
+    return capsys.readouterr().out, calls
+
+
+def test_main_hod_odin_raz_za_obhod_i_tablica(tmp_path, monkeypatch, capsys):
+    txt, calls = _main_bez_pinkov(tmp_path, monkeypatch, capsys, (0, '19:00 c2 → a14, a8 · очередь\n19:10 c1 → a8\n', ''))
+    assert calls.count('pakardev') == 1
+    assert 'algor work:remlab-a14 → №3 common:remlab-c2 → 25 мин' in txt and 'algor work:remlab-a8 → №4 common:remlab-c1 → 25 мин' in txt
+    assert 'algor work:remlab-a2 → №2 work:remlab-a2 → 25 мин' in txt                                          # окно ведущего — строка ему самому
+
+
+def test_main_hod_nedostupen_obhod_ne_padaet(tmp_path, monkeypatch, capsys):
+    txt, calls = _main_bez_pinkov(tmp_path, monkeypatch, capsys, (20, '', 'нет связи'))
+    assert 'algor work:remlab-a14 → ведущий не определён' in txt and 'algor work:remlab-a8 → ведущий не определён' in txt
+    assert 'work:remlab-a2 → №2' in txt
+
+
+def test_main_hod_ne_zaprashivaetsya_esli_nikto_ne_stoit(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    calls = []
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: calls.append(m) or (0, vyvod('18:05', okno('work', 'remlab-a14', BUSY)), ''))
+    assert O.main(['--bez-pinkov']) == 0 and calls == ['algor']
 
 
 def test_pomoshchnik_vedushchego_pinaetsya_cherez_ego_vedushchego():
