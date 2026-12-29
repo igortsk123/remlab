@@ -4,7 +4,7 @@
 Теперь: каждая машина (router, algor, common, pakardev) опрашивается одной командой по цепочке ssh из napr.zapusk (как доставка ведущим); не ответила — ❗ строка,
 а не молчаливый ноль. Окно remlab — по правилу ad2/okna_imena.okno_rabochego (+ окна remlab-a5w1: допуск имени). Состояние окна — по последним строкам панели:
 «esc to interrupt»/таймер «… (3m 4s» — занят; «done ЧЧ:ММ AM|PM» — простаивает с этого времени (по часам той же машины).
-Простой ≥ 10 мин → строка ведущему направления этого рабочего в его окно (направление: брифовая строка «[рабочий … ] Zn» из панели → 9-е поле zadachi.tsv → sessii.tsv),
+Простой ≥ 5 мин → строка ведущему направления этого рабочего в его окно (направление: брифовая строка «[рабочий … ] Zn» из панели → 9-е поле zadachi.tsv → sessii.tsv),
 повтор по одному окну — не чаще раза в 20 мин; директору — сводка «окно → ведущий → простой мин» (вывод скрипта, его читает хук obhod-napominanie).
 Окно ведущего простаивает — строка ему самому. Рабочий без найденной Z — строка только в сводке («ведущий не определён»)."""
 import datetime
@@ -16,7 +16,7 @@ import sys
 
 PROEKT = os.environ.get('OBHOD_PROEKT') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # корень репозитория (рядом с tools/)
 MASHINY = ('router', 'algor', 'common', 'pakardev')
-PORIG_MIN = 10
+PORIG_MIN = 5          # директор 19:12 (владелец TG 865): порог простоя 5 мин
 POVTOR_MIN = 20
 STATE = '~/.local/state/remlab/obhod-rabochie-pinki.json'
 ZADACHI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab/zadachi.tsv')
@@ -301,9 +301,9 @@ def pechat(stroki, oshibki, itogi, pech=print):
     pech(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Окон remlab {len(stroki)}: ' + ' · '.join(f'{m} {cnt(m)}' for m in MASHINY))
     for o in oshibki:
         pech(f'❗ {o}')
-    pech('=== ПРОСТОЙ ≥ 10 МИН (окно → ведущий → простой мин → строка ведущему) ===')
+    pech('=== ПРОСТОЙ ≥ 5 МИН (окно → ведущий → простой мин → строка ведущему) ===')
     if not itogi:
-        pech('нет окон, простаивающих ≥ 10 мин')
+        pech('нет окон, простаивающих ≥ 5 мин')
     for s, adr, itog in sorted(itogi, key=lambda x: -(x[0]['minuty'] or 0)):
         ved = f'№{adr[0]} {adr[2]}' if adr else 'ведущий не определён'
         pech(f'❗ {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' → {ved} → {s["minuty"]} мин → {itog}')

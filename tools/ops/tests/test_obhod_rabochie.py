@@ -100,8 +100,8 @@ def test_adresat_rabochego_vedushchego_i_neizvestnogo():
     assert O.adresat(stroka(n='9'), VED) is None
 
 
-def test_prostoi_porog_10_min():
-    ss = [stroka(mins=9), stroka(okno_='a', mins=10), stroka(okno_='b', mins=45), stroka(okno_='c', vid='zanyat', mins=None), stroka(okno_='d', vid='zhdet', mins=None)]
+def test_prostoi_porog_5_min():
+    ss = [stroka(mins=4), stroka(okno_='a', mins=5), stroka(okno_='b', mins=45), stroka(okno_='c', vid='zanyat', mins=None), stroka(okno_='d', vid='zhdet', mins=None)]
     assert sorted(s['okno'] for s in O.prostoi(ss)) == ['a', 'b']
 
 
