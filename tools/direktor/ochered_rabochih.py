@@ -2,7 +2,7 @@
 """Очередь задач рабочим (Z180-n33, фаза 2; владелец TG 873/890/903/904, Astra napr1 29.12 — T-20261229-astra-prostoj/otvet.md).
 
 Один файл SQLite на router ВНЕ репозитория (`~/.local/share/remlab/ochered-rabochih.sqlite`) на все семь направлений. Единственный писатель — эта программа
-(`ochered-rabochih`, запускается на router; с других машин — `ssh common@192.168.0.195 ochered-rabochih …`): каждая запись — одна транзакция BEGIN IMMEDIATE,
+(`ochered-rabochih`, запускается на router; с других машин — `ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …`): каждая запись — одна транзакция BEGIN IMMEDIATE,
 захват задачи неделимый — двое одновременно одну задачу не возьмут. Ведущий добавляет, рабочий берёт/сдаёт, сторож (obhod_rabochie) только читает.
 
 Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
@@ -264,7 +264,7 @@ def main(argv=None):
               'sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
-        print('очередь живёт на router: ssh common@192.168.0.195 ochered-rabochih …')
+        print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
         return 5
     kom = a.pop(0)
     kto = _arg(a, '--kto', '')

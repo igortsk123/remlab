@@ -201,7 +201,7 @@ def test_komandnaya_stroka_ves_krug_i_kody(capsys):
 def test_ne_na_router_ne_pishem(monkeypatch, capsys):
     monkeypatch.delenv('OCHERED_DB')
     monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'algor')
-    assert Q.dostupna() is False and Q.main(['spisok']) == 5 and 'ssh common@192.168.0.195' in capsys.readouterr().out
+    assert Q.dostupna() is False and Q.main(['spisok']) == 5 and 'common@192.168.0.195 /home/common/.local/bin/ochered-rabochih' in capsys.readouterr().out
     monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'router')
     assert Q.dostupna() is True
 
