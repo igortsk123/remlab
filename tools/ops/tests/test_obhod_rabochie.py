@@ -865,3 +865,18 @@ def test_lestnica_nedavno_pinali_vedushchego_ne_schitaetsya_otpravlennym_i_direk
     assert r['ved'].endswith('недавно пинали') and 'r2' not in sost['lest algor work:remlab-a8']      # ступень не закрыта — повторим, когда можно
     assert 'ведущему №3: нет' in r['dir'] and 'ведущему №3: да' not in r['dir']
     assert O.lestnica([s], VED7, {}, zapusk, 1e6 + 1300, sost)[0]['ved'].endswith('отправлено') and sost['lest algor work:remlab-a8']['r2_itog'] == 'отправлено'
+
+
+# ───────────── Z180-n33 1в: ловушка «Running now» в прозе (директор 21:31) ─────────────
+PROZA = ['● Running now — запускаю тесты, потом Sautéing… и Running tests дальше', '  Running now: ещё раз проверю; esc to interrupt не нужен', '  идёт Cogitating… вроде (как обычно)', '❯ ', '  ⏵⏵ bypass permissions on · done 05:30 PM']
+
+
+def test_proza_s_running_now_i_ing_ne_rabota_okno_prostoj():
+    assert O.sostoyanie(PROZA, '06:00')[0] == 'prostoj'
+    assert O.sostoyanie(['● Сейчас Running… (12s) в логе было', '❯ ', '  done 05:30 PM'], '06:00')[0] == 'prostoj'      # строка ответа «● …» — не спиннер
+    assert O.sostoyanie(['  Окно пишет: «esc to interrupt» — признак работы', '❯ ', '  done 05:30 PM'], '06:00')[0] == 'prostoj'      # цитата в кавычках
+
+
+def test_spinner_i_running_s_taimerom_i_esc_to_interrupt_ostayutsya_rabotoj():
+    for ln in ('✻ Cogitating… (3m 4s · ↓ 1.2k tokens)', '  ⎿  Running… (12s)', '  · Running tests… · 45s', '  ⏵⏵ accept edits on · esc to interrupt', '✶ Thinking… (5s · esc to interrupt)'):
+        assert O.sostoyanie(['● ответ', ln, '❯ ', '  done 05:30 PM'], '06:00')[0] == 'zanyat', ln

@@ -130,6 +130,21 @@ def razbor(vyvod):
     return seichas, okna
 
 
+SPINNER = re.compile(r'… \((?:\d+m )?\d+s|\bRunning\b[^\n]{0,60}?(?:…|\.\.\.)\s*(?:\(|·)\s*(?:\d+m )?\d+s')      # «✻ Thinking… (3m 4s · …)», «Running… (12s)», «Running… · 12s»
+ESC_PRERVAT = re.compile(r'(?:^\s*|[·(]\s*)esc to interrupt\s*(?:[)·]|$)')      # подвал/спиннер: «· esc to interrupt», «(… · esc to interrupt)»; в тексте фразы — нет
+
+
+def rabotaet(stroki):
+    """Z180-n33 (директор 21:31): признак работы — ТОЛЬКО спиннер «… (Nm Ns» / «Running… · Ns» / «esc to interrupt» вне кавычек. Слова «Running now», «…ing…» в прозе ответа
+    (строки «● …» и их продолжения без таймера) работой не считаются: окно a5 стояло 22 мин невидимо. Строка ответа «● …» признаком не бывает — спиннер её не начинает."""
+    for x in stroki:
+        if x.lstrip().startswith('● '):
+            continue
+        if SPINNER.search(x) or ESC_PRERVAT.search(x):
+            return True
+    return False
+
+
 def sostoyanie(tail, seichas_hm, prompt_e=None):
     """→ (vid, minuty|None, posledniy ход). vid: zanyat | prostoj | vstavka | dialog | zakryt | zhdet. minuty — только у prostoj (по «done ЧЧ:ММ AM|PM» и часам машины)."""
     stroki = [x for x in tail if x.strip()]
@@ -141,7 +156,7 @@ def sostoyanie(tail, seichas_hm, prompt_e=None):
         return 'dialog', None, last
     if SZHATIE.search(t):      # Z180-n33: сжимает контекст — не простой, не будим
         return 'szhatie', None, last
-    if 'esc to interrupt' in t or TIMER.search(t):
+    if rabotaet(stroki[-12:]):
         return 'zanyat', None, last
     m = None
     for m in DONE.finditer(t):
