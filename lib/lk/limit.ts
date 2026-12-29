@@ -15,13 +15,13 @@ import { NO_CONTRACT, dogovorOf, osnovanieDogovora } from "@/lib/partner/dogovor
 
 type Raw = {
   name: string; low_mail: boolean; remaining: number; total: number; last_topup: number | null; issued_at: string | null; mail_sent: boolean;
-  paid_ever: boolean; legal_name: string | null; inn: string | null; kpp: string | null;
+  paid_ever: boolean; legal_name: string | null; inn: string | null; kpp: string | null; contract_no: string | null; contract_date: string | null;
 };
 
 export async function lkLimit(partnerId: string): Promise<LimitData | null> {
   await burnExpiredFor(partnerId);   // срок вышел — сгорело новой строкой журнала, остаток ниже уже без него (срок пакета 12 мес)
   const [p] = await rows<Raw>(sql`
-    select p.name, p.low_mail, p.legal_name, p.inn, p.kpp,
+    select p.name, p.low_mail, p.legal_name, p.inn, p.kpp, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date,
       exists (select 1 from partner_limit_ledger x where x.partner_id = p.id and x.kind = 'paid') as paid_ever,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ${TOPUP_KINDS}), 0)::int as total,
@@ -60,6 +60,7 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     burned,
     nearest: nearestExpiry(packs),
     buyer: { name: p.legal_name ?? "", inn: p.inn ?? "", kpp: p.kpp ?? "" },
+    needContract: dogovorOf(p.contract_no, p.contract_date) === null,   // то же условие, что отказ `requestTopup` (no_contract): экран показывает заранее
   };
 }
 

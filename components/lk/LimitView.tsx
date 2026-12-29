@@ -10,7 +10,7 @@ import { BUYER_TEXT } from "@/contracts/partner-api";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num } from "@/lib/admin/partners-view";
 import { fmtDate } from "@/lib/lk/dates";
-import { PACK_NAME, barHeights, plan, qtyForTier, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState, type PackageLeft } from "@/lib/lk/limit-view";
+import { NO_CONTRACT_TEXT, PACK_NAME, barHeights, plan, qtyForTier, shortDate, tiers, total14, barPercent, legendLow, limitNumbers, type LimitData, type LimitState, type PackageLeft } from "@/lib/lk/limit-view";
 import { InvoiceLink, TopupDialog, type SentRequest } from "@/components/lk/TopupDialog";
 
 const FILL: Record<LimitState, string> = { active: "bg-brand-solid", low: "bg-[var(--color-bg-warning-solid)]", exhausted: "bg-error-solid" };
@@ -39,6 +39,20 @@ export function Summary({ state, remaining, size }: { state: LimitState; remaini
   );
 }
 
+/** «Пополнить» — одна кнопка на все места экрана (шапка, полоса «мало/закончился», низ на телефоне). Нет договора — неактивна (Z177-n46): счёт по договору. */
+export function TopupButton({ needContract, onPress, size = "md", className }: { needContract: boolean; onPress: () => void; size?: "sm" | "md"; className?: string }) {
+  return (
+    <Button size={size} color="primary" onPress={onPress} isDisabled={needContract} className={className}>
+      Пополнить
+    </Button>
+  );
+}
+
+/** Подпись у неактивной «Пополнить»: почему нельзя и что делать. */
+export function NoContractNote({ className = "" }: { className?: string }) {
+  return <p role="status" className={`note ${className}`} data-testid="lk-nuzhen-dogovor">{NO_CONTRACT_TEXT.ru}</p>;
+}
+
 function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
   if (d.state === "active") return null;
   const out = d.state === "exhausted";
@@ -54,9 +68,7 @@ function Banner({ d, onTopup }: { d: LimitData; onTopup: () => void }) {
             : `Осталось ${num(d.remaining)} из ${num(d.size)}. ${d.mailSent ? "Мы написали вам на почту. " : ""}Чтобы приём не остановился, пополните лимит.`}
         </p>
       </div>
-      <Button size="sm" color="primary" onPress={onTopup} className="w-full md:w-auto">
-        Пополнить
-      </Button>
+      <TopupButton size="sm" needContract={d.needContract} onPress={onTopup} className="w-full md:w-auto" />
     </div>
   );
 }
@@ -112,18 +124,18 @@ function Days({ d }: { d: LimitData }) {
 }
 
 /** Тарифная сетка: цена за планировку зависит от объёма пакета и фиксируется на весь пакет (п. 2.1–2.2 договора). Плитка — быстрый выбор объёма для счёта. */
-function Prices({ onPick }: { onPick: (qty: number) => void }) {
+function Prices({ onPick, disabled }: { onPick: (qty: number) => void; disabled: boolean }) {
   const all = tiers();
   return (
     <div className="card flex flex-col gap-4">
       <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка</div>
       <p className="text-sm text-tertiary">
         Цена за планировку зависит от объёма пакета, который вы покупаете: чем больше пакет — тем дешевле каждая планировка. Цена фиксируется на весь пакет.
-        Выберите объём — выставим счёт.
+        {disabled ? NO_CONTRACT_TEXT.ru : "Выберите объём — выставим счёт."}
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {all.map((t, i) => (
-          <Button key={t.from} size="md" color="secondary" className="min-h-16 flex-col items-start justify-center gap-0 px-3 py-2 text-left" onPress={() => onPick(qtyForTier(i))}>
+          <Button key={t.from} size="md" color="secondary" className="min-h-16 flex-col items-start justify-center gap-0 px-3 py-2 text-left" isDisabled={disabled} onPress={() => onPick(qtyForTier(i))}>
             <span className="text-xs font-normal text-tertiary">{t.label} шт.</span>
             <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
           </Button>
@@ -158,7 +170,7 @@ function Packages({ list }: { list: PackageLeft[] }) {
   );
 }
 
-/** `readOnly` — компания остановлена (Р2): остаток и тарифы видны, «Пополнить» и счёт скрыты. */
+/** `readOnly` — компания остановлена (Р2): остаток и тарифы видны, «Пополнить» и счёт скрыты. Нет договора (`needContract`) — «Пополнить» и плитки цен неактивны, подпись «Счёт выставим после договора» (Z177-n46). */
 export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [d, setD] = useState<LimitData | null>(null);
   const [failed, setFailed] = useState(false);
@@ -187,11 +199,7 @@ export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
         <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Лимит</div>
         <p className="mt-1 text-sm text-tertiary">Пакет планировок: сколько осталось</p>
       </div>
-      {onTopup && (
-        <Button size="md" color="primary" onPress={onTopup} className="hidden md:inline-flex">
-          Пополнить
-        </Button>
-      )}
+      {onTopup && <TopupButton needContract={d?.needContract === true} onPress={onTopup} className="hidden md:inline-flex" />}
     </div>
   );
 
@@ -232,6 +240,7 @@ export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
     <div className="flex flex-col gap-6">
       {header(readOnly ? undefined : open)}
       {readOnly ? <p role="status" className="note" data-testid="lk-readonly">Работа с вашей компанией остановлена: остаток виден, пополнить лимит нельзя. Напишите менеджеру.</p> : <Banner d={d} onTopup={open} />}
+      {!readOnly && d.needContract && <NoContractNote />}
 
       <section className="card flex flex-col gap-4" aria-label="Пакет">
         <div>
@@ -241,7 +250,7 @@ export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
           </p>
         </div>
         {empty ? (
-          <p className="note">{readOnly ? "Планировки ещё не выданы." : "Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату."}</p>
+          <p className="note">{readOnly ? "Планировки ещё не выданы." : d.needContract ? "Планировки ещё не выданы." : "Планировки ещё не выданы. Нажмите «Пополнить» — выставим счёт на оплату."}</p>
         ) : (
           <>
             <Summary state={d.state} remaining={d.remaining} size={d.size} />
@@ -276,11 +285,10 @@ export function LimitView({ readOnly = false }: { readOnly?: boolean } = {}) {
 
       {!readOnly && (
         <>
-          <Prices onPick={setDialog} />
+          <Prices onPick={setDialog} disabled={d.needContract} />
 
-          <Button size="md" color="primary" onPress={open} className="w-full md:hidden">
-            Пополнить
-          </Button>
+          <TopupButton needContract={d.needContract} onPress={open} className="w-full md:hidden" />
+          {d.needContract && <p className="-mt-3 text-sm text-tertiary md:hidden">{NO_CONTRACT_TEXT.ru}</p>}
 
           <TopupDialog open={dialog !== null} initialQty={dialog ?? 10} buyer={d.buyer} onClose={() => setDialog(null)} onSent={sent} />
         </>

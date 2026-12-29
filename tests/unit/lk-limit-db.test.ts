@@ -270,13 +270,15 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
       await pg`update partners set contract_no = ${no}, contract_date = null where id = ${a.id}`;
       invoices.length = 0;
       const last = ((await pg`select last_value::int as last from partner_invoice_seq`) as unknown as { last: number }[])[0]!.last;
+      expect(((await (await get(a.cookie)).json()) as { needContract: boolean }).needContract).toBe(true);   // Z177-n46: экран «Лимит» знает заранее — «Пополнить» неактивна
       const r = await ask(a.cookie, { qty: 100, ...BUYER });
-      expect([r.status, await r.json()]).toEqual([409, { error: "no_contract" }]);
+      expect([r.status, await r.json()]).toEqual([409, { error: "no_contract" }]);   // отказ сервера — прежний
       expect(invoices.length).toBe(0);
       expect(Number((await pg`select count(*)::int as n from partner_topup_requests where partner_id = ${a.id}`)[0]!.n)).toBe(0);
       expect(((await pg`select last_value::int as last from partner_invoice_seq`) as unknown as { last: number }[])[0]!.last).toBe(last);
     }
     await pg`update partners set contract_no = '5/2026', contract_date = null where id = ${a.id}`;
+    expect(((await (await get(a.cookie)).json()) as { needContract: boolean }).needContract).toBe(false);   // договор есть — «Пополнить» как раньше
     const ok = await ask(a.cookie, { qty: 100, ...BUYER });
     expect(ok.status).toBe(200);
     expect(invoices.at(-1)).toMatchObject({ osnovanie: "Договор № 5/2026" });

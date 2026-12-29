@@ -29,7 +29,15 @@ export type LimitData = {
   /** Ближайшее сгорание: сколько планировок и когда (ISO). null — сгорать нечему. */
   nearest: { at: string; qty: number } | null;
   buyer: { name: string; inn: string; kpp: string };   // данные для счёта, введённые раньше (пусто — ещё не вводили)
+  /** Договора нет — счёт не выставить: «Пополнить» неактивна, под ней подпись (Z177-n46). Считает сервер тем же `dogovorOf`, по которому отказывает `no_contract`. */
+  needContract: boolean;
 };
+
+/** Подпись у неактивной «Пополнить», пока у компании нет договора (Z177-n46). Кабинет по-русски; en — пара для второго языка. */
+export const NO_CONTRACT_TEXT = {
+  ru: "Счёт выставим после договора — обратитесь к менеджеру.",
+  en: "We’ll issue an invoice once the contract is signed — please contact your manager.",
+} as const;
 
 /** Одно пополнение журнала: вид (тест / оплачено / компенсация по претензии), размер, цена за штуку (только у платного). */
 export type PackageRow = { id: number; kind: "test" | "paid" | "comp"; qty: number; price: number | null; at: string };

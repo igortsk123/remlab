@@ -11,6 +11,8 @@ import { sendLeadEmail } from "@/lib/leads/mailer";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { rows } from "@/lib/trial/sql";
 import { SUB_TERMS } from "@/lib/subscription/terms";
+import { NO_CONTRACT_TEXT } from "@/lib/lk/limit-view";
+import { dogovorOf } from "@/lib/partner/dogovor";
 
 type Env = Record<string, string | undefined>;
 export type Mailer = (to: string, subject: string, text: string) => Promise<boolean>;
@@ -20,7 +22,9 @@ export const MAIL_BACKOFF_MIN = [1, 5, 15, 60] as const;
 const LEASE_MS = 2 * 60_000;
 
 /** Текст письма. Без следов способа и внутренних слов: остаток, сколько было пополнено, что будет дальше. */
-export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number, pace?: { thresholdDays?: number; perDay?: number }): { subject: string; text: string } {
+export function limitMail(type: "limit.low" | "limit.exhausted", name: string, remaining: number, lastTopup: number, pace?: { thresholdDays?: number; perDay?: number }, needContract = false): { subject: string; text: string } {
+  // Z177-n46: нет договора — счёт не выставить (то же `dogovorOf`, что отказ no_contract): вместо «оформите Пакет» — «после договора, к менеджеру»
+  const topup = needContract ? `${NO_CONTRACT_TEXT.ru} Можно ответить на это письмо.` : null;
   if (type === "limit.low") {
     // «по темпу» (Приложение № 2, п. 9): при среднем расходе за 30 дней остатка хватит менее чем на 14 (или 3) дней
     const days = pace?.thresholdDays ?? SUB_TERMS.lowDays;
@@ -28,19 +32,19 @@ export function limitMail(type: "limit.low" | "limit.exhausted", name: string, r
     return {
       subject: `remont-lab: остаток ${remaining} — хватит менее чем на ${days} дн.`,
       text: `Здравствуйте!\n\nУ «${name}» осталось планировок: ${remaining}. При вашем среднем расходе за последние ${SUB_TERMS.paceWindowDays} дней${perDay} этого хватит менее чем на ${days} дн.\n`
-        + `Чтобы планировки принимались без перерыва, пополните лимит: ответьте на это письмо или оформите Пакет в кабинете.\n`
+        + (topup ? `Чтобы планировки принимались без перерыва, пополните лимит. ${topup}\n` : `Чтобы планировки принимались без перерыва, пополните лимит: ответьте на это письмо или оформите Пакет в кабинете.\n`)
         + `Эти справочные уведомления (не больше ${SUB_TERMS.mailsPerMonth} в месяц) можно отключить в личном кабинете.\n\nremont-lab`,
     };
   }
   return {
     subject: "remont-lab: пакет планировок исчерпан",
     text: `Здравствуйте!\n\nУ «${name}» закончился пакет планировок: новые планировки не принимаются (ответ 402 «limit_exhausted»).\n`
-      + `Уже принятые доделаем. Пополнить лимит — ответьте на это письмо.\n\nremont-lab`,
+      + `Уже принятые доделаем. ${topup ?? "Пополнить лимит — ответьте на это письмо."}\n\nremont-lab`,
   };
 }
 
 type Due = { id: number; type: "limit.low" | "limit.exhausted"; payload: { remaining?: number; lastTopup?: number; thresholdDays?: number; perDay?: number }; mail_attempts: number;
-  email: string | null; name: string; low_mail: boolean; partner_id: string; month_sent: number; month_key: string };
+  email: string | null; name: string; low_mail: boolean; partner_id: string; month_sent: number; month_key: string; contract_no: string | null; contract_date: string | null };
 
 /** Раз в минуту (таймер сигналов): созревшие письма о лимите. Аренда строк (SKIP LOCKED) — два запуска одно письмо не шлют. */
 export async function flushPartnerMails(now = new Date(), send: Mailer = sendLeadEmail, env: Env = process.env, limit = 20): Promise<MailFlush> {
@@ -53,7 +57,7 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       update partner_webhook_outbox o set mail_next_at = ${new Date(now.getTime() + LEASE_MS).toISOString()}
       from pick where o.id = pick.id
       returning o.id, o.type, o.payload, o.mail_attempts, o.partner_id, o.created_at)
-    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name, p.low_mail, c.partner_id,
+    select c.id, c.type, c.payload, c.mail_attempts, p.email, p.name, p.low_mail, c.partner_id, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date,
       -- уже отправлено в тот же календарный месяц (по Москве): больше SUB_TERMS.mailsPerMonth в месяц не шлём
       (select count(*)::int from partner_webhook_outbox m where m.partner_id = c.partner_id and m.type in ('limit.low', 'limit.exhausted') and m.mail_status = 'sent'
         and date_trunc('month', m.created_at at time zone 'Europe/Moscow') = date_trunc('month', c.created_at at time zone 'Europe/Moscow')) as month_sent,
@@ -80,7 +84,7 @@ export async function flushPartnerMails(now = new Date(), send: Mailer = sendLea
       await mark(d.id, sql`mail_status = 'no_email'`);
       continue;
     }
-    const m = limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0, d.payload);
+    const m = limitMail(d.type, d.name, d.payload.remaining ?? 0, d.payload.lastTopup ?? 0, d.payload, dogovorOf(d.contract_no, d.contract_date) === null);
     const ok = await send(d.email, m.subject, m.text).catch(() => false);
     if (ok) {
       r.sent++;
