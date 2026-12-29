@@ -183,7 +183,10 @@ class Suite:
         with open(os.path.join(self.prompty, 'menedzher-2.txt'), 'w') as f:
             f.write('ПРОМПТ-МЕНЕДЖЕРА-2\n')
         self.reestr = os.path.join(tmp, 'sessii.tsv')
-        shutil.copy(os.path.join(kod, 'sessii.tsv'), self.reestr)
+        # Z180-n13б: боевой sessii.tsv теперь — живые окна ведущих (сессия:окно); этот тест проверяет подъём менеджеров menedzher-N,
+        # поэтому реестр у него СВОЙ (прежние 7 строк), а не копия боевого. Боевой реестр проверяет test_napr_reestr_vedushchih.py
+        with open(self.reestr, 'w', encoding='utf-8') as f:
+            f.write(''.join(f'{n}\t{m}\tmenedzher-{n}\n' for n, m in ((1, 'common'), (2, 'algor'), (3, 'common'), (4, 'algor'), (5, 'common'), (6, 'algor'), (7, 'common'))))
         self.state_dir = os.path.join(tmp, 'state')
         self.sostoyanie = os.path.join(self.state_dir, 'sostoyanie.tsv')
         self.ssh_log = os.path.join(tmp, 'ssh.log')
