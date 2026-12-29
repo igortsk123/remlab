@@ -301,6 +301,30 @@ def test_pick_revision_k1_beret_kogda_hunyuan_net_ili_ne_to_foto():
     assert rev['pipeline'] == 'k1v1'
 
 
+# ───────────── ориентация: склад к1 виден orient_worker только по выключателю ─────────────
+def test_orient_worker_dop_sklad_po_umolchaniyu_vyklyuchen():
+    import pytest
+    pytest.importorskip('numpy')                                           # orient_worker тянет mesh_front (numpy); в job без него — пропуск
+    from tools.scout import orient_worker as OW
+    assert OW.extra_sklady({}) == [] and OW.extra_sklady({'INGEST_SRC_EXTRA': ''}) == []
+    assert OW.extra_sklady({'INGEST_SRC_EXTRA': '/a:/b'}) == ['/a', '/b']
+
+
+def test_orient_worker_vidit_sklad_k1_tolko_s_vyklyuchatelem(tmp_path, monkeypatch):
+    import pytest
+    pytest.importorskip('numpy')
+    from tools.scout import orient_worker as OW
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    sklad = str(tmp_path / 'sklad')
+    kuda = M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb'))
+    monkeypatch.setattr(OW, 'SCENE_DIR', str(tmp_path / 'pusto'))         # боевых складов на этой «машине» нет
+    monkeypatch.delenv('INGEST_SRC_EXTRA', raising=False)
+    assert OW.all_meshes() == []                                           # выкл: ничего не меняется
+    monkeypatch.setenv('INGEST_SRC_EXTRA', sklad)
+    assert OW.all_meshes() == [os.path.join(kuda, 'model.glb')]
+    assert OW.sku_of_glb(OW.all_meshes()[0]) == NOMER                      # товар — по раскладке `<товар>/<задание>/model.glb`, как у Hunyuan
+
+
 def test_pick_revision_ne_menyaet_vybor_sredi_boevyh():
     from tools.scout import room_bindings as RB
     rev, _ = RB.pick_revision([_rev('v1'), _rev('v2')], lambda r: True)

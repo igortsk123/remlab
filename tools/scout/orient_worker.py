@@ -550,12 +550,22 @@ def stale_meshes(meta: dict | None = None) -> list[tuple[str, str, str, str, str
     return out
 
 
+def extra_sklady(env=None) -> list[str]:
+    """Дополнительные склады поколений — `INGEST_SRC_EXTRA=путь:путь`, тот же выключатель, что у реестра (`salad/ingest_registry.dop_sklady`) и галереи
+    (`mesh_publish.gallery_src`); по умолчанию пусто (ВЫКЛ). Сюда мост конвейера к1 (Z203) кладёт принятые человеком файлы: без этого строки ориентации
+    для них не появится (`orientation_missing` в привязке)."""
+    env = os.environ if env is None else env
+    return [p for p in (env.get('INGEST_SRC_EXTRA') or '').split(':') if p]
+
+
 def all_meshes() -> list[str]:
     return sorted(glob.glob(os.path.join(SCENE_DIR, 'meshes', '*.glb'))
                   + glob.glob(os.path.join(SCENE_DIR, 'salad-assets', '*', 'model.glb'))
                   # пилот Hunyuan (план orient-v2): sku на два уровня выше model.glb
                   + glob.glob(os.path.join(SCENE_DIR, 'meshes-hunyuan', 'meshes', 'hunyuan21', 'v2', '*', '*',
-                                           'model.glb')))
+                                           'model.glb'))
+                  # склады моста к1 — та же раскладка `<товар>/<задание>/model.glb`
+                  + [g for p in extra_sklady() for g in glob.glob(os.path.join(os.path.expanduser(p), '*', '*', 'model.glb'))])
 
 
 def sku_of_glb(glb: str) -> str:
