@@ -30,6 +30,7 @@ mode = os.environ.get('FAKE_MODE', 'ok')
 def put(name, text):
     open(os.path.join(W, name + '.tmp'), 'w').write(text); os.replace(os.path.join(W, name + '.tmp'), os.path.join(W, name))
 open(os.path.join(W, 'argv.json'), 'w').write(json.dumps(a))
+open(os.path.join(W, 'job-env.json'), 'w').write(json.dumps({k: v for k, v in os.environ.items() if k.startswith('TRIAL_JOB_')}))   # режим и возраст задания для вызывальщика (Z195-Э1)
 put('stage', 'raster'); time.sleep(0.25)
 put('stage', 'labels'); put('spent', '0.012')
 if os.environ.get('FAKE_ASK'):           # читатель подписей лёг в кэш и написал вопрос человеку (ask_areas.write_ask)
@@ -463,6 +464,27 @@ def test_partner_lane_claim_tolko_svoya_ochered(prod, mk, tmp_path, monkeypatch)
     w.loop(max_iter=1)
     claims = prod.by('/api/trial/worker/claim')
     assert claims and {k: v for k, v in claims[0].items() if k != 'instance'} == {'workerId': 'papi-test', 'version': wk.VERSION, 'paused': False, 'lane': 'partner'}
+
+
+def test_z195_rezhim_i_vozrast_zadaniya_idut_v_okruzhenie_chteniya(prod, mk):
+    """Z195-Э1: сервер прислал `vyzov` (режим и ВОЗРАСТ) — воркер кладёт их в окружение процесса чтения (`TRIAL_JOB_*`), по ним `vyzyvalshchik` решает «подписка / ждать / API»;
+    возраст пересчитан в время по часам воркера. Блока нет (API выключен — ответ как на origin/main) — переменных нет, чтение по-старому."""
+    prod.add_job(vyzov={'speed': 'queue', 'ageSec': 90061, 'startedAgoSec': 40, 'apiInSec': 0, 'failInSec': 0})
+    w = mk()
+    t0 = time.time()
+    w.loop(max_iter=2)
+    wd = next((w.cfg.base / JID).iterdir())
+    e = json.loads((wd / 'job-env.json').read_text())
+    assert e['TRIAL_JOB_SPEED'] == 'queue'
+    assert t0 - 90061 - 5 < float(e['TRIAL_JOB_CREATED']) < time.time() - 90061 + 1
+    assert t0 - 40 - 5 < float(e['TRIAL_JOB_STARTED']) < time.time() - 40 + 1
+
+
+def test_z195_bez_bloka_vyzov_okruzhenie_chteniya_ne_trogaem(prod, mk):
+    prod.add_job()
+    w = mk()
+    w.loop(max_iter=2)
+    assert json.loads((next((w.cfg.base / JID).iterdir()) / 'job-env.json').read_text()) == {}
 
 
 def test_partner_lane_iz_okruzheniya():
