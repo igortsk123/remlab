@@ -123,6 +123,7 @@ describe("n47-6: «Скопировать ссылку агента»", () => {
     expect(s.match(/u\.linkKey === false \?/g)?.length).toBe(2);                    // таблица и карточка телефона
     expect(s).toMatch(/title=\{NO_KEY_HINT\}/);
     expect(s).toMatch(/iconLeading=\{copiedId === u\.id \? Check : Copy01\}/);
+    expect(s).toContain("<Table.Body items={data.items} dependencies={[copiedId]}>");   // строки таблицы кэшируются — без этого галочка на ПК не появлялась
     expect(s).toContain('{copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}');
     expect(s).toMatch(/setTimeout\(\(\) => setCopiedId\(\(c\) => \(c === u\.id \? null : c\)\), 2000\)/);
     expect(s).toMatch(/className=\{`fixed inset-x-4 bottom-4 z-50/);                // не в верху страницы за прокруткой

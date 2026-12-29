@@ -307,7 +307,7 @@ export function UploadsView({ cardBase }: Props) {
                     <Table.Head id="browser" label="Браузер" className="px-3" />
                     {hrefFor ? <Table.Head id="act" label="" className="px-3" /> : null}
                   </Table.Header>
-                  <Table.Body items={data.items}>
+                  <Table.Body items={data.items} dependencies={[copiedId]}>{/* строки кэшируются: без этого галочка «скопировано» на ПК не появлялась (Z177-n47 ч.6, как в «Заданиях») */}
                     {(u) => (
                       <Table.Row id={u.id} onAction={hrefFor ? () => openRow(u) : undefined} className={hrefFor ? "cursor-pointer" : undefined}>
                         <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
