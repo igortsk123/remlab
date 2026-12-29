@@ -288,6 +288,7 @@ def ci_units(ci_path: str, root: str) -> list:
             if not run:
                 continue
             step_env = {k: str(v) for k, v in (st.get('env') or {}).items()}
+            tolerant = st.get('continue-on-error') is True      # CI не краснит по коду этого шага (obraz-predka.sh: «1» = «собираем», по замыслу) — prepush его не гейтит
             for cmd in units_of(run, root):
                 if cmd in seen:
                     continue
@@ -297,7 +298,7 @@ def ci_units(ci_path: str, root: str) -> list:
                 if m and os.path.isfile(os.path.join(root, m.group(1))):
                     cmd = 'bash -n ' + m.group(1)
                 first = _first_word(cmd)
-                slow = bool(SLOW.search(cmd)) or first not in RUNNERS or (baza and not m)
+                slow = bool(SLOW.search(cmd)) or first not in RUNNERS or (baza and not m) or tolerant
                 unit = {'job': job, 'cmd': cmd, 'env': env, 'paths': _paths(cmd, root), 'slow': slow}
                 if baza:
                     unit['baza'] = True
