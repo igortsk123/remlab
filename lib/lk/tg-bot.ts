@@ -67,9 +67,9 @@ export function lkTgSender(): Sender | null {
   return async (chatId, text, markup, opts) => {
     const html = !!opts?.html;
     if (await post(chatId, text, markup, html)) return true;
-    // Telegram может не принять кнопку-ссылку (закрытый/внутренний адрес стенда): код важнее — шлём его без кнопки, со словами «введите на сайте».
-    const hasUrlButton = !!markup && JSON.stringify(markup).includes('"url"');
-    return hasUrlButton ? post(chatId, `${text}\nВведите его на сайте.`, undefined, html) : false;
+    // Telegram может не принять кнопку-ссылку (закрытый/внутренний адрес стенда): код важнее — шлём его без кнопки, а ссылку — отдельной строкой текста (владелец TG 682: ссылка нужна в любом случае).
+    const url = (markup as { inline_keyboard?: Array<Array<{ url?: string }>> } | undefined)?.inline_keyboard?.[0]?.[0]?.url;
+    return url ? post(chatId, `${text}\nСсылка для входа: ${url}\nИли введите код на сайте.`, undefined, html) : false;
   };
 }
 

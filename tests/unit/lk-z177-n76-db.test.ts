@@ -458,7 +458,7 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(JSON.stringify(out)).not.toContain("rem-lab.online");
   });
 
-  it("Telegram не принял кнопку-ссылку (внутренний адрес стенда): тот же код уходит вторым запросом без кнопки, со словами «Введите его на сайте»", async () => {
+  it("Telegram не принял кнопку-ссылку (внутренний адрес стенда): тот же код уходит вторым запросом без кнопки, а ссылка — строкой текста", async () => {
     delete process.env.LK_TG_OUTBOX;
     process.env.LK_TG_TOKEN = "t-n76";
     const bodies: Array<Record<string, unknown>> = [];
@@ -476,7 +476,7 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(bodies[0]!.reply_markup).toBeDefined();
     expect(bodies[1]!.reply_markup).toBeUndefined();
     expect(String(bodies[1]!.text)).toContain("<code>123456</code>");
-    expect(String(bodies[1]!.text)).toContain("Введите его на сайте");
+    expect(String(bodies[1]!.text)).toContain("Ссылка для входа: https://192.168.0.44:8443/lk/vhod/t/x");
     expect(bodies[1]!.parse_mode).toBe("HTML");
   });
 });

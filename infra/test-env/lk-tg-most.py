@@ -108,8 +108,8 @@ class Most:
                 if e.code == 400 and 'url' in json.dumps(params.get('reply_markup', {})):
                     # Telegram не принял кнопку-ссылку (внутренний адрес стенда): код важнее — шлём его без кнопки (Z177-n76)
                     try:
-                        params.pop('reply_markup', None)
-                        params['text'] = params['text'] + '\nВведите его на сайте.'
+                        url = params.pop('reply_markup')['inline_keyboard'][0][0]['url']
+                        params['text'] = params['text'] + '\nСсылка для входа: ' + url + '\nИли введите код на сайте.'
                         self.tg(self.token, 'sendMessage', params, 15)
                         sent += 1
                         log('кнопку-ссылку Telegram не принял — код отправлен без кнопки')
