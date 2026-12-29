@@ -90,8 +90,15 @@ function SubCard({ s, onDone }: { s: AdminSub; onDone: (m: string) => void }) {
           {s.number} · {live ? "действует" : "отменена"}{s.confirmed ? "" : " (не подтверждена)"} · {s.qty ? `${num(s.qty)} в месяц, число ${s.day}-е` : ""} · {s.email}{s.edo ? ` · ЭДО ${s.edo}` : ""}{s.contract ? ` · договор ${s.contract}` : ""}
         </p>
       ) : <p className="text-sm text-tertiary">Подписки нет{s.contract ? `, договор ${s.contract}` : ""}.</p>}
+      {live && s.nextInvoice && (
+        <p className="text-sm text-secondary" data-testid="blizhajshij-schet">Ближайший счёт {ruDate(s.nextInvoice)}{s.nextNote && <span className="text-tertiary"> · {s.nextNote}</span>}</p>
+      )}
       {s.noContract && live && <p className="text-sm text-error-primary">❗ Договора нет — месячный счёт не выпишется. Внесите номер: «Партнёры → Пакет» или «Договор…» в карточке партнёра.</p>}
-      {s.openInvoices.length > 0 && <p className="text-sm text-secondary">Ждут оплату: {s.openInvoices.map((i) => `№ ${i.no} от ${ruDate(i.date)} — ${rub(i.sumKop)}${i.paidKop ? ` (внесено ${rub(i.paidKop)})` : ""}`).join("; ")}</p>}
+      {s.openInvoices.length > 0 && (
+        <p className="text-sm text-secondary">Ждут оплату: {s.openInvoices.map((i, k) => (
+          <span key={i.no}>{k ? "; " : ""}{`№ ${i.no} от ${ruDate(i.date)} — ${rub(i.sumKop)}${i.paidKop ? ` (внесено ${rub(i.paidKop)})` : ""}`}{!i.mailed && <span className="font-medium text-warning-primary" data-testid="pismo-ne-otpravleno"> · Письмо не отправлено</span>}</span>
+        ))}</p>
+      )}
       {s.advanceKop > 0 && <p className="text-sm text-secondary">Аванс: {rub(s.advanceKop)}</p>}
       <div className="flex flex-wrap gap-2">
         {live && <Button size="sm" color="secondary" onPress={() => setOpen(!open)} isDisabled={busy}>Изменить по письму</Button>}

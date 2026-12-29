@@ -40,7 +40,7 @@ export function confirmationMail(v: ConfirmIn): { subject: string; text: string 
         "Подписка — удобство: неоплаченный счёт ничего не меняет, планировки по нему просто не зачисляются, а следующие счета выставляются, пока вы не отмените подписку.",
         `Изменить объём или число, остановить подписку можно в кабинете (${SITE}/lk/podpiska) или письмом: заявка не позднее чем за ${SUB_TERMS.changeBusinessDays} рабочих дней до ближайшего счёта действует с него, позже — со следующего.`,
       ];
-  return { subject: `remont-lab: ${head}`, text: `Здравствуйте!\n\n«${v.partnerName}»: ${head.toLowerCase()}.\n\n${lines.join("\n")}\n\nremont-lab` };
+  return { subject: `remont-lab: ${head}`, text: `Здравствуйте!\n\n${head} — «${v.partnerName}».\n\n${lines.join("\n")}\n\nremont-lab` };
 }
 
 export type InvoiceMailIn = { id: number; partnerName: string; invoiceNo: string; invoiceDate: string; qty: number; sumKop: number; advanceKop: number; purpose: string };

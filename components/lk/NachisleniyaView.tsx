@@ -53,9 +53,9 @@ export function NachisleniyaView({ partnerId }: { partnerId: string }) {
               <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-tertiary">
                 {s.mode === "live" ? "Платный пакет" : "Тестовый пакет"} ·
                 <BadgeWithDot type="pill-color" size="sm" color={s.stopped ? "gray" : "success"}>{s.stopped ? "Остановлен" : "Активен"}</BadgeWithDot>
-                {s.stopped && s.stopReason && <span>причина: {s.stopReason}</span>}
               </p>
             )}
+            {s?.accessNote && <p className="mt-1 text-sm text-secondary" data-testid="prichina-ostanovki">{s.accessNote}</p>}
           </div>
           {s && (
             <div className="flex flex-col gap-2 md:flex-row">

@@ -55,3 +55,6 @@ export function invoiceDate(month: string, day: number): string {
 export const moscowToday = (now = new Date()): string => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(now);
 
 export const ruDate = (d: string): string => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+/** «1 декабря 2026» — дата словами, без «г.» (договор в «Админ → Подписки», Z177-n49). */
+export const ruDateLong = (d: string): string =>
+  new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`)).replace(/\s*г\.$/, "");

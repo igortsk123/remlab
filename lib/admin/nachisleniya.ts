@@ -122,10 +122,24 @@ export async function setAccess(partnerId: string, stopped: unknown, reasonIn: u
 
 export type Summary = {
   name: string; stopped: boolean; stopReason: string; mode: "test" | "live";
+  /** «Остановлен 29.12: причина …» / «Возвращён 30.12 (был остановлен 29.12: причина …)» — из журнала `partner.stop`/`partner.resume` (Z177-n49); null — не останавливали. */
+  accessNote: string | null;
   remaining: number; bought: number; boughtRub: number; waiting: number; waitingQty: number;
   /** Счета, которые ещё можно зачесть (открытые и заменённые), новые сверху — для окна «Оплата пришла». */
   invoices: { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string }[];
 };
+
+/** Строка карточки о доступе: остановлен — когда и почему; возвращён — когда и за что останавливали; иначе null. */
+export function accessNote(stopped: boolean, stopReason: string | null, log: { action: string; d: string; reason: string | null }[]): string | null {
+  const [last, prev] = log;
+  if (stopped) {
+    const why = stopReason || (last?.action === "partner.stop" ? last.reason : null);
+    const when = last?.action === "partner.stop" ? ` ${last.d}` : "";
+    return `Остановлен${when}${why ? `: причина ${why}` : ""}`;
+  }
+  if (last?.action !== "partner.resume") return null;
+  return `Возвращён ${last.d}${prev?.action === "partner.stop" ? ` (был остановлен ${prev.d}${prev.reason ? `: причина ${prev.reason}` : ""})` : ""}`;
+}
 
 export async function summaryOf(partnerId: string): Promise<Summary | null> {
   const [p] = await rows<{ name: string; stopped: boolean; stop_reason: string | null; mode: "test" | "live" }>(sql`select name, stopped, stop_reason, mode from partners where id = ${partnerId}`);
@@ -136,9 +150,11 @@ export async function summaryOf(partnerId: string): Promise<Summary | null> {
   const inv = await rows<{ id: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: "open" | "cancelled"; at: string }>(sql`
     select id, invoice_no, qty, unit_rub, sum_rub, status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
     from partner_topup_requests where partner_id = ${partnerId} and invoice_no is not null and topup_ledger_id is null and status in ('open', 'cancelled') order by id desc limit 10`);
+  const acc = await rows<{ action: string; d: string; reason: string | null }>(sql`select action, to_char(at at time zone 'Europe/Moscow', 'DD.MM') as d, detail->>'reason' as reason
+    from admin_audit_log where partner_id = ${partnerId} and action in ('partner.stop', 'partner.resume') order by at desc, id desc limit 2`);
   const open = inv.filter((i) => i.status === "open");
   return {
-    name: p.name, stopped: p.stopped, stopReason: p.stop_reason ?? "", mode: p.mode,
+    name: p.name, stopped: p.stopped, stopReason: p.stop_reason ?? "", mode: p.mode, accessNote: accessNote(p.stopped, p.stop_reason, acc),
     remaining: t?.remaining ?? 0, bought: t?.bought ?? 0, boughtRub: Math.round(t?.rub ?? 0),
     waiting: open.length, waitingQty: open.reduce((s, i) => s + i.qty, 0),
     invoices: inv.map((i) => ({ id: Number(i.id), nomer: i.invoice_no, qty: i.qty, unit: i.unit_rub, sum: i.sum_rub, status: i.status, at: i.at })),

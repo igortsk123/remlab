@@ -116,7 +116,7 @@ describe.skipIf(!URL)("«Админ → Подписки» (real postgres)", () 
     expect(mails.map((m) => m.to)).toEqual(["buh@x.test"]);
     const o = (await (await get()).json()) as { subs: { partnerId: string; qty: number; edo: string; contract: string; noContract: boolean; status: string; confirmed: boolean; code: string }[]; partners: { id: string }[] };
     const s = o.subs.find((x) => x.partnerId === id)!;
-    expect(s).toMatchObject({ qty: 100, status: "active", confirmed: true, edo: "Диадок, 2AL-1", contract: "№ ЭТ-17 от 2027-01-12", code: `RL-${id}` });
+    expect(s).toMatchObject({ qty: 100, status: "active", confirmed: true, edo: "Диадок, 2AL-1", contract: "№ ЭТ-17 от 12 января 2027", code: `RL-${id}` });
     expect(s.noContract).toBe(false);
     await pg`update partners set contract_no = null, contract_date = null where id = ${id}`;   // номер сняли — в окне «Подписки» метка «договора нет» (Z179)
     const o2 = (await (await get()).json()) as { subs: { partnerId: string; noContract: boolean }[] };
