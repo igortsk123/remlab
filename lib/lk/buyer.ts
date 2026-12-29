@@ -18,11 +18,11 @@ export function innValid(inn: string): boolean {
 /** Что ввели в поле → чистое значение: пробелы и неразрывные пробелы в номерах не мешают. */
 export const digits = (s: unknown): string => (typeof s === "string" ? s.replace(/[\s\u00a0]/g, "") : "");
 
-/** Название: 2–150 знаков, без управляющих символов; кавычки и «ИП» — как ввели. */
+/** Название: 2–150 знаков, без управляющих символов, угловых скобок и эмодзи (шрифт счёта их не рисует); кавычки и «ИП» — как ввели. */
 export function cleanBuyerName(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const t = v.replace(/\s+/g, " ").trim();
-  return t.length >= 2 && t.length <= NAME_MAX && !/[\u0000-\u001f\u007f<>]/.test(t) ? t : null;
+  return t.length >= 2 && t.length <= NAME_MAX && !/[\u0000-\u001f\u007f<>]/.test(t) && !/[\p{Extended_Pictographic}\u200d\ufe0f]/u.test(t) ? t : null;
 }
 
 /** Покупатель целиком или первая найденная ошибка (по порядку полей на экране). КПП — только у организации (ИНН из 10 цифр), необязателен. */

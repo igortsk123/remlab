@@ -212,13 +212,31 @@ describe.skipIf(!URL)("кабинет партнёра: лимит и заявк
     const [x, y] = await Promise.all([ask(a.cookie, { qty: 100, ...BUYER }), ask(a.cookie, { qty: 100, ...BUYER })]);
     const nx = ((await x.json()) as { nomer: string }).nomer;
     const ny = ((await y.json()) as { nomer: string }).nomer;
-    expect(nx).not.toBe(ny);
+    expect(nx).toBe(ny);   // Z177-n36 ❗1: два запроса сразу — ОДИН счёт, не два номера
+    expect(Number((await pg`select count(*)::int as n from partner_topup_requests where partner_id = ${a.id}`)[0]!.n)).toBe(1);
     expect(Number((await pg`select count(*)::int as n from partner_topup_requests where partner_id = ${a.id} and status = 'open'`)[0]!.n)).toBe(1);
     const r = (await (await ask(a.cookie, { qty: 500, ...BUYER })).json()) as { nomer: string };
-    expect(Number(r.nomer)).toBeGreaterThan(Math.max(Number(nx), Number(ny)));
+    expect(Number(r.nomer)).toBeGreaterThan(Number(nx));
     const rows = await pg`select qty, sum_rub, status from partner_topup_requests where partner_id = ${a.id} order by id`;
     expect(rows.filter((x) => x.status === "open")).toEqual([expect.objectContaining({ qty: 500, sum_rub: 55000 })]);
-    expect(rows.filter((x) => x.status === "cancelled")).toHaveLength(2);
+    expect(rows.filter((x) => x.status === "cancelled")).toHaveLength(1);
+  });
+
+  it("Z177-n36 ❗1: повтор счёта — тот же счёт; другие штуки, другой покупатель или прошло больше 20 с — новый", async () => {
+    const a = await make("Повтор", 10);
+    const first = (await (await ask(a.cookie, { qty: 100, ...BUYER })).json()) as { id: number; nomer: string };
+    const again = (await (await ask(a.cookie, { qty: 100, ...BUYER })).json()) as { id: number; nomer: string };
+    expect(again).toMatchObject({ id: first.id, nomer: first.nomer });
+    expect(tg).toHaveLength(1);   // администратору — одно сообщение, не два
+    const other = (await (await ask(a.cookie, { qty: 100, name: "ООО Другая", inn: BUYER.inn })).json()) as { nomer: string };
+    expect(other.nomer).not.toBe(first.nomer);   // другой покупатель — новый счёт, прежний снят
+    await pg`update partner_topup_requests set created_at = now() - interval '25 seconds' where partner_id = ${a.id} and status = 'open'`;
+    const late = (await (await ask(a.cookie, { qty: 100, name: "ООО Другая", inn: BUYER.inn })).json()) as { nomer: string };
+    expect(late.nomer).not.toBe(other.nomer);   // старше 20 с — это уже новое решение партнёра
+    const qty = (await (await ask(a.cookie, { qty: 120, name: "ООО Другая", inn: BUYER.inn })).json()) as { nomer: string; qty: number };
+    expect(qty.qty).toBe(120);
+    expect(Number((await pg`select count(*)::int as n from partner_topup_requests where partner_id = ${a.id} and status = 'open'`)[0]!.n)).toBe(1);
+    expect(Number((await pg`select count(*)::int as n from partner_limit_ledger where partner_id = ${a.id}`)[0]!.n)).toBe(1);   // счета остаток не трогают
   });
 
   it("цена — по объёму ПОКУПАЕМОГО пакета: уже куплено 100 (и 5000 давно) — покупка 5 всё равно по 249, покупка 100 — по 130", async () => {

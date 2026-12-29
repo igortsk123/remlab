@@ -27,6 +27,8 @@ describe("название покупателя", () => {
     expect(cleanBuyerName("А")).toBeNull();
     expect(cleanBuyerName("ё".repeat(151))).toBeNull();
     expect(cleanBuyerName("ё".repeat(150))).not.toBeNull();
+    for (const bad of ["ООО «Н36» 😀", "😀😀", "ИП Иванов \u{1F468}\u200d\u{1F4BB}", "ООО ❤️ Ромашка"]) expect(cleanBuyerName(bad), bad).toBeNull();   // Z177-n36: шрифт счёта эмодзи не рисует
+    expect(cleanBuyerName("ООО «Ёлка-2» (№ 5), ИП О'Нил — №1")).not.toBeNull();   // обычные знаки названия проходят
     expect(cleanBuyerName("ООО \u0007Ромашка")).toBeNull();
     expect(cleanBuyerName("ООО <b>Ромашка</b>")).toBeNull();
     expect(cleanBuyerName(null)).toBeNull();

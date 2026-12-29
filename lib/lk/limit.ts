@@ -63,8 +63,11 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
   };
 }
 
+/** Тот же счёт (те же штуки и покупатель) за столько секунд — повтор двойного клика или двух вкладок: возвращаем уже выставленный, нового номера нет. */
+export const TOPUP_REPLAY_SEC = 20;
+
 export type RequestResult =
-  | { ok: true; id: number; nomer: string; qty: number; sum: number; unit: number }
+  | { ok: true; id: number; nomer: string; qty: number; sum: number; unit: number; /** повтор: новый счёт не выставлен */ replayed?: true }
   | { ok: false; error: "bad_qty" | "not_found" | typeof NO_CONTRACT | BuyerError };
 
 /** Число планировок в заявке: целое, от 1 до предела. */
@@ -97,6 +100,10 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
     if (!dogovor) return NO_CONTRACT;
     const [today] = (await tx.execute(sql`select to_char(now() at time zone 'Europe/Moscow', 'YYYY-MM-DD') as day`)) as unknown as { day: string }[];
     const { unit, sum } = quote(qty);
+    // Повтор: партнёр уже под блокировкой строки; открытый счёт на те же штуки и того же покупателя, выставленный только что, — он и есть ответ
+    const [dup] = (await tx.execute(sql`select id, invoice_no from partner_topup_requests where partner_id = ${partnerId} and status = 'open' and qty = ${qty}
+      and buyer = ${JSON.stringify(buyer)}::jsonb and created_at > now() - make_interval(secs => ${TOPUP_REPLAY_SEC}) order by id desc limit 1`)) as unknown as { id: string; invoice_no: string }[];
+    if (dup) return { id: Number(dup.id), name: own[0].name, nomer: dup.invoice_no, unit, sum, replayed: true as const };
     const [seq] = (await tx.execute(sql`select nextval('partner_invoice_seq')::int as n`)) as unknown as { n: number }[];
     const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
     const day = today!.day;
@@ -114,11 +121,12 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
     const [row] = (await tx.execute(sql`insert into partner_topup_requests (partner_id, staff_id, qty, unit_rub, sum_rub, invoice_no, invoice_date, buyer, invoice_pdf)
       values (${partnerId}, ${staffId}, ${qty}, ${unit}, ${sum}, ${nomer}, ${day}::date, ${JSON.stringify(buyer)}::jsonb, ${pdf}) returning id`)) as unknown as { id: string }[];
     await tx.execute(sql`update partners set legal_name = ${buyer.name}, inn = ${buyer.inn}, kpp = ${buyer.kpp || null} where id = ${partnerId}`);
-    return { id: Number(row!.id), name: own[0].name, nomer, unit, sum };
+    return { id: Number(row!.id), name: own[0].name, nomer, unit, sum, replayed: undefined };
   });
   if (done === null) return { ok: false, error: "not_found" };
   if (done === NO_CONTRACT) return { ok: false, error: NO_CONTRACT };
   // Администратору — в служебный бот с расчётом; без токена молча (заявка всё равно в базе и видна в журнале). Не ждём ответа Telegram.
+  if (done.replayed) return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit, replayed: true };   // повтор — администратору второй раз не пишем
   void tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), `Счёт № ${done.nomer} на пополнение: ${done.name}\n${plan(qty)} × ${done.unit} ₽ = ${num(done.sum)} ₽\nКогда оплата придёт — «Админ → Партнёры → Пакет».`);
   return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit };
 }
