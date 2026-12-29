@@ -179,7 +179,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
       <Tabs selectedKey={lang} onSelectionChange={(k) => isLang(k) && (setLang(k), resetCopy())}>
         <TabList type="underline" size="sm" aria-label="Язык примера" className="overflow-x-auto">
           {LANGS.map((l) => (
-            <Tab key={l.id} id={l.id} className="max-md:min-h-11 max-md:items-center">
+            <Tab key={l.id} id={l.id} className="max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center">
               {l.tab}
             </Tab>
           ))}

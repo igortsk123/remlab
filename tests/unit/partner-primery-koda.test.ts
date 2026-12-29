@@ -153,6 +153,7 @@ describe("страница: вкладки, шаги, копирование, с
   it("сенсорные цели на телефоне ≥ 44 px (замечание c5): вкладки языков, «Копировать», шаги, скачивание", () => {
     const h = html(props());
     expect(h.match(/max-md:min-h-11/g)?.length).toBe(5);              // по одному на каждую из пяти вкладок
+    expect(h.match(/max-md:min-w-11/g)?.length).toBe(5);              // и по ширине: короткие «PHP», «C#» тоже ≥44
     expect(h).toMatch(/min-h-11 md:min-h-0[^>]*>(?:<[^>]+>)*(?:Копировать|Скопировано)/);
     expect(h).toMatch(/<button[^>]*min-h-11 w-\[220px\]/);
     expect(h).toContain("min-h-11 w-full md:min-h-0 md:w-auto");
