@@ -166,8 +166,24 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "ready", "error": null,
-  "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-01-23T09:41:12.000Z",
+  "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-12-24T09:41:12.000Z",
   "tourUrl": "https://rem-lab.online/try/…/tour?quiz=1", "furniture": true }
+```
+
+Пока планировка в работе, ответ такой же по форме, но без результата: `finishedAt`, `expiresAt`, `tourUrl` и `furniture` пустые (`null`). Вот ответ, когда мы её читаем (`running`):
+
+```json
+{ "id": "…", "externalRef": "flat-1024", "status": "running", "error": null,
+  "createdAt": "2026-12-29T20:47:54.348Z", "finishedAt": null, "expiresAt": null,
+  "tourUrl": null, "furniture": null }
+```
+
+А так выглядит ответ, когда не получилось (`failed`). Причина в поле `error`, здесь на файле нет планировки (`not_plan`). Планировка вернулась в ваш лимит:
+
+```json
+{ "id": "…", "externalRef": "flat-1024", "status": "failed", "error": "not_plan",
+  "createdAt": "2026-12-29T20:47:54.551Z", "finishedAt": "2026-12-29T20:47:54.650Z", "expiresAt": null,
+  "tourUrl": null, "furniture": null }
 ```
 
 Поле `furniture` показывает, расставлена ли в туре мебель. `true`: мебель есть, планировка списана. `false`: тур вам отдан без мебели, а планировка возвращена в ваш остаток. `null`: планировка ещё не готова (или не получилась). То же значение приходит в сообщении `plan.ready`.
