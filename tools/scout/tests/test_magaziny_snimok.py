@@ -109,6 +109,40 @@ def test_razmery_ne_soshlis_i_cvet_ne_izmeren():
     assert t['sostoyanie'] == 'ne_goden' and t['prichina'] == 'размеры не сошлись' and t['zamechanie'] == ''
 
 
+def test_stili_ball_na_tovar_i_porog():
+    """c2 29.12 п.1: `stili` — шесть чисел из базы, `stili_goden` — те, что ≥ порога профиля; нет оценок — пусто («нет данных»), не нули."""
+    assert MS.STILI_POROG == 6.6
+    e = _e(stili=MS.stili_tovara('{"лофт": 8.04, "сканди": 6.6, "джапанди": 3, "лишний": 9}'))
+    t = MS.sobrat_tovar(_r(), e)
+    assert t['stili'] == {'сканди': 6.6, 'лофт': 8.0, 'джапанди': 3.0} and t['stili_goden'] == ['сканди', 'лофт']
+    for bad in ('', 'null', '{}', '{oops', '[1]'):
+        assert MS.stili_tovara(bad) == {}
+    t = MS.sobrat_tovar(_r(), _e())
+    assert t['stili'] == {} and t['stili_goden'] == []
+
+
+def test_raspisanie_sledujushchij_start_i_cron_sovpadaet_s_crontab():
+    """Расписание цикла в снимке = строка `refresh_daily.sh` в `infra/dev/crontab` (иначе поле соврёт после переноса крона)."""
+    sej = datetime.datetime(2026, 12, 29, 17, 30, tzinfo=UTC)
+    assert MS.sleduyushchij_start(sej) == '2026-12-30T10:40+00:00'
+    assert MS.sleduyushchij_start(sej.replace(hour=9)) == '2026-12-29T10:40+00:00'
+    path = os.path.join(HERE, '..', '..', '..', 'infra', 'dev', 'crontab')
+    if os.path.exists(path):
+        line = next((x for x in open(path, encoding='utf-8') if 'refresh_daily' in x and not x.lstrip().startswith('#')), '')
+        assert line.startswith('%d %d ' % (MS.ZAPUSK_UTC[1], MS.ZAPUSK_UTC[0])), line
+
+
+def test_pusto_i_status_slovami():
+    """c2 29.12 п.5: магазин без активных товаров — `pusto`; статус — словами («Давно не обновлялся»)."""
+    sej = datetime.datetime(2026, 12, 29, 17, 30, tzinfo=UTC)
+    t = MS.sobrat_tovar(_r(status='gone'), _e(mid=7))
+    m = MS.svodka_magazinov([t], {'7': [{'itog': 'ok', 'prinyato': 0, 'vremya': '2026-11-03 10:40:49+00:00'}]}, sej)[0]
+    assert m['pusto'] is True and m['status'] == 'ustarel' and m['status_fraza'] == 'Давно не обновлялся'
+    t = MS.sobrat_tovar(_r(), _e(mid=8))
+    m = MS.svodka_magazinov([t], {'8': [{'itog': 'ok', 'prinyato': 5, 'vremya': '2026-12-29 11:38:00+00:00'}]}, sej)[0]
+    assert m['pusto'] is False and m['status_fraza'] == 'Работает'
+
+
 def test_unknown_code_is_shown_not_hidden():
     assert MS.fraza_koda('zzz_new_code') == 'причина: zzz_new_code'
     assert MS.fraza('site_blocked:x', '["zzz_new_code"]') == 'причина: zzz_new_code'

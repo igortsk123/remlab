@@ -35,6 +35,50 @@ sys.path.insert(0, os.path.join(HERE, 'salad'))
 
 import vedomost as VD  # noqa: E402  (единый источник «где стоит товар»)
 
+STILI_ORDER = ('сканди', 'современный', 'минимализм', 'лофт', 'неоклассика', 'джапанди')   # 6 стилей `tools/scout/styles.json`
+ZAPUSK_UTC = (10, 40)   # `40 10 * * *` в crontab pakardev (refresh_daily.sh; зимой Лондон = UTC) — сверяет тест с infra/dev/crontab
+FRAZY_STATUS = {'ok': 'Работает', 'karantin': 'Карантин', 'ustarel': 'Давно не обновлялся', 'net_zapuskov': 'Нет запусков'}
+
+
+def porog_stilej() -> float:
+    """`in_style_min` из профиля `rules/demo-swap.json` (тот же порог читают asset_coverage и compose_*); нет файла — 6,6 (значение на 29.12)."""
+    def _find(o):
+        if isinstance(o, dict):
+            if 'in_style_min' in o:
+                return o['in_style_min']
+            for v in o.values():
+                r = _find(v)
+                if r is not None:
+                    return r
+        return None
+    try:
+        with open(os.path.join(HERE, 'rules', 'demo-swap.json'), encoding='utf-8') as f:
+            v = _find(json.load(f))
+        return float(v) if v is not None else 6.6
+    except (OSError, ValueError, TypeError):
+        return 6.6
+
+
+STILI_POROG = porog_stilej()
+
+
+def stili_tovara(sirye) -> dict:
+    """`product_style_scores.scores` (jsonb-текст) → {стиль: балл 0–10, один знак}; пусто/битое → {} («нет данных», не нули)."""
+    s = (sirye or '').strip()
+    if not s or s in ('null', '{}'):
+        return {}
+    try:
+        d = json.loads(s)
+    except ValueError:
+        return {}
+    out = {}
+    for k in STILI_ORDER:
+        v = d.get(k) if isinstance(d, dict) else None
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = round(float(v), 1)
+    return out
+
+
 STALE_DAYS = 3        # последний успешный забор старше — статус «давно не обновлялся»
 RUNS_KEEP = 60        # запусков фида на магазин в `fidy`
 
@@ -221,6 +265,7 @@ def sobrat_tovar(r: dict, e: dict) -> dict:
         'article': e['article'], 'name': e['name'], 'rol': r.get('cat_role'), 'price': e.get('price'),
         'status': r.get('status'), 'nalichie': e.get('availability_state'), 'proverka': e.get('stock_probe_at'), 'videli': e.get('last_seen'),
         'foto': e.get('foto'), 'ssylka': e.get('ssylka'), 'stil': e.get('top_style'),
+        'stili': e.get('stili') or {}, 'stili_goden': [k for k, v in (e.get('stili') or {}).items() if v >= STILI_POROG],   # сырой балл из базы, без калибровки style_calib
         'stadii': {k: st[k] for k in STADII}, 'dostig': sum(1 for k in STADII if st[k]['znak'] in ('ok', 'na')),
         'sostoyanie': sost, 'prichina': '' if sost == 'model_est' else pr,
         'zamechanie': pr if sost == 'model_est' else '',       # «Модель есть, но сейчас нет в наличии / пропало фото» — не причина, а пометка (c2, 29.12)
@@ -237,6 +282,7 @@ select p.shop_mid || ':' || p.external_id, p.shop_mid::text, p.external_id, p.sh
        left(regexp_replace(coalesce(nullif(p.image_url_hd, ''), p.image_url, ''), '[\\r\\n\\x1f]', ' ', 'g'), 300),
        left(regexp_replace(coalesce(p.direct_url, ''), '[\\r\\n\\x1f]', ' ', 'g'), 300), coalesce(p.price_rub::text, ''),
        coalesce(s.top_style, ''), case when s.scores is not null and s.scores::text <> '{}' then 't' else 'f' end,
+       coalesce(regexp_replace(s.scores::text, '[\\r\\n\\x1f]', ' ', 'g'), ''),
        coalesce(ps.state, ''), 'e'
   from products p
   left join product_style_scores s on s.shop_mid = p.shop_mid and s.external_id = p.external_id
@@ -244,7 +290,7 @@ select p.shop_mid || ':' || p.external_id, p.shop_mid::text, p.external_id, p.sh
  order by 1
 """
 COLS_EXTRA = ('sku', 'mid', 'eid', 'shop', 'article', 'name', 'availability_state', 'stock_probe_at', 'last_seen', 'photo_alive',
-              'foto', 'ssylka', 'price', 'top_style', 'ima_stili', 'page_state', 'end')
+              'foto', 'ssylka', 'price', 'top_style', 'ima_stili', 'stili_json', 'page_state', 'end')
 
 SQL_RUNS = """
 select mid::text, run_date::text, created_at::text, raw_count::text, accepted_count::text, dedup_dropped::text,
@@ -320,8 +366,43 @@ def svodka_magazinov(tovary: list[dict], runs_by: dict, sejchas: datetime.dateti
             'mid': mid, 'magazin': ts[0]['magazin'], 'tovarov': len(ts), 'aktivnyh': sum(1 for t in ts if t['status'] == 'active'),
             'v_nalichii': sum(1 for t in ts if t['nalichie'] == 'in_stock' and t['status'] == 'active'),
             'v_3d': sum(1 for t in ts if t['v_3d']), 'sostoyaniya': {k: sost.get(k, 0) for k in ('model_est', 'goden_net_modeli', 'ne_goden', 'ne_nuzhna')},
-            'obnovlen': obnovlen, 'status': status, 'fidov': 1 if zs else 0, 'zapuskov': len(zs),
+            'obnovlen': obnovlen, 'status': status, 'status_fraza': FRAZY_STATUS.get(status, status), 'fidov': 1 if zs else 0, 'zapuskov': len(zs),
+            'pusto': not any(t['status'] == 'active' for t in ts),            # в магазине нет ни одного активного товара (c2 29.12, п.5)
             'posledniy_zapusk': zs[0] if zs else None})
+    return out
+
+
+def sleduyushchij_start(sejchas: datetime.datetime) -> str:
+    """Ближайший запуск цикла `refresh_daily.sh` (ЧЧ:ММ UTC из crontab) после `sejchas`."""
+    t = sejchas.replace(hour=ZAPUSK_UTC[0], minute=ZAPUSK_UTC[1], second=0, microsecond=0)
+    if t <= sejchas:
+        t += datetime.timedelta(days=1)
+    return t.isoformat(timespec='minutes')
+
+
+def raspisanie(runs_by: dict, sejchas: datetime.datetime) -> dict:
+    """Когда забор: cron цикла, последняя загрузка фидов в базу (по журналу `catalog_import_runs`), следующий запуск."""
+    poslednie = sorted((zs[0]['vremya'] for zs in runs_by.values() if zs), reverse=True)
+    return {'cron': '%d %d * * *' % (ZAPUSK_UTC[1], ZAPUSK_UTC[0]), 'poyas': 'UTC (зимой = Лондон)', 'istochnik': 'crontab pakardev → tools/scout/refresh_daily.sh',
+            'posledniaya_zagruzka': poslednie[0] if poslednie else None, 'sleduyushchij_start': sleduyushchij_start(sejchas),
+            'zagruzka_okolo': 'через ≈1 ч после старта; 26–29.12: 11:17–13:13'}
+
+
+def fajly_fidov() -> list[dict]:
+    """Файлы фидов из `feed-freshness.json` (его пишет feed_guard; вне git — путь `SCOUT_FEED_FRESHNESS` или рядом со скриптом).
+    Нет файла — пустой список; фид без магазина (`mids` пуст) виден отдельной строкой."""
+    path = os.environ.get('SCOUT_FEED_FRESHNESS') or os.path.join(HERE, 'feed-freshness.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for h, v in sorted(d.items()):
+        if not isinstance(v, dict):
+            continue
+        out.append({'fid': h[:10], 'sostoyanie': v.get('state'), 'offerov': v.get('offers'), 'data_fajla': v.get('yml_date'),
+                    'mids': v.get('mids') or [], 'bez_magazina': not (v.get('mids') or [])})
     return out
 
 
@@ -338,7 +419,7 @@ def sobrat() -> tuple[list[dict], dict, dict]:
              'availability_state': x['availability_state'] or None, 'stock_probe_at': x['stock_probe_at'] or None,
              'last_seen': x['last_seen'] or None, 'photo_alive': {'true': True, 'false': False}.get(x['photo_alive']),
              'foto': x['foto'] or None, 'ssylka': x['ssylka'] or None, 'price': _int(x['price']), 'top_style': x['top_style'] or None,
-             'ima_stili': x['ima_stili'] == 't', 'page_state': x['page_state'] or None}
+             'ima_stili': x['ima_stili'] == 't', 'stili': stili_tovara(x['stili_json']), 'page_state': x['page_state'] or None}
         tovary.append(sobrat_tovar(r, e))
     runs, skipped2 = _chitat(SQL_RUNS, COLS_RUNS)
     return tovary, zapuski(runs), {'propusheno_strok': skipped + skipped2 + getattr(VD.read_rows, 'skipped', 0)}
@@ -362,7 +443,8 @@ def main() -> int:
     sdelano = sejchas.isoformat(timespec='seconds')
     tovary, runs_by, info = sobrat()
     magaziny = svodka_magazinov(tovary, runs_by, sejchas)
-    _zapisat(os.path.join(a.papka, 'magaziny.json'), {'sdelano': sdelano, 'magaziny': magaziny, 'fidy': runs_by, **info})
+    shapka = {'raspisanie': raspisanie(runs_by, sejchas), 'fajly_fidov': fajly_fidov(), 'stili_porog': STILI_POROG, 'stili_poryadok': list(STILI_ORDER)}
+    _zapisat(os.path.join(a.papka, 'magaziny.json'), {'sdelano': sdelano, **shapka, 'magaziny': magaziny, 'fidy': runs_by, **info})
     if not a.tolko_magaziny:
         by: dict[int, list] = collections.defaultdict(list)
         for t in tovary:
@@ -371,7 +453,7 @@ def main() -> int:
             _zapisat(os.path.join(a.papka, f'tovary-{mid}.json'), {'sdelano': sdelano, 'mid': mid, 'magazin': ts[0]['magazin'], 'tovary': ts})
         if a.obrazec:
             _zapisat(os.path.join(a.papka, 'obrazec.json'), {
-                'sdelano': sdelano, 'magaziny': magaziny, 'fidy': runs_by,
+                'sdelano': sdelano, **shapka, 'magaziny': magaziny, 'fidy': runs_by,
                 'tovary': {str(mid): ts[:a.obrazec] for mid, ts in by.items()}})
     print(f'магазинов {len(magaziny)}, товаров {len(tovary)}, пропущено строк {info["propusheno_strok"]}; '
           f'состояния: {dict(collections.Counter(t["sostoyanie"] for t in tovary))}; '
