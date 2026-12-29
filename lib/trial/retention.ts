@@ -11,7 +11,8 @@ import { TRIAL_ABANDON_HOURS, TRIAL_STALE_HOURS, TRIAL_TOMBSTONE_DAYS, trialDir,
 import { accessLogDays, accessLogOn } from "@/lib/trial/access-log";
 import { removeBundles } from "@/lib/trial/bundle";
 import { settleIfOn } from "@/lib/partner-api/settle";
-import { notWaiting, terminalSet } from "@/lib/trial/sql";
+import { CALL_LOST_AFTER_MS } from "@/lib/trial/read-calls";
+import { leaseLive, notWaiting, terminalSet } from "@/lib/trial/sql";
 import { INPUT_NAME_RE, PLAN_NAME_RE, PREVIEW_NAME_RE, planIdOf, planPath, previewName, previewPath, removeInput } from "@/lib/trial/storage";
 import { TOKEN_RE } from "@/lib/token";
 
@@ -96,7 +97,10 @@ export async function trialRetention(tx: Tx, now: Date, env = process.env, rm: t
   const stale = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'failed', error_code = 'stale', ${terminalSet(env)}
     where status in ('queued', 'running') and ${notWaiting()}
       and coalesce(komnaty_at, created_at) < ${new Date(now.getTime() - TRIAL_STALE_HOURS * 3_600_000).toISOString()}
-    returning id`);
+      and not ${leaseLive(sql`trial_jobs`)}
+      and not exists (select 1 from read_calls c where c.job_id = trial_jobs.id and c.state in ('chosen', 'sent', 'answered')
+        and c.opened_at > ${new Date(now.getTime() - CALL_LOST_AFTER_MS).toISOString()})
+    returning id`);   // Z195-Э2 (Астра § 4 п. 4): задание с живой арендой или открытым платным вызовом не закрываем — оплаченное чтение не терять
   if (stale.length) await settleIfOn(tx, sql.join(stale.map((r) => sql`${r.id}`), sql`, `));   // задание партнёра API — возврат резерва
   // брошенное ожидание «Далее» у задания партнёра (кабинет, /try за входом): 72 ч от загрузки → failed/abandoned, резерв возвращается (Z177, зона В)
   const abandoned = await q<{ id: string }>(tx, sql`update trial_jobs set status = 'failed', error_code = 'abandoned', komnaty_state = null, ${terminalSet(env)}

@@ -1,0 +1,23 @@
+{
+  "_why": "Z195-Э2 (Астра § 4 п. 8): ошибки чтения — по ВИДУ (HTTP-код, сбой), а не по словам текста. Одна таблица на TS (lib/trial/read-errors.ts) и Python (tools/floorplan/read_errors.py); одни и те же случаи гоняют tests/unit/read-errors.test.ts и tests/floorplan/test_read_calls.py. 402 и 429 шлюза — НЕ лимит подписки (раньше слова «rate limit» делали из ответа шлюза «лимит подписки»).",
+  "codes": {
+    "api_no_money": {"action": "wait", "alarm": "dengi", "_why": "402 шлюза: нет денег — ждём, владельцу тревога (не чаще раза в 6 ч)"},
+    "api_rate_limit": {"action": "wait", "alarm": null, "_why": "429 шлюза: лимит самого шлюза, подписка ни при чём; повтор скоро"},
+    "api_server": {"action": "retry", "alarm": null, "_why": "5xx шлюза"},
+    "api_network": {"action": "retry", "alarm": null, "_why": "обрыв сети"},
+    "api_timeout": {"action": "retry", "alarm": null, "_why": "срок ответа вышел (запрос был)"},
+    "api_no_time": {"action": "wait", "alarm": null, "request_sent": false, "_why": "до срока агента осталось слишком мало: запроса не было, денег нет"},
+    "api_no_key": {"action": "final", "alarm": "klyuch", "request_sent": false, "_why": "нет ключа шлюза"},
+    "api_cap": {"action": "final", "alarm": null, "request_sent": false, "_why": "потолок переходов на API на задание (считает сервер)"},
+    "api_ledger": {"action": "wait", "alarm": "uchet", "request_sent": false, "_why": "сервер учёта недоступен — платить вслепую нельзя"},
+    "api_unknown": {"action": "retry", "alarm": null, "_why": "шлюз ответил, вид ошибки не определён по коду"},
+    "sub_limit": {"action": "wait", "alarm": null, "sub_limit": true, "_why": "настоящий лимит подписки (окно/неделя)"},
+    "sub_no_account": {"action": "wait", "alarm": null, "_why": "свободной учётки подписки нет"}
+  },
+  "by_status": {"402": "api_no_money", "429": "api_rate_limit"},
+  "server_from": 500,
+  "by_kind": {"network": "api_network", "timeout": "api_timeout", "no_time": "api_no_time", "no_key": "api_no_key", "cap": "api_cap", "ledger": "api_ledger", "no_account": "sub_no_account"},
+  "sub_limit_words": ["hit your limit", "usage limit", "limit reached", "limit will reset", "лимит"],
+  "_sub_limit_why": "только для via=subscription: у подписки HTTP-кода нет, остаются слова",
+  "fallback": "api_unknown"
+}
