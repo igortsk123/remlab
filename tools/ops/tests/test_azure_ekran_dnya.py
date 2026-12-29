@@ -111,6 +111,9 @@ def test_statistika_nedelya_mesyac_porog():
     assert t.startswith('Статистика на 28.12 12:00, в долларах')
     nedelya = t.split('За неделю')[1].split('За месяц')[0]
     assert '(21.12–27.12, 7 дн.)' in nedelya
+    vsego_nedelya = sum(v for d, sl in _tablica().items() if '2026-12-21' <= d <= '2026-12-27' for v in sl.values())
+    assert f'(21.12–27.12, 7 дн.) — всего {CZ.den_dolly(vsego_nedelya)} долл.' in nedelya          # TG 608: общая сумма в заголовке, расшифровка ниже
+    assert nedelya.index('— всего') < nedelya.index('машины (cpu1 и др.)')
     assert nedelya.index('машины (cpu1 и др.) — 42,21') < nedelya.index('GPT (Astra и Luna) — 37,42') < nedelya.index('хранилище — 8,32') < nedelya.index('образы (реестр) — 1,15')
     assert 'ключи — 0' in nedelya
     assert '(с 21.12 по 27.12, 7 дн.)' in t.split('За месяц')[1]

@@ -672,6 +672,11 @@ def _spisok_summ(s: dict) -> list:
     return L
 
 
+def _vsego(s: dict) -> str:
+    """Общая сумма за период (владелец, TG 608, 29.12: «пиши, сколько денег потрачено суммарно, а потом расшифровку»): сумма по всем сервисам, как в строках ниже."""
+    return den_dolly(sum(s.values()))
+
+
 def _dd(d: str) -> str:
     return f'{int(d[8:10])}.{d[5:7]}'
 
@@ -687,8 +692,8 @@ def ekran_statistiki(tablica: dict, sejchas: datetime) -> str:
     nedelya = [d for d in dni if d > (datetime.strptime(posl, '%Y-%m-%d') - timedelta(days=7)).strftime('%Y-%m-%d')]
     mesyac = [d for d in dni if d[:7] == posl[:7]]
     L = [f'Статистика на {sejchas.day}.{sejchas.month:02d} {sejchas.strftime("%H:%M")}, в долларах (сегодня не входит: счёт Azure опаздывает)', '',
-         f'За неделю ({_dd(nedelya[0])}–{_dd(nedelya[-1])}, {len(nedelya)} дн.)'] + _spisok_summ(_sumy(pd, nedelya)) + [
-         '', f'За месяц (с {_dd(mesyac[0])} по {_dd(mesyac[-1])}, {len(mesyac)} дн.)'] + _spisok_summ(_sumy(pd, mesyac))
+         f'За неделю ({_dd(nedelya[0])}–{_dd(nedelya[-1])}, {len(nedelya)} дн.) — всего {_vsego(_sumy(pd, nedelya))} долл.'] + _spisok_summ(_sumy(pd, nedelya)) + [
+         '', f'За месяц (с {_dd(mesyac[0])} по {_dd(mesyac[-1])}, {len(mesyac)} дн.) — всего {_vsego(_sumy(pd, mesyac))} долл.'] + _spisok_summ(_sumy(pd, mesyac))
     L += ['', f'Порог «{POROG_TEKST} в день»: сколько сервисов прошли по дням']
     L.append(', '.join(f'{_dd(d)} — {sum(1 for v in pd[d].values() if v >= POROG_USD)}' for d in nedelya))
     imena = sorted({n for d in nedelya for n in pd[d]})
