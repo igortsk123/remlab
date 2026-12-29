@@ -405,33 +405,43 @@ def prostoi(stroki, porog=PORIG_MIN):
     return [s for s in stroki if (s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] >= porog)]
 
 
-def adresat(s, ved, hod=None):
-    """Кому строка про простой окна s: ведущий её направления; окно само ведущее — оно же. hod — {окно: N} из ucheniki_iz_hod, последний запасной путь. → (N, машина, 'сессия:окно') или None."""
+def adresat_src(s, ved, hod=None):
+    """→ ((N, машина, 'сессия:окно') | None, источник): 'sam' — окно само ведущее; 'sil' — сильный (шапка «[ведущий №K]», «[рабочий … от aM]», помощник aNwK, строка ХОД ведущего);
+    'kesh' — запомненный сильный; 'sl' — слабый (Z → направление по реестру: Z163 в панели у a13 даёт №6, а ведущий a2 — r14, Z180-n28-2); 'kesh-sl' — запомненный слабый.
+    Порядок: сильные, запомненный сильный, реестр, запомненный слабый."""
     for n, (m, ok) in ved.items():
         if m == s['mashina'] and ok == s['okno']:
-            return n, m, ok
-    n = s.get('vedN')                                                    # (1) «[ведущий №K …]» в панели
+            return (n, m, ok), 'sam'
+    n = s.get('vedN')                                                    # шапка «[ведущий №K …]» в панели
     if n and n in ved:
-        return (n, *ved[n])
-    if s.get('ot'):                                                      # (1) «[рабочий aN №K от aM]»: aM — окно ведущего
+        return (n, *ved[n]), 'sil'
+    if s.get('ot'):                                                      # «[рабочий aN №K от aM]»: aM — окно ведущего
         for n, (m, ok) in ved.items():
             if korotkoe(ok) == s['ot']:
-                return n, m, ok
-    n = s.get('napravlenie')
-    if n and n in ved:
-        return (n, *ved[n])
+                return (n, m, ok), 'sil'
     mw = re.fullmatch(r'(.*remlab-[a-z]\d+)w\d+', s['okno'])         # помощник ведущего (a5w1 → a5): строка — его ведущему
     if mw:
         for n, (m, ok) in ved.items():
             if m == s['mashina'] and ok == mw.group(1):
-                return n, m, ok
-    n = (hod or {}).get(korotkoe(s['okno']))                             # (3) ХОД: кого ведущий называл после стрелки
+                return (n, m, ok), 'sil'
+    n = (hod or {}).get(korotkoe(s['okno']))                             # ХОД: кого ведущий называл после стрелки
     if n and n in ved:
-        return (n, *ved[n])
-    n = s.get('kesh')                                                    # (4) запомненный: ведущий, которого определяли раньше (шапка ушла из панели, строки ХОД нет)
+        return (n, *ved[n]), 'sil'
+    n = s.get('kesh')
+    if n and n in ved and s.get('kesh_src') == 'sil':                    # запомненный СИЛЬНЫЙ выше реестра
+        return (n, *ved[n]), 'kesh'
+    n = s.get('napravlenie')                                             # слабый: направление Z по реестру
     if n and n in ved:
-        return (n, *ved[n])
-    return None
+        return (n, *ved[n]), 'sl'
+    n = s.get('kesh')
+    if n and n in ved:
+        return (n, *ved[n]), 'kesh-sl'
+    return None, None
+
+
+def adresat(s, ved, hod=None):
+    """Кому строка про простой окна s (см. adresat_src). → (N, машина, 'сессия:окно') или None."""
+    return adresat_src(s, ved, hod)[0]
 
 
 KESH_CHAS = 12      # запомненному ведущему окна верим 12 ч (r14, Z180-n28: a13 определялся в 1–2 проходах, потом шапка ушла из панели — «ведущий не определён»)
@@ -447,18 +457,20 @@ def pomnit_vedushchih(stroki, ved, hod, teper):
 
 
 def kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=True):
-    """Ведущего берём из видимого (шапка, ХОД), но запоминаем в состоянии обхода: когда видимого не стало — окно получает запомненного (s['kesh']) не дольше KESH_CHAS ч.
-    zapis=False («сухие» режимы) — только читаем, состояние не трогаем. Окна самих ведущих не запоминаем."""
+    """Ведущего берём из видимого, но запоминаем в состоянии обхода вместе с ИСТОЧНИКОМ: сильный (шапка, ХОД, помощник) перезаписывает память всегда; слабый (Z → направление по реестру)
+    — только если сильного запомненного нет, и сильный не вытесняет. Когда видимого нет — окно получает запомненного (s['kesh'], s['kesh_src']) не дольше KESH_CHAS ч.
+    zapis=False — только читаем. Окна самих ведущих не запоминаем."""
     for s in stroki:
         k = f'ved {s["mashina"]} {korotkoe(s["okno"])}'
-        adr = adresat(s, ved, hod)
-        if adr and not (adr[1] == s['mashina'] and adr[2] == s['okno']):
-            if zapis:
-                sost[k] = dict(n=adr[0], t=teper)
-        elif not adr:
-            e = sost.get(k)
-            if isinstance(e, dict) and e.get('n') in ved and 0 <= teper - float(e.get('t', 0) or 0) <= KESH_CHAS * 3600:
-                s['kesh'] = e['n']
+        e = sost.get(k)
+        if isinstance(e, dict) and e.get('n') in ved and 0 <= teper - float(e.get('t', 0) or 0) <= KESH_CHAS * 3600:
+            s['kesh'], s['kesh_src'] = e['n'], e.get('src', 'sl')      # записи без источника — слабые
+        else:
+            e = None
+        adr, src = adresat_src(s, ved, hod)
+        if not zapis or not adr or src in ('sam', 'kesh', 'kesh-sl'):
+            continue
+        sost[k] = dict(n=adr[0], t=teper, src=src)      # слабый (реестр) сюда попадает только когда сильного в памяти нет — иначе адресат вернул бы запомненного ('kesh')
     if zapis:
         for k in [k for k, e in sost.items() if k.startswith('ved ') and isinstance(e, dict) and teper - float(e.get('t', 0) or 0) > 2 * KESH_CHAS * 3600]:
             del sost[k]

@@ -345,7 +345,8 @@ def test_adresat_zapasnoj_put_po_hod():
 
 def test_adresat_hod_ne_sil_nee_reestra_pomoshchnika_i_samogo_vedushchego():
     hod = {'a14': '2', 'a5w1': '2', 'a2': '1'}
-    assert O.adresat(dlya_hod('work:remlab-a14', n='3'), VED7, hod)[0] == '3'                                  # реестр/деление сильнее ХОД
+    assert O.adresat(dlya_hod('work:remlab-a14', n='3'), VED7, hod)[0] == '2'                                  # ХОД ведущего (прямое назначение) сильнее реестра Z → направление (r14, a13)
+    assert O.adresat(dlya_hod('work:remlab-a14', n='3'), VED7, {})[0] == '3'                                   # без ХОД — реестр
     assert O.adresat(dlya_hod('work:remlab-a5w1'), VED7, hod)[0] == '7'                                        # помощник — ведущему по имени
     assert O.adresat(dlya_hod('work:remlab-a2'), VED7, hod)[0] == '2'                                          # окно само ведущее — строка ему
     assert O.adresat(dlya_hod('work:remlab-a14'), VED7, {'a14': '9'}) is None                                  # направления нет среди ведущих — не угадываем
@@ -1140,7 +1141,7 @@ def test_kesh_vedushchego_okno_bez_shapki_poluchaet_zapomnennogo_na_12_chasov():
     sost = {}
     s1 = stroka('algor', 'work:remlab-a13', n='2')
     O.kesh_vedushchih([s1], VED7, {}, sost, 1_000_000)
-    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000}
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sl'}
     s2 = stroka('algor', 'work:remlab-a13', n=None, z='')      # шапка ушла из панели, строки ХОД нет
     assert O.adresat(s2, VED7) is None
     O.kesh_vedushchih([s2], VED7, {}, sost, 1_000_000 + 3 * 3600)
@@ -1278,3 +1279,40 @@ def test_main_vvod_enter_okno_a5_i_stroka_direktoru(tmp_path, monkeypatch, capsy
     out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'vvod algor work:remlab-a5': {'sig': '/compact сохрани роль', 't': time.time() - 400}})
     assert any('send-keys -t "$p" Enter' in k and 'remlab-a5' in k and 'esc to interrupt' not in k for m, k in calls) or any('remlab-a5' in k and 'Enter; sleep 2' in k for m, k in calls)
     assert any('ИИ-директор' in k and 'набранный текст' in k for m, k in calls)
+
+
+# ───────────── Z180-n28-2 (r14): слабый источник (Z → направление по реестру) не вытесняет сильного ─────────────
+def test_a13_reestr_dayot_6_a_khod_i_pamyat_govoryat_2_vedushchij_2():
+    a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')      # в панели Z163, реестр даёт направление 6
+    assert O.adresat(a13, VED7, {'a13': '2'})[0] == '2'      # ХОД «a2 → a13» — прямое назначение ведущего — выше реестра
+    assert O.adresat_src(a13, VED7, {'a13': '2'})[1] == 'sil' and O.adresat_src(a13, VED7, {})[1] == 'sl'
+    sost = {}
+    O.kesh_vedushchih([a13], VED7, {'a13': '2'}, sost, 1_000_000)      # увидели ХОД — запомнили сильного
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sil'}
+    a13b = stroka('algor', 'work:remlab-a13', n='6', z='Z163')      # ХОД из окна обзора ушёл, остался только реестр
+    O.kesh_vedushchih([a13b], VED7, {}, sost, 1_000_000 + 3600)
+    assert O.adresat(a13b, VED7, {})[0] == '2' and O.adresat_src(a13b, VED7, {})[1] == 'kesh'      # запомненный сильный выше реестра
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sil'}      # слабый источник память не перезаписал и срок не продлил
+
+
+def test_silnyj_istochnik_perezapisyvaet_pamyat_a_slabyj_tolko_esli_silnogo_net():
+    sost = {'ved algor a13': {'n': '2', 't': 1_000_000, 'src': 'sil'}}
+    shapka = stroka('algor', 'work:remlab-a13', n=None, z='')
+    shapka['vedN'] = '3'      # шапка теперь называет другого — сильный новый выигрывает
+    O.kesh_vedushchih([shapka], VED7, {}, sost, 1_000_500)
+    assert O.adresat(shapka, VED7)[0] == '3' and sost['ved algor a13'] == {'n': '3', 't': 1_000_500, 'src': 'sil'}
+    sl = {'ved algor a9': {'n': '2', 't': 1_000_000, 'src': 'sl'}}
+    s = stroka('algor', 'work:remlab-a9', n='6')
+    O.kesh_vedushchih([s], VED7, {}, sl, 1_000_100)      # слабая память — реестр её обновляет
+    assert sl['ved algor a9'] == {'n': '6', 't': 1_000_100, 'src': 'sl'}
+    staraya = {'ved algor a9': {'n': '2', 't': 1_000_000}}      # запись прежнего вида (без источника) — слабая
+    s2 = stroka('algor', 'work:remlab-a9', n=None, z='')
+    O.kesh_vedushchih([s2], VED7, {}, staraya, 1_000_100)
+    assert s2['kesh_src'] == 'sl' and O.adresat_src(s2, VED7)[1] == 'kesh-sl'
+
+
+def test_silnyj_zapomnennyj_starshe_12_chasov_ne_deistvuet_i_reestr_snova_vedet():
+    sost = {'ved algor a13': {'n': '2', 't': 1_000_000, 'src': 'sil'}}
+    a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')
+    O.kesh_vedushchih([a13], VED7, {}, sost, 1_000_000 + 13 * 3600)
+    assert O.adresat(a13, VED7)[0] == '6' and sost['ved algor a13']['src'] == 'sl'
