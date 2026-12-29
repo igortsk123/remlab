@@ -159,6 +159,8 @@ def applied_parser_rules(mid: int | None, role: str | None, params: dict | None)
         return []
     out = []
     for name, r in parser_rules().items():
+        if r.get('vid', 'klyuch_v_os') != 'klyuch_v_os':
+            continue
         if mid not in (r.get('magaziny') or ()) or role not in (r.get('roli') or ()):
             continue
         if not all(params.get(k) and _numval(params[k]) is not None for k in r.get('est_klyuch') or ()):
@@ -169,6 +171,31 @@ def applied_parser_rules(mid: int | None, role: str | None, params: dict | None)
             continue
         out.append((name, r))
     return out
+
+
+def round_diameter_dims(mid: int | None, role: str | None, dims: dict, evidence: dict, passport: dict | None = None):
+    """Правило парсера вида `diametr_v_shg` (Z309): круглый в плане предмет (торшер, люстра, кашпо магазина из правила) — «Диаметр» даёт и Ш, и Г.
+    Условие на ИТОГ разбора: диаметр прочитан из ключа правила (`klyuch`), а Ш и Г обе пусты — или одна пуста, а другая равна диаметру
+    в пределах `dopusk_kruglogo` (круглое подтверждено самим фидом: «Ширина 30» при «Диаметр 30»). Обе заполнены — не трогаем.
+    Диаметр, отличающийся от паспорта (`passport['dia']`) больше `dopusk_pasport`, не принимается. → ({ось: см}, {ось: evidence}, имя правила) | None."""
+    for name, r in parser_rules().items():
+        if r.get('vid') != 'diametr_v_shg' or mid not in (r.get('magaziny') or ()) or role not in (r.get('roli') or ()):
+            continue
+        dia, ev = dims.get('dia'), evidence.get('dia') or {}
+        if dia is None or ev.get('param_key') != r.get('klyuch'):
+            continue
+        w, d = dims.get('w'), dims.get('d')
+        tol = float(r.get('dopusk_kruglogo', 0.06))
+        if not ((w is None and d is None)
+                or (w is None and abs(d - dia) <= tol * dia) or (d is None and abs(w - dia) <= tol * dia)):
+            continue
+        pv = (passport or {}).get('dia')
+        if pv and abs(dia - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
+            return {}, {'dia': {**ev, 'source': 'rule-rejected-passport', 'parser_rule': name, 'passport': pv, 'rejected_cm': dia}}, name
+        axes = [a for a in ('w', 'd') if dims.get(a) is None]
+        return ({a: dia for a in axes},
+                {a: {'raw': dia, 'unit': 'cm', 'source': 'parser_rule:' + name, 'from': 'dia', 'param_key': r['klyuch']} for a in axes}, name)
+    return None
 
 
 def dim_keys_for(mid: int | None, role: str | None, params: dict | None = None) -> dict[str, list[str]]:
@@ -689,6 +716,11 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
             continue
         ev['parser_rule'] = rname
         counts['rule:' + rname] = counts.get('rule:' + rname, 0) + 1
+    rd = round_diameter_dims(mid, role, dims, evidence, passport)
+    if rd:
+        dims.update(rd[0])
+        evidence.update(rd[1])
+        counts['rule-rejected' if not rd[0] else 'rule:' + rd[2]] = counts.get('rule-rejected' if not rd[0] else 'rule:' + rd[2], 0) + 1
     drop = pendant_drop(role, params, dims, evidence.get('h'), h_str)
     if drop:
         evidence['h'].update(drop)          # в сводку источников (`dims_source`) не пишем: высота та же, поля — рядом

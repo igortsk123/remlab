@@ -1577,6 +1577,31 @@
       "check_field": null,
       "enabled": false,
       "note": "Условие на параметры (магазин 112923 × роль стул × есть Глубина габаритная × нет Длина габаритная), не на артикулы. Значение из правила, отличающееся от ширины модели в паспорте больше чем на 6 %, не принимается (resolve(passport=)). Включение меняет геометрию товаров: подними load3.HASH_VERSION и запиши новый RULES_FINGERPRINT (селфтест dim_resolver красный до этого), перестрой привязку (запись в базу — отдельный шаг с откатом)."
+    },
+    {
+      "rule_id": "R-DIM-KRUGLOE-DIAMETR",
+      "title": "Парсер размеров: у круглого света и кашпо tvoydom «Диаметр» даёт и Ш, и Г (сейчас диаметр лежит только в оси dia, Ш/Г пусты — привязка blocked catalog_dims_missing). Выключено до решения директора",
+      "state": "proposed",
+      "source": [
+        "Z296 (blocked-57.md, группы B и D: 8 круглых)",
+        "Z309 (a5, 29.12): код за рубильником"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "a5w1 (Z309, ветка a5w1/z309)",
+      "consumer": "tools/scout/dim_resolver.py:round_diameter_dims",
+      "runtime": "off",
+      "test": "tools/scout/tests/test_dim_parser_rules.py",
+      "test_positive": "tools/scout/tests/test_dim_parser_rules.py::test_krugloe_diametr_dayot_sh_i_g",
+      "test_negative": "tools/scout/tests/test_dim_parser_rules.py::test_krugloe_ne_trogaet_zapolnennoe_i_neravnoe",
+      "run_id": null,
+      "flag": "tools/scout/rules/dim-parser.json#krugloe_diametr.vklyucheno",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие на итог разбора (магазин 99272 × роли торшер/люстра/кашпо × диаметр прочитан из «Диаметр» × Ш и Г пусты, либо одна пуста, а другая = диаметру ±6 %), не на артикулы. Диаметр, отличающийся от dia паспорта больше чем на 6 %, не принимается (resolve(passport=)). Паспорт модели у круглых хранит dia при пустых Ш/Г — сторона паспорта (plan_depth: w от dia) НЕ сделана, см. отчёт Z309. Включение меняет геометрию: HASH_VERSION + RULES_FINGERPRINT."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",

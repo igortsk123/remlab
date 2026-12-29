@@ -19,20 +19,21 @@ NAME = 'Стул полубарный divan.ru Энсли Рогожка Сер�
 PARAMS = {'Размеры: Глубина габаритная': '53см', 'Размеры: Ширина габаритная': '50см', 'Размеры: Высота габаритная': '96см'}
 
 
-def _rules(on: bool) -> dict:
+def _rules(on: bool, names=(RULE,)) -> dict:
     DR._PARSER_RULES = None
     allr = copy.deepcopy(DR.parser_rules(enabled_only=False))
-    allr[RULE]['vklyucheno'] = on
+    for n in names:
+        allr[n]['vklyucheno'] = on
     return allr
 
 
 class _Switch:
     """Подмена загруженных правил на время теста (рубильник включён/выключен), потом возврат к файлу."""
-    def __init__(self, on: bool):
-        self.on = on
+    def __init__(self, on: bool, names=(RULE,)):
+        self.on, self.names = on, names
 
     def __enter__(self):
-        DR._PARSER_RULES = _rules(self.on)
+        DR._PARSER_RULES = _rules(self.on, self.names)
 
     def __exit__(self, *a):
         DR._PARSER_RULES = None
@@ -100,6 +101,69 @@ def test_otpechatok_pravil_menyaetsya_tolko_pri_vklyuchenii():
     DR._PARSER_RULES = None
     assert DR.rules_fingerprint() == off
     assert DR._fingerprint_guard()          # выключенное правило: RULES_FINGERPRINT в load3 прежний
+
+
+# ---- Z309: «Диаметр» круглого → Ш и Г (krugloe_diametr) ----
+RULE2 = 'krugloe_diametr'
+TV = 99272
+
+
+def _rd(role, name, params, passport=None, on=True):
+    with _Switch(on, (RULE2,)):
+        return DR.resolve(TV, name, params, role, None, passport)
+
+
+def test_krugloe_rubilnik_po_umolchaniyu_vykl():
+    DR._PARSER_RULES = None
+    assert DR.parser_rules(enabled_only=False)[RULE2]['vklyucheno'] is False
+    dims, _, _ = DR.resolve(TV, 'Торшер напольный ZOYI zy-4100fl', {'Высота': '145', 'Диаметр': '45'}, 'торшер')
+    assert dims['w'] is None and dims['d'] is None and dims['dia'] == 45.0 and dims['h'] == 145.0
+
+
+def test_krugloe_diametr_dayot_sh_i_g():
+    dims, ev, src = _rd('торшер', 'Торшер напольный ZOYI zy-4100fl', {'Высота': '145', 'Диаметр': '45'})
+    assert (dims['w'], dims['d'], dims['dia'], dims['h']) == (45.0, 45.0, 45.0, 145.0)
+    assert ev['w']['source'] == 'parser_rule:' + RULE2 and ev['d']['from'] == 'dia' and 'rule:' + RULE2 in src
+    dims, _, _ = _rd('люстра', 'Люстра Catic 75002/6 -хром', {'Высота': '52 см', 'Диаметр': '71 см'})
+    assert (dims['w'], dims['d'], dims['h']) == (71.0, 71.0, 52.0)
+
+
+def test_krugloe_kashpo_odna_ravna_diametru_dopolnyaet_druguyu():
+    # tvoydom: «Ширина» кашпо → d (30), w пуст; Диаметр 30 подтверждает круглое — w = 30, d (30 из «Ширины») не трогаем
+    dims, ev, _ = _rd('кашпо', 'Кашпо Bama Hedera лавандовый d30 (30132)', {'Высота': '22.5 см', 'Ширина': '30 см', 'Диаметр': '30 см'})
+    assert (dims['w'], dims['d']) == (30.0, 30.0)
+    assert ev['d']['param_key'] == 'Ширина' and ev['w']['source'] == 'parser_rule:' + RULE2
+
+
+def test_krugloe_ne_trogaet_zapolnennoe_i_neravnoe():
+    # «Ширина» 40 при диаметре 30 — это не круглое в плане, а широкая банка: диаметр Ш/Г не даёт
+    dims, _, _ = _rd('кашпо', 'Кашпо Арт', {'Высота': '22 см', 'Ширина': '40 см', 'Диаметр': '30 см'})
+    assert dims['w'] is None and dims['d'] == 40.0
+    # обе оси заполнены — не трогаем
+    dims, _, _ = _rd('торшер', 'Торшер', {'Высота': '150', 'Диаметр': '40', 'Длина': '35', 'Ширина': '38'})
+    assert (dims['w'], dims['d']) == (35.0, 38.0)
+    # другая роль и другой магазин; нет «Диаметр»
+    assert _rd('ваза', 'Ваза', {'Высота': '30', 'Диаметр': '20'})[0]['w'] is None
+    with _Switch(True, (RULE2,)):
+        assert DR.resolve(112923, 'Торшер', {'Высота': '150', 'Диаметр': '40'}, 'торшер')[0]['w'] is None
+    assert _rd('торшер', 'Торшер', {'Высота': '150'})[0]['w'] is None
+
+
+def test_krugloe_diametr_ne_sovpal_s_pasportom_ne_prinimaetsya():
+    p = {'Высота': '145', 'Диаметр': '45'}
+    dims, ev, src = _rd('торшер', 'Торшер напольный ZOYI zy-4100fl', p, passport={'dia': 40.0})      # 45 против 40: 12,5 % > 6 %
+    assert dims['w'] is None and dims['d'] is None and ev['dia']['source'] == 'rule-rejected-passport' and 'rule-rejected' in src
+    dims, _, _ = _rd('торшер', 'Торшер напольный ZOYI zy-4100fl', p, passport={'dia': 44.0})         # 2,3 % — принято
+    assert (dims['w'], dims['d']) == (45.0, 45.0)
+
+
+def test_otpechatok_menyaetsya_pri_vklyuchenii_vtorogo_pravila():
+    DR._PARSER_RULES = None
+    off = DR.rules_fingerprint()
+    with _Switch(True, (RULE2,)):
+        assert DR.rules_fingerprint() != off
+    DR._PARSER_RULES = None
+    assert DR.rules_fingerprint() == off
 
 
 if __name__ == '__main__':
