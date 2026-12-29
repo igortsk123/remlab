@@ -4,7 +4,8 @@
 // «Копировать» (главное) и «Скачать» (вторично) + «Все языки · .zip», вывод со стенда. Всё собрано из общих кнопок и вкладок кабинета; считает `lib/partner-api/primery-koda.ts`.
 // Ключ: «Создать ключ» делает его тем же запросом, что окно «Новый ключ», и держит в sessionStorage до закрытия вкладки — не в базе и не на диске.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ManualCopyPanel, useCopy } from "@/components/base/copy-button/copy-button";
 import { Check, Copy01, Download01 } from "@untitledui/icons";
 import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
 import { Button } from "@/components/base/buttons/button";
@@ -78,7 +79,9 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
   const [created, setCreated] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  // «Копировать»: общий путь с запасными (execCommand, окно Ctrl+C), `components/base/copy-button`
+  const getCopyText = useCallback(() => copyText(lang, apiKey), [lang, apiKey]);
+  const { copy, done: copied, manual, closeManual, reset: resetCopy } = useCopy(getCopyText);
   const codeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -124,15 +127,6 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
     setApiKey(null);
   }
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(copyText(lang, apiKey));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -182,7 +176,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
       )}
 
       {/* языки */}
-      <Tabs selectedKey={lang} onSelectionChange={(k) => isLang(k) && (setLang(k), setCopied(false))}>
+      <Tabs selectedKey={lang} onSelectionChange={(k) => isLang(k) && (setLang(k), resetCopy())}>
         <TabList type="underline" size="sm" aria-label="Язык примера" className="overflow-x-auto">
           {LANGS.map((l) => (
             <Tab key={l.id} id={l.id}>
@@ -234,6 +228,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
               <span aria-live="polite">{copied ? "Скопировано" : "Копировать"}</span>
             </Button>
           </div>
+          {manual !== null && <div className="border-b border-secondary p-3"><ManualCopyPanel text={manual} onClose={closeManual} /></div>}
           <div ref={codeRef} tabIndex={0} aria-label={`Код примера на ${info.aria}`} className="relative max-h-[360px] overflow-auto py-2 font-mono text-xs leading-5 md:max-h-[420px]">
             {lines.map((ln, i) => {
               const n = i + 1;
