@@ -294,14 +294,18 @@ def test_otozvat_pishet_status_v_manifest_i_ne_udalyaet_fajl(tmp_path):
     assert M.otozvat(sklad, _naiti({**CHELOVEK_OK, 'vid': 'brak'})) == []                # повтор: уже не accepted — второй раз не трогаем
 
 
-def test_reestr_ne_perezapisyvaet_status_k1_accepted_iz_manifesta():
+def test_reestr_accepted_iz_manifesta_blokiruyut_tolko_chelovecheskie_statusy():
+    """Z314 п.2 (просмотр a9): `accepted` моста к1 задерживают ТОЛЬКО owner_reject/replace_needed того же поколения; machine-статусы (failed/generated/stale) — нет."""
     from tools.scout.salad import ingest_registry as IR
     assert IR.revision_status('replace_needed', 'g1', 'g1', 'accepted', 'konveyer-k1') == 'replace_needed'
-    assert IR.revision_status('failed', 'g1', 'g1', 'accepted', 'konveyer-k1') == 'failed'
-    assert IR.revision_status('failed', 'g1', 'g2', 'accepted', 'konveyer-k1') == 'accepted'       # новая модель — чистый лист
-    assert IR.revision_status('failed', 'g1', 'g1', 'accepted', 'salad-pilot') == 'accepted'       # прочие происхождения — как раньше
+    assert IR.revision_status('owner_reject', 'g1', 'g1', 'accepted', 'konveyer-k1') == 'owner_reject'
+    for es in ('failed', 'generated', 'stale'):
+        assert IR.revision_status(es, 'g1', 'g1', 'accepted', 'konveyer-k1') == 'accepted', es       # принятие человеком не зависает на машинном статусе
+    assert IR.revision_status('replace_needed', 'g1', 'g2', 'accepted', 'konveyer-k1') == 'accepted'   # новая модель — чистый лист
+    assert IR.revision_status('failed', 'g1', 'g1', 'accepted', 'salad-pilot') == 'accepted'            # прочие происхождения — как раньше
     assert IR.revision_status('generated', 'g1', 'g1', 'generated') == 'generated'
-    assert "excluded.origin like 'konveyer-%'" in IR._revision_upsert('r', 's', 'h', None, 'accepted', {}, None, None)
+    up = IR._revision_upsert('r', 's', 'h', None, 'accepted', {}, None, None)
+    assert "like 'konveyer-%'" not in up and "'owner_reject','replace_needed'" in up
 
 
 def test_nomer_pasporta_dolzhen_sovpast_s_argumentom(tmp_path):
