@@ -1516,8 +1516,22 @@ class Bot:
         return {'inline_keyboard': [[{'text': 'ℹ️ Подробнее', 'callback_data': 'stupen_inf'}, {'text': KNOPKA_ZAPUSHCHENO, 'callback_data': 'zapushcheno'}],
                                     [{'text': '🏠 Меню', 'callback_data': 'menu'}]]}
 
+    def _zapushcheno_holodnoe(self, obnovit: bool) -> bool:
+        """Экрану «Что запущено» придётся идти в Azure (до 20 с с повторами): кеша на 5 минут нет или нажато «Обновить»."""
+        k = getattr(self, '_zp_kesh', None)
+        return bool(obnovit or not k or not 0 <= self.sejchas().timestamp() - k[0] < ZAPUSHCHENO_KESH_S)
+
+    def schitayu(self, cq: dict) -> None:
+        """Ответ на нажатие сразу (владелец TG 709, 29.12: кнопки «не нажимаются или тормозят»): то же сообщение правится на «⏳ Считаю…» до того,
+        как бот пойдёт в Azure. Остальные кнопки отвечают после того, как бот закончит (опрос однопоточный) — поэтому говорим об этом."""
+        with contextlib.suppress(Exception):
+            self.pravit(cq, '⏳ <b>Считаю…</b>\nЧитаю расход и ресурсы в Azure — до 20 секунд. Другие кнопки ответят сразу после этого.',
+                        {'inline_keyboard': [[{'text': '🏠 Меню', 'callback_data': 'menu'}]]})
+
     def pokazat_zapushcheno(self, cq: dict | None, podrobno: bool = False, obnovit: bool = False) -> None:
         """Кнопка — правка того же сообщения, команда /zapushcheno — новое."""
+        if cq is not None and self._zapushcheno_holodnoe(obnovit):
+            self.schitayu(cq)
         ekr, podr = self._zapushcheno_dva(obnovit)
         t, mk = CZ.v_html(podr if podrobno else ekr), self.knopki_zapushcheno(podrobno)
         if cq is None:
@@ -1531,7 +1545,11 @@ class Bot:
         sn = SR.chitat(SNIMOK_FAJL)
         vnesh = ST.chitat_vnesh(self._salad_fajl())
         if imya is None:
-            t, mk = ST.ekran(sn, sejchas, vnesh), ST.knopki(sn)
+            try:
+                mes = CZ.mesyac_blok(CZ.chitat_tablicu(STUPEN_PAPKA))
+            except Exception:  # noqa: BLE001 — таблицы нет или не читается: экран всё равно покажем
+                mes = ['', '**За месяц — таблицу расхода не прочитал**']
+            t, mk = ST.ekran(sn, sejchas, vnesh, mes), ST.knopki(sn)
         else:
             t, mk = (ST.kartochka(sn, imya, sejchas), ST.knopki_kartochki()) if sn else (ST.ekran(None, sejchas, vnesh), ST.knopki(None))
         t = CZ.v_html(skryt(t, self._sekrety))
@@ -2599,9 +2617,18 @@ class Bot:
                 m['gpt']['snyato_v'] = snyato.astimezone(london).strftime('%H:%M')
         return m
 
+    def _servisy_holodnye(self, obnovit: bool) -> bool:
+        """Экрану «Сервисы» придётся идти в Azure: нет кеша ресурсов (60 с) или счёта по сервисам (15 мин), либо нажато «Обновить»."""
+        t, zh, sv = self.sejchas().timestamp(), getattr(self, '_zh_kesh', None), getattr(self, '_sv_kesh', None)
+        zhivye = bool(zh and not obnovit and 0 <= t - zh[0] < ZHIVYE_KESH_S)
+        schet = bool(sv and 0 <= t - sv[0] < SERVISY_KESH_S)
+        return not (zhivye and schet)
+
     def pokazat_servisy(self, cq: dict | None, n: int | None = None, obnovit: bool = False, vid: str = '') -> None:
         """Список сервисов, перечень не созданных (vid='ne'), карточка одного или её «Подробнее» (vid='inf'). Нажатие кнопки (`cq`) правит сообщение на месте;
         команда /servisy — новое сообщение."""
+        if cq is not None and self._servisy_holodnye(obnovit):
+            self.schitayu(cq)
         m = self._dannye_ekrana(obnovit)
         if vid == 'ne':
             tekst, markup = SE.spisok_ne_sozdannyh(m)

@@ -691,9 +691,20 @@ def ekran_statistiki(tablica: dict, sejchas: datetime) -> str:
     posl = dni[-1]
     nedelya = [d for d in dni if d > (datetime.strptime(posl, '%Y-%m-%d') - timedelta(days=7)).strftime('%Y-%m-%d')]
     mesyac = [d for d in dni if d[:7] == posl[:7]]
+    vchera = [posl]
+    s_vch, s_ned, s_mes = _sumy(pd, vchera), _sumy(pd, nedelya), _sumy(pd, mesyac)
     L = [f'Статистика на {sejchas.day}.{sejchas.month:02d} {sejchas.strftime("%H:%M")}, в долларах (сегодня не входит: счёт Azure опаздывает)', '',
-         f'За неделю ({_dd(nedelya[0])}–{_dd(nedelya[-1])}, {len(nedelya)} дн.) — всего {_vsego(_sumy(pd, nedelya))} долл.'] + _spisok_summ(_sumy(pd, nedelya)) + [
-         '', f'За месяц (с {_dd(mesyac[0])} по {_dd(mesyac[-1])}, {len(mesyac)} дн.) — всего {_vsego(_sumy(pd, mesyac))} долл.'] + _spisok_summ(_sumy(pd, mesyac))
+         f'**Вчера ({_dd(posl)}) — всего {_vsego(s_vch)} долл.**'] + _spisok_summ(s_vch) + [
+         '', f'**За неделю ({_dd(nedelya[0])}–{_dd(nedelya[-1])}, {len(nedelya)} дн.) — всего {_vsego(s_ned)} долл.**'] + _spisok_summ(s_ned)
+    pervyj = mesyac[0]
+    zametka = f'таблица начинается с {_dd(dni[0])}, раньше цифр нет' if dni[0] > f'{posl[:7]}-01' else ''
+    nol = f'{_dd(pervyj)} — 0' if sum(pd.get(pervyj, {}).values()) < 0.005 else ''
+    skobki = ', '.join(x for x in (zametka, nol) if x)
+    L += ['', f'**За месяц (с {_dd(mesyac[0])} по {_dd(mesyac[-1])}, {len(mesyac)} дн.) — всего {_vsego(s_mes)} долл.**' + (f' ({skobki})' if skobki else '')]
+    if abs(sum(s_mes.values()) - sum(s_ned.values())) < 0.005:
+        L.append('Расшифровка та же, что за неделю.')
+    else:
+        L += _spisok_summ(s_mes)
     L += ['', f'Порог «{POROG_TEKST} в день»: сколько сервисов прошли по дням']
     L.append(', '.join(f'{_dd(d)} — {sum(1 for v in pd[d].values() if v >= POROG_USD)}' for d in nedelya))
     imena = sorted({n for d in nedelya for n in pd[d]})
@@ -704,6 +715,21 @@ def ekran_statistiki(tablica: dict, sejchas: datetime) -> str:
     if ne:
         L.append(f'• {", ".join(sorted(ne))} — 0')
     return '\n'.join(L)
+
+
+def mesyac_blok(tablica: dict) -> list[str]:
+    """Блок «За месяц» для экрана «Статистика»: жирная сумма первой строкой (с оговоркой, если таблица началась не с 1-го числа), расшифровка ниже."""
+    if not tablica:
+        return ['', '**За месяц — таблицы расхода пока нет**']
+    pd = _po_dnyam(tablica)
+    dni = _dni(tablica)
+    posl = dni[-1]
+    mesyac = [d for d in dni if d[:7] == posl[:7]]
+    s_mes = _sumy(pd, mesyac)
+    zametka = f'таблица начинается с {_dd(dni[0])}, раньше цифр нет' if dni[0] > f'{posl[:7]}-01' else ''
+    nol = f'{_dd(mesyac[0])} — 0' if sum(pd.get(mesyac[0], {}).values()) < 0.005 else ''
+    skobki = ', '.join(x for x in (zametka, nol) if x)
+    return ['', f'**За месяц (по {_dd(posl)}, {len(mesyac)} дн.) — всего {_vsego(s_mes)} долл.**' + (f' ({skobki})' if skobki else '')] + _spisok_summ(s_mes)
 
 
 def podrobnee_statistiki(tablica: dict) -> str:
@@ -778,7 +804,7 @@ def ekran_i_podrobnee(az, sub: str, vidit: str, oblast_rashodov: str, sejchas: d
 
 def v_html(tekst: str) -> str:
     """Текст экрана для Telegram (parse_mode HTML): служебные знаки экранируются, остальное как есть."""
-    return html.escape(tekst, quote=False)
+    return re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', html.escape(tekst, quote=False))   # **…** — жирная строка (сумма периода, владелец TG 608/708)
 
 
 def gpt_za_den(put: str, den) -> float | None:

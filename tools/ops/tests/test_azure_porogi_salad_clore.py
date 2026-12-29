@@ -66,4 +66,4 @@ def test_statistika_pokazyvaet_azure_salad_clore_vmeste(tmp_path, monkeypatch):
     b, _ = T.bot(tmp_path, mir)
     b.obrabotat(T.upd('📊 Статистика'))
     o = T.otvety(mir)[-1]
-    assert 'Всего —' in o and 'Salad — за 24 ч ≈2,40' in o and 'Clore — заказов 0' in o                 # Azure (сервисы), Salad и Clore на одном экране
+    assert '<b>Сегодня' in o and '— всего ≈' in o and 'Salad — за 24 ч ≈2,40' in o and 'Clore — заказов 0' in o                 # Azure (сервисы), Salad и Clore на одном экране

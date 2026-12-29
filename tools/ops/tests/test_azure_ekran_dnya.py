@@ -124,6 +124,30 @@ def test_statistika_nedelya_mesyac_porog():
     assert '1,3 долл. ≈ 1 фунт' in t
 
 
+def test_statistika_summa_zhirnoj_pervoj_u_kazhdogo_perioda():
+    """Владелец TG 708 (29.12): у каждого периода (вчера, неделя, месяц) общая сумма жирной первой строкой, расшифровка ниже; месяц, равный неделе, — честная пометка."""
+    t = CZ.ekran_statistiki(_tablica(), SEJCHAS)
+    stroki = t.split('\n')
+    zhirnye = [x for x in stroki if x.startswith('**') and x.endswith('**') or x.startswith('**') and ' долл.**' in x]
+    assert [x.split(' (')[0] for x in zhirnye] == ['**Вчера', '**За неделю', '**За месяц']
+    vch = sum(_tablica()['2026-12-27'].values())
+    assert f'**Вчера (27.12) — всего {CZ.den_dolly(vch)} долл.**' in stroki
+    assert stroki[stroki.index(f'**Вчера (27.12) — всего {CZ.den_dolly(vch)} долл.**') + 1].startswith('• ')     # расшифровка сразу под суммой
+    h = CZ.v_html(t)
+    assert h.count('<b>') == 3 and h.count('</b>') == 3 and '**' not in h
+    assert 'Расшифровка та же, что за неделю' in t                                                           # месяц = неделя: не дублируем список
+    assert CZ.v_html('<**x**>') == '&lt;<b>x</b>&gt;'
+
+
+def test_statistika_mesyac_nepolnyj_govorit_pochemu():
+    t = {'2026-12-21': {'Storage': 0.0}, '2026-12-22': {'Storage': 0.004}, '2026-12-23': {'Storage': 1.0}}
+    m = CZ.ekran_statistiki(t, SEJCHAS).split('За месяц')[1].split('\n')[0]
+    assert 'таблица начинается с 21.12, раньше цифр нет' in m and '21.12 — 0' in m
+    t['2026-12-01'] = {'Storage': 5.0}
+    m2 = CZ.ekran_statistiki(t, SEJCHAS).split('За месяц')[1].split('\n')[0]
+    assert 'таблица начинается' not in m2                                                                     # таблица с 1-го числа — оговорки нет
+
+
 def test_statistika_net_tablicy_i_podrobnee():
     assert CZ.ekran_statistiki({}, SEJCHAS).startswith('Статистики пока нет')
     p = CZ.podrobnee_statistiki(_tablica())

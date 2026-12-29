@@ -140,7 +140,7 @@ def nagruzka_stroki(sn: dict) -> list[str]:
     return s
 
 
-def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None) -> str:
+def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None, mesyac: list[str] | None = None) -> str:
     if not sn or not sn.get('sobrano'):
         return '\n'.join(vorota_stroki(vnesh, sejchas) + ['📊 Статистика расхода',
                 'Данных ещё нет: снимок расхода сторож собирает раз в час, первого пока не было. Подождите до следующего часа или скажите директору.']
@@ -157,23 +157,31 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None) -> str:
             strok.append(f'• и ещё {len(rab) - 8}')
     else:
         strok.append('• ничего платного по часам не идёт')
-    strok += ['', 'Расход, долл.: сегодня · вчера · 7 дней  (≈ — наш расчёт, без ≈ — счёт Azure)']
-    vseg = vvch = vnedelya = 0.0
+    # Владелец TG 608/708 (29.12): у КАЖДОГО периода общая сумма жирной первой строкой, расшифровка ниже. ≈ — наш расчёт, без ≈ — счёт Azure.
+    vs = {'seg': 0.0, 'vch': 0.0, 'ned': 0.0}
+    sp: dict = {'seg': [], 'vch': [], 'ned': []}
     nuli = 0
     for imya, sv in porjadok(sn):
         z, v, n = sv['dni'].get(seg) or {}, sv['dni'].get(vch) or {}, summa_dnej(sv, dni)
-        vseg += float(z.get('usd') or 0)
-        vvch += float(v.get('usd') or 0)
-        vnedelya += n
+        zz, vv = float(z.get('usd') or 0), float(v.get('usd') or 0)
+        vs['seg'] += zz
+        vs['vch'] += vv
+        vs['ned'] += n
         if n < 0.005:
             nuli += 1
             continue
-        strok.append(f'{sv["nazvanie"]} — {chislo(z.get("usd"), z.get("metod"))} · {chislo(v.get("usd"), v.get("metod"))} · {chislo(n, "raschet")}')
+        for k, x, metod in (('seg', zz, z.get('metod')), ('vch', vv, v.get('metod')), ('ned', n, 'raschet')):
+            if x >= 0.005:
+                sp[k].append((x, f'• {sv["nazvanie"]} — {chislo(x, metod)}'))
+    for k, nazv in (('seg', f'Сегодня ({seg[8:10]}.{seg[5:7]}, пока не весь день)' if seg else 'Сегодня'),
+                    ('vch', f'Вчера ({vch[8:10]}.{vch[5:7]})' if vch else 'Вчера'), ('ned', f'За {len(dni)} дн.')):
+        strok += ['', f'**{nazv} — всего ≈{vs[k]:.0f} долл.**'] + [t for _x, t in sorted(sp[k], key=lambda p: -p[0])]
     if nuli:
-        strok.append(f'(без расхода за 7 дней: {nuli})')
-    strok.append(f'Всего — ≈{vseg:.0f} · ≈{vvch:.0f} · ≈{vnedelya:.0f}')
+        strok.append(f'(без расхода за {len(dni)} дн.: {nuli} сервисов)')
+    strok.append('≈ — наш расчёт по часам работы, без ≈ — счёт Azure (он опаздывает до суток).')
+    strok += mesyac or []
     strok += sem_servisov_stroki(sn) + nagruzka_stroki(sn)
-    strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в «Всего» выше они не входят)']
+    strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в суммах выше они не входят)']
     a = sn.get('azure') or {}
     strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')
               + ' — для сверки, не главное число.']

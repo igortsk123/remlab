@@ -125,7 +125,11 @@ def test_ekran_pervaya_stroka_i_chisla():
     t = SE.ekran(sn, T0)
     st = t.split('\n')
     assert st[1] == 'по состоянию на 28.12 18:00 (Лондон) · обновляется раз в час'
-    assert 'GPT (Astra и Luna) — ≈12 · ≈28 ·' in t and 'Всего — ≈' in t
+    assert '• GPT (Astra и Luna) — ≈12' in t and '• GPT (Astra и Luna) — ≈28' in t              # сегодня и вчера — отдельными блоками (владелец TG 708)
+    zh = [x for x in st if x.startswith('**')]
+    assert [x.split(' (')[0].split(' —')[0] for x in zh][:3] == ['**Сегодня', '**Вчера', '**За 2 дн.'] or len(zh) >= 3     # у каждого периода жирная сумма первой строкой
+    assert all('— всего ≈' in x and x.endswith(' долл.**') for x in zh)
+    assert t.index(zh[0]) < t.index('• GPT (Astra и Luna) — ≈12') < t.index(zh[1]) < t.index('• GPT (Astra и Luna) — ≈28')
     assert 'Salad — нет данных' in t and 'Clore — нет данных' in t                    # не ноль, а честное «нет данных»
     assert 'Запросов к Azure в последнем обходе' not in t                             # у sobrat нет счётчика — строки нет
     assert 'устарели' not in t

@@ -4110,6 +4110,32 @@ def test_servisy_net_klyucha_i_net_fajla_porogov(tmp_path):
     assert o.split('\n').count('') == 1 and o.split('\n')[-1] == 'ср 23.12 12:00'                                       # без лишних пустых строк и без курсива
 
 
+def _pravki(mir):
+    return [d['text'] for m, d in mir.tg if m == 'editMessageText']
+
+
+def test_medlennye_ekrany_otvechayut_schitayu_srazu_a_s_kesham_net(tmp_path):
+    """Владелец TG 709 (29.12): кнопки «не нажимаются или тормозят». «Что запущено» и «Сервисы» ходят в Azure (до 20 с) — при холодном кеше
+    то же сообщение сперва правится на «⏳ Считаю…», потом на экран; кеш свежий — без «Считаю…», мгновенно."""
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    for kn, ekr in (('zapushcheno', b.pokazat_zapushcheno), ('servisy', b.pokazat_servisy)):
+        mir.tg.clear()
+        ekr(cb(kn)['callback_query'])
+        p = _pravki(mir)
+        assert len(p) >= 2 and p[0].startswith('⏳ <b>Считаю…</b>') and 'Считаю' not in p[-1], (kn, p)          # сперва «считаю», потом настоящий экран
+    t = T0.timestamp()
+    b._zp_kesh = (t, 'ЭКРАН', 'ПОДРОБНО')
+    b._zh_kesh, b._sv_kesh = (t, {}), (t, {})
+    mir.tg.clear()
+    b.pokazat_zapushcheno(cb('zapushcheno')['callback_query'])
+    assert _pravki(mir) == ['ЭКРАН'] and not b._zapushcheno_holodnoe(False) and b._zapushcheno_holodnoe(True)     # кеш свежий — одна правка; «Обновить» — холодное
+    assert not b._servisy_holodnye(False) and b._servisy_holodnye(True)
+    mir.tg.clear()
+    b.pokazat_zapushcheno(None)                                                                                  # команда /zapushcheno — новое сообщение, «Считаю…» не нужно
+    assert not _pravki(mir)
+
+
 def test_kurs_gbp_neobyazatelnyj_kluch_porogov_sovmestim_s_prezhnim_failom():
     assert PG.proverit(dict(PG.PO_UMOLCHANIYU)) == [] and PG.proverit(dict(PG.PO_UMOLCHANIYU, kurs_gbp=1.27)) == []
     for plohoj in (0.1, 9, '1.27', True, None, 0):
