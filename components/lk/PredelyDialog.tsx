@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -158,7 +159,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
             <Button type="button" size="md" color="secondary" isDisabled={busy || isDefault} onPress={() => void save({ concurrent: "", keys: "", rate10: "" })} className="w-full sm:w-auto">
               Вернуть по умолчанию
             </Button>
-            <div className="flex flex-col-reverse gap-3 sm:flex-row">
+            <div className={DLG_ACTIONS}>
               <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Закрыть</Button>
               <Button type="submit" size="md" color="primary" isLoading={busy} isDisabled={!changed || busy} className="w-full sm:w-auto">Сохранить</Button>
             </div>
