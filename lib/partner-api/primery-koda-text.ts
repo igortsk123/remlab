@@ -2,13 +2,15 @@
 // Метка ключа в тексте — `ВАШ_КЛЮЧ` (PRIMERY_KEY_MARK); страница подставляет на её место ключ, если он создан. Номера шагов и запуск — в `primery-koda.ts`.
 // Код сверен с макетом v3 знак в знак; cURL, Python и JavaScript работают на стенде, PHP и C# сверены по тексту API (`docs/partner-api-v1/README.md`).
 
+import { API_BASE } from "@/lib/partner-api/adres";
+
 export const PRIMERY_TEXT = {
   curl: [
     "#!/usr/bin/env bash",
     "# Пример API планировок remont-lab v1 на cURL. Нужны curl и jq.",
     "# Запуск: bash primer.sh plan.pdf flat-1024",
     "set -u",
-    "API=\"${REMONTLAB_API_BASE:-https://remont-lab.online/api/partner/v1}\"",
+    "API=\"${REMONTLAB_API_BASE:-" + API_BASE + "}\"",
     "KEY=\"${REMONTLAB_API_KEY:-ВАШ_КЛЮЧ}\"",
     "FILE=\"$1\"; REF=\"$2\"",
     "",
@@ -62,7 +64,7 @@ export const PRIMERY_TEXT = {
     "import os, sys, time",
     "import requests",
     "",
-    "API = os.environ.get(\"REMONTLAB_API_BASE\", \"https://remont-lab.online/api/partner/v1\")",
+    "API = os.environ.get(\"REMONTLAB_API_BASE\", \"" + API_BASE + "\")",
     "KEY = os.environ.get(\"REMONTLAB_API_KEY\", \"ВАШ_КЛЮЧ\")",
     "HEAD = {\"Authorization\": f\"Bearer {KEY}\"}",
     "POLL_SEC = int(os.environ.get(\"POLL_SEC\", \"30\"))",
@@ -121,7 +123,7 @@ export const PRIMERY_TEXT = {
     "import { readFile, writeFile } from \"node:fs/promises\";",
     "import { basename } from \"node:path\";",
     "",
-    "const API = process.env.REMONTLAB_API_BASE ?? \"https://remont-lab.online/api/partner/v1\";",
+    "const API = process.env.REMONTLAB_API_BASE ?? \"" + API_BASE + "\";",
     "const KEY = process.env.REMONTLAB_API_KEY ?? \"ВАШ_КЛЮЧ\";",
     "const POLL_SEC = Number(process.env.POLL_SEC ?? 30), MAX_POLLS = Number(process.env.MAX_POLLS ?? 120);",
     "const sleep = (s) => new Promise((ok) => setTimeout(ok, s * 1000));",
@@ -180,7 +182,7 @@ export const PRIMERY_TEXT = {
     "<?php",
     "// Пример API планировок remont-lab v1 на PHP 7.4+ (расширение curl).",
     "// Запуск: php primer.php plan.pdf flat-1024",
-    "$API = getenv('REMONTLAB_API_BASE') ?: 'https://remont-lab.online/api/partner/v1';",
+    "$API = getenv('REMONTLAB_API_BASE') ?: '" + API_BASE + "';",
     "$KEY = getenv('REMONTLAB_API_KEY') ?: 'ВАШ_КЛЮЧ';",
     "$POLL_SEC = (int)(getenv('POLL_SEC') ?: 30);",
     "$MAX_POLLS = (int)(getenv('MAX_POLLS') ?: 120);",
@@ -252,7 +254,7 @@ export const PRIMERY_TEXT = {
     "using System.Net.Http.Headers;",
     "using System.Text.Json;",
     "",
-    "var api = Environment.GetEnvironmentVariable(\"REMONTLAB_API_BASE\") ?? \"https://remont-lab.online/api/partner/v1\";",
+    "var api = Environment.GetEnvironmentVariable(\"REMONTLAB_API_BASE\") ?? \"" + API_BASE + "\";",
     "var key = Environment.GetEnvironmentVariable(\"REMONTLAB_API_KEY\") ?? \"ВАШ_КЛЮЧ\";",
     "var pollSec = int.Parse(Environment.GetEnvironmentVariable(\"POLL_SEC\") ?? \"30\");",
     "var maxPolls = int.Parse(Environment.GetEnvironmentVariable(\"MAX_POLLS\") ?? \"120\");",

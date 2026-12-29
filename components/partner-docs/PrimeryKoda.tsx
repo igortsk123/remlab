@@ -187,19 +187,19 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
       </Tabs>
 
       <div className="grid min-w-0 gap-3 md:grid-cols-[260px_minmax(0,1fr)] md:items-start md:gap-5">
-        {/* шаги: на ПК столбик, на телефоне ряд с прокруткой и «Шаг N из 4» */}
+        {/* шаги: везде столбик на всю ширину — тексты читаются целиком, бокового скролла и подсказки про него нет */}
         <div className="flex min-w-0 flex-col gap-2">
           {/* div, не ol/li: общие стили сайта вне слоёв возвращают цифры и отступы списка — как в «Документации API» у абзацев */}
-          <div role="list" className="flex gap-1.5 overflow-x-auto md:flex-col md:overflow-visible">
+          <div role="list" className="flex flex-col gap-1.5">
             {STEPS.map((s) => {
               const cur = s.n === step;
               return (
-                <div role="listitem" key={s.n} className="flex-none md:flex-auto">
+                <div role="listitem" key={s.n} className="min-w-0">
                   <button
                     type="button"
                     aria-current={cur ? "step" : undefined}
                     onClick={() => setStep(s.n)}
-                    className={`flex min-h-11 w-[220px] cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left outline-focus-ring focus-visible:outline-2 md:w-full ${cur ? "bg-brand-primary" : "ring-1 ring-secondary ring-inset hover:bg-secondary md:ring-0"}`}
+                    className={`flex min-h-11 w-full cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left outline-focus-ring focus-visible:outline-2 ${cur ? "bg-brand-primary" : "ring-1 ring-secondary ring-inset hover:bg-secondary md:ring-0"}`}
                   >
                     <span className={`flex items-center gap-2 text-sm font-semibold ${cur ? "text-brand-secondary" : "text-secondary"}`}>
                       <span className={`flex size-[22px] flex-none items-center justify-center rounded-full text-xs ${cur ? "bg-brand-solid text-white" : "bg-primary ring-1 ring-primary ring-inset"}`}>{s.n}</span>
@@ -211,8 +211,6 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
               );
             })}
           </div>
-          {/* одна подсказка вместо «Шаг N из 4» + точек: выбранный шаг и так подсвечен, а лента обрезана краем — сказать, что её листают */}
-          <div className="text-xs text-tertiary md:hidden">Все 4 шага — листайте вбок →</div>
         </div>
 
         {/* код */}

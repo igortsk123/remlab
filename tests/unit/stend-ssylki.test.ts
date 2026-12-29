@@ -13,9 +13,8 @@ const DIRS = ["app", "lib", "components", "contracts"];
 const ALLOWED = new Map<string, string>([
   ["lib/http/origin.ts", "основное имя сайта и разбор боевых имён — единственный источник"],
   ["lib/partner-api/doc-files.ts", "текст инструкции партнёру (вставляется генератором из docs/)"],
-  ["lib/partner-api/primery-koda-text.ts", "примеры кода партнёру: адрес API по умолчанию (REMONTLAB_API_BASE) — боевой по смыслу, как в инструкции (a1 21:03, n55)"],
+  ["lib/partner-api/adres.ts", "единый адрес сайта и API для документации и примеров партнёру: запасное значение — боевой remont-lab.online (n55н)"],
   ["lib/partner-api/primery-koda.ts", "вывод стенда в примере: ссылка на тур в виде для партнёра, как в инструкции (a1 21:03, n55)"],
-  ["components/partner-docs/ApiDocs.tsx", "текст страницы документации API"],
   ["lib/ratelimit/http.ts", "имя русского входа ruapi.rem-lab.online по умолчанию (RUAPI_HOSTS)"],
   ["lib/metrika.ts", "комментарий: имя сайта счётчика"],
   ["app/viz-actions.ts", "APP_URL ?? боевое — на стенде APP_URL задан"],

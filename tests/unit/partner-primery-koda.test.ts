@@ -5,6 +5,7 @@ import path from "node:path";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { API_BASE } from "@/lib/partner-api/adres";
 import {
   copyText, crc32, DEFAULT_LANG, fileText, inStep, keyBar, keyOk, LANGS, linesOf, makeZip, PRIMERY_KEY_MARK, splitKey, STEP_LINES, STEPS, zipFiles, type Lang, type Step,
 } from "@/lib/partner-api/primery-koda";
@@ -33,7 +34,7 @@ describe("тексты примеров", () => {
     for (const l of LANGS) {
       const t = fileText(l.id);
       expect(t.split(PRIMERY_KEY_MARK).length - 1, l.id).toBe(1);
-      expect(t).toContain("https://remont-lab.online/api/partner/v1");
+      expect(t).toContain(API_BASE);
       expect(t).toContain("REMONTLAB_API_KEY");
       expect(t).toContain("30");
       expect(t).toContain("externalRef");
@@ -155,7 +156,7 @@ describe("страница: вкладки, шаги, копирование, с
     expect(h.match(/max-md:min-h-11/g)?.length).toBe(5);              // по одному на каждую из пяти вкладок
     expect(h.match(/max-md:min-w-11/g)?.length).toBe(5);              // и по ширине: короткие «PHP», «C#» тоже ≥44
     expect(h).toMatch(/min-h-11 md:min-h-0[^>]*>(?:<[^>]+>)*(?:Копировать|Скопировано)/);
-    expect(h).toMatch(/<button[^>]*min-h-11 w-\[220px\]/);
+    expect(h).toMatch(/<button[^>]*min-h-11 w-full/);
     expect(h).toContain("min-h-11 w-full md:min-h-0 md:w-auto");
   });
   it("смена языка: начальный язык меняет файл, код и запуск", () => {
@@ -169,8 +170,9 @@ describe("страница: вкладки, шаги, копирование, с
     const h = html(props({ initialStep: 3 }));
     for (const s of STEPS) { expect(h).toContain(s.title); expect(h).toContain(s.why); }
     expect(h.match(/aria-current="step"/g)?.length).toBe(1);
-    // одна подсказка про ленту, а не «Шаг N из 4» + точки: выбранный шаг подсвечен (aria-current), лента обрезана краем
-    expect(h).toContain("листайте вбок");
+    // лента шагов — столбик на всю ширину: без подсказки про боковую прокрутку и без «Шаг N из 4»
+    expect(h).not.toContain("листайте вбок");
+    expect(h).not.toMatch(/w-\[220px\]|overflow-x-auto md:flex-col/);
     expect(h).not.toContain("Шаг 3 из 4");
   });
   it("«Скачать primer.sh» вторично (не главная), «Все языки · .zip» ссылкой", () => {

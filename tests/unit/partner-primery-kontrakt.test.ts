@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { API_BASE } from "@/lib/partner-api/adres";
 import { PARTNER_API_ERRORS, partnerPlanStatus, partnerPlanView } from "@/contracts/partner-api";
 import { PRIMERY_TEXT } from "@/lib/partner-api/primery-koda-text";
 import { LANGS } from "@/lib/partner-api/primery-koda";
@@ -19,7 +20,7 @@ const ids = LANGS.map((l) => l.id);
 
 describe("пример совпадает с контрактом API partner v1", () => {
   it("адрес по умолчанию — /api/partner/v1, и такие ручки есть в коде", () => {
-    for (const id of ids) expect(text(id), id).toContain("https://remont-lab.online/api/partner/v1");
+    for (const id of ids) expect(text(id), id).toContain(API_BASE);
     expect(ROUTE_PLANS).toMatch(/export async function POST/);
     expect(ROUTE_PLAN).toMatch(/export async function GET/);
     expect(ROUTE_VECTOR).toMatch(/export async function GET/);

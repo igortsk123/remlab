@@ -7,6 +7,7 @@
 import { Fragment, type ReactNode } from "react";
 import { CopyCode } from "@/components/partner-docs/CopyCode";
 import { PrimeryKoda, type PrimeryKodaProps } from "@/components/partner-docs/PrimeryKoda";
+import { SITE_HOST } from "@/lib/partner-api/adres";
 import { parse, toc, type Block, type Inline } from "@/lib/partner-api/doc-md";
 import { PARTNER_API_DOC_MD } from "@/lib/partner-api/doc-files";
 
@@ -196,7 +197,7 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false, primery = DEFA
             <div className="mt-2 text-sm text-tertiary">
               Ссылка без входа, для вашего программиста:{" "}
               <a href={PUBLIC_DOCS_HREF} className="font-semibold text-brand-secondary underline-offset-2 hover:underline">
-                remont-lab.online{PUBLIC_DOCS_HREF}
+                {SITE_HOST}{PUBLIC_DOCS_HREF}
               </a>
             </div>
           )}
