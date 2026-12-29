@@ -39,6 +39,7 @@ import re
 import secrets
 import stat
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1306,6 +1307,11 @@ class Bot:
         self._sohranit = None
         self._gotovo = True                  # приём ключа закончен так, что стадию можно стереть (удалено или владелец знает)
 
+    FON = True                       # чтение Azure для «Что запущено» и «Сервисов» — в фоновом потоке; кнопка отвечает сразу (владелец TG 709/768)
+    FON_PROGREV_S = 900              # раз в 15 минут фон сам прогревает кеши: нажатие находит готовое, Cost Management не дёргаем чаще
+    _SK_LOCK = threading.Lock()      # список секретов правят основной опрос и фоновый поток
+    _AZ_LOCK = threading.Lock()      # одно фоновое чтение Azure за раз
+
     def _etap(self, strogo: bool = True, **kw) -> None:
         """Несекретная стадия приёма ключа — в bot-state.json (`v_rabote`), чтобы после обрыва процесса бот знал, что было.
         Не записалась — `NeZapisalSostoyanie` (дальше в Azure не идём, Codex r4-2 №4); `strogo=False` — только после записи ключа."""
@@ -1393,7 +1399,12 @@ class Bot:
 
     def _zabyt(self, *sekrety) -> None:
         """Секреты операции — из памяти бота сразу после неё (Codex r3 §4); токен бота остаётся."""
-        self._sekrety = [s for s in self._sekrety if s == self._token or s not in sekrety]
+        with self._SK_LOCK:
+            self._sekrety = [s for s in self._sekrety if s == self._token or s not in sekrety]
+
+    def _sekret(self, sekret: str) -> None:
+        with self._SK_LOCK:
+            self._sekrety.append(sekret)
 
     def menyu(self):
         komandy = [{'command': 'start', 'description': 'Главное меню с кнопками'},
@@ -1469,7 +1480,7 @@ class Bot:
         if not uz:
             t = f'Ключа у сторожа нет — смотреть нечем. Нажмите «{KNOPKA}».'
             return t, t
-        self._sekrety.append(uz['secret'])
+        self._sekret(uz['secret'])
         az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
         sub = uz['sub']
         oblast = f'/subscriptions/{sub}' if uz['cost'] == 'subscription' else f'/subscriptions/{sub}/resourceGroups/{self.gruppy[0]}'
@@ -1521,6 +1532,57 @@ class Bot:
         k = getattr(self, '_zp_kesh', None)
         return bool(obnovit or not k or not 0 <= self.sejchas().timestamp() - k[0] < ZAPUSHCHENO_KESH_S)
 
+    def _fonom(self, chto: str, obnovit: bool = False) -> bool:
+        """Прочитать Azure в фоне (`zp` — «Что запущено», `sv` — «Сервисы»); основной опрос не ждёт. Уже идёт чтение этого вида — второе не запускаем.
+        Результат — в кеши бота (`_zp_kesh`/`_zp_poslednee`, `_sv_model`); сбой — в журнал, бот живёт. Возвращает True, если поток запущен."""
+        potoki = self.__dict__.setdefault('_fon_potoki', {})
+        t0 = potoki.get(chto)
+        if t0 is not None and t0.is_alive():
+            return False
+
+        def rabota():
+            with self._AZ_LOCK:
+                try:
+                    if chto == 'zp':
+                        ekr, podr = self._zapushcheno_dva(obnovit)
+                        self._zp_poslednee = (self.sejchas().timestamp(), ekr, podr)
+                    else:
+                        m = self._dannye_ekrana(obnovit)
+                        self._sv_model = (self.sejchas().timestamp(), m)
+                except Exception as e:  # noqa: BLE001 — фон не должен ронять бота
+                    self._zhurnal('sboj', kod=type(e).__name__, shag='fon_' + chto)
+
+        t = threading.Thread(target=rabota, name='azure-fon-' + chto, daemon=True)
+        potoki[chto] = t
+        t.start()
+        return True
+
+    def _progrev_po_vremeni(self) -> None:
+        """Раз в `FON_PROGREV_S` (и сразу после запуска) читаем оба экрана в фоне: кнопка находит свежие данные и отвечает за доли секунды."""
+        if not self.FON:
+            return
+        t, last = self.sejchas().timestamp(), self.__dict__.get('_fon_progrev')
+        if last is not None and 0 <= t - last < self.FON_PROGREV_S:
+            return
+        self._fon_progrev = t
+        self._fonom('zp', True)
+        self._fonom('sv', True)
+
+    def _kogda_dannye(self, ts: float) -> str:
+        return datetime.fromtimestamp(ts, _LONDON or timezone.utc).strftime('%H:%M')
+
+    def _fon_primechanie(self, ts: float) -> str:
+        return f'\n\n<i>Данные от {self._kogda_dannye(ts)} — обновляю в фоне. Нажмите «🔄 Обновить» через ~20 секунд.</i>'
+
+    def _fon_schitayu(self, cq: dict | None) -> None:
+        """Первых данных ещё нет (бот только запущен): сразу отвечаем, не ждём Azure."""
+        t, mk = '⏳ <b>Читаю Azure…</b>\nПервые данные будут через ~20 секунд — нажмите «🔄 Обновить». Остальные кнопки работают.', \
+            {'inline_keyboard': [[{'text': '🔄 Обновить', 'callback_data': 'zapushcheno_obn'}, {'text': '🏠 Меню', 'callback_data': 'menu'}]]}
+        if cq is None:
+            self.otvet(t, parse_mode='HTML', reply_markup=mk)
+        else:
+            self.pravit(cq, t, mk)
+
     def schitayu(self, cq: dict) -> None:
         """Ответ на нажатие сразу (владелец TG 709, 29.12: кнопки «не нажимаются или тормозят»): то же сообщение правится на «⏳ Считаю…» до того,
         как бот пойдёт в Azure. Остальные кнопки отвечают после того, как бот закончит (опрос однопоточный) — поэтому говорим об этом."""
@@ -1530,10 +1592,19 @@ class Bot:
 
     def pokazat_zapushcheno(self, cq: dict | None, podrobno: bool = False, obnovit: bool = False) -> None:
         """Кнопка — правка того же сообщения, команда /zapushcheno — новое."""
-        if cq is not None and self._zapushcheno_holodnoe(obnovit):
-            self.schitayu(cq)
-        ekr, podr = self._zapushcheno_dva(obnovit)
-        t, mk = CZ.v_html(podr if podrobno else ekr), self.knopki_zapushcheno(podrobno)
+        prim = ''
+        if self.FON and self._zapushcheno_holodnoe(obnovit):
+            self._fonom('zp', obnovit)                       # читаем в фоне; кнопка отвечает сразу тем, что есть
+            k = getattr(self, '_zp_kesh', None) or getattr(self, '_zp_poslednee', None)
+            if not k:
+                self._fon_schitayu(cq)
+                return
+            ekr, podr, prim = k[1], k[2], self._fon_primechanie(k[0])
+        else:
+            if cq is not None and self._zapushcheno_holodnoe(obnovit):
+                self.schitayu(cq)
+            ekr, podr = self._zapushcheno_dva(obnovit)
+        t, mk = CZ.v_html(podr if podrobno else ekr) + prim, self.knopki_zapushcheno(podrobno)
         if cq is None:
             self.otvet(t, parse_mode='HTML', disable_web_page_preview=True, reply_markup=mk)
         else:
@@ -2128,7 +2199,7 @@ class Bot:
                             f'Нажмите «{KNOPKA}» и пройдите шаги (или вставьте ключ целиком одним сообщением)')
             isxodnyj = razobrat(tekst)
             sekrety.append(isxodnyj['secret'])
-            self._sekrety.append(isxodnyj['secret'])
+            self._sekret(isxodnyj['secret'])
             # 2. всё, что проверяется без Azure, — до первого вызова Azure: папка ключа пишется, контроллер закреплён (Codex r3)
             proverit_papku(self.klyuch_file)
             kontroller = zakreplennyj_kontroller(isxodnyj['tenant'], self.kontroller_file, self.kontroller_uid)
@@ -2153,7 +2224,7 @@ class Bot:
                 uz = suzit_na_meste(az, sub, self.gruppy, kontroller)
                 uz['srok'] = isxodnyj['srok']
             sekrety.append(uz['secret'])
-            self._sekrety.append(uz['secret'])
+            self._sekret(uz['secret'])
             try:
                 proverit_uzkij(uz, self.gruppy, self.net, self.spat)
                 # стадия «пишу ключ» с отпечатком файла ДО записи: обрыв между записью и стадией «записан» после перезапуска
@@ -2246,7 +2317,7 @@ class Bot:
             stroki.append('• Сторож расходов: пульса нет — служба сторожа не запущена (или ещё не записала пульс)')
         uz = uzkij_iz_fajla(self.klyuch_file)
         if uz:
-            self._sekrety.append(uz['secret'])
+            self._sekret(uz['secret'])
             az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
             oblast = f'/subscriptions/{uz["sub"]}' if uz['cost'] == 'subscription' else f'/subscriptions/{uz["sub"]}/resourceGroups/{self.gruppy[0]}'
             try:
@@ -2485,7 +2556,7 @@ class Bot:
         uz = uzkij_iz_fajla(self.klyuch_file)
         if not uz:
             return None, f'ключа у сторожа нет (нажмите «{KNOPKA}»)'
-        self._sekrety.append(uz['secret'])
+        self._sekret(uz['secret'])
         az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
         try:
             return chitat(az, uz), ''
@@ -2627,15 +2698,25 @@ class Bot:
     def pokazat_servisy(self, cq: dict | None, n: int | None = None, obnovit: bool = False, vid: str = '') -> None:
         """Список сервисов, перечень не созданных (vid='ne'), карточка одного или её «Подробнее» (vid='inf'). Нажатие кнопки (`cq`) правит сообщение на месте;
         команда /servisy — новое сообщение."""
-        if cq is not None and self._servisy_holodnye(obnovit):
-            self.schitayu(cq)
-        m = self._dannye_ekrana(obnovit)
+        prim = ''
+        if self.FON and self._servisy_holodnye(obnovit):
+            self._fonom('sv', obnovit)
+            k = self.__dict__.get('_sv_model')
+            if not k:
+                self._fon_schitayu(cq)
+                return
+            m, prim = k[1], self._fon_primechanie(k[0])
+        else:
+            if cq is not None and self._servisy_holodnye(obnovit):
+                self.schitayu(cq)
+            m = self._dannye_ekrana(obnovit)
         if vid == 'ne':
             tekst, markup = SE.spisok_ne_sozdannyh(m)
         elif n is None:
             tekst, markup = SE.spisok(m)
         else:
             tekst, markup = SE.podrobnee(m, n) if vid == 'inf' else SE.kartochka(m, n)
+        tekst += prim
         if cq is None:
             self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
         else:
@@ -3081,7 +3162,7 @@ class Bot:
         uz = uzkij_iz_fajla(self.klyuch_file)
         if not uz:
             return f'Ключа у сторожа нет — проверять нечего. Нажмите «{KNOPKA}».'
-        self._sekrety.append(uz['secret'])
+        self._sekret(uz['secret'])
         az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
         sub = uz['sub']
         out, plokho = ['🔍 Проверка ключа сторожа (только чтение, ничего не меняю)'], False
@@ -3131,7 +3212,7 @@ class Bot:
         uz = uzkij_iz_fajla(self.klyuch_file)
         if not uz:
             return f'Ключа у сторожа нет — останавливать нечем. Нажмите «{KNOPKA}», затем повторите.'
-        self._sekrety.append(uz['secret'])
+        self._sekret(uz['secret'])
         az = Azure(uz['tenant'], uz['client'], uz['secret'], self.net, self.spat)
         sub = uz['sub']
         gruppy = {g.lower() for g in self.gruppy}
@@ -3274,6 +3355,8 @@ class Bot:
             state['napomnil_kurs'] = segodnya
 
     def opros(self, state: dict, sohranit=None) -> None:
+        with contextlib.suppress(Exception):
+            self._progrev_po_vremeni()   # данные Azure — в фоне, чтобы кнопки не ждали (TG 709/768)
         st, d = self.tg('getUpdates', offset=state.get('offset', 0), timeout=50, allowed_updates=['message', 'edited_message', 'callback_query'])
         if st != 200 or not d.get('ok'):
             self._zhurnal('tg_oshibka', kod=str(st))

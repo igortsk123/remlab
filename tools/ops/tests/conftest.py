@@ -9,6 +9,7 @@
 `@pytest.mark.vneshnee_nastoyashchee` (пока ни одному тесту не нужна). `rsync` не закрыт: им копируют локально; на сервер он идёт через ssh — заглушка его остановит.
 Чего не видит: тест, собравший окружение без PATH (`env={}`) или вызвавший команду по полному пути `/usr/bin/ssh`.
 Сторож и мутация — `test_net_vneshnih_iz_testa.py`."""
+import sys
 import os
 import stat
 
@@ -108,3 +109,12 @@ def prava_dlya_ochistki_v_konce(tmp_path_factory):
     """Страховка на конец прогона: то, что положили сеансовые/фабричные каталоги (`tmp_path_factory`), — тоже с правом на запись."""
     yield
     vernut_prava_na_zapis(str(tmp_path_factory.getbasetemp()))
+
+
+@pytest.fixture(autouse=True)
+def _bot_azure_bez_fona(monkeypatch):
+    """Бот расходов Azure по умолчанию читает Azure в фоне (владелец TG 768); тесты других файлов ждут прежнего «читаем тут же» —
+    фоновый режим включают только свои тесты (`test_azure_bot_klyuch.py::test_fon_*`)."""
+    b = sys.modules.get('klyuch_bot')
+    if b is not None:
+        monkeypatch.setattr(b.Bot, 'FON', False)

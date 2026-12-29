@@ -6,6 +6,8 @@ import os
 import re
 import stat
 import sys
+import threading
+import time
 import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -387,6 +389,7 @@ def _bez_nastoyashchih_faylov_storozha(tmp_path, monkeypatch):
     monkeypatch.setattr(B, 'OUTBOX', str(pusto / 'outbox'))
     monkeypatch.setattr(B, 'PULS_FILE', str(pusto / 'puls.json'))
     monkeypatch.setattr(B, 'ZHURNAL_TREVOG', [str(pusto / 'alerts.log')])
+    monkeypatch.setattr(B.Bot, 'FON', False)          # прежние тесты — читают Azure тут же; фоновый режим проверяют свои тесты (TG 768)
 
 
 def bot(tmp_path, mir, log=None, kfajl=None, **kw):
@@ -1857,7 +1860,7 @@ def test_tolko_stdlib_i_net_print_klyucha():
     mods = {n.names[0].name.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)}
     mods |= {n.module.split('.')[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {'__future__', 'json', 'os', 're', 'stat', 'sys', 'time', 'urllib', 'uuid', 'datetime', 'chto_zapushcheno', 'base64', 'remlab_guard',
-                    'contextlib', 'fcntl', 'secrets', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran', 'trevogi_ekran',
+                    'contextlib', 'fcntl', 'secrets', 'threading', 'zoneinfo', 'copy', 'math', 'porogi', 'azure_storozh', 'servisy_ekran', 'trevogi_ekran',
                     'snimok_raskhoda', 'statistika_ekran'}
     assert 'print(' not in src.replace("print('проба: '", '')  # печать только в --proba, без ключей
 
@@ -4134,6 +4137,83 @@ def test_medlennye_ekrany_otvechayut_schitayu_srazu_a_s_kesham_net(tmp_path):
     mir.tg.clear()
     b.pokazat_zapushcheno(None)                                                                                  # команда /zapushcheno — новое сообщение, «Считаю…» не нужно
     assert not _pravki(mir)
+
+
+def test_fon_knopka_ne_zhdyot_azure_i_pokazyvaet_chto_est(tmp_path, monkeypatch):
+    """Владелец TG 768 «нельзя тормозить»: чтение Azure — в фоне. Холодный кеш — ответ сразу «Читаю Azure…» (не ждёт 20 с), потом — данные с пометкой «от HH:MM»."""
+    monkeypatch.setattr(B.Bot, 'FON', True)
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    ev = threading.Event()
+
+    def medlenno(obnovit=False):
+        ev.wait(10)
+        return 'ЭКРАН', 'ПОДРОБНО'
+    b._zapushcheno_dva = medlenno
+    t0 = time.monotonic()
+    b.pokazat_zapushcheno(cb('zapushcheno')['callback_query'])
+    assert time.monotonic() - t0 < 1.0 and _pravki(mir)[-1].startswith('⏳ <b>Читаю Azure'), _pravki(mir)      # Azure «висит» 10 с, ответ — мгновенно
+    assert b.__dict__['_fon_potoki']['zp'].is_alive()
+    ev.set()
+    b.__dict__['_fon_potoki']['zp'].join(5)
+    mir.tg.clear()
+    b.pokazat_zapushcheno(cb('zapushcheno')['callback_query'])
+    p = _pravki(mir)[-1]
+    assert p.startswith('ЭКРАН') and 'Данные от ' in p and 'Обновить' in p, p                                    # данные из фона, с пометкой времени
+
+
+def test_fon_vtoroe_nazhatie_ne_zapuskaet_vtoroe_chtenie_i_servisy_tozhe(tmp_path, monkeypatch):
+    """Пока фон читает Azure, повторные нажатия не плодят чтений; «Сервисы» — то же самое: ответ сразу, потом сохранённая картина."""
+    monkeypatch.setattr(B.Bot, 'FON', True)
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    ev, chisla = threading.Event(), []
+
+    def medlenno(obnovit=False):
+        chisla.append(1)
+        ev.wait(10)
+        return 'ЭКРАН', 'ПОДРОБНО'
+    b._zapushcheno_dva = medlenno
+    for _ in range(3):
+        b.pokazat_zapushcheno(cb('zapushcheno')['callback_query'])
+    time.sleep(0.2)
+    assert len(chisla) == 1                                                                                       # одно чтение на три нажатия
+    ev.set()
+    b.__dict__['_fon_potoki']['zp'].join(5)
+    mir.tg.clear()
+    t0 = time.monotonic()
+    b.pokazat_servisy(cb('servisy')['callback_query'])
+    assert time.monotonic() - t0 < 5.0
+    b.__dict__['_fon_potoki']['sv'].join(10)                                                                      # фон дочитал «Сервисы» — следующий показ из него
+    mir.tg.clear()
+    b.pokazat_servisy(cb('servisy')['callback_query'])
+    assert _pravki(mir) and 'Читаю Azure' not in _pravki(mir)[-1]
+
+
+def test_fon_progrev_po_vremeni_raz_v_15_minut_i_ne_chashche(tmp_path, monkeypatch):
+    monkeypatch.setattr(B.Bot, 'FON', True)
+    mir = Mir()
+    b, _ = bot(tmp_path, mir)
+    zapuski = []
+    monkeypatch.setattr(b, '_fonom', lambda chto, obnovit=False: zapuski.append((chto, obnovit)) or True)
+    b._progrev_po_vremeni()
+    assert zapuski == [('zp', True), ('sv', True)]                      # сразу после запуска — оба экрана
+    b._progrev_po_vremeni()
+    assert len(zapuski) == 2                                           # в тот же момент второй раз — нет
+    b.sejchas = lambda: T0 + timedelta(seconds=B.Bot.FON_PROGREV_S + 1)
+    b._progrev_po_vremeni()
+    assert len(zapuski) == 4
+
+
+def test_fon_sekrety_pod_zamkom_i_zabyvayutsya():
+    """Фон и основной опрос правят один список секретов — добавление и забывание идут под замком, токен бота остаётся."""
+    b = B.Bot.__new__(B.Bot)
+    b._token, b._sekrety = 'TOK', ['TOK']
+    b._sekret('S1')
+    b._sekret('S2')
+    assert b._sekrety == ['TOK', 'S1', 'S2']
+    b._zabyt('S1')
+    assert b._sekrety == ['TOK', 'S2'] and b._SK_LOCK is B.Bot._SK_LOCK
 
 
 def test_kurs_gbp_neobyazatelnyj_kluch_porogov_sovmestim_s_prezhnim_failom():
