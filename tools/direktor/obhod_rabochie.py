@@ -38,6 +38,10 @@ tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_curr
 done
 '''
 
+MESTO = re.compile(r'Disk quota exceeded|No space left on device|ENOSPC|EDQUOT')      # Z180-n32: окно видит «нет места» — причина простоя, а не лень рабочего
+DU_PORIG_MB = 800
+DU_RAZ_MIN = 15
+DU_STROKA = 'echo "@@@DU $(du -sm /tmp/claude-$(id -u) 2>/dev/null | cut -f1 | head -1) /tmp/claude-$(id -u)"'
 DONE = re.compile(r'done (\d{1,2}):(\d{2}) ([AP]M)')
 TIMER = re.compile(r'… \((?:\d+m )?\d+s')
 VSTAVKA = re.compile(r'❯ \[Pasted text #\d+')
@@ -83,6 +87,8 @@ def razbor(vyvod):
             tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='')
             okna.append(tek)
             rezhim = 'tail'
+        elif ln.startswith('@@@DU'):
+            continue
         elif ln.startswith('@@@Z'):
             rezhim = 'z'
         elif ln.startswith('@@@M'):
@@ -115,6 +121,14 @@ def sostoyanie(tail, seichas_hm):
     m = None
     for m in DONE.finditer(t):
         pass
+    if MESTO.search(t):      # окно стоит, а в последних строках «Disk quota exceeded» / «No space left» — причина в месте на машине (Z180-n32); минуты простоя сохраняем
+        mins = None
+        if m and seichas_hm and re.fullmatch(r'\d{1,2}:\d{2}', seichas_hm):
+            h0 = int(m.group(1)) % 12 + (12 if m.group(3) == 'PM' else 0)
+            nh0, nm0 = (int(x) for x in seichas_hm.split(':'))
+            mins = (nh0 * 60 + nm0) - (h0 * 60 + int(m.group(2)))
+            mins = mins + 1440 if mins < 0 else mins
+        return 'mesto', mins, last
     if m and seichas_hm and re.fullmatch(r'\d{1,2}:\d{2}', seichas_hm):
         h = int(m.group(1)) % 12 + (12 if m.group(3) == 'PM' else 0)
         nh, nm = (int(x) for x in seichas_hm.split(':'))
@@ -311,11 +325,17 @@ def razoslat(spisok, ved, zapusk, teper, povtor_min=POVTOR_MIN, sost=None, hod=N
     return itogi
 
 
-def opros(zapusk_vyvod):
-    """Все машины: zapusk_vyvod(машина, команда, вход) → (код, вывод). → (строки, [❗ про машины без ответа])."""
+def opros(zapusk_vyvod, du_nuzhno=(), du=None):
+    """Все машины: zapusk_vyvod(машина, команда, вход) → (код, вывод). → (строки, [❗ про машины без ответа]).
+    du_nuzhno — машины, где заодно мерить du /tmp/claude-<uid>; du — словарь, куда кладём {машина: (МБ, путь)} (Z180-n32)."""
     stroki, oshibki = [], []
     for m in MASHINY:
-        rc, out = zapusk_vyvod(m, 'bash -s', SNIPPET)
+        skript = SNIPPET.replace('\n', '\n' + DU_STROKA + '\n', 1) if m in du_nuzhno else SNIPPET
+        rc, out = zapusk_vyvod(m, 'bash -s', skript)
+        if du is not None and m in du_nuzhno:
+            md = re.search(r'^@@@DU (\d+) (\S+)', out, re.M)
+            if md:
+                du[m] = (int(md.group(1)), md.group(2))
         if rc != 0 or '@@@NOW' not in out:
             oshibki.append(f'{m}: не опрошена (код {rc}) — окон этой машины в таблице НЕТ')
             continue
@@ -359,16 +379,31 @@ def zapisat_zhdet(d):
 
 def podpis(s):
     vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин', 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
-           'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
+           'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
     return vid
 
 
-def pechat(stroki, oshibki, itogi, pech=print):
+def mesto_stroki(stroki, du=None):
+    """Z180-n32: строки «❗ МЕСТО <машина> …» — по машине одна (окна с «Disk quota exceeded» / «No space left») и по du /tmp/claude-<uid> > 800 МБ."""
+    out = []
+    for m in MASHINY:
+        okna = sorted(s['okno'].split(':', 1)[-1] for s in stroki if s['mashina'] == m and s['vid'] == 'mesto')
+        if okna:
+            out.append(f'❗ МЕСТО {m}: в окнах {len(okna)} шт. ({", ".join(okna)}) видно «Disk quota exceeded / No space left» — это НЕ простой рабочих, ведущим строки не шлю; чистить /tmp и место на машине')
+        mb = (du or {}).get(m)
+        if mb and mb[0] > DU_PORIG_MB:
+            out.append(f'❗ МЕСТО {m}: {mb[1]} = {mb[0]} МБ (больше {DU_PORIG_MB} МБ) — на машине растёт временная папка Claude, почистить до квоты')
+    return out
+
+
+def pechat(stroki, oshibki, itogi, pech=print, du=None):
     def cnt(m):
         return sum(1 for s in stroki if s['mashina'] == m)
     pech(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Окон remlab {len(stroki)}: ' + ' · '.join(f'{m} {cnt(m)}' for m in MASHINY))
     for o in oshibki:
         pech(f'❗ {o}')
+    for ms in mesto_stroki(stroki, du):
+        pech(ms)
     pech('=== ПРОСТОЙ ≥ 5 МИН (окно → ведущий → простой мин → строка ведущему) ===')
     if not itogi:
         pech('нет окон, простаивающих ≥ 5 мин')
@@ -383,7 +418,7 @@ def pechat(stroki, oshibki, itogi, pech=print):
         pech(f'❗ {s["mashina"]} {s["okno"]} — ждёт проверок {s["wait"]} мин — {s["last"]}')
     pech('=== ВСЕ окна remlab ===')
     for s in sorted(stroki, key=lambda x: (x['mashina'], x['okno'])):
-        flag = '❗' if s['vid'] in ('vstavka', 'dialog', 'zhdet') or (s['vid'] == 'prostoj' and s['minuty'] >= PORIG_MIN) else ' '
+        flag = '❗' if s['vid'] in ('vstavka', 'dialog', 'zhdet', 'mesto') or (s['vid'] == 'prostoj' and s['minuty'] >= PORIG_MIN) else ' '
         pech(f'{flag} {s["mashina"]} {s["okno"]} — {podpis(s)}' + (f' — {s["last"]}' if s['last'] else ''))
     if not stroki:
         pech('❗ ни одного окна рабочих не найдено')
@@ -408,11 +443,23 @@ def main(argv=None):
         rc, out, _ = napr.zapusk(m, kom, vhod, taimaut=90)
         return rc, out
 
-    stroki, oshibki = opros(zapusk_vyvod)
     teper = datetime.datetime.now().timestamp()
+    sost_du = sostoyanie_pinkov()
+    nuzhno = tuple(m for m in MASHINY if teper - sost_du.get(f'du {m}', 0) >= DU_RAZ_MIN * 60)
+    du = {}
+    stroki, oshibki = opros(zapusk_vyvod, nuzhno, du)
+    if du:
+        sost_du = sostoyanie_pinkov()
+        for m in du:
+            sost_du[f'du {m}'] = teper
+            sost_du[f'du-mb {m}'] = list(du[m])
+        zapisat_pinki(sost_du)
+    for m in MASHINY:      # между замерами — прошлое значение (раз в 15 мин меряем, а печатаем каждый обход)
+        if m not in du and isinstance(sost_du.get(f'du-mb {m}'), list) and len(sost_du[f'du-mb {m}']) == 2:
+            du[m] = tuple(sost_du[f'du-mb {m}'])
     zapisat_zhdet(zhdet_proverok(stroki, chitat_zhdet(), teper))
     if '--json' in argv:        # для obhod-sobytie (кроме него вызова нет): окна как есть, без пинков; who — «машина имя-окна», как у старого скрипта
-        print(json.dumps(dict(rows=[dict(who=f'{s["mashina"]} {s["okno"].split(":", 1)[-1]}', st=podpis(s) if s['vid'] != 'zhdet' else 'ждёт ввода', last=s['last'],
+        print(json.dumps(dict(rows=[dict(who=f'{s["mashina"]} {s["okno"].split(":", 1)[-1]}', st=(f'простаивает {s["minuty"]} мин — НЕТ МЕСТА (Disk quota exceeded)' if s['vid'] == 'mesto' and s['minuty'] is not None else podpis(s)) if s['vid'] != 'zhdet' else 'ждёт ввода', last=s['last'],
                                         wait=s.get('wait'), fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
         return 0
     itogi = []
@@ -423,7 +470,7 @@ def main(argv=None):
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
     else:
         itogi = razoslat(spisok, ved, lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], teper, hod=hod)
-    pechat(stroki, oshibki, itogi)
+    pechat(stroki, oshibki, itogi, du=du)
     return 0
 
 

@@ -499,6 +499,85 @@ def test_pechat_pokazyvaet_zhdet_proverok_ot_30_min():
     assert 'ждёт проверок 45 мин' in txt and 'ждёт проверок 29 мин' not in txt
 
 
+# ───────────── Z180-n32: нет места на машине — не простой рабочих ─────────────
+KVOTA = ["● Пишу файл", "  ⎿  Error: Disk quota exceeded", "✻ Cooked for 9s · done 5:40 PM", "❯ ", "  ⏵⏵ auto mode on (shift+tab to cycle)"]
+
+
+def test_mesto_vmesto_prostoya_i_minuty_sohranyayutsya():
+    assert O.sostoyanie(KVOTA, "18:05") == ("mesto", 25, "● Пишу файл")
+    assert O.sostoyanie([x.replace("Disk quota exceeded", "No space left on device") for x in KVOTA], "18:05")[0] == "mesto"
+    assert O.sostoyanie(prostoj("5:40 PM"), "18:05")[0] == "prostoj"      # без ошибки — обычный простой
+
+
+def test_mesto_zanyatomu_oknu_ne_meshaet():
+    assert O.sostoyanie(KVOTA + ["✢ Manifesting… (3m 4s · ↓ 3.6k tokens)"], "18:05")[0] == "zanyat"
+
+
+def test_mesto_ne_rassylaetsya_vedushchim_i_pechataetsya_odnoj_strokoj_na_mashinu():
+    ss = [stroka(okno_="work:remlab-a1", vid="mesto", mins=25), stroka(okno_="work:remlab-a2", vid="mesto", mins=30), stroka(okno_="work:remlab-a3", mins=40)]
+    assert [s["okno"] for s in O.prostoi(ss)] == ["work:remlab-a3"]
+    out = []
+    O.pechat(ss, [], [], out.append)
+    strs = [x for x in out if x.startswith("❗ МЕСТО")]
+    assert len(strs) == 1 and "algor" in strs[0] and "ведущим строки не шлю" in strs[0] and "2 шт." in strs[0]
+
+
+def test_du_bolshe_800_mb_dayet_stroku_a_menshe_net():
+    ss = [stroka(okno_="work:remlab-a3", mins=1)]
+    out = []
+    O.pechat(ss, [], [], out.append, du={"algor": (1203, "/tmp/claude-1000"), "common": (800, "/tmp/claude-1001"), "router": (12, "/tmp/claude-1000")})
+    strs = [x for x in out if x.startswith("❗ МЕСТО")]
+    assert len(strs) == 1 and "algor" in strs[0] and "1203 МБ" in strs[0]      # ровно 800 — не тревога
+
+
+def test_opros_du_tolko_u_nuzhnyh_mashin_i_marker_ne_lomaet_razbor():
+    zapuski = []
+    def zv(m, kom, vhod):
+        zapuski.append((m, "@@@DU" in vhod))
+        return 0, "@@@NOW 18:05\n@@@DU 950 /tmp/claude-1000\n" + okno("work", "remlab-a1", KVOTA)
+    du = {}
+    stroki, oshibki = O.opros(zv, ("algor",), du)
+    assert dict(zapuski)["algor"] is True and dict(zapuski)["router"] is False
+    assert du == {"algor": (950, "/tmp/claude-1000")} and oshibki == []
+    assert [s["vid"] for s in stroki if s["mashina"] == "algor"] == ["mesto"]
+
+
+def test_json_dlya_sobytie_mesto_vidno_kak_prostoj_s_pometkoj(monkeypatch, capsys):
+    out = vyvod("18:05", okno("work", "remlab-a1", KVOTA))
+    monkeypatch.setattr(O, "MASHINY", ("algor",))
+    sys.modules["napr"] = types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=0: (0, out, ""))
+    assert O.main(["--json"]) == 0
+    r = json.loads(capsys.readouterr().out)["rows"][0]
+    assert r["st"] == "простаивает 25 мин — НЕТ МЕСТА (Disk quota exceeded)"
+
+
+def test_du_meryaetsya_raz_v_15_min_i_mezhdu_zameramy_beretsya_staroe(monkeypatch, capsys):
+    otvety = []
+    def zv(m, kom, vhod):
+        if kom == "bash -s":      # запрос ХОД идёт отдельной командой — его не считаем
+            otvety.append("@@@DU" in vhod)
+        return 0, "@@@NOW 18:05\n" + ("@@@DU 1500 /tmp/claude-1000\n" if "@@@DU" in vhod else "") + okno("work", "remlab-a1", prostoj("5:40 PM"))
+    monkeypatch.setattr(O, "MASHINY", ("algor",))
+    sys.modules["napr"] = types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=0: zv(m, k, v) + ("",))
+    assert O.main(["--bez-pinkov"]) == 0
+    assert O.main(["--bez-pinkov"]) == 0
+    assert otvety == [True, False]      # второй обход через секунды — du не мерим
+    teksty = capsys.readouterr().out
+    assert teksty.count("1500 МБ") == 2      # но прошлое значение в сводке остаётся
+
+
+def test_marker_du_ne_popadaet_v_okno():
+    out = "@@@NOW 18:05\n" + okno("work", "remlab-a1", KVOTA) + "@@@DU 5 /tmp/x\n"
+    _, okna = O.razbor(out)
+    assert okna[0]["v"] == "" and okna[0]["zm"] == "" and not any("@@@DU" in x for x in okna[0]["tail"])
+
+
+def test_okno_bez_mesta_pomecheno_vosklitsatelnym_znakom_v_tablice():
+    out = []
+    O.pechat([stroka(okno_="work:remlab-a1", vid="mesto", mins=25)], [], [], out.append)
+    assert any(x.startswith("❗ algor work:remlab-a1 —") for x in out)
+
+
 def test_testy_ne_pishut_v_zhivoe_sostoyanie(tmp_path):
     assert os.path.expanduser(O.WFILE).startswith(str(tmp_path)) and os.path.expanduser(O.STATE).startswith(str(tmp_path))
     assert not os.path.exists(os.path.expanduser('~/.local/state/remlab/zhdet-proverok.json'))
