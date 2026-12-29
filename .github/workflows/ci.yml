@@ -1462,6 +1462,8 @@ jobs:
       - if: matrix.part == 2
         run: python tools/scout/room_bindings.py --selftest   # привязка товар→меш комнат: готовность (фото, поколение, sha, ориентация, паспорт), семья ссылкой, снимок и таблица (T-20261105-45)
       - if: matrix.part == 2
+        run: python tools/scout/tests/test_plan_width_from_dia.py   # Z347 (Z309б): паспорт круглого без Ш берёт Ш = диаметр, флаг plan_depth.w_from_dia (ключа в файле нет = выкл.)
+      - if: matrix.part == 2
         run: python tools/scout/tests_scene_dims.py   # глубина «для сцены» у стульев К2: солвер и предметы демо — по мешу, подпись — каталог, банк не тронут, откат флагом (T-20261107-25/9)
       - if: matrix.part == 2
         run: python tools/scout/room_publish.py --selftest && python tools/scout/mesh_publish.py --selftest   # публикация мешей комнат: файл привязки с проверкой sha, представитель один раз, без настройки — гостиная как прежде (T-20261105-47)

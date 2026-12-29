@@ -119,6 +119,20 @@ def plan_depth(gen_dims: dict | None, cat_dims_list: list, name: str | None, pol
     return dict(gen_dims, d=side), True
 
 
+def plan_width(gen_dims: dict | None, pol: dict) -> tuple:
+    """Z347 (Z309б, решение Astra 29.12): паспорт КРУГЛОГО без ширины (manifest даёт диаметр `dia`, `w` пуст) → ширина = диаметру. Иначе
+    у круглых торшеров/люстр/кашпо tvoydom вечно `passport_dim_missing:w`, хотя каталог (правило парсера `krugloe_diametr`, Z309) уже даёт
+    Ш = Г = диаметр. Выключатель — `passport.plan_depth.w_from_dia` в catalog-bindings.json; ключа в файле НЕТ = выключено (файл — вход сборки
+    витрины, ни одного байта не меняем, пока не включаем: при включении — ключ `true`, новая `policy_version`, запись в rule-registry.json).
+    Только модель с диаметром и пустой шириной; своя `w` не трогается. → (паспорт, взята ли ширина из диаметра)."""
+    p = (pol.get('passport') or {}).get('plan_depth') or {}
+    if not p.get('enabled') or not p.get('w_from_dia') or not gen_dims:
+        return gen_dims, False
+    if gen_dims.get('w') is not None or gen_dims.get('dia') is None:
+        return gen_dims, False
+    return dict(gen_dims, w=gen_dims['dia']), True
+
+
 def copied_d(mid, name: str, params: dict, role: str, cat_dims_list: list, pol: dict) -> bool:
     """Глубина в каталоге — КОПИЯ ширины (T-20261107-25/7, Codex «узкий К2»): магазин и роль из `passport.d_by_mesh`, разборщик
     взял w ровно из `w_key` и d ровно из `d_key` (значения фида, не составные и не из названия), более сильного ключа глубины
@@ -508,10 +522,13 @@ def _offer_binding(sku: str, cat: dict, F: Facts, pol: dict, groups: dict, asset
         # глубина каталога — копия ширины (`copied_d`): паспорт сверяем ДО plan_depth — тот достроил бы d = w при w == d,
         # ровно ложный квадрат каталога (T-20261107-25/7, Codex)
         cp = sku in F.copy_d and not via and role in set((pol['passport'].get('d_by_mesh') or {}).get('roles') or ())
-        gdims, from_plan = (gd0, False) if cp else plan_depth(gd0, cat['dims'], cat.get('name'), pol)
+        gd1, from_w = (gd0, False) if cp else plan_width(gd0, pol)           # Z347: выкл. (по умолчанию) — gd1 is gd0, from_w False
+        gdims, from_plan = (gd0, False) if cp else plan_depth(gd1, cat['dims'], cat.get('name'), pol)
         pp = passport_check(gdims, cat['dims'], pol, 'family_passport' if via else 'passport')
         if from_plan:
             warn.append('passport_d_from_plan')
+        if from_w:
+            warn.append('passport_w_from_dia')
         # своя модель, держит ТОЛЬКО глубина паспорта, других причин нет (карантин, файл, разворот — в rec.reasons)
         if cp and pp == ['passport_mismatch:d'] and not local and aid:
             dbm = d_by_mesh(rec['local_path'], aid.removeprefix('sha256:'), (gd0 or {}).get('d'), cat['dims'], F, pol)
