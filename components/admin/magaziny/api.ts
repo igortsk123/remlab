@@ -25,4 +25,3 @@ export const realApi: Api = {
 };
 
 /** Ссылка «Скачать CSV» (ручка a14): те же фильтры, все найденные. */
-export const csvHref = (mid: number, q: ListQuery): string => `/api/admin/magaziny/${mid}/tovary.csv?${tovaryParams(toZapros(q))}`;

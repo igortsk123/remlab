@@ -1,6 +1,6 @@
 "use client";
 
-// Карточка фида: итог последнего забора, сколько принято от нормы (карантин — каталог не тронут), «Принять всё равно» (пока без действия),
+// Карточка фида: итог последнего забора, сколько принято от нормы (карантин — каталог не тронут); «Принять всё равно» пока выключена с пометкой «скоро» (ручки действия нет, владелец TG 735: ничего не убираем);
 // адрес и последний успешный запуск, график «принято по дням» за 30 дней. Зачем: понять, почему каталог магазина не обновился, и решить, принимать ли урезанный фид.
 
 import { Button } from "@/components/base/buttons/button";
@@ -9,10 +9,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { cx } from "@/utils/cx";
 import { fmtDateTime } from "@/lib/admin/dates";
-import { Failed, Loading, PageHead, Pill, useLoad } from "@/components/admin/magaziny/bits";
+import { Failed, Freshness, Loading, PageHead, Pill, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { ITOG_LABEL, STATUS_COLOR, feedName, num, quarantineLine, shopHref } from "@/components/admin/magaziny/model";
-import type { Fid, ItogFida } from "@/contracts/magaziny";
+import { ITOG_COLOR, ITOG_LABEL, feedName, num, quarantineLine, shopHref } from "@/components/admin/magaziny/model";
+import type { Fid, ItogFida, Svezhest } from "@/contracts/magaziny";
 
 /** «2026-12-29» → «29.12». */
 export const dayLabel = (d: string): string => {
@@ -20,7 +20,7 @@ export const dayLabel = (d: string): string => {
   return m ? `${m[3]}.${m[2]}` : d;
 };
 
-const BAR: Record<ItogFida, string> = { ok: "bg-utility-brand-300", shrunk: "bg-utility-yellow-500", stale: "bg-utility-neutral-500", empty: "bg-utility-red-500" };
+const BAR: Record<ItogFida, string> = { ok: "bg-utility-brand-300", shrunk: "bg-utility-yellow-500", stale: "bg-utility-neutral-500", empty: "bg-utility-red-500", net_zapuskov: "bg-utility-neutral-300" };
 
 /** Столбики «принято по дням»: наведи — число (подсказка и подпись для чтения с экрана); пунктир — порог карантина от прошлого успешного. */
 export function Chart({ days, threshold }: { days: Fid["istoriya"]; threshold: number | null }) {
@@ -59,7 +59,7 @@ function Row({ label, children, href }: { label: string; children: ReactNode; hr
   return href ? <Link href={href} className={cx(cls, "outline-focus-ring transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2")}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 
-export function FeedPage({ mid, domain, feed, index, total }: { mid: number; domain: string; feed: Fid; index: number; total: number }) {
+export function FeedPage({ mid, domain, feed, index, total, svezhest, now }: { mid: number; domain: string; feed: Fid; index: number; total: number; svezhest?: Svezhest; now?: Date }) {
   const status = ITOG_LABEL[feed.itog];
   const was = feed.poslednij_uspeshnyj.prinyato;
   const threshold = was ? Math.round((feed.porog_pct / 100) * was) : null;
@@ -68,13 +68,20 @@ export function FeedPage({ mid, domain, feed, index, total }: { mid: number; dom
   return (
     <div className="flex flex-col gap-6">
       <PageHead
-        back={domain} backHref={shopHref(mid, "fidy")} title={name} tags={<Pill color={STATUS_COLOR[status]}>{status}</Pill>}
-        action={feed.karantin ? <Button size="md" color="secondary" isDisabled aria-describedby="prinyat-hint">Принять всё равно</Button> : undefined}
+        back={domain} backHref={shopHref(mid, "fidy")} title={name}
+        tags={<><Pill color={ITOG_COLOR[feed.itog]}>{status}</Pill><Pill color="gray">{feed.raspisanie ?? "расписание: нет данных"}</Pill></>}
+        action={feed.karantin ? (
+          <div className="flex flex-col items-start gap-1">
+            <Button size="md" color="secondary" isDisabled aria-describedby="prinyat-hint">Принять всё равно</Button>
+            <span id="prinyat-hint" className="text-xs text-tertiary">скоро: действие пока недоступно</span>
+          </div>
+        ) : undefined}
       />
-      {feed.karantin && <span id="prinyat-hint" className="sr-only">Кнопка пока недоступна</span>}
+      {svezhest && <Freshness iso={svezhest.fidy} staleAfterH={svezhest.fidy_stale_after_h} now={now} />}
       {line && <p role="status" className="note">{line}</p>}
       <div className="overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs">
         <Row label="Адрес">{feed.url ?? `${domain}/…`}</Row>
+        <Row label="Последний запуск">{feed.zagruzhen ? fmtDateTime(feed.zagruzhen) : "Не запускался"}</Row>
         <Row label="Последний успешный">{feed.poslednij_uspeshnyj.kogda ? fmtDateTime(feed.poslednij_uspeshnyj.kogda) : "—"}{was !== null ? ` · ${num(was)}` : ""}</Row>
         <Row label="Товары фида" href={`${shopHref(mid)}?fid=${encodeURIComponent(feed.id)}`}>{num(feed.tovarov)}</Row>
       </div>
@@ -95,5 +102,5 @@ export function FeedView({ mid, feedId, api = realApi }: { mid: number; feedId: 
   const domain = data.shops.magaziny.find((m) => m.id === mid)?.domain ?? "Магазин";
   if (index === -1) return <div className="flex flex-col gap-6"><PageHead back={domain} backHref={shopHref(mid, "fidy")} title="Фид" /><div className="card"><p className="text-md font-semibold text-primary">Фида нет</p></div></div>;
   const feed = data.feeds.fidy[index];
-  return feed ? <FeedPage mid={mid} domain={domain} feed={feed} index={index} total={data.feeds.fidy.length} /> : null;
+  return feed ? <FeedPage mid={mid} domain={domain} feed={feed} index={index} total={data.feeds.fidy.length} svezhest={data.feeds.svezhest} /> : null;
 }

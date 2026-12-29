@@ -9,7 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Pill } from "@/components/lk/upload-bits";
 import { cx } from "@/utils/cx";
-import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, type Stamp } from "@/components/admin/magaziny/model";
+import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
 import type { StadiyaStatus } from "@/contracts/magaziny";
 
 export { Pill };
@@ -17,9 +17,9 @@ export { Pill };
 /** Числа-итоги в одной карточке с разделителями (правило «Д»: плитки — только числа). Красное число — то, что требует решения. */
 export function Stats({ items, className }: { items: { label: string; value: string; alert?: boolean }[]; className?: string }) {
   return (
-    <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : "grid-cols-2 md:grid-cols-4", className)}>
+    <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : cx("grid-cols-2", items.length === 5 ? "md:grid-cols-5" : "md:grid-cols-4"), className)}>
       {items.map((s, i) => (
-        <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary md:border-l-0", i >= 2 && "border-t border-secondary md:border-t-0", i > 0 && "md:border-l md:border-secondary"))}>
+        <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary md:border-l-0", i >= 2 && "border-t border-secondary md:border-t-0", i > 0 && "md:border-l md:border-secondary", items.length % 2 === 1 && i === items.length - 1 && "col-span-2 md:col-span-1"))}>
           <dt className="text-sm text-tertiary">{s.label}</dt>
           <dd className={cx("text-display-xs font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
         </div>
@@ -146,10 +146,16 @@ export function Failed({ what, onRetry }: { what: string; onRetry: () => void })
   );
 }
 
-/** Снимок устарел (`svezhest.ustarel`) — одна жёлтая строка; снимка нет — «данных ещё нет». */
-export function Freshness({ ustarel, tovaryNull }: { ustarel: boolean; tovaryNull?: boolean }) {
-  if (!ustarel) return null;
-  return <p role="status" className="note">{tovaryNull ? "Данных ещё нет" : "Данные устарели"}</p>;
+/**
+ * Метка свежести снимка (сверка c3, п. 7): «Данные на HH:MM» (Лондон); старше срока — жёлтая плашка «Данные устарели: последний снимок HH:MM»;
+ * файла нет — «Снимка ещё нет». Цифры не прячем и нулями не заменяем. `now` — для тестов.
+ */
+export function Freshness({ iso, staleAfterH, now }: { iso: string | null; staleAfterH: number; now?: Date }) {
+  const st = snapshotState(iso, staleAfterH, now);
+  if (st.kind === "net") return <p role="status" className="note">Снимка ещё нет</p>;
+  const at = snapshotTime(st.at, now);
+  if (st.kind === "ustarel") return <p role="status" className="note">{`Данные устарели: последний снимок ${at}`}</p>;
+  return <p className="text-xs text-tertiary">{`Данные на ${at}`}</p>;
 }
 
 export function ShopLink({ href, children }: { href: string; children: ReactNode }) {

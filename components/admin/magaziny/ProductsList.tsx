@@ -12,10 +12,10 @@ import { PaginationPageDefault } from "@/components/application/pagination/pagin
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { FilterGroup } from "@/components/lk/FilterGroup";
 import { cx } from "@/utils/cx";
-import { Failed, Loading, PathLegend, Pill, StageRow, useLoad } from "@/components/admin/magaziny/bits";
+import { Failed, Freshness, Loading, PathLegend, Pill, StageRow, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
 import {
-  DEFAULT_QUERY, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, productHref, rangeText, rub, type ListQuery,
+  DEFAULT_QUERY, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, noteOf, productHref, rangeText, rub, type ListQuery,
 } from "@/components/admin/magaziny/model";
 import type { Fid, Nalichie, Sostoyanie, Tovar, TovaryOtvet } from "@/contracts/magaziny";
 
@@ -37,7 +37,8 @@ export function Thumb({ src, alt = "", size = 44, className }: { src: string | n
   );
 }
 
-const Reason = ({ t }: { t: Tovar }) => (t.prichina ? <span className="text-xs text-tertiary">{t.prichina}</span> : null);
+/** Под «3D»: у «Модель есть» — замечание, у остальных — причина (сверка c3, п. 3 и 6). */
+const Reason = ({ t }: { t: Tovar }) => { const n = noteOf(t); return n ? <span className="text-xs text-tertiary">{n}</span> : null; };
 
 export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number; data: TovaryOtvet; onPage: (p: number) => void; onMore: () => void; rows: Tovar[] }) {
   return (
@@ -125,7 +126,7 @@ export function ProductsBody({ mid, data, failed, filtered, rows, onRetry, onRes
   return <ProductsTable mid={mid} data={data} rows={rows} onPage={onPage} onMore={onMore} />;
 }
 
-export function ProductsList({ mid, feeds, api = realApi, initialFid = "all" }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string }) {
+export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", now }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string; now?: Date }) {
   const [query, setQuery] = useState<ListQuery>({ ...DEFAULT_QUERY, fid: feeds.some((f) => f.id === initialFid) ? initialFid : "all" });
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Tovar[]>([]);
@@ -168,6 +169,7 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all" }: 
     <div className="flex flex-col gap-4">
       <TableCard.Root size="sm">
         {filters}
+        {data && <div className="px-5 pt-4"><Freshness iso={data.svezhest.tovary} staleAfterH={data.svezhest.tovary_stale_after_h} now={now} /></div>}
         <PathLegend className="px-5 pb-3 pt-4" />
         <div className={cx("transition-opacity", busy && "opacity-70")} aria-busy={busy}>
           {failed && data && <p role="alert" className="note mx-5 mb-3">Не удалось обновить. <Button size="sm" color="link-color" onPress={reload}>Повторить</Button></p>}

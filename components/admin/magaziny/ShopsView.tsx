@@ -1,7 +1,7 @@
 "use client";
 
-// «Каталог → Магазины»: три числа в шапке (товаров · в 3D · требуют внимания) и список магазинов. Строка и карточка ведут в магазин.
-// Зачем: «где каталог не обновился или сжался» видно сразу — красное число и статус; «сколько в 3D» — по магазинам.
+// «Каталог → Магазины»: три числа в шапке (товаров · модель есть · требуют внимания) и список магазинов. Строка и карточка ведут в магазин.
+// Зачем: «где каталог не обновился или сжался» видно сразу — красное число и статус; «сколько моделей есть» — по магазинам.
 
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { Failed, Freshness, Loading, PageHead, Pill, StampText, Stats, useLoad } from "@/components/admin/magaziny/bits";
@@ -11,15 +11,15 @@ import type { Magazin, MagaziniOtvet } from "@/contracts/magaziny";
 
 const feedsText = (m: Magazin): string | null => (m.fidov > 1 ? `${m.fidov} фида` : null);
 
-export function ShopsList({ data }: { data: MagaziniOtvet }) {
+export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
   const { itogo, magaziny } = data;
   return (
     <div className="flex flex-col gap-6">
       <PageHead title="Магазины" />
-      <Freshness ustarel={data.svezhest.ustarel} tovaryNull={data.svezhest.fidy === null} />
+      <Freshness iso={data.svezhest.fidy} staleAfterH={data.svezhest.fidy_stale_after_h} now={now} />
       <Stats items={[
         { label: "Товаров", value: num(itogo.tovarov) },
-        { label: "В 3D", value: num(itogo.v3d) },
+        { label: "Модель есть", value: num(itogo.model_est) },
         { label: "Требуют внимания", value: num(itogo.trebuyut_vnimaniya), alert: itogo.trebuyut_vnimaniya > 0 },
       ]} />
 
@@ -34,7 +34,7 @@ export function ShopsList({ data }: { data: MagaziniOtvet }) {
                 <Table.Header>
                   <Table.Head id="shop" isRowHeader label="Магазин" />
                   <Table.Head id="n" label="Товаров" className="text-right" />
-                  <Table.Head id="v3d" label="В 3D" className="text-right" />
+                  <Table.Head id="model" label="Модель есть" className="text-right" />
                   <Table.Head id="at" label="Обновлён" />
                   <Table.Head id="st" label="Статус" />
                 </Table.Header>
@@ -46,7 +46,7 @@ export function ShopsList({ data }: { data: MagaziniOtvet }) {
                         {feedsText(m) && <div className="text-xs font-normal text-tertiary">{feedsText(m)}</div>}
                       </Table.Cell>
                       <Table.Cell className="text-right tabular-nums">{num(m.tovarov)}</Table.Cell>
-                      <Table.Cell className="text-right tabular-nums">{num(m.v3d)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{num(m.model_est)}</Table.Cell>
                       <Table.Cell><StampText stamp={stampOf(m.obnovlen)} /></Table.Cell>
                       <Table.Cell><Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill></Table.Cell>
                     </Table.Row>
@@ -65,7 +65,7 @@ export function ShopsList({ data }: { data: MagaziniOtvet }) {
                   <Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill>
                 </div>
                 <p className="flex items-center justify-between gap-2 text-xs text-tertiary">
-                  <span>{num(m.tovarov)} · в 3D {num(m.v3d)}</span>
+                  <span>{num(m.tovarov)} · модель есть {num(m.model_est)}</span>
                   <StampText stamp={stampOf(m.obnovlen)} />
                 </p>
               </RowCard>

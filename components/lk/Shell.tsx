@@ -51,6 +51,25 @@ function Menu({ sections, pathname, onNavigate }: { sections: MenuSection[]; pat
         <div key={s.title ?? i} className={cx("flex flex-col gap-1", i > 0 && "mt-4")}>
           {s.title && <div className="px-3 pb-1 pt-2 text-xs font-semibold text-quaternary">{s.title}</div>}
           {s.items.map((it) => {
+            if (it.external) {
+              // Страница со своим входом (`/lab/*`): новая вкладка, подпись — чем откроется
+              return (
+                <a
+                  key={it.href}
+                  href={it.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={onNavigate}
+                  className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-1 text-sm font-semibold text-secondary hover:bg-secondary_hover md:min-h-9"
+                >
+                  <it.icon aria-hidden className="size-5 shrink-0 text-fg-quaternary" />
+                  <span className="flex flex-col">
+                    <span>{it.label}</span>
+                    {it.hint && <span className="text-xs font-normal text-tertiary">{it.hint}</span>}
+                  </span>
+                </a>
+              );
+            }
             const on = isActive(pathname, it.href);
             return (
               <Link
@@ -102,7 +121,8 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
     if (nav && on) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);
   }, [pathname]);
   const [open, setOpen] = useState(false);
-  const flat = sections.flatMap((s) => s.items);
+  // Ряд чипов на телефоне — только свои страницы кабинета; внешние (`/lab/*`) — в выезжающем меню
+  const flat = sections.flatMap((s) => s.items).filter((it) => !it.external);
   return (
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}

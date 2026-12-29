@@ -1,7 +1,7 @@
 "use client";
 
-// Магазин: шапка (имя, статус, «Сайт ↗»), 4 числа и две вкладки — «Товары» и «Фиды» (вкладка — в адресе `?tab=`).
-// Зачем числа: «сколько в наличии / в 3D / не годны» — по ним решают, чинить ли магазин; «Фиды» — здоровье загрузки каталога.
+// Магазин: шапка (имя, статус, «Сайт ↗»), 5 чисел и две вкладки — «Товары» и «Фиды» (вкладка — в адресе `?tab=`).
+// Зачем числа: «сколько активных, в наличии, с готовой моделью» — по ним решают, чинить ли магазин (наличие «нет данных», если фид его не отдаёт; «Не годен» без акцента — это в основном архив и пропавшие из фида); «Фиды» — здоровье загрузки каталога.
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
@@ -9,8 +9,8 @@ import { TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { ProductsList } from "@/components/admin/magaziny/ProductsList";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { ITOG_LABEL, STATUS_COLOR, SHOPS_HREF, feedHref, feedName, num, safeUrl, stampOf } from "@/components/admin/magaziny/model";
-import type { FidyOtvet, Magazin, MagaziniOtvet } from "@/contracts/magaziny";
+import { ITOG_COLOR, ITOG_LABEL, STATUS_COLOR, SHOPS_HREF, feedHref, feedName, num, numOrNone, safeUrl, stampOf } from "@/components/admin/magaziny/model";
+import type { FidyOtvet, Magazin, MagaziniOtvet, Svezhest } from "@/contracts/magaziny";
 
 export type ShopTab = "tovary" | "fidy";
 
@@ -33,7 +33,7 @@ export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"
                 <Table.Row id={f.id} href={feedHref(mid, f.id)}>
                   <Table.Cell className="text-sm font-semibold text-primary"><Table.CellLink href={feedHref(mid, f.id)}>{f._name}</Table.CellLink></Table.Cell>
                   <Table.Cell><StampText stamp={stampOf(f.zagruzhen)} /></Table.Cell>
-                  <Table.Cell><Pill color={STATUS_COLOR[ITOG_LABEL[f.itog]]}>{ITOG_LABEL[f.itog]}</Pill></Table.Cell>
+                  <Table.Cell><Pill color={ITOG_COLOR[f.itog]}>{ITOG_LABEL[f.itog]}</Pill></Table.Cell>
                   <Table.Cell className="text-right tabular-nums">
                     {num(f.prinyato)}
                     {f.dolya_pct !== null && <div className="text-xs text-tertiary">{Math.round(f.dolya_pct)} %</div>}
@@ -49,7 +49,7 @@ export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"
           <RowCard key={f.id} href={feedHref(mid, f.id)} label={`${label(i)}: ${ITOG_LABEL[f.itog]}`} className="gap-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-primary">{label(i)}</span>
-              <Pill color={STATUS_COLOR[ITOG_LABEL[f.itog]]}>{ITOG_LABEL[f.itog]}</Pill>
+              <Pill color={ITOG_COLOR[f.itog]}>{ITOG_LABEL[f.itog]}</Pill>
             </div>
             <p className="text-xs text-tertiary">
               <StampText stamp={stampOf(f.zagruzhen)} /> · принято {num(f.prinyato)}{f.dolya_pct !== null ? ` (${Math.round(f.dolya_pct)} %)` : ""}
@@ -61,7 +61,7 @@ export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"
   );
 }
 
-export function ShopPage({ shop, feeds, tab, onTab, api, ustarel, initialFid }: { shop: Magazin; feeds: FidyOtvet["fidy"]; tab: ShopTab; onTab: (t: ShopTab) => void; api: Api; ustarel: boolean; initialFid?: string }) {
+export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialFid }: { shop: Magazin; feeds: FidyOtvet["fidy"]; tab: ShopTab; onTab: (t: ShopTab) => void; api: Api; svezhest: Svezhest; now?: Date; initialFid?: string }) {
   const site = safeUrl(shop.ssylka_sait);
   return (
     <div className="flex flex-col gap-6">
@@ -70,12 +70,13 @@ export function ShopPage({ shop, feeds, tab, onTab, api, ustarel, initialFid }: 
         tags={<Pill color={STATUS_COLOR[shop.status]}>{shop.status}</Pill>}
         action={site ? <ExternalButton href={site}>Сайт</ExternalButton> : undefined}
       />
-      <Freshness ustarel={ustarel} />
+      <Freshness iso={svezhest.fidy} staleAfterH={svezhest.fidy_stale_after_h} now={now} />
       <Stats items={[
         { label: "Товаров", value: num(shop.tovarov) },
-        { label: "В наличии", value: num(shop.nalichie) },
-        { label: "В 3D", value: num(shop.v3d) },
-        { label: "Не годны", value: num(shop.ne_godny), alert: shop.ne_godny > 0 },
+        { label: "Активных", value: num(shop.aktivnyh) },
+        { label: "В наличии", value: numOrNone(shop.v_nalichii) },
+        { label: "Модель есть", value: num(shop.model_est) },
+        { label: "Не годен", value: num(shop.ne_godny) },
       ]} />
       <Tabs selectedKey={tab} onSelectionChange={(k) => onTab(k as ShopTab)}>
         <TabList type="underline" size="md" items={[{ id: "tovary", label: "Товары", badge: num(shop.tovarov) }, { id: "fidy", label: "Фиды", badge: shop.fidov }]} aria-label="Разделы магазина" />
@@ -100,7 +101,7 @@ export function ShopView({ mid, api = realApi }: { mid: number; api?: Api }) {
   const shop = data.shops.magaziny.find((m) => m.id === mid);
   if (!shop) return <div className="flex flex-col gap-6"><PageHead back="Магазины" backHref={SHOPS_HREF} title="Магазин" /><div className="card"><p className="text-md font-semibold text-primary">Магазина нет</p></div></div>;
   return (
-    <ShopPage shop={shop} feeds={data.feeds.fidy} tab={tab} api={api} initialFid={params.get("fid") ?? undefined} ustarel={data.shops.svezhest.ustarel}
+    <ShopPage shop={shop} feeds={data.feeds.fidy} tab={tab} api={api} initialFid={params.get("fid") ?? undefined} svezhest={data.shops.svezhest}
       onTab={(t) => router.replace(t === "fidy" ? `/admin/magaziny/${mid}?tab=fidy` : `/admin/magaziny/${mid}`, { scroll: false })} />
   );
 }

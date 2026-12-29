@@ -3,7 +3,7 @@
 
 import type { ComponentType, SVGProps } from "react";
 import type { Perm } from "@/lib/access/roles";
-import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Eye, File05, Key01, List, Repeat01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
+import { BookOpen01, Building07, CheckVerified02, ClockRewind, CodeSnippet02, Cube01, Eye, File05, Key01, List, Repeat01, Scissors01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = {
@@ -12,6 +12,10 @@ export type MenuItem = {
   need?: readonly Perm[];
   /** Открыт остановленной компании (только чтение готового, решения директора №2 п. 8): пока — «Задания» и «Отчёт». */
   readOnlyOk?: boolean;
+  /** Внешняя страница со своим входом (`/lab/*`: ключ проверяющего): открывается в новой вкладке, встроить нельзя. */
+  external?: boolean;
+  /** Подпись под названием (у внешних: чем откроется). */
+  hint?: string;
 };
 export type MenuSection = { title?: string; items: MenuItem[] };
 
@@ -51,10 +55,18 @@ export const adminItemsFor = (opts: { apiProverka?: boolean } = {}): MenuItem[] 
 /** Верно ли, что пункт `href` — текущий раздел (сам адрес или вложенный). */
 export const isActive = (pathname: string, href: string): boolean => pathname === href || pathname.startsWith(`${href}/`);
 
-/** Разделы бокового меню «Админ» (макет n59): «Админ» — партнёры и деньги, «Каталог» — магазины и их товары, ниже без заголовка — справка. Тот же набор пунктов, что `adminItemsFor`. */
+/** Страницы конвейера со своим входом: ссылки в новой вкладке (c2 №3, правка 8 по сверке c3); единый вход — позже. */
+const KEY_HINT = "откроется с вашим ключом проверяющего";
+export const KATALOG_EXTERNAL: MenuItem[] = [
+  { href: "/lab/mesh-audit", label: "Приёмка мешей", icon: CheckVerified02, external: true, hint: KEY_HINT },
+  { href: "/lab/mesh-check", label: "Проверка мешей", icon: Cube01, external: true, hint: KEY_HINT },
+  { href: "/lab/cutout-check", label: "Проверка вырезок", icon: Scissors01, external: true, hint: KEY_HINT },
+];
+
+/** Разделы бокового меню «Админ» (макет n59): «Админ» — партнёры и деньги, «Каталог» — магазины и страницы конвейера, ниже без заголовка — справка. */
 export const adminSectionsFor = (opts: { apiProverka?: boolean } = {}): MenuSection[] => {
   const all = adminItemsFor(opts);
   const katalog = all.filter((i) => i.href === "/admin/magaziny");
   const sprav = all.filter((i) => ["/admin/dokumentaciya", "/admin/kak-zavesti-partnera", PROVERKA_ITEM.href].includes(i.href));
-  return [{ title: "Админ", items: all.filter((i) => !katalog.includes(i) && !sprav.includes(i)) }, { title: "Каталог", items: katalog }, { items: sprav }];
+  return [{ title: "Админ", items: all.filter((i) => !katalog.includes(i) && !sprav.includes(i)) }, { title: "Каталог", items: [...katalog, ...KATALOG_EXTERNAL] }, { items: sprav }];
 };

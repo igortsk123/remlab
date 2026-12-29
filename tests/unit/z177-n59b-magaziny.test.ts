@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ADMIN_ITEMS, adminItemsFor, adminSectionsFor } from "@/components/lk/menu";
+import { ADMIN_ITEMS, KATALOG_EXTERNAL, adminItemsFor, adminSectionsFor } from "@/components/lk/menu";
 
 // Z177-n59b: «Каталог → Магазины → магазин → Товары / Фиды» (макет v2/v3, владелец TG 656). Состояния проверяем на готовой разметке (заглушка по макету вместо ручек a14),
 // правила показа — чистыми функциями; клики «строка → магазин / товар / фид» — по адресам в разметке.
@@ -17,7 +17,7 @@ const { ProductsBody } = await import("@/components/admin/magaziny/ProductsList"
 const { FeedsList, ShopPage } = await import("@/components/admin/magaziny/ShopView");
 const { FeedPage, Chart } = await import("@/components/admin/magaziny/FeedView");
 const { ProductPage, PathPanel, StylesPanel } = await import("@/components/admin/magaziny/ProductView");
-const { PathLegend, StageRow, Stats } = await import("@/components/admin/magaziny/bits");
+const { Freshness, PathLegend, StageRow, Stats } = await import("@/components/admin/magaziny/bits");
 
 const noop = () => {};
 const HOFF = 101;
@@ -32,14 +32,24 @@ describe("меню «Админ»: Каталог → Магазины", () => {
     expect(items.map((i) => i.label)).not.toContain("Фиды");
     expect(items.map((i) => i.label)).not.toContain("Товары");
   });
-  it("секции: «Админ», «Каталог» (только Магазины), справка; все пункты на месте, без повторов", () => {
+  it("секции: «Админ», «Каталог» (Магазины + три страницы конвейера), справка; все пункты на месте, без повторов", () => {
     const s = adminSectionsFor();
     expect(s.map((x) => x.title)).toEqual(["Админ", "Каталог", undefined]);
-    expect(s[1]?.items.map((i) => i.label)).toEqual(["Магазины"]);
+    expect(s[1]?.items.map((i) => i.label)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
     const flat = s.flatMap((x) => x.items.map((i) => i.href));
-    expect(flat.sort()).toEqual(adminItemsFor().map((i) => i.href).sort());
+    expect(flat.sort()).toEqual([...adminItemsFor().map((i) => i.href), ...KATALOG_EXTERNAL.map((i) => i.href)].sort());
     expect(new Set(flat).size).toBe(flat.length);
     expect(adminSectionsFor({ apiProverka: true }).flatMap((x) => x.items).map((i) => i.label)).toContain("Проверка API");
+  });
+  it("три страницы конвейера: адреса /lab/*, новая вкладка, подпись про ключ проверяющего; не встроены", () => {
+    expect(KATALOG_EXTERNAL.map((i) => i.href)).toEqual(["/lab/mesh-audit", "/lab/mesh-check", "/lab/cutout-check"]);
+    for (const i of KATALOG_EXTERNAL) {
+      expect(i.external).toBe(true);
+      expect(i.hint).toBe("откроется с вашим ключом проверяющего");
+    }
+    const shell = src("components/lk/Shell.tsx");
+    expect(shell).toContain('target="_blank"');
+    expect(shell).toContain('rel="noopener noreferrer"');
   });
   it("каркас берёт секции из menu.ts", () => {
     expect(src("components/lk/Shell.tsx")).toContain("adminSectionsFor({ apiProverka })");
@@ -91,6 +101,33 @@ describe("правила показа", () => {
   it("четыре состояния товара — подписи макета", () => {
     expect(M.SOST_ORDER.map((k) => M.SOST_LABEL[k])).toEqual(["Модель есть", "Годен", "Не годен", "Не нужна"]);
   });
+  it("наличие, которое фид не отдаёт, — «нет данных», а не 0 (сверка c3, п. 1)", () => {
+    expect(M.numOrNone(null)).toBe("нет данных");
+    expect(M.numOrNone(0)).toBe("0");
+    expect(M.numOrNone(6852)).toBe("6 852");
+    expect(M.NAL_LABEL["?"]).toBe("Нет данных");
+  });
+  it("у «Модель есть» — замечание, у остальных — причина (п. 3, 6)", () => {
+    expect(M.noteOf({ sostoyanie: "model_est", prichina: "x", zamechanie: "сейчас нет в наличии" })).toBe("сейчас нет в наличии");
+    expect(M.noteOf({ sostoyanie: "model_est", prichina: null, zamechanie: null })).toBeNull();
+    expect(M.noteOf({ sostoyanie: "ne_goden", prichina: "в архиве", zamechanie: null })).toBe("в архиве");
+  });
+  it("статусы магазина: Успех · Карантин · Давно не обновлялся · Не запускался · Пусто — у каждого цвет", () => {
+    expect(Object.keys(M.STATUS_COLOR).sort()).toEqual(["Давно не обновлялся", "Карантин", "Не запускался", "Пусто", "Успех"]);
+  });
+  it("время снимка: сегодня «ЧЧ:ММ», раньше «ДД.ММ ЧЧ:ММ» (Лондон)", () => {
+    const now = new Date("2026-12-29T12:00:00Z");
+    expect(M.snapshotTime("2026-12-29T11:38:00Z", now)).toBe("11:38");
+    expect(M.snapshotTime("2026-12-28T13:13:00Z", now)).toBe("28.12 13:13");
+    expect(M.snapshotTime(null, now)).toBe("—");
+  });
+  it("свежесть снимка: нет файла · старше срока · свежий (часы берём из ответа ручки)", () => {
+    const now = new Date("2026-12-29T12:00:00Z");
+    expect(M.snapshotState(null, 3, now).kind).toBe("net");
+    expect(M.snapshotState("2026-12-29T08:59:00Z", 3, now).kind).toBe("ustarel");
+    expect(M.snapshotState("2026-12-29T09:01:00Z", 3, now).kind).toBe("svezhij");
+    expect(M.snapshotState("2026-12-28T09:00:00Z", 26, now).kind).toBe("ustarel");
+  });
 });
 
 describe("«Магазины»: список", () => {
@@ -98,16 +135,34 @@ describe("«Магазины»: список", () => {
   it("три числа в шапке; красное «Требуют внимания», когда есть что чинить", () => {
     expect(h).toContain("Товаров");
     expect(h).toContain("50 253");
-    expect(h).toContain("2 506");
+    expect(h).toContain("2 663");
+    expect(h).not.toContain("2 506");
+    expect(h).not.toContain("В 3D");
     expect(h).toContain("Требуют внимания");
     expect(h).toMatch(/text-error-primary[^>]*>2</);
   });
   it("строка и карточка телефона ведут на магазин; статусы тегами", () => {
     for (const m of shops.magaziny) expect(h).toContain(`href="/admin/magaziny/${m.id}"`);
     expect(h).toContain("Карантин");
-    expect(h).toContain("Пусто");
+    expect(h).toContain("Давно не обновлялся");
     expect(h).toContain("2 фида");
     expect(h).toContain("data-row-link");
+  });
+  it("сумма «Модель есть» по магазинам сходится с итогом, «Требуют внимания» = карантин + давно не обновлялся", () => {
+    expect(shops.magaziny.reduce((a, m) => a + m.model_est, 0)).toBe(shops.itogo.model_est);
+    expect(shops.magaziny.reduce((a, m) => a + m.tovarov, 0)).toBe(shops.itogo.tovarov);
+    expect(shops.itogo.trebuyut_vnimaniya).toBe(2);
+  });
+  it("метка «Данные на …»: свежий снимок; старый — жёлтая плашка, цифры на месте; файла нет — «Снимка ещё нет»", () => {
+    const now = new Date("2026-12-29T09:10:00Z");
+    expect(html(createElement(ShopsList, { data: shops, now }))).toMatch(/Данные на 0[89]:\d\d/);
+    const old = { ...shops, svezhest: { ...shops.svezhest, fidy: "2026-12-29T04:00:00Z" } };
+    const hOld = html(createElement(ShopsList, { data: old, now }));
+    expect(hOld).toContain("Данные устарели: последний снимок 04:00");
+    expect(hOld).toContain("50 253");
+    const none = html(createElement(ShopsList, { data: { ...shops, svezhest: { ...shops.svezhest, fidy: null } }, now }));
+    expect(none).toContain("Снимка ещё нет");
+    expect(none).toContain("50 253");
   });
   it("нет магазинов — одна фраза", () => {
     expect(html(createElement(ShopsList, { data: { ...shops, magaziny: [] } }))).toContain("Магазинов нет");
@@ -134,13 +189,33 @@ describe("магазин → Товары: список", () => {
     for (const t of page1.items.slice(0, 7)) expect(h).toContain(`href="/admin/magaziny/${HOFF}/tovar/${t.id}"`);
     expect(h).toContain("data-row-link");
   });
-  it("четыре состояния, причина и пять значков пути у каждого товара", () => {
-    const h = body();
+  it("четыре состояния, причина и пять значков пути у каждого товара (магазин с готовыми моделями)", () => {
+    const tv = Z.queryTovary(102, M.DEFAULT_QUERY);
+    const h = body({ mid: 102, data: tv, rows: tv.items });
     for (const s of ["Модель есть", "Годен", "Не годен", "Не нужна"]) expect(h).toContain(s);
     expect(h).toContain("ждёт поворота +1");
+    expect(h).toContain("нет габаритов");
     expect(h).toContain("нет в наличии");
     expect(h.match(/data-stages/g)?.length).toBe(100); // 50 строк × (ПК + телефон)
     expect(h).toContain("Загрузка: не прошёл");
+  });
+  it("у «Модель есть» под значком — замечание, а не причина; наличие «?» — «Нет данных»", () => {
+    const tv = Z.queryTovary(102, M.DEFAULT_QUERY);
+    const h = body({ mid: 102, data: tv, rows: tv.items });
+    expect(h).toContain("сейчас нет в наличии");
+    expect(h).toContain("Нет данных");
+    expect(h).not.toMatch(/причина/i);
+  });
+  it("магазин без готовых моделей (hoff.ru, model_est = 0): в списке нет «Модель есть»", () => {
+    expect(page1.items.some((t) => t.sostoyanie === "model_est")).toBe(false);
+  });
+  it("метка «Данные на …» над списком; товары старше 26 ч — жёлтая плашка, список на месте", () => {
+    const tv = Z.queryTovary(102, M.DEFAULT_QUERY);
+    expect(tv.svezhest.tovary_stale_after_h).toBe(26);
+    const old = { ...tv, svezhest: { ...tv.svezhest, tovary: "2026-12-27T09:00:00Z" } };
+    // метка живёт в ProductsList (клиентский, со своим состоянием), поэтому проверяем сам компонент метки на данных списка
+    const f = html(createElement(Freshness, { iso: old.svezhest.tovary, staleAfterH: old.svezhest.tovary_stale_after_h, now: new Date("2026-12-29T09:00:00Z") }));
+    expect(f).toContain("Данные устарели: последний снимок 27.12 09:00");
   });
   it("в шапке колонки «Путь в 3D» — номера 1–5", () => {
     const h = body();
@@ -184,8 +259,8 @@ describe("магазин → Товары: пусто и фильтры", () => 
     expect(h).not.toContain("Сбросить");
   });
   it("поиск по названию и артикулу; фильтры наличия, состояния и фида работают вместе", () => {
-    expect(Z.queryTovary(HOFF, { ...M.DEFAULT_QUERY, q: "монреаль" }).items.every((t) => t.nazvanie.includes("Монреаль"))).toBe(true);
-    expect(Z.queryTovary(HOFF, { ...M.DEFAULT_QUERY, q: "80412311" }).naideno).toBeGreaterThan(0);
+    expect(Z.queryTovary(102, { ...M.DEFAULT_QUERY, q: "монреаль" }).items.every((t) => t.nazvanie.includes("Монреаль"))).toBe(true);
+    expect(Z.queryTovary(102, { ...M.DEFAULT_QUERY, q: "80412311" }).naideno).toBeGreaterThan(0);
     const bad = Z.queryTovary(HOFF, { ...M.DEFAULT_QUERY, sostoyanie: "ne_goden" });
     expect(bad.items.every((t) => t.sostoyanie === "ne_goden")).toBe(true);
     const both = Z.queryTovary(HOFF, { ...M.DEFAULT_QUERY, sostoyanie: "ne_goden", nalichie: "нет" });
@@ -197,7 +272,7 @@ describe("магазин → Товары: пусто и фильтры", () => 
 
 describe("магазин: шапка, числа, вкладки", () => {
   const feeds = Z.fidy(HOFF);
-  const page = (tab: "tovary" | "fidy") => html(createElement(ShopPage, { shop: hoff, feeds, tab, onTab: noop, api: Z.zaglushkiApi, ustarel: false }));
+  const page = (tab: "tovary" | "fidy") => html(createElement(ShopPage, { shop: hoff, feeds, tab, onTab: noop, api: Z.zaglushkiApi, svezhest: shops.svezhest, now: new Date("2026-12-29T09:10:00Z") }));
   it("имя, статус, «Сайт ↗» (новая вкладка), «‹ Магазины»", () => {
     const h = page("tovary");
     expect(h).toContain("hoff.ru");
@@ -207,10 +282,28 @@ describe("магазин: шапка, числа, вкладки", () => {
     expect(h).toContain('rel="noopener noreferrer"');
     expect(h).toContain('href="/admin/magaziny"');
   });
-  it("четыре числа: товаров, в наличии, в 3D, не годны (красное)", () => {
+  it("пять чисел: товаров, активных, в наличии, модель есть, не годен; наличие у hoff.ru — «нет данных», не 0", () => {
     const h = page("tovary");
-    for (const x of ["Товаров", "В наличии", "В 3D", "Не годны", "23 009", "16 774", "1 120", "412"]) expect(h).toContain(x);
-    expect(h).toMatch(/text-error-primary[^>]*>412</);
+    for (const x of ["Товаров", "Активных", "В наличии", "Модель есть", "Не годен", "23 009", "16 774", "7 356", "нет данных"]) expect(h).toContain(x);
+    expect(h).not.toContain("В 3D");
+  });
+  it("«Не годен» без акцента — красного числа нет", () => {
+    expect(page("tovary")).not.toContain("text-error-primary");
+  });
+  it("наличие есть — число (магазин, где фид его отдаёт)", () => {
+    const tv = shops.magaziny.find((m) => m.id === 102)!;
+    const h = html(createElement(ShopPage, { shop: tv, feeds: Z.fidy(102), tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: shops.svezhest, now: new Date("2026-12-29T09:10:00Z") }));
+    expect(h).toContain("6 852");
+    expect(h).toMatch(/В наличии[^]{0,300}?6\u00a0852/);
+  });
+  it("метка «Данные на …»; старый снимок — жёлтая плашка, числа остаются; файла нет — «Снимка ещё нет»", () => {
+    const now = new Date("2026-12-29T09:10:00Z");
+    expect(page("tovary")).toMatch(/Данные на 0[89]:\d\d/);
+    const old = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: { ...shops.svezhest, fidy: "2026-12-29T04:00:00Z" }, now }));
+    expect(old).toContain("Данные устарели: последний снимок 04:00");
+    expect(old).toContain("23 009");
+    const none = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: { ...shops.svezhest, fidy: null }, now }));
+    expect(none).toContain("Снимка ещё нет");
   });
   it("две вкладки: «Товары» с числом и «Фиды» с числом", () => {
     const h = page("tovary");
@@ -219,12 +312,8 @@ describe("магазин: шапка, числа, вкладки", () => {
     expect(h).toContain('aria-label="Разделы магазина"');
   });
   it("магазин без сайта — без кнопки «Сайт»", () => {
-    const h = html(createElement(ShopPage, { shop: { ...hoff, ssylka_sait: null }, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, ustarel: false }));
+    const h = html(createElement(ShopPage, { shop: { ...hoff, ssylka_sait: null }, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: shops.svezhest, now: new Date("2026-12-29T09:10:00Z") }));
     expect(h).not.toContain("Сайт");
-  });
-  it("снимок устарел — одна строка", () => {
-    const h = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, ustarel: true }));
-    expect(h).toContain("Данные устарели");
   });
 });
 
@@ -255,6 +344,21 @@ describe("карточка фида", () => {
     expect(h).toContain("Основной фид");
     expect(h).toContain("11 131 из 16 774 (66 %) · ниже 70 % · каталог не тронут");
     expect(h).toMatch(/<button[^>]*disabled=""[^>]*>(<span[^>]*>)?Принять всё равно/);
+    expect(h).toContain("скоро");
+  });
+  it("расписание, которого конвейер не отдаёт, — «нет данных»; последний запуск виден", () => {
+    expect(h).toContain("расписание: нет данных");
+    expect(h).toContain("Последний запуск");
+    expect(h).not.toContain("каждый день");
+  });
+  it("метка «Данные на …» в карточке фида", () => {
+    const g = html(createElement(FeedPage, { mid: HOFF, domain: "hoff.ru", feed, index: 0, total: 1, svezhest: shops.svezhest, now: new Date("2026-12-29T09:10:00Z") }));
+    expect(g).toMatch(/Данные на 0[89]:\d\d/);
+  });
+  it("фид «Не запускался» — подпись и серый цвет, а не ошибка", () => {
+    expect(M.ITOG_LABEL.net_zapuskov).toBe("Не запускался");
+    expect(M.ITOG_COLOR.net_zapuskov).toBe("gray");
+    expect(M.ITOG_LABEL.empty).toBe("Пусто");
   });
   it("строки: адрес, последний успешный, «Товары фида» → список этого фида", () => {
     expect(h).toContain("hoff.ru/…");
@@ -281,17 +385,17 @@ describe("карточка фида", () => {
 });
 
 describe("карточка товара", () => {
-  const good = Z.karta(HOFF, Z.queryTovary(HOFF, M.DEFAULT_QUERY).items[0]!.id)!;
-  const bad = Z.karta(HOFF, Z.queryTovary(HOFF, M.DEFAULT_QUERY).items[2]!.id)!;
-  const hGood = html(createElement(ProductPage, { shopMid: HOFF, domain: "hoff.ru", t: good }));
-  const hBad = html(createElement(ProductPage, { shopMid: HOFF, domain: "hoff.ru", t: bad }));
+  const good = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items[0]!.id)!;
+  const bad = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items[2]!.id)!;
+  const hGood = html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: good }));
+  const hBad = html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: bad }));
   it("как в интернет-магазине: название, цена, наличие и состояние тегами, артикул, «В магазине ↗» и «3D-модель ↗»", () => {
     for (const x of ["Диван угловой «Монреаль»", "64 990 ₽", "Есть", "Модель есть", "Артикул", "80412311", "В магазине", "3D-модель"]) expect(hGood).toContain(x);
     expect(hGood).toContain(`href="/rt/${good.id}.glb"`);
     expect(hGood).toContain(`href="${good.ssylka_sait}"`);
   });
-  it("«‹ hoff.ru» — назад в магазин", () => {
-    expect(hGood).toContain(`href="/admin/magaziny/${HOFF}"`);
+  it("«‹ tvoydom.ru» — назад в магазин", () => {
+    expect(hGood).toContain(`href="/admin/magaziny/${102}"`);
   });
   it("фото и 3D: переключатель; нет модели — «3D» выключено с подписью «модели нет», кнопки «3D-модель» нет", () => {
     expect(hGood).toContain("Фото");
@@ -318,8 +422,25 @@ describe("карточка товара", () => {
     const s = html(createElement(StylesPanel, { t: good }));
     for (const x of ["современный", "минимализм", "неоклассика", "сканди", "джапанди", "лофт", "порог 6,6", "8,2", "✓ прошёл"]) expect(s).toContain(x);
     const n = html(createElement(StylesPanel, { t: { ...good, stili: null } }));
-    expect(n).toContain("не оценён");
+    expect(n).toContain("порог 6,6");
+    expect(n).toContain("нет данных");
+    expect(n.match(/нет данных<\/span>/g)?.length).toBe(6);
     expect(n).not.toContain("не прошёл");
+    expect(n).not.toContain("✓ прошёл");
+  });
+  it("«в этапе: N дн.» — число, если конвейер его отдал, иначе «нет данных»", () => {
+    const w = { ...bad, put3d: bad.put3d.map((s, k) => (k === 1 ? { ...s, status: "zhdet" as const } : s)) };
+    expect(html(createElement(PathPanel, { t: w }))).toContain("в этапе: нет данных");
+    expect(html(createElement(PathPanel, { t: { ...w, vozrast_v_etape_dnej: 3 } }))).toContain("в этапе: 3 дн.");
+  });
+  it("главный стиль в «Характеристиках» — словом", () => {
+    expect(hGood).toContain("современный");
+  });
+  it("«Модель есть» без причины: серая подпись-замечание", () => {
+    const m = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items.find((t) => t.sostoyanie === "model_est")!.id)!;
+    expect(m.sostoyanie).toBe("model_est");
+    expect(m.prichina).toBeNull();
+    expect(html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: m }))).toContain("Модель есть");
   });
 });
 

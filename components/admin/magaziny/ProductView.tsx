@@ -14,8 +14,8 @@ import { fmtDateTime, fmtDay } from "@/lib/admin/dates";
 import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, useLoad } from "@/components/admin/magaziny/bits";
 import { Thumb } from "@/components/admin/magaziny/ProductsList";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
-import type { TovarKarta } from "@/contracts/magaziny";
+import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
+import type { Stil, TovarKarta } from "@/contracts/magaziny";
 
 const CATALOG: Record<TovarKarta["status_kataloga"], { label: string; color: "success" | "warning" | "gray" }> = {
   active: { label: "активен", color: "success" }, missing: { label: "пропал из фида", color: "warning" }, archived: { label: "в архиве", color: "gray" },
@@ -39,6 +39,7 @@ export function Characteristics({ t }: { t: TovarKarta }) {
     <Panel>
       <Line label="Тип">{dash(t.tip)}</Line>
       <Line label="Габариты, см">{t.gabarity ? `${t.gabarity.w} × ${t.gabarity.d} × ${t.gabarity.h}` : "—"}</Line>
+      <Line label="Главный стиль">{t.stil ? (STIL_LABEL[t.stil] ?? t.stil) : "не оценён"}</Line>
       <Line label="Фид">{t.fid_domain}</Line>
       <Line label="В каталоге"><Pill color={c.color}>{c.label}</Pill></Line>
     </Panel>
@@ -64,8 +65,9 @@ export function PathPanel({ t }: { t: TovarKarta }) {
           <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-sm font-semibold text-primary">{name}</span>
             {s.tekst && <span className="text-xs text-tertiary">{s.tekst}</span>}
+            {(s.status === "zhdet" || s.status === "net") && <span className="text-xs text-tertiary">{`в этапе: ${t.vozrast_v_etape_dnej == null ? "нет данных" : `${t.vozrast_v_etape_dnej} дн.`}`}</span>}
             {name === "Модель" && t.prichiny.length > 0 && (
-              <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color="error">{p.fraza}</Pill>)}</span>
+              <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color={t.sostoyanie === "model_est" ? "gray" : "error"}>{p.fraza}</Pill>)}</span>
             )}
           </div>
         </div>
@@ -74,24 +76,26 @@ export function PathPanel({ t }: { t: TovarKarta }) {
   );
 }
 
+/** Шесть стилей: балл 0–10 и «✓ прошёл» по порогу. Нет балла — «нет данных» (не выдуманное число); не оценён целиком — «не оценён». */
 export function StylesPanel({ t }: { t: TovarKarta }) {
-  if (!t.stili) return <Panel><Line label="Стили">не оценён</Line></Panel>;
-  const { porog, ocenki, ocenen_kogda } = t.stili;
+  // Баллов конвейер пока не отдаёт (stili = null): порог и шесть строк остаются, в каждой «нет данных» — не выдуманные числа.
+  const stili = t.stili ?? { porog: 6.6, ocenen_kogda: null, ocenki: (Object.keys(STIL_LABEL) as Stil[]).map((s) => ({ stil: s, ocenka: null, proshel: null })) };
+  const { porog, ocenki, ocenen_kogda } = stili;
   return (
     <Panel>
       <div className="flex items-center justify-between px-5 pt-4 text-xs text-tertiary">
-        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)}` : ""}</span><span>порог {String(porog).replace(".", ",")}</span>
+        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)}` : t.stili ? "" : "оценок пока нет"}</span><span>порог {String(porog).replace(".", ",")}</span>
       </div>
       <ul className="flex flex-col gap-1 px-5 pb-4 pt-2">
         {ocenki.map((o) => (
-          <li key={o.stil} className="grid grid-cols-[6.5rem_1fr_3rem] items-center gap-3 py-2 sm:grid-cols-[8rem_1fr_3rem_5rem]">
+          <li key={o.stil} className="grid grid-cols-[6.5rem_1fr_4.5rem] items-center gap-3 py-2 sm:grid-cols-[8rem_1fr_4.5rem_5rem]">
             <span className="text-sm text-secondary">{STIL_LABEL[o.stil] ?? o.stil}</span>
-            <span className="relative h-2 rounded-full bg-secondary_alt" role="img" aria-label={o.ocenka === null ? "не оценён" : `оценка ${o.ocenka}`}>
+            <span className="relative h-2 rounded-full bg-secondary_alt" role="img" aria-label={o.ocenka === null ? "нет данных" : `оценка ${o.ocenka}`}>
               {o.ocenka !== null && <span className={cx("absolute inset-y-0 left-0 rounded-full", o.proshel ? "bg-brand-solid" : "bg-utility-neutral-500")} style={{ width: `${Math.min(100, o.ocenka * 10)}%` }} />}
               <span aria-hidden className="absolute -inset-y-1 w-px bg-border-primary" style={{ left: `${porog * 10}%` }} />
             </span>
-            <span className="text-right text-sm font-semibold tabular-nums text-primary">{o.ocenka === null ? "—" : String(o.ocenka).replace(".", ",")}</span>
-            <span className="hidden text-xs text-tertiary sm:block">{o.ocenka === null ? "не оценён" : o.proshel ? "✓ прошёл" : "нет"}</span>
+            <span className="text-right text-sm font-semibold tabular-nums text-primary">{o.ocenka === null ? "нет данных" : String(o.ocenka).replace(".", ",")}</span>
+            <span className="hidden text-xs text-tertiary sm:block">{o.ocenka === null ? "" : o.proshel ? "✓ прошёл" : "нет"}</span>
           </li>
         ))}
       </ul>
@@ -139,6 +143,7 @@ export function Gallery({ t }: { t: TovarKarta }) {
 
 export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: string; t: TovarKarta }) {
   const shop = safeUrl(t.ssylka_sait);
+  const note = noteOf(t);
   const model = t.ssylka_3d;
   const [tab, setTab] = useState("char");
   return (
@@ -151,7 +156,7 @@ export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: s
           <div className="flex flex-wrap items-center gap-2">
             <Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill>
             <Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill>
-            {t.prichina && <Pill color="error">{t.prichina}</Pill>}
+            {note && <Pill color={t.sostoyanie === "model_est" ? "gray" : "error"}>{note}</Pill>}
           </div>
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
           <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">

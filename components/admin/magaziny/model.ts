@@ -19,15 +19,25 @@ export const SOST_LABEL: Record<Sostoyanie, string> = { model_est: "Модель
 export const SOST_COLOR: Record<Sostoyanie, "success" | "gray" | "error"> = { model_est: "success", goden: "gray", ne_goden: "error", ne_nuzhna: "gray" };
 export const SOST_ORDER: readonly Sostoyanie[] = ["model_est", "goden", "ne_goden", "ne_nuzhna"];
 
-export const NAL_LABEL: Record<Nalichie, string> = { "есть": "Есть", "нет": "Нет", "?": "?" };
+export const NAL_LABEL: Record<Nalichie, string> = { "есть": "Есть", "нет": "Нет", "?": "Нет данных" };
 export const NAL_COLOR: Record<Nalichie, "success" | "error" | "gray"> = { "есть": "success", "нет": "error", "?": "gray" };
 
-export const STATUS_COLOR: Record<StatusMagazina, "success" | "warning" | "error"> = { "Успех": "success", "Карантин": "warning", "Пусто": "error", "Устарел": "warning" };
-export const ITOG_LABEL: Record<ItogFida, StatusMagazina> = { ok: "Успех", shrunk: "Карантин", stale: "Устарел", empty: "Пусто" };
+/** Статус магазина: Успех · Карантин · Давно не обновлялся · Не запускался · Пусто (владелец TG 735: ничего не убираем). «Требуют внимания» — Карантин и «Давно не обновлялся». */
+export const STATUS_COLOR: Record<StatusMagazina, "success" | "warning" | "error" | "gray"> = { "Успех": "success", "Карантин": "warning", "Давно не обновлялся": "error", "Не запускался": "gray", "Пусто": "error" };
+/** Итог последнего забора фида словами (в карточке фида). */
+export const ITOG_COLOR: Record<ItogFida, "success" | "warning" | "error" | "gray"> = { ok: "success", shrunk: "warning", stale: "error", empty: "gray", net_zapuskov: "gray" };
+export const ITOG_LABEL: Record<ItogFida, string> = { ok: "Успех", shrunk: "Карантин", stale: "Давно не обновлялся", empty: "Пусто", net_zapuskov: "Не запускался" };
+
+/** Число или «нет данных» (фид не отдаёт наличие — это не 0). */
+export const numOrNone = (n: number | null): string => (n === null ? "нет данных" : num(n));
+
+/** Что показать под «3D» у товара: «Модель есть» — замечание (не причина), остальным — причина. */
+export const noteOf = (t: { sostoyanie: Sostoyanie; prichina: string | null; zamechanie?: string | null }): string | null =>
+  t.sostoyanie === "model_est" ? (t.zamechanie ?? null) : t.prichina;
 
 export const STIL_LABEL: Record<string, string> = { sovremennyj: "современный", minimalizm: "минимализм", neoklassika: "неоклассика", skandi: "сканди", dzhapandi: "джапанди", loft: "лофт" };
 
-/** Что видно у «Принять всё равно» и в плашке карантина: сколько принято от нормы. */
+/** Плашка карантина: сколько принято от нормы. */
 export const quarantineLine = (f: Fid, was: number | null): string | null =>
   f.karantin && f.dolya_pct !== null ? `${num(f.prinyato)}${was ? ` из ${num(was)}` : ""} (${Math.round(f.dolya_pct)} %) · ниже ${f.porog_pct} % · каталог не тронут` : null;
 
@@ -53,6 +63,22 @@ export function stampOf(iso: string | null, now: Date = new Date()): Stamp {
   if (age <= 0) return { label: hm.format(d), fresh: "fresh" };
   if (age === 1) return { label: "вчера", fresh: "stale" };
   return { label: fmtDay(iso), fresh: "dead" };
+}
+
+/** «Снимок на 06:10» (сегодня) или «28.12 11:38» (раньше), Лондон; нет — «—». */
+export function snapshotTime(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (dayNo(now) - dayNo(d) <= 0) return hm.format(d);
+  const [, m, day] = ymd.format(d).split("-");
+  return `${day}.${m} ${hm.format(d)}`;
+}
+
+/** Состояние снимка для метки в шапке: «нет» — файла нет; «устарел» — старше срока (часы из ответа ручки); «свежий». Цифры при этом не прячем. */
+export type SnapshotState = { kind: "net" | "ustarel" | "svezhij"; at: string | null };
+export function snapshotState(iso: string | null, staleAfterH: number, now: Date = new Date()): SnapshotState {
+  if (!iso) return { kind: "net", at: null };
+  return { kind: now.getTime() - new Date(iso).getTime() > staleAfterH * 3_600_000 ? "ustarel" : "svezhij", at: iso };
 }
 
 /** Страница списка товаров → строка запроса ручки (пустые фильтры не шлём). */
