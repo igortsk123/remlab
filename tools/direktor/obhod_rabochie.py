@@ -48,7 +48,8 @@ FON = re.compile(r'· \d+ (shell|monitor|agent|task|background task)s?\b')      
 BRIF = re.compile(r'\[рабочий ([^\]]*)\] (Z\d+)')
 OT_VEDUSHCHEGO = re.compile(r'\bот\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])')      # «[рабочий a4 №7 от a5]» → a5
 HOD_CMD = 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt'
-HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2})(?:\s*№\d)?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»
+HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»; слева может быть и рабочее окно
+HOD_DLYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?\d{1,2}:\d{2}\]?\s+\[?(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s+для\s+(?P<ved>[a-z]\d{1,2})(?![\w-])')      # Z180-n30: «19:42 a9 №7 для a5 Z264 готово» — рабочий пишет «для» своего ведущего
 HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
 
 
@@ -175,24 +176,39 @@ def korotkoe(okno):
 
 def ucheniki_iz_hod(tekst, ved):
     """Z180-n27: текст ХОД (последние строки) → {окно рабочего 'a14': направление '3'}. Ведущий — окно из vedushchie() перед стрелкой, рабочие — список после неё;
-    строки идут по порядку — позднее упоминание перезаписывает раннее; окна самих ведущих в ученики не пишем; строки, где перед стрелкой не ведущий, пропускаем."""
+    строки идут по порядку — позднее упоминание перезаписывает раннее; окна самих ведущих в ученики не пишем.
+    Z180-n30: ещё и строки рабочего своему ведущему — «a9 №7 для a5 …» и «c4 → a2: …» (слева НЕ ведущее окно, справа ровно один ведущий — ученик слева; два разных ведущих —
+    неясно, пропускаем). Строка ведущего сильнее строки рабочего: при споре берётся она, а не последняя по времени."""
     po_oknu = {korotkoe(ok): n for n, (_m, ok) in ved.items()}
-    res = {}
+    ot_vedushchih, ot_rabochih = {}, {}
     for ln in (tekst or '').splitlines():
-        m = HOD_STROKA.match(ln.strip())
-        n = po_oknu.get(m.group('ved')) if m else None
-        if not n:
+        ln = ln.strip()
+        d = HOD_DLYA.match(ln)
+        if d:
+            if d.group('w') not in po_oknu and d.group('ved') in po_oknu:
+                ot_rabochih[d.group('w')] = po_oknu[d.group('ved')]
             continue
-        rest, pos = m.group('rest'), 0
+        m = HOD_STROKA.match(ln)
+        if not m:
+            continue
+        rest, pos, okna = m.group('rest'), 0, []
         while True:
             c = HOD_CEL.match(rest, pos)
             if not c or c.end() == pos:
                 break
             pos = c.end()
-            w = c.group('w')
-            if w and w not in po_oknu:
-                res[w] = n
-    return res
+            if c.group('w'):
+                okna.append(c.group('w'))
+        sleva = m.group('ved')
+        if sleva in po_oknu:
+            for w in okna:
+                if w not in po_oknu:
+                    ot_vedushchih[w] = po_oknu[sleva]
+        else:
+            nn = {po_oknu[w] for w in okna if w in po_oknu}
+            if len(nn) == 1:
+                ot_rabochih[sleva] = nn.pop()
+    return {**ot_rabochih, **ot_vedushchih}
 
 
 def sobrat(mashina, vyvod):
