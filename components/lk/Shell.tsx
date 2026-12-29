@@ -13,16 +13,17 @@ import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
 import { BrandMark } from "@/components/lk/BrandMark";
 import type { Perm } from "@/lib/access/roles";
-import { ADMIN_ITEMS, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
+import { adminItemsFor, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string; /** Права вошедшего (`permsOf`): меню ЛК строится по ним; не переданы — пунктов ЛК нет (закрыто по умолчанию). */ perms?: Perm[] };
 
 // Из серверного макета в каркас идут только строки: иконки — функции, через границу сервер/браузер они не проходят (тест `lk-admin-partners`).
 // Пункты ЛК партнёра (`LK_ITEMS`) — для области "lk": партнёр видит только свои разделы, раздела «Админ» у него нет.
-type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Компания остановлена: в меню только пункты `readOnlyOk` («Задания», «Отчёт»). */ readOnly?: boolean };
+type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Компания остановлена: в меню только пункты `readOnlyOk` («Задания», «Отчёт»). */ readOnly?: boolean;
+  /** Пункт «Проверка API» (только тест-сайт): сервер передаёт `lkApiProverkaOn()` (`lib/lk/api-proverka-on.ts`); по умолчанию — нет. */ apiProverka?: boolean };
 
-const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean): MenuSection[] =>
-  area === "admin" ? [{ title: "Админ", items: ADMIN_ITEMS }] : [{ items: lkItemsFor(perms ?? [], readOnly) }];
+const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean, apiProverka: boolean): MenuSection[] =>
+  area === "admin" ? [{ title: "Админ", items: adminItemsFor({ apiProverka }) }] : [{ items: lkItemsFor(perms ?? [], readOnly, { apiProverka }) }];
 
 function Brand() {
   return (
@@ -90,8 +91,8 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
   );
 }
 
-export function LkShell({ area, account, exitAction, children, readOnly = false }: Props) {
-  const sections = sectionsOf(area, account.perms, readOnly);
+export function LkShell({ area, account, exitAction, children, readOnly = false, apiProverka = false }: Props) {
+  const sections = sectionsOf(area, account.perms, readOnly, apiProverka);
   const pathname = usePathname();
   // Телефон: полоса разделов листается вбок — текущий раздел ставим в середину видимой части (иначе он за краем и не видно, что полоса листается)
   const strip = useRef<HTMLElement>(null);

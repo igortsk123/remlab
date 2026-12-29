@@ -3,7 +3,7 @@
 
 import type { ComponentType, SVGProps } from "react";
 import type { Perm } from "@/lib/access/roles";
-import { BookOpen01, Building07, ClockRewind, Eye, File05, Key01, List, Repeat01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
+import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Eye, File05, Key01, List, Repeat01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = {
@@ -36,9 +36,16 @@ export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/kak-zavesti-partnera", label: "Как завести партнёра", icon: UserPlus01 },
 ];
 
+/** «Проверка API» (Z177-n43) — ТОЛЬКО тест-сайт: пункт есть, лишь когда включено `LK_API_PROVERKA=1` (`lib/lk/api-proverka-on.ts`; решает сервер и
+ *  передаёт каркасу `apiProverka`). Не в `LK_ITEMS`/`ADMIN_ITEMS`: по умолчанию (прод) пункта нет нигде. Партнёру — как «Ключи и секрет» (администратор). */
+export const PROVERKA_ITEM: MenuItem = { href: "/lk/api-proverka", label: "Проверка API", icon: CodeSnippet02, need: ["keys.company"] };
+
 /** Пункты ЛК партнёра по правам (`permsOf` из `lib/access/roles.ts`): есть хоть одно из `need` — пункт виден. Остановленной компании — только пункты с `readOnlyOk`. */
-export const lkItemsFor = (perms: readonly Perm[], readOnly = false): MenuItem[] =>
-  LK_ITEMS.filter((i) => (!i.need || i.need.some((p) => perms.includes(p))) && (!readOnly || i.readOnlyOk));
+export const lkItemsFor = (perms: readonly Perm[], readOnly = false, opts: { apiProverka?: boolean } = {}): MenuItem[] =>
+  [...LK_ITEMS, ...(opts.apiProverka ? [PROVERKA_ITEM] : [])].filter((i) => (!i.need || i.need.some((p) => perms.includes(p))) && (!readOnly || i.readOnlyOk));
+
+/** Пункты «Админ»; с включённой «Проверкой API» (тест-сайт) — и она: владелец проверяет от имени выбранной компании. */
+export const adminItemsFor = (opts: { apiProverka?: boolean } = {}): MenuItem[] => [...ADMIN_ITEMS, ...(opts.apiProverka ? [PROVERKA_ITEM] : [])];
 
 /** Верно ли, что пункт `href` — текущий раздел (сам адрес или вложенный). */
 export const isActive = (pathname: string, href: string): boolean => pathname === href || pathname.startsWith(`${href}/`);

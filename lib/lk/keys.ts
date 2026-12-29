@@ -53,7 +53,7 @@ export async function lkKeys(partnerId: string): Promise<KeysData | null> {
  *  `by` — кто выпускает (сотрудник из сессии), для журнала. */
 export async function createKey(partnerId: string, label: string, staffId: number | null = null, by: number | null = null): Promise<{ ok: true; key: string } | { ok: false; error: "too_many" | "not_found" | "bad_staff" }> {
   const [p] = await rows<{ mode: string; n: number } & PredelyRow>(sql`
-    select p.mode, p.api_concurrent, p.api_keys_max, p.api_rate10, (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes)) as n
+    select p.mode, p.api_concurrent, p.api_keys_max, p.api_rate10, (select count(*)::int from partner_keys k where k.partner_id = p.id and k.active and ${API_SCOPE} = any(k.scopes) and not ('proverka' = any(k.scopes))) as n
     from partners p where p.id = ${partnerId}`);
   if (!p) return { ok: false, error: "not_found" };
   if (staffId !== null) {
