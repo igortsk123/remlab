@@ -880,3 +880,50 @@ def test_proza_s_running_now_i_ing_ne_rabota_okno_prostoj():
 def test_spinner_i_running_s_taimerom_i_esc_to_interrupt_ostayutsya_rabotoj():
     for ln in ('✻ Cogitating… (3m 4s · ↓ 1.2k tokens)', '  ⎿  Running… (12s)', '  · Running tests… · 45s', '  ⏵⏵ accept edits on · esc to interrupt', '✶ Thinking… (5s · esc to interrupt)'):
         assert O.sostoyanie(['● ответ', ln, '❯ ', '  done 05:30 PM'], '06:00')[0] == 'zanyat', ln
+
+
+# ───────────── Z180-n33 фаза 2: обход пишет снимки окон в очередь (для мер часовой сводки) ─────────────
+def _snimki_vse(db):
+    import sqlite3
+    c = sqlite3.connect(db)
+    return c.execute('SELECT mashina, okno, napr, rol, vid FROM snimki ORDER BY okno').fetchall()
+
+
+def test_main_snimok_pishet_tolko_snimki_ni_odnogo_soobshcheniya(tmp_path, monkeypatch, capsys):
+    db = str(tmp_path / 'o.sqlite')
+    monkeypatch.setenv('OCHERED_DB', db)
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    out = vyvod('18:05', okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286'), okno('work', 'remlab-a5', BUSY), okno('work', 'remlab-a2', BUSY))
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append(k)
+        return (0, out, '') if k == 'bash -s' and m == 'algor' else (0, '', '')
+
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main(['--snimok']) == 0
+    assert 'снимок: 3 окон' in capsys.readouterr().out
+    assert not any('send-keys' in k or 'printf' in k for k in calls) and not (tmp_path / 'st.json').exists()      # «сухой» круг: никому не пишем, состояние пинков не трогаем
+    rows = _snimki_vse(db)
+    assert ('algor', 'work:remlab-a8', 7, 'rabochij', 'prostoj') in rows and ('algor', 'work:remlab-a5', 7, 'vedushchij', 'zanyat') in rows and ('algor', 'work:remlab-a2', 2, 'vedushchij', 'zanyat') in rows
+
+
+def test_main_lestnica_tozhe_pishet_snimok_a_bez_ocheredi_obhod_ne_padaet(tmp_path, monkeypatch, capsys):
+    db = str(tmp_path / 'o.sqlite')
+    monkeypatch.setenv('OCHERED_DB', db)
+    _main_lest(tmp_path, monkeypatch, capsys, [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286')])
+    assert len(_snimki_vse(db)) == 1
+    import ochered_rabochih as Q
+    monkeypatch.setattr(Q, 'otkryt', lambda put=None: (_ for _ in ()).throw(OSError('диск полон')))
+    assert O.zapisat_snimok([stroka()], VED7, {}) == 0      # сбой очереди не ломает обход
+
+
+def test_snimok_ne_na_router_ne_pishet(tmp_path, monkeypatch):
+    monkeypatch.delenv('OCHERED_DB', raising=False)
+    import ochered_rabochih as Q
+    monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'algor')
+    assert O.zapisat_snimok([stroka()], VED7, {}) == 0

@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Очередь задач рабочим remlab (Z180-n33, фаза 2): готова → взята → на приёмке → принята/возвращена. База — SQLite на router вне репозитория; с других машин:
+`ssh -o BatchMode=yes common@192.168.0.195 ochered-rabochih <команда>`. Команды: dobavit Z N [--kto] [--prior N] [--srok] [--tekst], vzyat --kto окно [--napr N], shag Z --kto окно текст,
+zhdet Z --kto окно причина, sdat Z --kto окно результат, prinyat|vernut Z --kto кто [причина], spisok [--napr N] [--json], zapas, metriki N [--chas H] [--vedushchie], metriki-vse [--chas H] (строка на направление — для часовой сводки).
+Код возврата: 0 ок, 3 нет задач, 4 нарушено правило, 5 не router, 2 неверный вызов. Вся логика — tools/direktor/ochered_rabochih.py в репозитории."""
+import os
+import sys
+
+PROEKT = os.environ.setdefault('OBHOD_PROEKT', '/home/pakar/igor/remlab')
+sys.path[:0] = [PROEKT + '/tools/direktor', os.path.expanduser('~/.local/share/remlab')]
+import ochered_rabochih  # noqa: E402
+
+sys.exit(ochered_rabochih.main())

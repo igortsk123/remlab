@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Очередь задач рабочим (Z180-n33, фаза 2; владелец TG 873/890/903/904, Astra napr1 29.12 — T-20261229-astra-prostoj/otvet.md).
+
+Один файл SQLite на router ВНЕ репозитория (`~/.local/share/remlab/ochered-rabochih.sqlite`) на все семь направлений. Единственный писатель — эта программа
+(`ochered-rabochih`, запускается на router; с других машин — `ssh common@192.168.0.195 ochered-rabochih …`): каждая запись — одна транзакция BEGIN IMMEDIATE,
+захват задачи неделимый — двое одновременно одну задачу не возьмут. Ведущий добавляет, рабочий берёт/сдаёт, сторож (obhod_rabochie) только читает.
+
+Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
+пока ведущий недоступен, очередь работает без него. Две задачи на направление — целевой запас, не обязательный минимум (работу не придумываем).
+Журнал — таблица sobytiya; снимки состояния окон от обхода — snimki (для мер часовой сводки: metriki)."""
+import json
+import os
+import re
+import socket
+import sqlite3
+import sys
+import time
+
+DB = '~/.local/share/remlab/ochered-rabochih.sqlite'
+HOST = 'router'
+NAPR = range(1, 8)
+CELEVOJ_ZAPAS = 2
+SOSTOYANIYA = ('gotova', 'vzyata', 'na_priemke', 'prinyata', 'vozvrashchena')
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS zadachi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, z TEXT NOT NULL UNIQUE, napr INTEGER NOT NULL, prioritet INTEGER NOT NULL DEFAULT 5,
+  ispolnitel TEXT, sost TEXT NOT NULL DEFAULT 'gotova', shag_t INTEGER, shag TEXT, zhdet_prichina TEXT, srok TEXT, rezultat TEXT, tekst TEXT, sozd_t INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sobytiya (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, z TEXT NOT NULL, napr INTEGER, kto TEXT, dejstvie TEXT NOT NULL, tekst TEXT);
+CREATE TABLE IF NOT EXISTS snimki (t INTEGER NOT NULL, mashina TEXT NOT NULL, okno TEXT NOT NULL, napr INTEGER, rol TEXT NOT NULL, vid TEXT NOT NULL, minuty INTEGER);
+CREATE INDEX IF NOT EXISTS i_snimki_t ON snimki (t);
+CREATE INDEX IF NOT EXISTS i_sobytiya_t ON sobytiya (t);
+'''
+
+
+class OcheredError(Exception):
+    """Нарушено правило очереди (дубль, не то состояние, не тот исполнитель…) — код 4."""
+
+
+def put_db():
+    return os.path.expanduser(os.environ.get('OCHERED_DB') or DB)
+
+
+def dostupna():
+    """Писать в очередь можно только на router (или в явно заданную OCHERED_DB — тесты)."""
+    return bool(os.environ.get('OCHERED_DB')) or socket.gethostname() == HOST
+
+
+def otkryt(put=None):
+    p = put or put_db()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    c = sqlite3.connect(p, timeout=30, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute('PRAGMA busy_timeout=30000')
+    try:
+        c.execute('PRAGMA journal_mode=WAL')
+    except sqlite3.DatabaseError:
+        pass
+    c.executescript(SCHEMA)
+    return c
+
+
+class _Tx:
+    """Одна запись = одна транзакция BEGIN IMMEDIATE (писатели выстраиваются в очередь на уровне файла)."""
+
+    def __init__(self, c):
+        self.c = c
+
+    def __enter__(self):
+        self.c.execute('BEGIN IMMEDIATE')
+        return self.c
+
+    def __exit__(self, tp, ex, tb):
+        self.c.execute('ROLLBACK' if tp else 'COMMIT')
+        return False
+
+
+def _log(c, t, z, napr, kto, dejstvie, tekst=''):
+    c.execute('INSERT INTO sobytiya (t, z, napr, kto, dejstvie, tekst) VALUES (?,?,?,?,?,?)', (t, z, napr, kto, dejstvie, tekst))
+
+
+def _zadacha(c, z):
+    r = c.execute('SELECT * FROM zadachi WHERE z=?', (z,)).fetchone()
+    if not r:
+        raise OcheredError(f'{z}: такой задачи нет в очереди')
+    return r
+
+
+def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
+    """Ведущий кладёт задачу в очередь своего направления. Z уникален (дубль — отказ)."""
+    t = int(teper if teper is not None else time.time())
+    if int(napr) not in NAPR:
+        raise OcheredError(f'направление {napr}: бывает 1–7')
+    if not 1 <= int(prioritet) <= 9:
+        raise OcheredError(f'приоритет {prioritet}: бывает 1 (первым) – 9')
+    if not re.fullmatch(r'Z\d+[\w-]*', str(z)):
+        raise OcheredError(f'номер задачи {z}: ожидаю вид Z180-n33')
+    with _Tx(c):
+        if c.execute('SELECT 1 FROM zadachi WHERE z=?', (z,)).fetchone():
+            raise OcheredError(f'{z}: уже есть в очереди')
+        c.execute('INSERT INTO zadachi (z, napr, prioritet, srok, tekst, sozd_t, shag_t, shag) VALUES (?,?,?,?,?,?,?,?)', (z, int(napr), int(prioritet), srok, tekst, t, t, 'добавлена'))
+        _log(c, t, z, int(napr), kto, 'dobavlena', tekst)
+    return dict(_zadacha(c, z))
+
+
+def vzyat(c, kto, napr=None, teper=None):
+    """Рабочий берёт следующую готовую (или возвращённую) задачу своего направления; неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
+    → задача (dict) или None, если брать нечего."""
+    t = int(teper if teper is not None else time.time())
+    if not kto:
+        raise OcheredError("укажи --kto (своё окно, например a8)")
+    with _Tx(c):
+        svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
+        if svoi:
+            raise OcheredError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
+        q = "SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena')" + (' AND napr=?' if napr else '') + ' ORDER BY prioritet, id LIMIT 1'
+        r = c.execute(q, (int(napr),) if napr else ()).fetchone()
+        if not r:
+            return None
+        n = c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=?, shag_t=?, shag='взята', zhdet_prichina=NULL WHERE id=? AND sost IN ('gotova','vozvrashchena')", (kto, t, r['id'])).rowcount
+        if n != 1:
+            return None
+        _log(c, t, r['z'], r['napr'], kto, 'vzyata')
+    return dict(_zadacha(c, r['z']))
+
+
+def _svoya(c, z, kto, sost):
+    r = _zadacha(c, z)
+    if r['sost'] != sost:
+        raise OcheredError(f'{z}: сейчас «{r["sost"]}», а нужно «{sost}»')
+    if kto and r['ispolnitel'] and r['ispolnitel'] != kto and sost == 'vzyata':
+        raise OcheredError(f'{z}: её ведёт {r["ispolnitel"]}, а не {kto}')
+    return r
+
+
+def shag(c, z, kto, tekst, teper=None):
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        r = _svoya(c, z, kto, 'vzyata')
+        c.execute('UPDATE zadachi SET shag_t=?, shag=? WHERE id=?', (t, tekst, r['id']))
+        _log(c, t, z, r['napr'], kto, 'shag', tekst)
+
+
+def zhdet(c, z, kto, prichina, teper=None):
+    """Пометить, чего ждёт взятая задача (фон, проверка); пустая причина — снять. Пока причина есть, рабочий может взять другую."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        r = _svoya(c, z, kto, 'vzyata')
+        c.execute('UPDATE zadachi SET zhdet_prichina=?, shag_t=? WHERE id=?', (prichina or None, t, r['id']))
+        _log(c, t, z, r['napr'], kto, 'zhdet', prichina)
+
+
+def sdat(c, z, kto, rezultat, teper=None):
+    """Рабочий сдаёт взятую задачу: «на приёмке». Принятой она не считается — это решает приёмщик."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        r = _svoya(c, z, kto, 'vzyata')
+        c.execute("UPDATE zadachi SET sost='na_priemke', rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL WHERE id=?", (rezultat, t, r['id']))
+        _log(c, t, z, r['napr'], kto, 'sdana', rezultat)
+
+
+def prinyat(c, z, kto, teper=None):
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        r = _svoya(c, z, kto, 'na_priemke')
+        c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята' WHERE id=?", (t, r['id']))
+        _log(c, t, z, r['napr'], kto, 'prinyata')
+
+
+def vernut(c, z, kto, prichina, teper=None):
+    """Приёмщик возвращает задачу: она снова готова к взятию (кем угодно из направления), причина остаётся."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        r = _svoya(c, z, kto, 'na_priemke')
+        c.execute("UPDATE zadachi SET sost='vozvrashchena', ispolnitel=NULL, shag_t=?, shag='возвращена', zhdet_prichina=? WHERE id=?", (t, prichina, r['id']))
+        _log(c, t, z, r['napr'], kto, 'vozvrashchena', prichina)
+
+
+def spisok(c, napr=None, sost=None):
+    q, a = 'SELECT * FROM zadachi WHERE 1=1', []
+    if napr:
+        q += ' AND napr=?'
+        a.append(int(napr))
+    if sost:
+        q += ' AND sost=?'
+        a.append(sost)
+    return [dict(r) for r in c.execute(q + ' ORDER BY napr, prioritet, id', a)]
+
+
+def zapas(c):
+    """По направлениям: сколько готово (запас), взято, на приёмке, и ниже ли запас целевых двух (info — не повод придумывать работу)."""
+    out = {}
+    for n in NAPR:
+        d = {s: 0 for s in SOSTOYANIYA}
+        for r in c.execute('SELECT sost, COUNT(*) k FROM zadachi WHERE napr=? GROUP BY sost', (n,)):
+            d[r['sost']] = r['k']
+        d['zapas'] = d['gotova'] + d['vozvrashchena']
+        d['nizhe_celi'] = d['zapas'] < CELEVOJ_ZAPAS
+        out[n] = d
+    return out
+
+
+def zapisat_snimki(c, stroki, teper=None, veduschie=()):
+    """Снимок состояния окон от обхода (раз в обход): для мер часовой сводки. stroki — как у obhod_rabochie.sobrat; veduschie — множество «машина окно» ведущих."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        for s in stroki:
+            k = f'{s["mashina"]} {s["okno"]}'
+            n = s.get('napravlenie')
+            c.execute('INSERT INTO snimki (t, mashina, okno, napr, rol, vid, minuty) VALUES (?,?,?,?,?,?,?)',
+                      (t, s['mashina'], s['okno'], int(n) if str(n or '').isdigit() else None, 'vedushchij' if k in veduschie else 'rabochij', s['vid'], s.get('minuty')))
+        c.execute('DELETE FROM snimki WHERE t < ?', (t - 48 * 3600,))
+
+
+RABOTAET = ('zanyat', 'fon', 'szhatie')
+NE_UCHITYVAT = ('zakryt',)
+
+
+def metriki(c, napr, chas=1, teper=None, rol='rabochij'):
+    """Меры часовой сводки по направлению за последние `chas` ч: доля рабочего времени (процентов окон в работе по снимкам), минуты устранимого простоя
+    (окна в простое от 6 мин × шаг между снимками), самый длинный простой (мин), сдано и принято задач. rol — «rabochij» или «vedushchij» (ведущих считаем отдельно)."""
+    t = int(teper if teper is not None else time.time())
+    ot = t - int(chas * 3600)
+    sn = [dict(r) for r in c.execute('SELECT * FROM snimki WHERE t>? AND t<=? AND napr=? AND rol=? ORDER BY t', (ot, t, int(napr), rol))
+          if r['vid'] not in NE_UCHITYVAT]
+    momenty = sorted({r['t'] for r in c.execute('SELECT DISTINCT t FROM snimki WHERE t>? AND t<=?', (ot, t))})
+    shag_s = 0
+    if len(momenty) > 1:
+        shag_s = (momenty[-1] - momenty[0]) / (len(momenty) - 1)
+    rabota = sum(1 for r in sn if r['vid'] in RABOTAET)
+    prostoj = [r for r in sn if r['vid'] == 'prostoj' and (r['minuty'] or 0) >= 6]
+    sdano = c.execute("SELECT COUNT(*) FROM sobytiya WHERE napr=? AND t>? AND t<=? AND dejstvie='sdana'", (int(napr), ot, t)).fetchone()[0]
+    prinyato = c.execute("SELECT COUNT(*) FROM sobytiya WHERE napr=? AND t>? AND t<=? AND dejstvie='prinyata'", (int(napr), ot, t)).fetchone()[0]
+    return dict(napr=int(napr), rol=rol, snimkov=len(sn), dolya_raboty=round(100 * rabota / len(sn)) if sn else None,
+                prostoj_min=round(len(prostoj) * shag_s / 60), samyj_dlinnyj_prostoj=max((r['minuty'] for r in prostoj), default=0), sdano=sdano, prinyato=prinyato)
+
+
+def metriki_stroki(c, chas=1, teper=None):
+    """Строка на направление для часовой сводки: доля рабочего времени рабочих, устранимый простой (мин), самый длинный простой, сдано/принято; ведущие — отдельно. → [str]."""
+    out = []
+    for n in NAPR:
+        r = metriki(c, n, chas=chas, teper=teper)
+        v = metriki(c, n, chas=chas, teper=teper, rol='vedushchij')
+        rab = f'{r["dolya_raboty"]} %' if r['dolya_raboty'] is not None else 'нет окон'
+        ved = f'{v["dolya_raboty"]} %' if v['dolya_raboty'] is not None else '—'
+        out.append(f'№{n}: рабочие в работе {rab} · простой {r["prostoj_min"]} мин (самый долгий {r["samyj_dlinnyj_prostoj"]}) · сдано {r["sdano"]} · принято {r["prinyato"]} · ведущий {ved}')
+    return out
+
+
+# ───────────── командная строка ─────────────
+def _arg(a, imya, po_umolchaniyu=None):
+    if imya in a:
+        i = a.index(imya)
+        if i + 1 < len(a):
+            v = a[i + 1]
+            del a[i:i + 2]
+            return v
+    return po_umolchaniyu
+
+
+def main(argv=None):
+    a = list(sys.argv[1:] if argv is None else argv)
+    if not a or a[0] in ('-h', '--help'):
+        print('ochered-rabochih dobavit Z napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
+              'sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | metriki-vse [--chas H]')
+        return 0
+    if not dostupna():
+        print('очередь живёт на router: ssh common@192.168.0.195 ochered-rabochih …')
+        return 5
+    kom = a.pop(0)
+    kto = _arg(a, '--kto', '')
+    try:
+        c = otkryt()
+        if kom == 'dobavit':
+            prior, srok, tekst = _arg(a, '--prior', '5'), _arg(a, '--srok', ''), _arg(a, '--tekst', '')
+            r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
+            print(f'{r["z"]} добавлена: направление {r["napr"]}, приоритет {r["prioritet"]}')
+        elif kom == 'vzyat':
+            r = vzyat(c, kto, napr=_arg(a, '--napr'))
+            if not r:
+                print('нет готовых задач — работу не придумываем; бери первый незакрытый пункт плана направления (ХОД за час)')
+                return 3
+            print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["zhdet_prichina"]}' if r['zhdet_prichina'] else ''))
+        elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):
+            z, tekst = a[0], ' '.join(a[1:])
+            {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),
+             'zhdet': lambda: zhdet(c, z, kto, tekst), 'prinyat': lambda: prinyat(c, z, kto)}[kom]()
+            print(f'{z}: {kom} — записано')
+        elif kom == 'spisok':
+            sp = spisok(c, napr=_arg(a, '--napr'))
+            if '--json' in a:
+                print(json.dumps(sp, ensure_ascii=False))
+            else:
+                for r in sp:
+                    print(f'{r["z"]}\tнапр {r["napr"]}\tприор {r["prioritet"]}\t{r["sost"]}\t{r["ispolnitel"] or "—"}\t{r["shag"] or ""}' + (f'\tждёт: {r["zhdet_prichina"]}' if r['zhdet_prichina'] else ''))
+        elif kom == 'zapas':
+            for n, d in zapas(c).items():
+                print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (не повод придумывать работу)' if d['nizhe_celi'] else ''))
+        elif kom == 'metriki-vse':
+            print('\n'.join(metriki_stroki(c, chas=float(_arg(a, '--chas', '1')))))
+        elif kom == 'metriki':
+            chas = float(_arg(a, '--chas', '1'))
+            print(json.dumps(metriki(c, a[0], chas=chas, rol='vedushchij' if '--vedushchie' in a else 'rabochij'), ensure_ascii=False))
+        else:
+            print(f'неизвестная команда {kom}')
+            return 2
+    except OcheredError as e:
+        print(f'❗ {e}')
+        return 4
+    except (IndexError, ValueError):
+        print('не хватает или неверны параметры — ochered-rabochih --help')
+        return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

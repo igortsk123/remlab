@@ -1,0 +1,234 @@
+"""Z180-n33 фаза 2: очередь задач рабочим (tools/direktor/ochered_rabochih.py) — приёмка кодом по плану Astra 29.12:
+двое берут одну задачу; перезапуск после захвата и сдачи; ведущий недоступен; нет повторных записей; меры часовой сводки."""
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
+import ochered_rabochih as Q  # noqa: E402
+
+MODUL = os.path.join(os.path.dirname(__file__), '..', '..', 'direktor', 'ochered_rabochih.py')
+
+
+@pytest.fixture(autouse=True)
+def db_vremennaya(tmp_path, monkeypatch):
+    """Тесты пишут только во временный файл: не в живую очередь router и не в ~/.local."""
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'o.sqlite'))
+    monkeypatch.setenv('HOME', str(tmp_path / 'dom'))
+
+
+def test_dobavit_i_pravila_vhoda():
+    c = Q.otkryt()
+    r = Q.dobavit(c, 'Z300', 3, kto='c2', prioritet=2, tekst='сделать X', teper=1000)
+    assert r['sost'] == 'gotova' and r['napr'] == 3 and r['prioritet'] == 2 and r['sozd_t'] == 1000
+    for plokho in (lambda: Q.dobavit(c, 'Z300', 3), lambda: Q.dobavit(c, 'Z301', 8), lambda: Q.dobavit(c, 'Z301', 0), lambda: Q.dobavit(c, 'Z301', 1, prioritet=10), lambda: Q.dobavit(c, 'abc', 1)):
+        with pytest.raises(Q.OcheredError):
+            plokho()
+    assert Q.dobavit(c, 'Z180-n33б', 1)['z'] == 'Z180-n33б'
+
+
+def test_dvoe_odnovremenno_berut_odnu_zadachu_voz_berut_rovno_odin(tmp_path):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    itog, err = [], []
+
+    def rabochij(i):
+        try:
+            itog.append(Q.vzyat(Q.otkryt(), f'a{i}', napr=3))
+        except Exception as e:      # noqa: BLE001
+            err.append(e)
+
+    ts = [threading.Thread(target=rabochij, args=(i,)) for i in range(10)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not err and len([x for x in itog if x]) == 1 and len(itog) == 10
+    assert Q.spisok(c)[0]['sost'] == 'vzyata'
+
+
+def test_dvoe_processa_cherez_komandnuyu_stroku_odna_zadacha_odin_rc0(tmp_path):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.dobavit(c, 'Z301', 3)
+    env = dict(os.environ)
+    ps = [subprocess.Popen([sys.executable, '-I', MODUL, 'vzyat', '--kto', f'w{i}', '--napr', '3'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(6)]
+    kody = sorted(p.wait() for p in ps)
+    assert kody == [0, 0, 3, 3, 3, 3]      # две задачи — два рабочих, остальным «нет задач»
+    assert sorted(r['ispolnitel'] for r in Q.spisok(c)) and len({r['ispolnitel'] for r in Q.spisok(c)}) == 2
+
+
+def test_perezapusk_posle_zahvata_i_posle_sdachi():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.dobavit(c, 'Z301', 3)
+    assert Q.vzyat(c, 'a8')['z'] == 'Z300'
+    c.close()
+    c = Q.otkryt()      # «перезапуск»: новое соединение, состояние на месте
+    assert [(r['z'], r['sost'], r['ispolnitel']) for r in Q.spisok(c)] == [('Z300', 'vzyata', 'a8'), ('Z301', 'gotova', None)]
+    Q.sdat(c, 'Z300', 'a8', 'коммит abc123')
+    c.close()
+    c = Q.otkryt()
+    assert Q.spisok(c, sost='na_priemke')[0]['rezultat'] == 'коммит abc123'
+    assert Q.vzyat(c, 'a8')['z'] == 'Z301'      # следующую берём сразу, сданная ждёт приёмки и не пропала
+    assert {r['z']: r['sost'] for r in Q.spisok(c)} == {'Z300': 'na_priemke', 'Z301': 'vzyata'}
+    Q.prinyat(c, 'Z300', 'direktor')
+    assert Q.spisok(c, sost='prinyata')[0]['z'] == 'Z300'
+
+
+def test_sdat_ne_znachit_prinyat_chuzhuyu_ne_sdat_i_sostoyaniya_po_poryadku():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    with pytest.raises(Q.OcheredError):
+        Q.sdat(c, 'Z300', 'a8', 'рано')      # не взята
+    Q.vzyat(c, 'a8')
+    with pytest.raises(Q.OcheredError):
+        Q.sdat(c, 'Z300', 'a9', 'чужая')      # её ведёт a8
+    with pytest.raises(Q.OcheredError):
+        Q.prinyat(c, 'Z300', 'c1')      # ещё не сдана
+    Q.sdat(c, 'Z300', 'a8', 'готово')
+    assert Q.spisok(c)[0]['sost'] == 'na_priemke'
+    with pytest.raises(Q.OcheredError):
+        Q.sdat(c, 'Z300', 'a8', 'второй раз')      # повторная сдача — отказ, записи не двоятся
+    with pytest.raises(Q.OcheredError):
+        Q.vzyat(c, '')      # без имени окна — отказ
+
+
+def test_vernut_zadacha_snova_gotova_dlya_lyubogo_s_prichinoj():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.vzyat(c, 'a8')
+    Q.sdat(c, 'Z300', 'a8', 'сделал')
+    Q.vernut(c, 'Z300', 'c1', 'нет теста на границу')
+    r = Q.spisok(c)[0]
+    assert r['sost'] == 'vozvrashchena' and r['ispolnitel'] is None and r['zhdet_prichina'] == 'нет теста на границу'
+    r2 = Q.vzyat(c, 'a9')
+    assert r2['z'] == 'Z300' and r2['ispolnitel'] == 'a9' and r2['zhdet_prichina'] is None
+
+
+def test_poryadok_vzyatiya_prioritet_potom_nomer_napravlenie_i_vedushchij_ne_nuzhen():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z301', 3, prioritet=5)
+    Q.dobavit(c, 'Z302', 3, prioritet=1)
+    Q.dobavit(c, 'Z303', 4, prioritet=1)
+    Q.dobavit(c, 'Z304', 3, prioritet=5)
+    assert Q.vzyat(c, 'a1', napr=3)['z'] == 'Z302'      # по приоритету; ведущего в цепочке нет — берёт сам рабочий
+    Q.sdat(c, 'Z302', 'a1', 'ок')
+    assert Q.vzyat(c, 'a1', napr=3)['z'] == 'Z301'      # при равенстве — раньше добавленная
+    assert Q.vzyat(c, 'a2', napr=4)['z'] == 'Z303' and Q.vzyat(c, 'a3', napr=5) is None
+
+
+def test_odna_vzyataya_snachala_sdat_ili_pometit_ozhidanie():
+    c = Q.otkryt()
+    for z in ('Z300', 'Z301'):
+        Q.dobavit(c, z, 3)
+    Q.vzyat(c, 'a8')
+    with pytest.raises(Q.OcheredError):
+        Q.vzyat(c, 'a8')
+    Q.zhdet(c, 'Z300', 'a8', 'жду прогон до 22:40')      # с пометкой ожидания можно взять другую
+    assert Q.vzyat(c, 'a8')['z'] == 'Z301'
+    Q.shag(c, 'Z301', 'a8', 'пишу тесты', teper=5000)
+    assert [r['shag'] for r in Q.spisok(c) if r['z'] == 'Z301'] == ['пишу тесты']
+    with pytest.raises(Q.OcheredError):
+        Q.shag(c, 'Z301', 'a9', 'не моя')
+
+
+def test_zapas_po_napravleniyam_i_net_zadach_ne_vydumyvaem():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.dobavit(c, 'Z301', 3)
+    Q.dobavit(c, 'Z302', 4)
+    z = Q.zapas(c)
+    assert z[3]['zapas'] == 2 and z[3]['nizhe_celi'] is False and z[4]['zapas'] == 1 and z[4]['nizhe_celi'] is True and z[1]['zapas'] == 0
+    assert Q.vzyat(c, 'a1', napr=1) is None      # пусто — None, ничего не создаётся
+    assert len(Q.spisok(c)) == 3
+
+
+def _snimki(c, t0, shag, vidy, napr='1', rol_vedushchie=()):
+    for i, vid in enumerate(vidy):
+        Q.zapisat_snimki(c, [dict(mashina='algor', okno='work:remlab-a8', vid=vid, minuty=(10 + 5 * i) if vid == 'prostoj' else None, napravlenie=napr),
+                             dict(mashina='algor', okno='work:remlab-a2', vid='zanyat', minuty=None, napravlenie=napr)], teper=t0 + i * shag, veduschie=rol_vedushchie)
+
+
+def test_metriki_dolya_raboty_prostoj_samyj_dlinnyj_sdano_prinyato():
+    c = Q.otkryt()
+    t0 = 1_000_000
+    _snimki(c, t0, 300, ['zanyat', 'zanyat', 'prostoj', 'prostoj', 'zanyat', 'zanyat'], rol_vedushchie={'algor work:remlab-a2'})
+    Q.dobavit(c, 'Z300', 1, teper=t0)
+    Q.vzyat(c, 'a8', teper=t0 + 10)
+    Q.sdat(c, 'Z300', 'a8', 'ок', teper=t0 + 600)
+    Q.prinyat(c, 'Z300', 'c1', teper=t0 + 900)
+    m = Q.metriki(c, 1, chas=1, teper=t0 + 1500)
+    assert m['rol'] == 'rabochij' and m['snimkov'] == 6 and m['dolya_raboty'] == 67      # рабочий a8: 4 из 6 снимков в работе
+    assert m['prostoj_min'] == 10 and m['samyj_dlinnyj_prostoj'] == 25 and m['sdano'] == 1 and m['prinyato'] == 1      # 2 снимка простоя × шаг 5 мин
+    v = Q.metriki(c, 1, chas=1, teper=t0 + 1500, rol='vedushchij')
+    assert v['snimkov'] == 6 and v['dolya_raboty'] == 100 and v['prostoj_min'] == 0      # ведущий посчитан отдельно
+
+
+def test_metriki_pustye_i_zakrytye_okna_i_tolko_svoe_napravlenie():
+    c = Q.otkryt()
+    assert Q.metriki(c, 2, teper=1_000_000)['dolya_raboty'] is None
+    Q.zapisat_snimki(c, [dict(mashina='router', okno='рабочие:r3', vid='zakryt', minuty=None, napravlenie='2'), dict(mashina='router', okno='рабочие:r4', vid='zanyat', minuty=None, napravlenie='5')], teper=1_000_000)
+    assert Q.metriki(c, 2, teper=1_000_100)['snimkov'] == 0 and Q.metriki(c, 5, teper=1_000_100)['snimkov'] == 1
+
+
+def test_snimki_starshe_48_chasov_ubirayutsya():
+    c = Q.otkryt()
+    Q.zapisat_snimki(c, [dict(mashina='algor', okno='w:a', vid='zanyat', minuty=None, napravlenie='1')], teper=1_000_000)
+    Q.zapisat_snimki(c, [dict(mashina='algor', okno='w:a', vid='zanyat', minuty=None, napravlenie='1')], teper=1_000_000 + 49 * 3600)
+    assert c.execute('SELECT COUNT(*) FROM snimki').fetchone()[0] == 1
+
+
+def test_komandnaya_stroka_ves_krug_i_kody(capsys):
+    assert Q.main(['dobavit', 'Z300', '3', '--kto', 'c2', '--prior', '2', '--tekst', 'сделать X']) == 0
+    assert Q.main(['dobavit', 'Z300', '3']) == 4      # дубль
+    assert Q.main(['vzyat', '--kto', 'a8', '--napr', '3']) == 0
+    assert 'Z300' in capsys.readouterr().out
+    assert Q.main(['vzyat', '--kto', 'a9', '--napr', '3']) == 3      # брать нечего
+    assert Q.main(['shag', 'Z300', '--kto', 'a8', 'пишу']) == 0 and Q.main(['sdat', 'Z300', '--kto', 'a8', 'коммит']) == 0
+    assert Q.main(['prinyat', 'Z300', '--kto', 'c1']) == 0 and Q.main(['prinyat', 'Z300', '--kto', 'c1']) == 4      # вторая приёмка — отказ, не дубль записи
+    capsys.readouterr()
+    assert Q.main(['spisok', '--json']) == 0 and json.loads(capsys.readouterr().out)[0]['sost'] == 'prinyata'
+    assert Q.main(['zapas']) == 0 and 'направление 3' in capsys.readouterr().out
+    assert Q.main(['metriki', '3']) == 0 and json.loads(capsys.readouterr().out)['napr'] == 3
+    assert Q.main(['dobavit', 'Z400']) == 2 and Q.main(['nechto']) == 2
+    c = Q.otkryt()
+    assert c.execute("SELECT COUNT(*) FROM sobytiya WHERE dejstvie='prinyata'").fetchone()[0] == 1
+
+
+def test_ne_na_router_ne_pishem(monkeypatch, capsys):
+    monkeypatch.delenv('OCHERED_DB')
+    monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'algor')
+    assert Q.dostupna() is False and Q.main(['spisok']) == 5 and 'ssh common@192.168.0.195' in capsys.readouterr().out
+    monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'router')
+    assert Q.dostupna() is True
+
+
+def test_fajl_ocheredi_vne_repozitoriya():
+    assert Q.DB.startswith('~/.local/share/remlab/') and 'remlab/ochered-rabochih.sqlite' in Q.DB and Q.HOST == 'router'
+
+
+def test_metriki_vse_stroka_na_napravlenie_rabochie_i_vedushchij_otdelno(capsys):
+    c = Q.otkryt()
+    t0 = 1_000_000
+    _snimki(c, t0, 300, ['zanyat', 'prostoj', 'zanyat'], rol_vedushchie={'algor work:remlab-a2'})
+    Q.dobavit(c, 'Z300', 1, teper=t0)
+    Q.vzyat(c, 'a8', teper=t0 + 10)
+    Q.sdat(c, 'Z300', 'a8', 'ок', teper=t0 + 600)
+    sp = Q.metriki_stroki(c, chas=1, teper=t0 + 1000)
+    assert len(sp) == 7 and sp[0].startswith('№1: рабочие в работе 67 %') and 'сдано 1' in sp[0] and 'принято 0' in sp[0] and 'ведущий 100 %' in sp[0]
+    assert sp[1].startswith('№2: рабочие в работе нет окон') and 'ведущий —' in sp[1]
+    assert Q.main(['metriki-vse']) == 0 and capsys.readouterr().out.count('№') == 7
+
+
+def test_metriki_porog_prostoya_6_min_i_fon_i_szhatie_eto_rabota():
+    c = Q.otkryt()
+    t0 = 1_000_000
+    Q.zapisat_snimki(c, [dict(mashina='algor', okno='w:a8', vid='prostoj', minuty=5, napravlenie='1'), dict(mashina='algor', okno='w:a9', vid='fon', minuty=None, napravlenie='1'),
+                         dict(mashina='algor', okno='w:a10', vid='szhatie', minuty=None, napravlenie='1'), dict(mashina='algor', okno='w:a11', vid='prostoj', minuty=6, napravlenie='1')], teper=t0)
+    Q.zapisat_snimki(c, [dict(mashina='algor', okno='w:a8', vid='prostoj', minuty=5, napravlenie='1')], teper=t0 + 600)
+    m = Q.metriki(c, 1, chas=1, teper=t0 + 700)
+    assert m['dolya_raboty'] == 40 and m['samyj_dlinnyj_prostoj'] == 6      # 2 из 5 снимков — фон и сжатие; простой 5 мин ещё не простой, 6 — уже
+    assert m['prostoj_min'] == 10      # один снимок с простоем ≥ 6 мин × шаг 600 с

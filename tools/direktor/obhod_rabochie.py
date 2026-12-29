@@ -655,6 +655,24 @@ def chitat_hod(zapusk_vyvod):
     return out if rc == 0 and isinstance(out, str) else ''
 
 
+def zapisat_snimok(stroki, ved, hod):
+    """Z180-n33 фаза 2: снимок состояния окон для мер часовой сводки (очередь рабочих, таблица snimki). Только на router и только если очередь доступна;
+    любой сбой — молча мимо: обход от очереди не зависит. → число записанных окон."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return 0
+        veduschie = {f'{m} {ok}' for m, ok in ved.values()}
+        sn = []
+        for s in stroki:
+            adr = adresat(s, ved, hod)
+            sn.append(dict(s, napravlenie=adr[0] if adr else s.get('napravlenie')))
+        Q.zapisat_snimki(Q.otkryt(), sn, veduschie=veduschie)
+        return len(sn)
+    except Exception:      # noqa: BLE001
+        return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     bez_pinkov = '--bez-pinkov' in argv
@@ -688,6 +706,10 @@ def main(argv=None):
     spisok = prostoi(stroki)
     ved = vedushchie()
     hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
+    if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
+        hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
+        print(f'снимок: {zapisat_snimok(stroki, ved, hod)} окон')
+        return 0
     if bez_pinkov:
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -699,6 +721,7 @@ def main(argv=None):
     stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
     zapisat_pinki(sost)
+    zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)
     return 0
 

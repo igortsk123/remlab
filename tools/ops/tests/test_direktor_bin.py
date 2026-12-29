@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 BIN = os.path.join(os.path.dirname(__file__), '..', '..', 'direktor', 'bin')
-SKRIPTY = ['svodka-zadachi', 'zhurnal-strazh', 'obhod-strazh-remlab', 'obhod-rabochie-remlab',
+SKRIPTY = ['svodka-zadachi', 'zhurnal-strazh', 'obhod-strazh-remlab', 'obhod-rabochie-remlab', 'ochered-rabochih',
            'push-direktora.sh', 'obhod-shablon', 'obhod-problema', 'zadacha', 'zadacha-ustanovka', 'limity-plan-chas', 'sbor-storozh', 'pamyat-noch', 'tg-patch-gruppa']
 
 
