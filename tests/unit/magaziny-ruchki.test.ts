@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fidyOtvet, magaziniOtvet, tovarKartaOtvet, tovaryOtvet } from "@/contracts/magaziny";
-import { handleFidy, handleKarta, handleMagaziny, handleTovary, type Deps } from "@/lib/admin/magaziny/handlers";
+import { handleFidy, handleKarta, handleMagaziny, handleTovary, safeDecode, type Deps } from "@/lib/admin/magaziny/handlers";
 import { MAGAZINY_FILE, resetSnapshotCache, tovaryFile } from "@/lib/admin/magaziny/snimok";
 
 // Ручки «Каталог → Магазины» (Z177-n59a) на примерах снимка c3 из tests/fixtures/magaziny (формат `tools/scout/magaziny_snimok.py`, числа — с настоящего снимка 29.12):
@@ -343,6 +343,13 @@ describe("GET /magaziny/[mid]/tovary/[id]", () => {
     expect((await card(HOFF, "99272_5001")).status).toBe(404);   // товар другого магазина под адресом hoff
     expect((await card("99272", "99272_5001")).status).toBe(200);
     expect((await card("2", "99272_5001")).status).toBe(404);
+    // кривой % в адресе: без исключения; не владелец — 404 раньше разбора, владелец — 404 «нет товара»
+    const bad = "900001_%E0%A4%A";
+    expect(() => safeDecode(bad)).not.toThrow();
+    expect(safeDecode(bad)).toBe(bad);
+    expect(safeDecode("900001_%D0%B0")).toBe("900001_а");
+    expect((await card(HOFF, safeDecode(bad))).status).toBe(404);
+    expect((await handleKarta(get("/"), HOFF, safeDecode(bad), { ...admin, isAdmin: async () => false })).status).toBe(404);
   });
 });
 

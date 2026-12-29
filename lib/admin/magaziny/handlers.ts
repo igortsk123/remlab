@@ -105,6 +105,15 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
   }
 }
 
+/** Номер товара из адреса: кривой `%` (`%E0%A4%A`) не должен ронять ручку 500 раньше проверки владельца — отдаём как есть, дальше будет 404. */
+export function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 export async function handleKarta(req: Request, midStr: string, id: string, d: Deps = {}): Promise<Response> {
   const denied = await gate(req, d);
   if (denied) return denied;
