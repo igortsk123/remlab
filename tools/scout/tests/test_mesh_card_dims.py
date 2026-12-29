@@ -85,6 +85,7 @@ def test_экспорт_берёт_размеры_карточки_и_держи
         return rows if 'from mesh_jobs j' in sql else inner(sql)
     monkeypatch.setattr(MQ, 'db', db)
     monkeypatch.setattr(MQ, 'size_guard', lambda: 0)
+    monkeypatch.setattr(MQ, 'photo_hold', lambda items: {})      # ворота фото — свой тест (test_z191_vorota, test_оба_ворота…)
     monkeypatch.setattr(MQ, 'passport_observe', lambda *a, **k: None)
     monkeypatch.setattr(MQ, 'passport_report', lambda *a, **k: None)
     path = str(tmp_path / 'batch.json')
@@ -114,3 +115,29 @@ def test_сухой_прогон_до_после_и_только_чтение():
     for sql in (MD.SQL_DRY_QUEUED, MD.SQL_DRY_ALL):
         assert sql.lstrip().lower().startswith('select') and not any(w in sql.lower() for w in ('insert ', 'update ', 'delete ', 'alter ', 'drop '))
     assert 'begin read only' in open(MD.__file__, encoding='utf-8').read()
+
+
+def test_оба_ворота_в_одном_экспорте_задержанное_по_фото_не_идёт_ни_в_выдачу_ни_в_ждёт_размер(tmp_path, monkeypatch, capsys):
+    """Порядок ворот: фото-задержка → размер (Z191 п.2 + Z188). Задержанный по фото без размера — только «задержан по фото»."""
+    H = 'a' * 8
+    rows = [[f'{s}|{H}|v1', s, 'диван', 'u', 'null', 'имя', 'ok', 'v1'] for s in ('9:ok', '9:foto', '9:razmer', '9:oba')]
+    cards = {'9:ok': (200, 90, 80, None), '9:foto': (200, 90, 80, None), '9:oba': (None, None, None, None)}      # 9:razmer — карточки нет совсем
+    inner = fake_db(cards)
+
+    def db(sql):
+        return rows if 'from mesh_jobs j' in sql else inner(sql)
+    monkeypatch.setattr(MQ, 'db', db)
+    monkeypatch.setattr(MQ, 'size_guard', lambda: 0)
+    monkeypatch.setattr(MQ, 'photo_hold', lambda items: {s: 'hesh_ne_tot' for s in ('9:foto', '9:oba')})
+    monkeypatch.setattr(MQ, 'passport_observe', lambda *a, **k: None)
+    monkeypatch.setattr(MQ, 'passport_report', lambda *a, **k: None)
+    path = str(tmp_path / 'batch.json')
+    MQ.export(path)
+    got = [j['sku'] for j in json.load(open(path, encoding='utf-8'))['jobs']]
+    assert got == ['9:ok']                                                                  # годные: фото и размер
+    wait = json.load(open(path + '.waiting-size.json', encoding='utf-8'))
+    assert [w['sku'] for w in wait['items']] == ['9:razmer']                                # «ждёт размер» — только прошедшие фото-ворота
+    out = capsys.readouterr().out
+    assert '9:oba не идёт в генерацию — hesh_ne_tot' in out and 'ждёт размер: 9:oba' not in out
+    # карточки задержанных по фото даже не читаются: лишнего запроса нет
+    assert not any("'9:foto'" in q or "'9:oba'" in q for q in inner.seen)

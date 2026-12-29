@@ -152,12 +152,14 @@ def test_планировщик_все_задержаны_ничего_не_ст
 
 # ---------- выдача на Salad ----------
 def test_выдача_не_берёт_задержанных_а_задание_остаётся_в_очереди(monkeypatch, tmp_path, capsys):
-    jobs = [[f'{s}|{H1}|v1', s, 'диван', 'u', '{}', 'имя', 'ok', 'a1'] for s in ('7:a', '7:b', '7:c')]
+    jobs = [[f'{s}|{H1}|v1', s, 'диван', 'u', '{"w": 200, "d": 90, "h": 80}', 'имя', 'ok', 'a1'] for s in ('7:a', '7:b', '7:c')]      # Z188: без трёх мер задание не уходит — размеры заданы, проверяются ворота фото
     writes = []
 
     def db(sql, quiet=True):
         if 'from mesh_jobs j' in sql:
             return jobs
+        if sql.lstrip().lower().startswith('select'):      # Z188: чтение карточки — не запись
+            return []
         writes.append(sql)
         return []
     monkeypatch.setattr(MQ, 'db', db)
