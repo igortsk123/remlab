@@ -10,7 +10,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { KEY_LABEL_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
-import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
+import { DLG_ACTIONS, DLG_ACTIONS_STACK } from "@/components/lk/dialog-actions";
 
 export const KEY_ERRORS: Record<string, string> = {
   bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
@@ -212,7 +212,7 @@ export function RotateSecretDialog({ until, onClose, onConfirm }: { until: strin
               </div>
               <p className="text-sm text-tertiary">Выдадим новый. Прежний будет работать ещё 24 часа — до {until} (по Москве); за это время поставьте новый на сайт.</p>
               <p className="text-sm text-tertiary">Секрет утёк? Выберите «Сменить и отозвать старый сейчас»: прежний перестанет подписывать сразу, новый на сайт придётся поставить быстро.</p>
-              <div className="flex flex-col-reverse gap-3">
+              <div className={DLG_ACTIONS_STACK}>
                 <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full">Отмена</Button>
                 <Button type="button" size="md" color="secondary-destructive" onPress={() => onConfirm(true)} className="w-full">Сменить и отозвать старый сейчас</Button>
                 <Button type="button" size="md" color="primary" onPress={() => onConfirm(false)} className="w-full">Сменить секрет</Button>

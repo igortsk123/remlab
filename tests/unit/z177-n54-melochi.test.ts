@@ -39,3 +39,18 @@ describe("«Админ»: надпись в шапке и меню", () => {
     expect(code.match(/<Brand area=\{area\} \/>/g)?.length).toBe(3);
   });
 });
+
+describe("n54б: окна с липкой панелью, «УПД» и «Сменить секрет» — кнопки одной ширины", () => {
+  const sticky = ["PackageDialog", "DogovorDialog"];
+  it("внутри липкой панели кнопки лежат в общем ряду DLG_ACTIONS (класс самой панели не тронут)", () => {
+    for (const f of sticky) {
+      const code = src(`components/lk/${f}.tsx`);
+      expect(code, f).toMatch(/sticky bottom-0[^\n]*\n\s+<div className=\{[^}]*DLG_ACTIONS/);
+    }
+  });
+  it("«УПД» и «Сменить секрет» — друг под другом, каждая на всю ширину", () => {
+    expect(src("components/lk/UpdDialog.tsx")).toContain("DLG_ACTIONS_STACK");
+    expect(src("components/lk/UpdDialog.tsx")).not.toContain("sm:w-auto");
+    expect(src("components/lk/KeyDialogs.tsx")).toContain("DLG_ACTIONS_STACK");
+  });
+});

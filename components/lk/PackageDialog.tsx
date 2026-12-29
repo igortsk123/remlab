@@ -7,6 +7,7 @@ import { RadioButton, RadioGroup } from "@/components/base/radio-buttons/radio-b
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
 import { Input } from "@/components/base/input/input";
 import { Toggle } from "@/components/base/toggle/toggle";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -250,12 +251,14 @@ function Form({ target, onClose, onSaved }: { target: PackageTarget; onClose: ()
       )}
 
       <div className="sticky bottom-0 -mx-5 -mb-5 mt-1 flex flex-col-reverse gap-3 border-t border-secondary bg-primary px-5 py-4 sm:-mx-6 sm:-mb-6 sm:flex-row sm:justify-end sm:px-6">
+        <div className={DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">
           Отмена
         </Button>
         <Button type="submit" size="md" color="primary" isDisabled={!canSave} isLoading={saving} className="w-full sm:w-auto">
           {edit ? "Сохранить пакет" : "Добавить партнёра"}
         </Button>
+        </div>
       </div>
     </form>
   );

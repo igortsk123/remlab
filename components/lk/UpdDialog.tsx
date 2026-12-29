@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
+import { DLG_ACTIONS_STACK } from "@/components/lk/dialog-actions";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -160,14 +161,14 @@ function Form({ invoice, onClose, onDone }: { invoice: InvoiceRow; onClose: () =
           )}
           {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
           {done && <p role="status" className="text-sm font-medium text-success-primary">{done}</p>}
-          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap">
-            <Button type="button" size="md" color="primary" isLoading={busy === "xml"} isDisabled={!ready || busy !== null} onPress={() => void download("xml")} className="w-full sm:w-auto">
+          <div className={DLG_ACTIONS_STACK}>
+            <Button type="button" size="md" color="primary" isLoading={busy === "xml"} isDisabled={!ready || busy !== null} onPress={() => void download("xml")} className="w-full">
               {ready ? "Скачать XML (ФНС 5.03)" : "Скачать XML (недоступно)"}
             </Button>
-            <Button type="button" size="md" color="secondary" isLoading={busy === "pdf"} isDisabled={!ready || busy !== null} onPress={() => void download("pdf")} className="w-full sm:w-auto">
+            <Button type="button" size="md" color="secondary" isLoading={busy === "pdf"} isDisabled={!ready || busy !== null} onPress={() => void download("pdf")} className="w-full">
               {ready ? "Скачать PDF" : "Скачать PDF (недоступно)"}
             </Button>
-            <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Закрыть</Button>
+            <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full">Закрыть</Button>
           </div>
           <p className="text-xs text-tertiary">Мы ничего не отправляем в ЭДО: файл загружает оператор ЭДО. Каждая выгрузка пишется в журнал.</p>
         </div>

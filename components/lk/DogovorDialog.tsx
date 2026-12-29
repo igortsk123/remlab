@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileTrigger } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
+import { DLG_ACTIONS, DLG_ACTIONS_STACK } from "@/components/lk/dialog-actions";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { POLYA, POLE_LABEL, type Pole, type Stroka, type Tekushchee } from "@/lib/partner/dogovor-polya";
@@ -257,6 +258,7 @@ function Body({ partner, onClose, onChanged }: { partner: DogovorPartner; onClos
       )}
 
       <div className="sticky bottom-0 -mx-5 -mb-5 mt-1 flex flex-col-reverse gap-3 border-t border-secondary bg-primary px-5 py-4 sm:-mx-6 sm:-mb-6 sm:flex-row sm:justify-end sm:px-6">
+        <div className={proposal ? DLG_ACTIONS_STACK : DLG_ACTIONS}>
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={busy === "upload"} className="min-h-11 w-full sm:w-auto">
           Закрыть
         </Button>
@@ -278,6 +280,7 @@ function Body({ partner, onClose, onChanged }: { partner: DogovorPartner; onClos
             </Button>
           </>
         )}
+        </div>
       </div>
     </div>
   );
