@@ -27,6 +27,7 @@ TEG = re.compile(r'<channel\s+([^>]*)>(.*?)</channel>', re.S)
 ATR = re.compile(r'([A-Za-z_][\w]*)="([^"]*)"')
 PUSTYE = {'', '(photo)', '(фото)'}          # подпись, которую плагин ставит сам, когда у фото нет текста
 TAJM = 90
+NE_DOSHLO = 'до тебя не дошло'           # napr-vhod пишет «⚠ вложение … до тебя не дошло», когда файл не скопирован на машину ведущего
 
 
 def zhurnal(stroka):
@@ -93,7 +94,7 @@ def raspoznat_golos(a):
 
 
 def peredat(a, tekst):
-    """→ (код, строка для директора). Один вызов napr-vhod."""
+    """→ (код, строка для директора, вложение не дошло). Один вызов napr-vhod."""
     put = os.environ.get('NAPR_VHOD_PUT') or os.path.join(os.path.dirname(os.path.realpath(__file__)), 'napr-vhod')
     cmd = [sys.executable, '-I', put] if not os.environ.get('NAPR_VHOD_PUT') else [os.environ['NAPR_VHOD_PUT']]
     cmd += ['--thread', a['message_thread_id'], '--msg', a['message_id'], '--ot', a.get('user') or 'владелец', '--queue']
@@ -108,9 +109,9 @@ def peredat(a, tekst):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=TAJM, env=env, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return 99, f'не передано: {e}'
+        return 99, f'не передано: {e}', False
     vyvod = ' '.join((p.stdout + ' ' + p.stderr).split())
-    return p.returncode, vyvod[-300:]
+    return p.returncode, vyvod[-300:], bool(a.get('image_path')) and NE_DOSHLO in vyvod      # метку ищем в ПОЛНОМ выводе: в хвост 300 знаков она может не попасть
 
 
 def main():
@@ -143,13 +144,15 @@ def main():
         if tekst in PUSTYE and not a.get('image_path'):
             continue
         vyzovov += 1
-        rc, vyvod = peredat(a, '' if tekst in PUSTYE else tekst)
-        zhurnal(f'rc={rc}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}' + ('\tgolos=raspoznan' if raspoznano else ''))
+        rc, vyvod, ne_doshlo = peredat(a, '' if tekst in PUSTYE else tekst)
+        foto = '' if not a.get('image_path') else '\tfoto=ne-doshlo' if ne_doshlo else '\tfoto=1'      # первое живое фото видно в журнале хука
+        zhurnal(f'rc={rc}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}' + ('\tgolos=raspoznan' if raspoznano else '') + foto)
         if rc == 3:
             continue                                                       # не направление — слово директора
         if rc in (0, 17):
             stroki.append(f'ПЕРЕДАНО ВЕДУЩЕМУ (napr-vhod, хук): тема {a["message_thread_id"]}, сообщение {a["message_id"]} — {vyvod}. Сам владельцу НЕ отвечай: ведущий ответит в эту же тему.'
-                          + (' (код 17 — приём не подтверждён в срок; слово в окне, повторять не надо)' if rc == 17 else ''))
+                          + (' (код 17 — приём не подтверждён в срок; слово в окне, повторять не надо)' if rc == 17 else '')
+                          + (' ⚠ ФОТО до ведущего НЕ ДОШЛО (файл не скопирован на его машину): слово у него, фото нет — пусть владелец пришлёт снова.' if ne_doshlo else ''))
         else:
             stroki.append(f'НЕ ПЕРЕДАНО ведущему (napr-vhod код {rc}): тема {a["message_thread_id"]}, сообщение {a["message_id"]} — {vyvod}. Передай вручную командой napr-vhod или ответь сам.')
     if not vyzovov and not stroki:

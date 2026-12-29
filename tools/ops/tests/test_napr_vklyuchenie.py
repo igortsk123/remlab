@@ -185,6 +185,7 @@ def test_foto_ne_nashlos_slovo_vse_ravno_dostavleno_s_predupregdeniem(mir):
     assert r.returncode == 0
     t = vstavki(mir)[0]
     assert 'вложение net-takogo.jpg до тебя не дошло' in t and 'вот диван' in t
+    assert '⚠ вложение net-takogo.jpg до тебя не дошло' in r.stderr                                            # хук по этой строке ставит foto=ne-doshlo
 
 
 def test_vhod_bez_soderzhaniya_i_bez_nomera_kod_2(mir):

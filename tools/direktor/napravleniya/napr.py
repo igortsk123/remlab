@@ -1138,6 +1138,7 @@ def cmd_vhod(args):
         v = kopiya_vlozheniya(n, chat, msg, f)
         if v is None:
             chasti.append(f'⚠ вложение {os.path.basename(f)} до тебя не дошло — скажи директору, пусть пришлёт снова')
+            print(f'⚠ вложение {os.path.basename(f)} до тебя не дошло', file=sys.stderr)                    # хук по этой строке ставит foto=ne-doshlo
         else:
             vl.append(v)
     tmp = sohranit_vhod(n, '\n'.join(x for x in chasti if x) or '(без текста)', '-vhod')

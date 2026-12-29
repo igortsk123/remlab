@@ -13,7 +13,9 @@ HOOK = os.path.join(KOD, 'napr-vhod-hook')
 STUB = '''#!/usr/bin/env python3
 import json, os, sys
 open(os.environ['STUB_LOG'], 'a').write(json.dumps(sys.argv[1:], ensure_ascii=False) + '\\n')
-print('доставлено: 🚀 Выкладка №1')
+print(os.environ.get('STUB_OUT', 'доставлено: 🚀 Выкладка №1'))
+if os.environ.get('STUB_ERR'):
+    print(os.environ['STUB_ERR'], file=sys.stderr)
 sys.exit(int(os.environ.get('STUB_RC', '0')))
 '''
 CHAT = '-1005835219050'
@@ -266,3 +268,42 @@ def test_token_ne_utekaet_cherez_tekst_isklyucheniya(mir, tg):
     zhurnal = (mir["tmp"] / "hook.log").read_text(encoding="utf-8")
     assert "golos-ne-vyshel" in zhurnal and "InvalidURL" in zhurnal and "***" in zhurnal
     assert TOKEN not in zhurnal + p.stdout + p.stderr and "SEKRET" not in zhurnal
+
+
+# ───────────── метка фото в журнале хука (Z180-n16б: первое живое фото должно быть видно) ─────────────
+def zhurnal_hooka(mir):
+    return (mir['tmp'] / 'hook.log').read_text(encoding='utf-8')
+
+
+def test_foto_metka_foto_1_v_zhurnale(mir):
+    zapustit(mir, teg(tekst='(photo)', image_path='/tmp/inbox/f1.jpg', msg='901'))
+    (ln,) = [x for x in zhurnal_hooka(mir).splitlines() if 'msg=901' in x]
+    assert 'rc=0' in ln and ln.endswith('\tfoto=1')
+
+
+def test_tekst_bez_foto_metki_foto_net(mir):
+    zapustit(mir, teg(tekst='просто слова', msg='902'))
+    assert 'rc=0' in zhurnal_hooka(mir) and 'foto=' not in zhurnal_hooka(mir)
+
+
+def test_foto_ne_doshlo_metka_i_preduprezhdenie_direktoru(mir):
+    p = zapustit(mir, teg(tekst='(photo)', image_path='/tmp/inbox/f2.jpg', msg='903'), STUB_ERR='⚠ вложение f2.jpg до тебя не дошло')
+    ln = [x for x in zhurnal_hooka(mir).splitlines() if 'msg=903' in x][0]
+    assert ln.endswith('\tfoto=ne-doshlo') and 'foto=1' not in ln
+    assert 'ПЕРЕДАНО ВЕДУЩЕМУ' in p.stdout and 'ФОТО до ведущего НЕ ДОШЛО' in p.stdout
+
+
+def test_foto_ne_doshlo_metka_ishchetsya_v_polnom_vyvode(mir):
+    dlinno = 'строка вывода napr-vhod ' * 40                                              # >300 знаков ПОСЛЕ метки: в хвост «ПЕРЕДАНО» она не попадёт
+    p = zapustit(mir, teg(tekst='(photo)', image_path='/tmp/inbox/f3.jpg', msg='904'), STUB_OUT='⚠ вложение f3.jpg до тебя не дошло. ' + dlinno)
+    assert 'foto=ne-doshlo' in zhurnal_hooka(mir) and 'ФОТО до ведущего НЕ ДОШЛО' in p.stdout
+
+
+def test_ne_doshlo_bez_foto_metki_net(mir):
+    p = zapustit(mir, teg(tekst='слова', msg='905'), STUB_ERR='до тебя не дошло')            # текст без файла: фото-метки быть не должно
+    assert 'foto=' not in zhurnal_hooka(mir) and 'ФОТО' not in p.stdout
+
+
+def test_foto_v_ne_napravlenii_kod_3_metka_vse_ravno_stoit(mir):
+    p = zapustit(mir, teg(tekst='(photo)', image_path='/tmp/inbox/f4.jpg', msg='906'), STUB_RC='3')
+    assert p.stdout == '' and 'rc=3' in zhurnal_hooka(mir) and 'foto=1' in zhurnal_hooka(mir)
