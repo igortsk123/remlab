@@ -146,6 +146,23 @@ def test_bad_and_clear_marks_do_not_touch_db():
         assert e.sql == []
 
 
+# ---- 3б. «брак» и «отмена» сбрасывают прежнюю отметку «ок» (Z177-n99в 2б-1)
+def test_bad_decision_clears_previous_owner_review():
+    with Env(rows={'select path': [['/tmp/none', 'sha16']]}) as e:
+        quiet(S.apply_decision, {'id': 9, 'sku': 'm:1', 'generationKey': 'g1', 'verdict': 'redo', 'manualAttemptNo': 1,
+                                 'comment': ''})
+        upd = [s for s in e.writes() if 'update mesh_generations set owner_verdict=' in s]
+        assert len(upd) == 1
+        assert 'owner_review=null' in upd[0] and 'owner_review_at=null' in upd[0] and 'owner_review_mark_id=null' in upd[0]
+
+
+def test_revert_decision_clears_owner_review_of_that_decision_only():
+    with Env(rows={'select path': [['/tmp/none']]}) as e:
+        quiet(S.revert_decision, {'generationKey': 'g1', 'sku': 'm:1', 'decisionId': 9})
+        upd = [s for s in e.writes() if 'update mesh_generations set owner_verdict=null' in s]
+        assert len(upd) == 1 and 'owner_review=null' in upd[0] and 'owner_decision_id=9' in upd[0], upd
+
+
 # ---- 4. снятие брака в очереди
 def test_release_queued_cancels_and_acks():
     rows = {'from mesh_rework_requests': [['41', 'queued']], 'join mesh_generations': [['0']]}

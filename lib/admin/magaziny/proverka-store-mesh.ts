@@ -84,8 +84,12 @@ export const meshStore: ProverkaStore = {
     if (item.generationKey !== gk) return staleOtvet;
     if (item.mark !== "bad") {
       const s = itogOf(item);
-      // брак поставлен решением на /lab/mesh-audit без отметки — снимать нечем отсюда
-      if (s === "brak" || s === "zamena") return { ok: false, http: 409, code: "state_conflict", error: "брак поставлен в приёмке мешей — снимите его там" };
+      if (s === "brak" || s === "zamena") {
+        // «Не брак» уже нажали, а конвейер ещё не подтвердил (или ответил too_late: переделка пошла): текст о приёмке мешей тут был бы неверным
+        if (item.mark === "ok") return { ok: false, http: 409, code: "pending", error: "снятие брака отправлено — ждём подтверждения конвейера; если переделка уже началась, она дойдёт до конца" };
+        // брак поставлен решением на /lab/mesh-audit без отметки — снимать нечем отсюда
+        return { ok: false, http: 409, code: "state_conflict", error: "брак поставлен в приёмке мешей — снимите его там" };
+      }
       return povtor(item);   // брака нет — ничего не меняем, 200 (двойной клик не ошибка)
     }
     return nazhat(item, "ok", kto, gk);

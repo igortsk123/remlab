@@ -112,6 +112,8 @@ describe.skipIf(!url)("отметки Каталога → mesh-audit (Postgres)
     expect(await items.applyAcks([{ sku, reworkStatus: "too_late" }])).toBe(1);
     expect(await item()).toMatchObject({ status: "redo_queued", rework_status: "too_late" });
     expect(await itog()).toMatchObject({ status: "brak" });
+    // повторное «Не брак» после too_late: отказ «жду подтверждения» (pending), а не «снимите в приёмке мешей» (a8 замечание б)
+    expect(await st.meshStore.neBrak(mid, eid, KTO, gk)).toMatchObject({ ok: false, http: 409, code: "pending" });
     expect(await items.applyAcks([{ sku, reworkStatus: "cancelled" }])).toBe(1);
     expect(await item()).toMatchObject({ status: "open", manual_attempts: 0, mark: "ok", mark_was_bad: true });
     expect(await itog()).toMatchObject({ status: "proveren", itog: "ne_brak" });

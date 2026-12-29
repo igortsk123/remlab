@@ -110,7 +110,8 @@ def apply_decision(d: dict) -> str:
                    f"{q(PIPELINE_VERSION)}, {q(gk)}, {int(d['manualAttemptNo'])}) "
                    f"on conflict (prod_decision_id) do nothing;")
     sql.append(f"update mesh_generations set owner_verdict={q(verdict)}, owner_decision_id={did}, "
-               f"owner_verdict_at=now(), updated=now() where generation_key={q(gk)} "
+               f"owner_verdict_at=now(), owner_review=null, owner_review_at=null, owner_review_mark_id=null, "   # «ок» → «брак»: прежняя отметка не остаётся (Z177-n99в 2б-1)
+               f"updated=now() where generation_key={q(gk)} "
                f"and (owner_verdict is null or owner_decision_id={did});")
     sql.append(f"update asset_revisions set status={q(rev_status)}, rejected_reason='owner', updated=now() "
                f"where revision_key={q(rk)} and current_generation_key={q(gk)};")
@@ -194,7 +195,8 @@ def revert_decision(c: dict) -> None:
         'begin;',
         f"delete from mesh_rework_requests where prod_decision_id={did} and status in ('requested','blocked');",
         f"update mesh_rework_requests set status='cancelled', updated=now() where prod_decision_id={did} and status<>'done';",
-        f"update mesh_generations set owner_verdict=null, owner_decision_id=null, owner_verdict_at=null, updated=now() "
+        f"update mesh_generations set owner_verdict=null, owner_decision_id=null, owner_verdict_at=null, "
+        f"owner_review=null, owner_review_at=null, owner_review_mark_id=null, updated=now() "
         f"where generation_key={q(gk)} and owner_decision_id={did};",
         f"update asset_revisions set status='generated', rejected_reason=null, updated=now() "
         f"where sku={q(sku)} and current_generation_key={q(gk)} and status in ('owner_reject','replace_needed');",
