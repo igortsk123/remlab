@@ -54,6 +54,10 @@ describe("«Задания»: кнопка на экране", () => {
     expect(src).toContain("dependencies={[copiedId,");
     expect(src).toMatch(/\{p\.buyerUrl && <Button size="sm"[^\n]*\n\s*\{\(p\.canVector \|\| a\.editor\) && \(/);
   });
+  it("ПК: длинный слитный «Ваш номер» (try-1-<28 знаков>) и «Автор» переносятся по знакам и ограничены по ширине — столбец действий не обрезается (a6, n27)", () => {
+    expect(src).toMatch(/max-w-\[11rem\][^"]*\[overflow-wrap:anywhere\][^>]*data-testid="plan-your-number"/);
+    expect(src).toMatch(/max-w-\[11rem\][^"]*\[overflow-wrap:anywhere\]">\{authorText/);
+  });
   it("не зависит от прав на деньги и ключи: кнопка не завёрнута в rowActions", () => {
     expect(src).not.toMatch(/a\.\w+ && <Button[^>]*Скопировать ссылку покупателя/);
   });

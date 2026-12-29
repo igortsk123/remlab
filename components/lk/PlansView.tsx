@@ -254,8 +254,8 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                       return (
                       <Table.Row id={p.id}>
                         <Table.Cell className="whitespace-nowrap font-semibold text-primary">{p.short}</Table.Cell>
-                        <Table.Cell className="px-3 text-secondary">{p.yourNumber || "—"}</Table.Cell>
-                        {who && <Table.Cell className="px-3 text-secondary">{authorText(p) ?? "—"}</Table.Cell>}
+                        <Table.Cell className="max-w-[11rem] px-3 text-secondary [overflow-wrap:anywhere]" data-testid="plan-your-number">{p.yourNumber || "—"}</Table.Cell>
+                        {who && <Table.Cell className="max-w-[11rem] px-3 text-secondary [overflow-wrap:anywhere]">{authorText(p) ?? "—"}</Table.Cell>}
                         {who && <Table.Cell className="whitespace-nowrap px-3 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
                         <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
