@@ -384,6 +384,28 @@ def predupr_90(c, now, snimok, porogi):
     return out
 
 
+def razmer_cpu_smenilsya(c, now, snimok):
+    """[Stroka К5] — постоянная CPU-машина (метка 2) сменила размер (D16 → D32 и т. п.): одно ❗ на смену, БЕЗ гашения (владелец TG 6418–6422: cpu1 работает постоянно, при деньгах — только ❗).
+    Зачем: Z182-n11 — D8 → D16 → D32 → D16 27–28.12 прошли без единой тревоги. Первое чтение размера только запоминается (при установке сторожа тревоги нет). Состояние — ключ `cpu_razmer`:
+    id машины → последний виденный размер. Чтение Azure не удалось (нет машины в снимке) — состояние не трогаем."""
+    zapomneno = sost(c, 'cpu_razmer', {})
+    novoe = dict(zapomneno)
+    out = []
+    for r in snimok.get('resursy', []):
+        if not postoyannaya(r) or not r.get('sku'):
+            continue
+        sku, bylo = r['sku'], zapomneno.get(r['id'])
+        novoe[r['id']] = sku
+        if bylo and bylo != sku:
+            korotko = lambda x: str(x).replace('Standard_', '')
+            den = lambda x: f'{24 * cpu_cena_chasa(x):.2f}'.replace('.', ',')
+            out.append(Stroka(f"❗ Размер машины «{r['id'].rsplit('/', 1)[-1]}» сменился: {korotko(bylo)} → {korotko(sku)}. Круглые сутки это {den(bylo)} → {den(sku)} долл., "
+                              f"суточный потолок {cpu_predel_sutki(bylo):g} → {cpu_predel_sutki(sku):g}. Машина не выключена — сторож только сообщает; сверьте со словом владельца.", 'К5'))
+    if novoe != zapomneno:
+        sost_zapisat(c, 'cpu_razmer', novoe)
+    return out
+
+
 def servis_vklyuchen(porogi, imya):
     """Сервис включён? Копия `kontroller/porogi.servis_vklyuchen` (сторож в /opt автономен, его файлы не импортируют пакет контроллера); согласие держит тест."""
     v = (porogi or {}).get('servisy_vkl')
@@ -685,6 +707,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
             stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); выключить VM (машины и диски остаются) и снять развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
         if azure_ok:
             stroki.extend(predupr_90(c, now, snimok, porogi))
+            stroki.extend(razmer_cpu_smenilsya(c, now, snimok))      # Z182-n11: смена размера cpu1 — ❗ (К5), без гашения
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
                 if de == 'в журнал':                         # не срабатывание: ни счётчика, ни действия, ни чата; в журнал — раз в 6 часов на ресурс

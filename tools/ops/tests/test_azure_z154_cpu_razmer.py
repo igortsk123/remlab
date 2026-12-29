@@ -63,16 +63,30 @@ def test_net_tablicy_zapasnye_potolki_samogo_dorogogo(cpu, monkeypatch):
     assert any('таблица размеров не найдена' in z for z in cpu.zhurnal)
 
 
-def test_prostoj_gasit_po_predelu_razmera_d16_no_ne_d32(cpu):
-    """1600 мин работы за сутки: D16 — 1600/60 × 0,736 + 0,6 = 20,2 ≥ 20 → гасит; D32 — 39,9... < 40 → не гасит (раньше при 40 для D16 терпело бы 1605 мин, а на D32 с прежним 20 гасило бы с 800)."""
-    for razmer, gasit in ((D16, True), (D32, False)):
+def test_prostoj_pri_predele_razmera_tolko_trevoga_ne_gasit(cpu):
+    """Z182-n11 (слово владельца TG 6418–6422: cpu1 работает постоянно, при деньгах — только ❗). 1600 мин работы за сутки: D16 — 1600/60 × 0,736 + 0,6 = 20,2 ≥ 20 → ❗ в журнал,
+    НО машину не гасим; D32 — 39,9 < 40 → тихо. Предел по-прежнему по размеру (раньше при ≥ предела вызывался stop())."""
+    import datetime
+    for razmer, trevoga in ((D16, True), (D32, False), (D8, True)):
         cpu.vmsize['v'] = razmer
         cpu.ostanovki.clear()
-        import datetime
+        cpu.zhurnal.clear()
         cpu.sost.clear()
         cpu.sost.update(den=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d'), minut=1595)       # +5 в prostoj() → 1600
         cpu.M.prostoj()
-        assert bool(cpu.ostanovki) is gasit, razmer
+        assert cpu.ostanovki == [], razmer                                       # ни при каком размере не гасит по деньгам
+        assert any(z.startswith('❗ прикидка трат за сутки') and 'НЕ гашу' in z for z in cpu.zhurnal) is trevoga, razmer
+
+
+def test_prostoj_potolok_ne_gasit_dazhe_bez_zashchity_do(cpu, tmp_path, monkeypatch):
+    """Защита «не гасить до» (cpu-z154-ne-gasit-do.txt) больше не нужна для потолка: он не гасит вовсе; файл влияет только на простой."""
+    import datetime
+    monkeypatch.setattr(cpu.M, 'NE_GASIT_PUT', str(tmp_path / 'net-takogo.txt'))
+    cpu.vmsize['v'] = D16
+    cpu.sost.clear()
+    cpu.sost.update(den=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d'), minut=3000)
+    cpu.M.prostoj()
+    assert cpu.ostanovki == []
 
 
 def test_prostoj_razmer_ne_prochitan_beryot_dorogoj_i_pishet_v_zhurnal(cpu):

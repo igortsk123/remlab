@@ -323,9 +323,8 @@ def prostoj() -> None:
             S.log(f'простой ≥ {PROSTOJ_MIN} мин — гашу (deallocate); поднять: cpu-z154.sh start')
             stop()
             sost['prostoj_s'] = None
-    if traty >= SUTKI_PREDEL and not zashchita:
-        S.log(f'прикидка трат за сутки {traty:.2f} ≥ предела {SUTKI_PREDEL:g} долл. — гашу')
-        stop()
+    if traty >= SUTKI_PREDEL:                                # владелец TG 6418–6422: cpu1 работает постоянно, при деньгах — только ❗ (не гасим); владельцу тревогу даёт сторож по счёту Azure
+        S.log(f'❗ прикидка трат за сутки {traty:.2f} ≥ предела {SUTKI_PREDEL:g} долл. — НЕ гашу (cpu1 работает постоянно, слово владельца); сторож денег скажет владельцу по счёту Azure')
     pisat_sost(sost)
 
 
