@@ -128,7 +128,7 @@ export const zaglushkiApi: Api = {
   }),
   tovary: async (mid, q) => queryTovary(mid, q),
   fidy: async (mid) => ({ svezhest, fidov: SHOPS.find((s) => s.id === mid)?.fidov ?? 0, vtoroj_fid_ne_podklyuchen: (SHOPS.find((s) => s.id === mid)?.fidov ?? 0) < 2, fidy: fidy(mid) }),
-  otmetka: async (_mid: number, id: string, d: Deystvie, gk: string, _comment?: string) => {
+  otmetka: async (_mid: number, id: string, d: Deystvie, gk: string) => {
     const t = Object.values(Object.fromEntries(SHOPS.flatMap((m) => all(m.id).map((x) => [x.id, x] as const)))).find((x) => x.id === id);
     if (!t || t.sostoyanie !== "model_est") throw new ApiError(404, "not_found");
     if (gk !== gkZ(id)) throw new ApiError(409, "stale");
