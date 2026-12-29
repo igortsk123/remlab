@@ -43,7 +43,7 @@ describe("Z177-n43: выключатель LK_API_PROVERKA", () => {
   it("не задан: страница — 404 (notFound), до любого входа", async () => {
     vi.stubEnv("LK_API_PROVERKA", "");
     const page = (await import("@/app/lk/api-proverka/page")).default;
-    await expect(page()).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(page({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_NOT_FOUND");   // Z177-n47: страница читает ?p=
   });
 
   it("задан, без входа: ручки — 401", async () => {

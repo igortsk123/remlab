@@ -18,7 +18,7 @@ const pickOf = (v: string | string[] | undefined): string | undefined => (typeof
 export const metadata = { title: "Проверка API · RemLab ЛК" };
 export const dynamic = "force-dynamic";
 
-export default async function ApiProverkaPage({ searchParams }: { searchParams?: Promise<{ p?: string | string[] }> } = {}) {
+export default async function ApiProverkaPage({ searchParams }: { searchParams: Promise<{ p?: string | string[] }> }) {
   if (!lkApiProverkaOn()) notFound();
   const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
   const p = await partnerSession(true);
