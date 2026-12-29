@@ -52,6 +52,8 @@ export const magazin = z.object({
   /** «Модель есть» (`sostoyaniya.model_est`, c3 § 1.2) — единственное число «в 3D», совпадает с фильтром «Модель есть»; `v_3d` снимка и «2 506» не показывать. */
   model_est: z.number().int(),
   sostoyaniya,
+  /** «Из них принято» — принятые модели (источник a5, TG 870: 1 324 в сумме); `null` — снимок пока не отдаёт, экран пишет «нет данных». */
+  model_prinyato: z.number().int().nullable(),
   /** Не годны для 3D (= `sostoyaniya.ne_goden`; у hoff.ru это в основном «в архиве» и «пропал из фида» — в шапке без акцента). */
   ne_godny: z.number().int(),
   /** Когда последний раз успешно обновлён каталог по этому магазину (ISO UTC); `null` — никогда. */
@@ -67,7 +69,7 @@ export type Magazin = z.infer<typeof magazin>;
 
 export const magaziniOtvet = z.object({
   svezhest,
-  itogo: z.object({ tovarov: z.number().int(), model_est: z.number().int(), trebuyut_vnimaniya: z.number().int() }),
+  itogo: z.object({ tovarov: z.number().int(), model_est: z.number().int(), /** Сумма принятых по магазинам; `null` — ни один магазин пока не отдаёт. */ model_prinyato: z.number().int().nullable(), trebuyut_vnimaniya: z.number().int() }),
   magaziny: z.array(magazin),
   /** Файлы фидов, которым не нашёлся магазин (c3 `fajly_fidov.bez_magazina`): строкой «Фид без магазина: пусто». */
   fidy_bez_magazina: z.array(z.object({ fid: z.string(), offerov: z.number().int(), data_fajla: z.string().nullable() })),
@@ -143,6 +145,10 @@ export type Sostoyanie = z.infer<typeof sostoyanie>;
 export const stadiyaTovara = z.object({ stadiya, status: stadiyaStatus, tekst: z.string().nullable(), kogda: z.string().nullable() });
 export type StadiyaTovara = z.infer<typeof stadiyaTovara>;
 
+/** Тег спорного товара: короткое имя и причина словами. */
+export const teg = z.object({ tag: z.string(), prichina: z.string() });
+export type Teg = z.infer<typeof teg>;
+
 export const tovar = z.object({
   /** `<mid>_<external_id>` — он же id модели на сайте. */
   id: z.string(),
@@ -162,6 +168,8 @@ export const tovar = z.object({
   prichina: z.string().nullable(),
   /** У «Модель есть»: замечание вместо причины («нет в наличии», «ждёт оценки фото»); значок, не ✅ чистый (a5 § 9). */
   zamechanie: z.string().nullable(),
+  /** Теги спорного товара с причиной (❓537 №7; формат {tag, prichina} до ответа a5); пусто — тегов нет (снимок пока не отдаёт). */
+  tegi: z.array(teg),
   /** Сколько дней товар стоит на текущем этапе ведомости; `null` — снимок пока не отдаёт (экран: «нет данных»). */
   vozrast_v_etape_dnej: z.number().int().nullable(),
   /** Карточка товара в магазине (`direct_url`, с `?erid=`). */
@@ -174,6 +182,8 @@ export const tovaryZapros = z.object({
   q: z.string().trim().max(100).optional(),
   fid: z.string().max(64).optional(),
   nalichie: nalichie.optional(),
+  /** Только товары с этим тегом (точное совпадение). */
+  teg: z.string().trim().min(1).max(64).optional(),
   sostoyanie: sostoyanie.optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 });
@@ -188,6 +198,8 @@ export const tovaryOtvet = z.object({
   page: z.number().int(),
   per_page: z.number().int(),
   stranic: z.number().int(),
+  /** Какие теги есть у товаров магазина и сколько товаров с каждым (для фильтра), по убыванию; без тегов — пусто. */
+  tegi_v_magazine: z.array(z.object({ tag: z.string(), n: z.number().int() })).default([]),
   items: z.array(tovar),
 });
 export type TovaryOtvet = z.infer<typeof tovaryOtvet>;
@@ -252,6 +264,8 @@ export const snimokMagazin = z.object({
   sostoyaniya: z.object({ model_est: z.number(), goden_net_modeli: z.number(), ne_goden: z.number(), ne_nuzhna: z.number() }),
   obnovlen: z.string().nullable(),
   status: z.enum(["ok", "karantin", "ustarel", "net_zapuskov"]),
+  /** Принятые модели магазина (a5: привязка ready + published_3d + mesh_status ready); снимок пока не отдаёт — нет поля = null. */
+  model_prinyato: z.number().int().nullable().default(null),
   pusto: z.boolean().default(false),
   fidov: z.number().default(1),
   zapuskov: z.number().default(0),
@@ -296,6 +310,8 @@ export const snimokTovar = z.object({
   /** Баллы по шести стилям (ключи — русские названия), `{}` — «ждёт оценки»; сырые, не калиброванные (c3). */
   stili: z.record(z.string(), z.number()).default({}),
   stili_goden: z.array(z.string()).default([]),
+  /** Теги спорного товара; снимок c3 пока не отдаёт — пусто. */
+  tegi: z.array(teg).default([]),
   zamechanie: z.string().default(""),
   stadii: z.object({ vybor: snimokStadiya, zagruzka: snimokStadiya, gabarity: snimokStadiya, stili: snimokStadiya, model: snimokStadiya }),
   dostig: z.number().default(0),

@@ -6,7 +6,7 @@ import { TOVARY_PER_PAGE, tovaryZapros, type FidyOtvet, type TovarKartaOtvet, ty
 import { isAdminRequest } from "@/lib/admin/session";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 import { readMagaziny, readTovary, snapshotDir } from "@/lib/admin/magaziny/snimok";
-import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
+import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv, tegiVMagazine } from "@/lib/admin/magaziny/view";
 
 export type Deps = {
   /** Проверка входа владельца; по умолчанию настоящая (cookie + список отозванных входов в базе). Тесты без базы подставляют свою. */
@@ -62,7 +62,7 @@ export async function handleFidy(req: Request, midStr: string, d: Deps = {}): Pr
 function parseQuery(req: Request) {
   const sp = new URL(req.url).searchParams;
   const raw: Record<string, string> = {};
-  for (const k of ["q", "fid", "nalichie", "sostoyanie", "page"]) {
+  for (const k of ["q", "fid", "nalichie", "sostoyanie", "teg", "page"]) {
     const v = sp.get(k);
     if (v !== null && v !== "") raw[k] = v;
   }
@@ -98,6 +98,7 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
       per_page: TOVARY_PER_PAGE,
       stranic,
       items: found.slice(from, from + TOVARY_PER_PAGE).map((t) => mapTovar(t, nowOf(d))),
+      tegi_v_magazine: tegiVMagazine(rows),
     };
     return json(body);
   } catch {

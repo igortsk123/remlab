@@ -59,7 +59,7 @@ describe("GET /magaziny", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toBe("no-store");
     const b = magaziniOtvet.parse(await r.json());
-    expect(b.itogo).toEqual({ tovarov: 23009 + 11750 + 9975 + 1166 + 3, model_est: 740 + 1805, trebuyut_vnimaniya: 4 });
+    expect(b.itogo).toEqual({ tovarov: 23009 + 11750 + 9975 + 1166 + 3, model_est: 740 + 1805, model_prinyato: null, trebuyut_vnimaniya: 4 });
     // сверху — требующие внимания (карантин, давно не обновлялся, не запускался), дальше по числу товаров
     expect(b.magaziny.map((m) => [m.domain, m.status])).toEqual([
       ["hoff.ru", "Карантин"],
@@ -103,7 +103,7 @@ describe("GET /magaziny", () => {
       expect(r.status).toBe(200);
       const b = magaziniOtvet.parse(await r.json());
       expect(b.magaziny).toEqual([]);
-      expect(b.itogo).toEqual({ tovarov: 0, model_est: 0, trebuyut_vnimaniya: 0 });
+      expect(b.itogo).toEqual({ tovarov: 0, model_est: 0, model_prinyato: null, trebuyut_vnimaniya: 0 });
       expect(b.svezhest).toMatchObject({ fidy: null, tovary: null, ustarel: true });
     }
   });

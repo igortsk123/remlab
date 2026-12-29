@@ -71,6 +71,7 @@ export function mapMagazin(m: SnimokMagazin): Magazin {
     // фид наличие не отдаёт (hoff.ru, mdm-complect.ru, ormatek.com): активные есть, подтверждённых в наличии 0 — «нет данных», а не 0
     v_nalichii: m.v_nalichii === 0 && m.aktivnyh > 0 ? null : m.v_nalichii,
     model_est: m.sostoyaniya.model_est,
+    model_prinyato: m.model_prinyato,
     sostoyaniya: { model_est: m.sostoyaniya.model_est, goden: m.sostoyaniya.goden_net_modeli, ne_goden: m.sostoyaniya.ne_goden, ne_nuzhna: m.sostoyaniya.ne_nuzhna },
     ne_godny: m.sostoyaniya.ne_goden,
     obnovlen: toIso(m.obnovlen),
@@ -90,6 +91,7 @@ export function buildMagaziny(s: SnimokMagaziny | null, now: number): MagaziniOt
     itogo: {
       tovarov: magaziny.reduce((a, m) => a + m.tovarov, 0),
       model_est: magaziny.reduce((a, m) => a + m.model_est, 0),
+      model_prinyato: magaziny.some((m) => m.model_prinyato !== null) ? magaziny.reduce((a, m) => a + (m.model_prinyato ?? 0), 0) : null,
       trebuyut_vnimaniya: magaziny.filter((m) => m.status !== "Успех").length,
     },
     magaziny,
@@ -187,11 +189,19 @@ export function mapTovar(t: SnimokTovar, now?: number): Tovar {
     // у «Модель есть» то, что снимок называет причиной, — замечание (c2 п.3)
     prichina: sost === "model_est" ? null : tekst,
     zamechanie: sost === "model_est" ? zam : null,
+    tegi: t.tegi.map((x) => ({ tag: x.tag, prichina: x.prichina })),
     ssylka_sait: t.ssylka,
   };
 }
 
-export type Filtr = { q?: string; fid?: string; nalichie?: Nalichie; sostoyanie?: Sostoyanie };
+export type Filtr = { q?: string; fid?: string; nalichie?: Nalichie; sostoyanie?: Sostoyanie; teg?: string };
+
+/** Какие теги есть у товаров магазина и сколько товаров с каждым: по убыванию, при равенстве — по имени. */
+export function tegiVMagazine(rows: SnimokTovar[]): { tag: string; n: number }[] {
+  const c = new Map<string, number>();
+  for (const t of rows) for (const x of new Set(t.tegi.map((y) => y.tag))) c.set(x, (c.get(x) ?? 0) + 1);
+  return [...c].map(([tag, n]) => ({ tag, n })).sort((a, b) => b.n - a.n || a.tag.localeCompare(b.tag, "ru"));
+}
 
 /** Товары магазина (файл уже его), подходящие под фильтры; порядок — как в снимке. */
 export function filtrTovarov(rows: SnimokTovar[], mid: number, f: Filtr): SnimokTovar[] {
@@ -200,6 +210,7 @@ export function filtrTovarov(rows: SnimokTovar[], mid: number, f: Filtr): Snimok
   return rows.filter((t) => {
     if (f.nalichie && NALICHIE[t.nalichie] !== f.nalichie) return false;
     if (f.sostoyanie && SOSTOYANIE[t.sostoyanie] !== f.sostoyanie) return false;
+    if (f.teg && !t.tegi.some((x) => x.tag === f.teg)) return false;
     if (q && !t.name.toLocaleLowerCase("ru").includes(q) && !(t.article ?? "").toLocaleLowerCase("ru").includes(q)) return false;
     return true;
   });
