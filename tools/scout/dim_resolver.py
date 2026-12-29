@@ -173,11 +173,21 @@ def applied_parser_rules(mid: int | None, role: str | None, params: dict | None)
     return out
 
 
+def needs_passport(mid: int | None, role: str | None, params: dict | None) -> bool:
+    """Может ли включённое правило парсера сработать на этой карточке — тогда боевому вызывающему нужен паспорт (`dim_passport.passport_for`).
+    Правил выключено/не подходит — False: паспорт не читают, разбор прежний."""
+    if applied_parser_rules(mid, role, params):
+        return True
+    return any(r.get('vid') == 'diametr_v_shg' and mid in (r.get('magaziny') or ()) and role in (r.get('roli') or ())
+               and bool((params or {}).get(r.get('klyuch'))) for r in parser_rules().values())
+
+
 def round_diameter_dims(mid: int | None, role: str | None, dims: dict, evidence: dict, passport: dict | None = None):
     """Правило парсера вида `diametr_v_shg` (Z309): круглый в плане предмет (торшер, люстра, кашпо магазина из правила) — «Диаметр» даёт и Ш, и Г.
     Условие на ИТОГ разбора: диаметр прочитан из ключа правила (`klyuch`), а Ш и Г обе пусты — или одна пуста, а другая равна диаметру
     в пределах `dopusk_kruglogo` (круглое подтверждено самим фидом: «Ширина 30» при «Диаметр 30»). Обе заполнены — не трогаем.
-    Диаметр, отличающийся от паспорта (`passport['dia']`) больше `dopusk_pasport`, не принимается. → ({ось: см}, {ось: evidence}, имя правила) | None."""
+    FAIL-CLOSED (Z326): нужен паспорт модели (`passport['dia']`, иначе `['w']`); нет паспорта — НЕ принимаем (ne_provereno); диаметр отличается
+    от паспорта больше `dopusk_pasport` — НЕ принимаем (rejected). → None (правило не подошло) | (имя, {ось: см} к заполнению, статус ok|rejected|ne_provereno, диаметр, паспорт)."""
     for name, r in parser_rules().items():
         if r.get('vid') != 'diametr_v_shg' or mid not in (r.get('magaziny') or ()) or role not in (r.get('roli') or ()):
             continue
@@ -189,12 +199,13 @@ def round_diameter_dims(mid: int | None, role: str | None, dims: dict, evidence:
         if not ((w is None and d is None)
                 or (w is None and abs(d - dia) <= tol * dia) or (d is None and abs(w - dia) <= tol * dia)):
             continue
-        pv = (passport or {}).get('dia')
-        if pv and abs(dia - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
-            return {}, {'dia': {**ev, 'source': 'rule-rejected-passport', 'parser_rule': name, 'passport': pv, 'rejected_cm': dia}}, name
-        axes = [a for a in ('w', 'd') if dims.get(a) is None]
-        return ({a: dia for a in axes},
-                {a: {'raw': dia, 'unit': 'cm', 'source': 'parser_rule:' + name, 'from': 'dia', 'param_key': r['klyuch']} for a in axes}, name)
+        axes = {a: dia for a in ('w', 'd') if dims.get(a) is None}
+        pv = (passport or {}).get('dia') or (passport or {}).get('w')
+        if not pv:
+            return name, axes, 'ne_provereno', dia, None
+        if abs(dia - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
+            return name, axes, 'rejected', dia, pv
+        return name, axes, 'ok', dia, pv
     return None
 
 
@@ -594,6 +605,7 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
     dims: dict[str, float | None] = {}
     evidence: dict[str, dict] = {}
     counts: dict[str, int] = {}
+    axis_tag: dict[str, str] = {}           # ось → тег счётчика (чтобы отказ правила снял её из сводки `dims_source`)
 
     comp = composite_dims(role, params)
     h_str = ''
@@ -703,24 +715,62 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         evidence[dim] = {'raw': raw, 'unit': unit, 'source': source, 'unit_source': source, **prov}
         tag = source if unit == 'cm' else f'{source}-mm'
         counts[tag] = counts.get(tag, 0) + 1
+        axis_tag[dim] = tag
+
+    # ПРАВИЛА ПАРСЕРА (Z308/Z309) — FAIL-CLOSED (Z326, просмотр a9): значение из правила принимается, только если паспорт модели есть и
+    # сходится (≤ dopusk_pasport); нет паспорта (боевой вызов без него) или не сошлось — ось пустая, отказ ОКОНЧАТЕЛЕН: последующие
+    # shape-правила её не заполняют (`_relock`), счётчик `dims_source` отказанную ось не считает.
+    locked: dict[str, dict] = {}
+
+    def _count(k: str, n: int = 1) -> None:
+        counts[k] = counts.get(k, 0) + n
+        if counts[k] <= 0:
+            del counts[k]
+
+    def _refuse(ax: str, ev_new: dict, why: str) -> None:
+        t = axis_tag.pop(ax, None)
+        if t:
+            _count(t, -1)
+        dims[ax] = None
+        evidence[ax] = ev_new
+        locked[ax] = ev_new
+        _count(why)
+
+    def _relock(tag: str) -> None:
+        for ax, ev_l in locked.items():
+            if dims.get(ax) is not None:
+                dims[ax] = None
+                evidence[ax] = ev_l
+                _count(tag, -1)
 
     for rname, r in applied_parser_rules(mid, role, params):
-        ev = evidence.get(r['os'])
-        if not ev or ev.get('param_key') != r['klyuch'] or dims.get(r['os']) is None:
+        ax = r['os']
+        ev = evidence.get(ax)
+        if not ev or ev.get('param_key') != r['klyuch'] or dims.get(ax) is None:
             continue
-        pv = (passport or {}).get(r['os'])
-        if pv and abs(dims[r['os']] - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
-            evidence[r['os']] = {**ev, 'source': 'rule-rejected-passport', 'parser_rule': rname, 'passport': pv, 'rejected_cm': dims[r['os']]}
-            dims[r['os']] = None
-            counts['rule-rejected'] = counts.get('rule-rejected', 0) + 1
+        pv = (passport or {}).get(ax)
+        if not pv:
+            _refuse(ax, {**ev, 'source': 'rule-ne-provereno', 'parser_rule': rname, 'rejected_cm': dims[ax]}, 'rule-ne-provereno')
+            continue
+        if abs(dims[ax] - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
+            _refuse(ax, {**ev, 'source': 'rule-rejected-passport', 'parser_rule': rname, 'passport': pv, 'rejected_cm': dims[ax]}, 'rule-rejected')
             continue
         ev['parser_rule'] = rname
-        counts['rule:' + rname] = counts.get('rule:' + rname, 0) + 1
+        _count('rule:' + rname)
     rd = round_diameter_dims(mid, role, dims, evidence, passport)
     if rd:
-        dims.update(rd[0])
-        evidence.update(rd[1])
-        counts['rule-rejected' if not rd[0] else 'rule:' + rd[2]] = counts.get('rule-rejected' if not rd[0] else 'rule:' + rd[2], 0) + 1
+        rname, axes, status, dia_v, pv = rd
+        if status == 'ok':
+            for ax, v in axes.items():
+                dims[ax] = v
+                evidence[ax] = {'raw': v, 'unit': 'cm', 'source': 'parser_rule:' + rname, 'from': 'dia', 'param_key': parser_rules()[rname]['klyuch']}
+            _count('rule:' + rname)
+        else:
+            why = 'rule-ne-provereno' if status == 'ne_provereno' else 'rule-rejected'
+            for ax in axes:
+                locked[ax] = evidence[ax] = {'raw': None, 'unit': None, 'parser_rule': rname, 'rejected_cm': dia_v, 'passport': pv,
+                                             'source': 'rule-ne-provereno' if status == 'ne_provereno' else 'rule-rejected-passport'}
+            _count(why)
     drop = pendant_drop(role, params, dims, evidence.get('h'), h_str)
     if drop:
         evidence['h'].update(drop)          # в сводку источников (`dims_source`) не пишем: высота та же, поля — рядом
@@ -730,17 +780,20 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         evidence.update(tr[1])
         dims['len'] = None                   # спальное место — не «длина» предмета
         counts['shape-transformer'] = counts.get('shape-transformer', 0) + 1
+        _relock('shape-transformer')
     ff = flat_face(mid, role, name, params, dims)
     if ff:
         for ax, v in ff[0].items():
             dims[ax] = v
             evidence[ax] = {'raw': v, 'unit': 'cm', 'source': 'shape_rule:flat_face', 'from': ff[1]}
         counts['shape-flat-face'] = counts.get('shape-flat-face', 0) + 1
+        _relock('shape-flat-face')
     oh = one_horizontal(mid, role, params, dims, keys_by_dim)
     if oh:
         dims[oh[0]] = oh[1]
         evidence[oh[0]] = {'raw': oh[1], 'unit': 'cm', 'source': 'shape_rule:one_horizontal', 'from': oh[2], 'estimated': True}
         counts['shape-one-hz'] = counts.get('shape-one-hz', 0) + 1
+        _relock('shape-one-hz')
     sph = sphere_height(role, name, dims)
     if sph:
         dims['h'] = sph[0]

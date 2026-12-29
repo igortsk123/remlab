@@ -131,6 +131,8 @@ def copied_d(mid, name: str, params: dict, role: str, cat_dims_list: list, pol: 
     d_keys = DR.dim_keys_for(int(mid), role).get('d') or []
     if P['d_key'] not in d_keys or any(params.get(k) for k in d_keys[:d_keys.index(P['d_key'])]):
         return False                       # сильнее ключа глубины в карточке есть — глубина измерена
+    # правила парсера (`dim-parser.json`) сюда не влияют и паспорт не нужен: условие правила стула — «нет Длина габаритная», а `copied_d` требует её (`w_key`);
+    # тест test_dim_parser_rules.test_copied_d_ne_zavisit_ot_pravil. Паспорт у боевых вызывающих — `dim_passport.passport_for` (load3, room_catalog, hall_catalog)
     dims, ev, _ = DR.resolve(int(mid), name, params, role)
     ew, ed = ev.get('w') or {}, ev.get('d') or {}
     if (ew.get('param_key'), ed.get('param_key')) != (P['w_key'], P['d_key']) \

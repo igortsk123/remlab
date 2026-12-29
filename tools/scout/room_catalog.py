@@ -210,7 +210,9 @@ def dims_of(o: dict, role: str, R: dict) -> dict:
         return {'w': b['w_cm'], 'd': b['d_cm'], 'h': b['h_cm'], 'sw': b['sleep_w_cm'], 'sl': b['sleep_l_cm'],
                 'ok': b['footprint_ok'], 'note': b['why']}
     from dim_resolver import resolve
-    dims, _ev, src = resolve(o['mid'], o['name'], o['params'], R['dims_as'].get(role, role))
+    import dim_passport as DP
+    drole = R['dims_as'].get(role, role)
+    dims, _ev, src = resolve(o['mid'], o['name'], o['params'], drole, passport=DP.passport_for(o['mid'], o['eid'], drole, o['params']))
     ok = all(dims.get(k) for k in ('w', 'd', 'h'))
     note = '' if ok else f'размеры не полные ({src or "нет"})'
     sane = R.get('dims_sane', {}).get(role)

@@ -349,7 +349,10 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
     if role:
         # hoff даёт размеры тумбы под раковину параметрами, а не текстом, как сантехнические магазины (`bath_dims`)
         drole = 'тумба' if o['mid'] in category_map.HOFF_SHOPS and role == 'тумба под раковину' else role
-        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], drole, desc=o.get('desc_full'))
+        # паспорт модели — только если включённое правило парсера может сработать (иначе None, база не читается; Z326)
+        import dim_passport as _DP
+        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], drole, desc=o.get('desc_full'),
+                                      passport=_DP.passport_for(o['mid'], o['eid'], drole, o['params']))
         # ГЛУБИНА С ЧЕРТЕЖА (conv-15): диваны mnogomebeli/divanboss без глубины в карточке — принятая `drawing_dims` d из
         # кэша, без сети; только при сверенном sha чертежа, карточка главнее. Нет кэша — как раньше
         dims, ev, dsrc = _drawing_overlay(o, role, dims, ev, dsrc)
