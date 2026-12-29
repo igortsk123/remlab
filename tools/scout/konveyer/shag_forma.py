@@ -38,8 +38,10 @@ for _p in (HERE, os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):     # HERE: с
 
 try:                                                   # как пакет (`tools.scout.konveyer`) и как скрипт рядом с kontrakt.py
     from tools.scout.konveyer import kontrakt as K
+    from tools.scout.konveyer import razmer_osi as RO
 except ImportError:                                    # pragma: no cover
     import kontrakt as K  # type: ignore
+    import razmer_osi as RO  # type: ignore
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
 
@@ -110,7 +112,8 @@ def _pole_karty(D, params: dict, imya: str):
 def kartochka(tovar, kontekst) -> dict:
     """→ {'role', 'name', 'params', 'card_cm' [Ш, В, Г] или None, 'istochnik'}."""
     k = ((getattr(kontekst, 'dop', None) or {}).get('kartochki') or {}).get(tovar.nomer) or {}
-    out = {'role': k.get('role') or '', 'name': k.get('name') or '', 'params': k.get('params') or None, 'card_cm': None, 'istochnik': ''}
+    out = {'role': k.get('role') or '', 'name': k.get('name') or '', 'params': k.get('params') or None, 'card_cm': None, 'istochnik': '',
+           'dims_source': k.get('dims_source')}                  # откуда числа карточки (products.dims_source): «prior…» — глубина из среднего по типу, подгонять нельзя (Z267)
     rz = k.get('razmery_sm')
     if rz and len(rz) == 3 and all(rz):
         out.update(card_cm=[float(x) for x in rz], istochnik='kontekst.razmery_sm')
@@ -470,10 +473,13 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             if st_po is not None:
                 return st_po, why_po, chisla
             src_apply = posed
-        rep = RR.apply(src_apply, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=R['rastyazhka_peredelka'])
+        ro = RO.iz_nastroek(R)
+        formula = ro if RO.vkl(ro) else None                                                  # Z267: формула размеров (судим Ш и В, глубина — подгонка или своя; брака нет)
+        kw_f = {'formula': formula, 'dims_source': kar.get('dims_source')} if formula is not None else {}      # выключено — вызов apply ровно прежний
+        rep = RR.apply(src_apply, out, card, kar['role'], force_level=force_level, pack=False, stretch_limit=R['rastyazhka_peredelka'], **kw_f)
         if not rep.get('готово') and 'низ неясен' in str(rep.get('причина')) and not force_level and R['nizy_neyasen_povtor']:
             chisla['nizy_neyasen'] = rep.get('причина')                                   # мягкое/круглое: нижней грани нет — ровняем по главной нижней, итог судят сторожа ниже
-            rep = RR.apply(src_apply, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'])
+            rep = RR.apply(src_apply, out, card, kar['role'], force_level=True, pack=False, stretch_limit=R['rastyazhka_peredelka'], **kw_f)
         if hran is not None and rep.get('готово') and os.path.isfile(out):
             shutil.copyfile(out, hran['put'])                    # ровный, повёрнутый, по карточке — то, что было бы glb_forma при «прошла»
         chisla['ravnyj_sm'] = rep.get('габарит_ровный_см')
@@ -489,6 +495,12 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             a, b = (float(x) for n, x in enumerate(iskaz) if n != kar['os_tolshchiny'])
             pct = round(100 * (max(a, b) / min(a, b) - 1), 1)
             chisla['rastyazhka_max_pct'] = pct
+        if formula is not None and rep.get('формула'):                                            # приговор по формуле: только «проверить человеком», брака и отказа нет
+            chisla['formula_razmerov'] = rep['формула']
+            p_f, t_f = RO.prigovor(rep['формула']['otkloneniya'], rep['формула']['glubina'], formula)
+            if p_f:
+                glazom.append(t_f)
+            pct = None
         if pct is not None and pct > 100 * R['rastyazhka_glazom']:
             tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_glazom"]:g} % (брак от {100 * R["rastyazhka_peredelka"]:g} %), сырая без прежней растяжки '
                      f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')

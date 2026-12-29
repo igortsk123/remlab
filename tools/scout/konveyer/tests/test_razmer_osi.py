@@ -1,0 +1,261 @@
+"""Формула размеров Z267 (владелец TG 870 ❓28: «длина и ширина ±20 % от карточки, ГЛУБИНУ не бракуем — подгоняем»; Astra otvet-napr7 2912-194636): `razmer_osi` и шесть мест.
+Всё выключено (`rules/razmery-osi.json`: vkl=false) — без включения прежнее поведение (его держат тесты форма/растяжка); здесь — включённая формула и границы 20 % / 40 %.
+Без сети, Salad и денег; в базу не пишет. ADR-0578: автопроверка ставит только «проверить человеком» + причина, слова «брак» в приговоре формулы нет."""
+import json
+import os
+
+import numpy as np
+import pytest
+
+from tools.scout import mesh_rovno_razmer as RR
+from tools.scout.konveyer import forma_razmery as FRZ
+from tools.scout.konveyer import kontrakt as K
+from tools.scout.konveyer import razmer_osi as RO
+from tools.scout.konveyer import shag_forma_post as FP
+from tools.scout.konveyer import shag_gen as G
+from tools.scout.konveyer import splyushch as SP
+
+NOMER = '112923:10588882839817258224'
+HERE = os.path.dirname(os.path.abspath(__file__))
+FACES = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]
+
+
+def vkl(**izm):
+    """Правила формулы, включённые для теста (файл на диске остаётся выключенным)."""
+    return {**RO.pravila(), 'vkl': True, **izm}
+
+
+def _tovar(tmp_path, gabarit_m, klin=None):
+    papka = tmp_path / 't'
+    papka.mkdir(exist_ok=True)
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], np.float32)
+    if klin is not None:                                       # верх (y = +.5) уже по глубине: клин
+        v[v[:, 1] > 0, 2] *= klin
+    v = v * gabarit_m
+    syroy, rgba = papka / 'syroy.glb', papka / 'rgba.png'
+    syroy.write_bytes(G._glb_bytes(v, FACES, np.tile(np.float32([0, 0, 1]), (8, 1))))
+    rgba.write_bytes(b'x')
+    return K.Tovar(nomer=NOMER, papka=str(papka), fayly={'glb_syroy': str(syroy), 'rgba': str(rgba)})
+
+
+@pytest.fixture
+def stend(monkeypatch):
+    def nastroit(rol, card, dims_source='scrape'):
+        monkeypatch.setattr(FP.PS, 'postanovka', lambda *a, **k: {'status': 'godna', 'prichiny': [], 'ne_provereno': [], 'M': np.eye(3)})
+        monkeypatch.setattr(FP.F, 'kartochka', lambda *a: {'role': rol, 'name': 'т', 'params': None, 'card_cm': card, 'istochnik': 'тест', 'dims_source': dims_source})
+        monkeypatch.setattr(FP, 'proverki_formy', lambda *a: {'itog': 'ok', 'prichiny': [], 'ne_provereno': []})
+    return nastroit
+
+
+def _run(t, tmp_path, ro=None, **dop):
+    if ro is not None:
+        dop['forma'] = {'razmery_osi': ro}
+    return FP.run(t, K.Kontekst(papka_progona=str(tmp_path), dop={'forma_razmery_v_post': True, **dop}))
+
+
+def _s(sh, v, g):
+    return [sh, v, g]
+
+
+# ── правила: всё выключено ───────────────────────────────────────────────────────────────────────────────────
+def test_pravila_vyklyucheny_i_polnye():
+    ro = RO.pravila()
+    assert ro['vkl'] is False and ro['osi_sudim'] == ['ширина', 'высота'] and ro['dopusk'] == 0.20 and ro['glubina_podgonka_max'] == 0.40
+    assert RO.vkl(RO.iz_nastroek({})) is False and RO.vkl(RO.iz_nastroek({'razmery_osi': vkl()})) is True
+    assert RO.indeksy(ro) == [0, 1] and 'проверить человеком' in RO.ADR_0578 and 'ADR-0578' in RO.ADR_0578
+
+
+# ── два расчёта: «от среднего масштаба» и «±20 % от карточки по оси» (Astra п.2) ───────────────────────────────
+def test_dva_rascheta_raznye_chisla():
+    """Ш растянуть в 1,3 раза против В: от среднего Ш/В = ±14 % (проходит), от карточки по оси = 30 % (не проходит). Одна и та же модель — два разных приговора."""
+    s = [1.3, 1.0, 1.0]
+    ot = RO.otkloneniya(s, vkl())
+    assert ot['ot_srednego_pct'][:2] == pytest.approx([14.0, -12.3], abs=0.1)
+    assert ot['ot_kartochki_para_pct'] == pytest.approx(30.0, abs=0.1) and ot['ot_kartochki_pct'][0] == pytest.approx(30.0, abs=0.1) and ot['ot_kartochki_pct'][1] == pytest.approx(-23.1, abs=0.1)
+    p1, t1 = RO.prigovor(ot, None, vkl(mera='ot_srednego'))
+    p2, t2 = RO.prigovor(ot, None, vkl(mera='ot_kartochki'))
+    assert p1 == 'glazom' and 'допуск' not in t1 and 'на глаз' in t1                       # 14 % — только глазом
+    assert p2 == 'glazom' and 'допуск 20 %' in t2 and 'ot_kartochki' in t2                  # 30 % — человеку
+
+
+@pytest.mark.parametrize('mera', ['ot_srednego', 'ot_kartochki'])
+def test_granica_20_procentov_obeih_mer(mera):
+    """Ровно 20 % — ещё в допуске (текст «на глаз», не «допуск»), 20,1 % — за допуском. Обе меры; симметрично по осям (Ш↔В)."""
+    if mera == 'ot_srednego':
+        q_ok, q_bad = 1.44, 1.4425                              # sqrt(q) = 1,2 и 1,2010
+    else:
+        q_ok, q_bad = 1.20, 1.2010
+    ro = vkl(mera=mera)
+    for q in (q_ok, 1 / q_ok):
+        p, t = RO.prigovor(RO.otkloneniya([q, 1.0, 1.0], ro), None, ro)
+        assert p == 'glazom' and 'допуск' not in t, (q, t)
+    for q in (q_bad, 1 / q_bad):
+        p, t = RO.prigovor(RO.otkloneniya([q, 1.0, 1.0], ro), None, ro)
+        assert p == 'glazom' and 'допуск 20 %' in t, (q, t)
+    for q in (1.0, 1.05, 1 / 1.05):                              # меньше 10 % — молчим
+        assert RO.prigovor(RO.otkloneniya([q, 1.0, 1.0], ro), None, ro) == ('', '')
+
+
+def test_priznak_brak_nigde_ne_pishetsya():
+    ro = vkl()
+    for s in ([1.0, 1.0, 1.0], [1.5, 1.0, 1.0], [3.0, 1.0, 5.0], [1.0, 1.0, 9.0]):
+        ot = RO.otkloneniya(s, ro)
+        gl = RO.glubina(ot, ro, False)
+        p, t = RO.prigovor(ot, gl, ro)
+        assert p in ('', 'glazom') and 'брак' not in t.lower()
+
+
+# ── глубина: подгоняем до 40 %, выше — человеку, из среднего по типу — не подгоняем ─────────────────────────────
+@pytest.mark.parametrize('dz,podgonyat,chelovek', [(0.0, True, False), (0.39, True, False), (0.40, True, False), (0.401, False, True), (-0.40, True, False), (-0.45, False, True), (1.5, False, True)])
+def test_granica_podgonki_glubiny_40(dz, podgonyat, chelovek):
+    ro = vkl()
+    s = [1.0, 1.0, 1.0 + dz]                                     # Ш и В совпали → средний масштаб судимых = 1 → растяжка глубины = dz
+    gl = RO.glubina(RO.otkloneniya(s, ro), ro, False)
+    assert gl['podgonyat'] is podgonyat and gl['chelovek'] is chelovek and 'брак' not in gl['prichina'].lower()
+
+
+def test_glubina_iz_sredneho_po_tipu_ne_podgonyaetsya():
+    ro = vkl()
+    for src in ('prior:3 prior:1', 'prior:4', 'param:4 prior:1'):
+        assert RO.glubina_iz_tipa(src, ro) is True
+    for src in ('scrape', 'param:4', 'manual'):
+        assert RO.glubina_iz_tipa(src, ro) is False
+    assert RO.glubina_iz_tipa(None, ro) is True and RO.glubina_iz_tipa('', vkl(glubina_bez_istochnika='podgonyat')) is False       # источника нет — по правилу
+    gl = RO.glubina(RO.otkloneniya([1.0, 1.0, 1.2], ro), ro, True)
+    assert gl['podgonyat'] is False and gl['chelovek'] is False and gl['iz_tipa'] is True        # человеку не пишем: глубина карточки недостоверна
+    s2, inf = RO.masshtaby([1.0, 1.0, 1.2], ro, 'prior:3')
+    assert s2[2] == pytest.approx(1.0) and inf['glubina']['podgonyat'] is False                  # модель остаётся своей глубины
+    s3, _ = RO.masshtaby([1.0, 1.0, 1.2], ro, 'scrape')
+    assert s3[2] == pytest.approx(1.2)
+
+
+# ── шаг «форма» (shag_forma_post) сквозь формулу ──────────────────────────────────────────────────────────────
+def test_vyklyucheno_prezhnee_povedenie(tmp_path, stend):
+    """Файл правил выключен → глубина 0,55 от нужной по-прежнему «брак» старого шага, а не «проверить человеком»."""
+    stend('тумба', [200, 100, 50])
+    rez = _run(_tovar(tmp_path, (1.0, 0.5, 0.1375)), tmp_path)
+    assert rez.status == 'ne_proshla' and rez.prichina.startswith(FRZ.BRAK) and 'formula_razmerov' not in rez.chisla
+
+
+def test_glubina_ne_brakuetsya_a_podgonyaetsya(tmp_path, stend):
+    """Модель глубже нужного на 40 % (при Ш и В верных нужна глубина 0,5, у модели 0,7): сжатие глубины −28,6 % в пределах 40 % — встаёт ровно по карточке, «прошла», слова «брак» нет."""
+    stend('диван', [200, 90, 100])
+    rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
+    assert rez.status == 'proshla', rez.prichina
+    assert rez.chisla['gabarit_sm'] == pytest.approx([200.0, 90.0, 100.0], abs=0.6)         # глубину подогнали под 100 см
+    f = rez.chisla['formula_razmerov']
+    assert f['glubina']['podgonyat'] is True and f['glubina']['zhelaemaya_pct'] == pytest.approx(-28.6, abs=0.2)
+    assert 'брак' not in rez.prichina.lower() and rez.chisla['razmery_polosa'] == 'godna'
+
+
+def test_glubina_za_predelom_cheloveku_bez_braka(tmp_path, stend):
+    """Модель мельче по глубине (0,275 вместо нужных 0,5): нужна растяжка +82 % (> 40 %) — подгонку не делаем, глубина своя (тот же масштаб, что у Ш и В), «проверить человеком до подгонки»,
+    брака и платной переделки нет."""
+    stend('диван', [200, 90, 100])
+    rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.275)), tmp_path, vkl())
+    assert rez.status == 'ne_proshla' and 'проверить человеком' in rez.prichina and 'до подгонки' in rez.prichina, rez.prichina
+    assert not rez.prichina.startswith('брак') and 'брак:' not in rez.prichina
+    assert os.path.isfile(rez.vyhod['glb_forma']) and rez.chisla['formula_razmerov']['glubina']['podgonyat'] is False
+    assert rez.chisla['gabarit_sm'][2] == pytest.approx(55.0, abs=0.6)                       # 0,275 × масштаб Ш и В (2) — своя глубина, не растянута до 100 см
+
+
+def test_glubina_iz_tipa_ne_podgonyaetsya_i_ne_zhaluetsya(tmp_path, stend):
+    stend('диван', [200, 90, 100], dims_source='prior:3')
+    rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
+    assert rez.status == 'proshla', rez.prichina
+    f = rez.chisla['formula_razmerov']['glubina']
+    assert f['iz_tipa'] is True and f['podgonyat'] is False and f['chelovek'] is False
+    assert rez.chisla['gabarit_sm'][2] == pytest.approx(140.0, abs=0.6)                      # 0,7 × масштаб Ш и В (2): к карточке (100 см) не тянули
+
+
+def test_net_dims_source_glubinu_ne_podgonyaem(tmp_path, stend):
+    stend('диван', [200, 90, 100], dims_source=None)
+    rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
+    assert rez.chisla['formula_razmerov']['glubina']['iz_tipa'] is True
+
+
+def test_dlina_plus_21_proc_cheloveku(tmp_path, stend):
+    """Ш модели вытянута против В: по средней мере +21 % у Ш и −17,4 % у В (q = 1,4641) — допуск 20 % пройден → «проверить человеком», поосевой растяжки нет."""
+    stend('диван', [200, 90, 100])
+    t = _tovar(tmp_path, (1.0, 0.45 * 1.4641, 0.5))
+    rez = _run(t, tmp_path, vkl())
+    assert rez.status == 'ne_proshla' and 'проверить человеком' in rez.prichina and 'допуск 20 %' in rez.prichina, rez.prichina
+    assert 'брак' not in rez.prichina.lower() and 'rastyazhka_otkazana' in rez.chisla
+
+
+def test_dlina_plus_19_proc_prohodit_s_pometkoj_glazom(tmp_path, stend):
+    stend('диван', [200, 90, 100])
+    q = 1.19 ** 2                                               # sqrt(q) = 1,19: у Ш +19 % от среднего судимых
+    t = _tovar(tmp_path, (1.0, 0.45 * q, 0.5))
+    rez = _run(t, tmp_path, vkl())
+    assert 'допуск 20 %' not in rez.prichina and 'rastyazhka_otkazana' not in rez.chisla     # в допуске: растянули по карточке
+    assert rez.chisla['razmery_polosa'] in ('glazom', 'godna')
+
+
+def test_oba_rascheta_v_chislah_pasporta(tmp_path, stend):
+    stend('диван', [200, 90, 100])
+    rez = _run(_tovar(tmp_path, (1.0, 0.45 * 1.3, 0.5)), tmp_path, vkl(mera='ot_srednego'))
+    ot = rez.chisla['formula_razmerov']['otkloneniya']
+    assert ot['ot_srednego_pct'] and ot['ot_kartochki_pct'] and ot['ot_kartochki_para_pct'] == pytest.approx(30.0, abs=0.5)
+
+
+# ── корпус: клин от своей глубины, равномерное сплющивание, габарит по глубине не судится ────────────────────────
+def test_korpus_klin_ostayotsya_ot_svoej_glubiny(tmp_path, stend):
+    """Шкаф с клином (верх вдвое мельче по глубине) — «проверить человеком: клин … при типичной … см этой модели»; прежний порог 0,75 сохранён."""
+    stend('тумба', [200, 100, 50])
+    rez = _run(_tovar(tmp_path, (1.0, 0.5, 0.25), klin=0.4), tmp_path, vkl())
+    assert rez.status == 'ne_proshla' and 'клин' in rez.prichina and 'этой модели' in rez.prichina, rez.prichina
+    assert 'проверить человеком' in rez.prichina and not rez.prichina.startswith('брак')
+    assert FRZ.pravila()['sloj_glubina_min'] == 0.75
+
+
+def test_korpus_ravnomerno_sploshchen_ne_klin(tmp_path, stend):
+    """Тумба целиком мельче по глубине (все слои равны, клина нет), нужная растяжка > 40 %: клин молчит, ловит отдельная проверка."""
+    stend('тумба', [200, 100, 50])
+    rez = _run(_tovar(tmp_path, (1.0, 0.5, 0.1375)), tmp_path, vkl())
+    assert rez.status == 'ne_proshla' and 'равномерно сплющен' in rez.prichina and 'проверить человеком' in rez.prichina, rez.prichina
+    assert 'клин: глубина в слое' not in rez.prichina and not rez.prichina.startswith('брак')
+
+
+def test_korpus_dopusk_gabarita_po_glubine_ne_sudit(tmp_path):
+    """forma_razmery: глубина модели 0,55 от каталога — без формулы отказ по габариту глубины, с формулой (глубину не судим, сплющивания нет в вводе) — ок."""
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.275)
+    f = np.asarray(FACES).reshape(-1, 3)
+    bez = FRZ.proverit(v, f, [200, 100, 50], 'тумба')
+    s_f = FRZ.proverit(v, f, [200, 100, 50], 'тумба', formula=vkl())
+    assert bez['ok'] is False and any('глубина' in p for p in bez['prichina'].split(';'))
+    assert s_f['ok'] is True and not s_f['prichina']
+
+
+# ── mesh_rovno_razmer.plan/apply и splyushch ─────────────────────────────────────────────────────────────────────
+def test_plan_s_formuloj_ne_otkazyvaet_po_rastyazhke_glubiny(tmp_path):
+    """Без формулы растяжка > предела — отказ; с формулой глубина — подгонка или своя (> 40 % — остаётся), судимые оси в порядке: отказа нет, масштаб глубины = средний судимых."""
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.05)
+    M0, _sh0, rep0, why0 = RR.plan(v, [200, 100, 50], 'тумба', force_level=True, stretch_limit=0.75)
+    assert M0 is None and 'растяжка' in why0
+    M, _sh, rep, why = RR.plan(v, [200, 100, 50], 'тумба', force_level=True, stretch_limit=0.75, formula=vkl(), dims_source='scrape')
+    assert M is not None and not why and rep['формула']['glubina']['podgonyat'] is False
+    assert np.diag(M)[2] == pytest.approx(np.diag(M)[0], rel=1e-6)                              # глубина — тем же масштабом, что Ш и В (своя форма)
+    M2, _s2, rep2, _w2 = RR.plan(v, [200, 100, 50], 'тумба', force_level=True, stretch_limit=0.75, formula=vkl(), dims_source='prior:1')
+    assert rep2['формула']['glubina']['iz_tipa'] is True and M2 is not None
+
+
+def test_splyushch_formula_glubinu_ne_flagit():
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.3)
+    bez = SP.izmerit(v, [200, 100, 50], 'тумба')
+    s_f = SP.izmerit(v, [200, 100, 50], 'тумба', formula=vkl(), dims_source='scrape')
+    assert bez['status'] == 'ne_proshla' and 'splyushchivanie' in bez['prichina']
+    assert s_f['status'] == 'ne_proshla' and 'до подгонки' in s_f['prichina'] and 'брак' not in s_f['prichina'].lower()        # глубина 0,3 → нужно +67 % > 40 %: человеку
+    assert SP.izmerit(v, [200, 100, 50], 'тумба', formula=vkl(), dims_source='prior:2')['status'] == 'proshla'              # глубина из среднего по типу: не жалуемся и не подгоняем
+    v2 = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.45)
+    assert SP.izmerit(v2, [200, 100, 50], 'тумба', formula=vkl(), dims_source='scrape')['status'] == 'proshla'              # +11 % по глубине — подгоняется
+    assert SP.izmerit(v2, [200, 100, 50], 'тумба')['status'] == 'proshla'                                                   # и прежней мерой (≤ 20 %) годна: формула не ужесточает
+
+
+# ── конфиги: формула нигде не включена ──────────────────────────────────────────────────────────────────────────
+def test_formula_nigde_ne_vklyuchena():
+    assert RO.pravila()['vkl'] is False
+    for f in ('shagi-k6.json', 'shagi-k6t.json', 'shagi-k2.json', 'shagi-k3.json', 'shagi-k4.json', 'shagi-k5.json'):
+        with open(os.path.join(HERE, '..', f), encoding='utf-8') as fh:
+            dop = json.load(fh).get('dop') or {}
+        assert 'razmery_osi' not in json.dumps(dop.get('forma') or {}), f

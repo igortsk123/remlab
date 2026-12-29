@@ -16,6 +16,7 @@ from . import kodom as KD
 from . import kontrakt as K
 from . import postanovka as PS
 from . import forma_razmery as FRZ
+from . import razmer_osi as RO
 from . import shag_forma as F
 
 
@@ -55,7 +56,7 @@ def ostanovka_po_razmeru(h: dict) -> bool:
     return any(str(x).startswith('размер:') for x in (h or {}).get('ne_provereno') or [])
 
 
-def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None) -> dict:
+def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, dims_source=None) -> dict:
     """Впечатать поворот постановки (нет его — сетка как есть) и размер карточки в покрашенную сетку; низ на y = 0, центр по x и z. → числа.
     R задан (так зовёт шаг) — карточка форму НЕ маскирует (Z167-n9, владелец TG 6897): растяжка любой оси больше `post_rastyazhka_brak` ИЛИ постановка остановилась по размеру —
     поосевую растяжку не делаем, ставим единым масштабом по высоте карточки (нет высоты — по среднему геометрическому мер); причина — в `rastyazhka_otkazana`.
@@ -69,12 +70,24 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None) 
         gab = V.max(0) - V.min(0)
         s = masshtaby(gab, card_sm)
         otkaz = None
+        formula = None
         if R is not None:
+            ro = RO.iz_nastroek(R)
             sr0 = float(np.exp(np.log(s).mean()))
             zhel = [round(100 * (x / sr0 - 1), 1) for x in s]
             brak_pct = 100 * float(R.get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
             prich = None
-            if ostanovka_po_razmeru(h):
+            if RO.vkl(ro):                                   # формула Z267: судим Ш и В, глубину подгоняем (≤ 40 %) или оставляем своей; приговор — в `proverka_razmerov`
+                s_f, formula = RO.masshtaby(s, ro, dims_source)
+                zhel = formula['otkloneniya']['ot_srednego_pct']
+                if ostanovka_po_razmeru(h):
+                    prich = 'постановка остановилась по размеру: карточка к модели не ложится'
+                elif RO.vne_dopuska(formula['otkloneniya'], ro):
+                    i, v = max(RO.mera_sudimyh(formula['otkloneniya'], ro), key=lambda t: abs(t[1]))
+                    prich = f'размер оси «{RO.IMENA[i]}» {v:+.0f} % больше допуска {100 * float(ro.get("dopusk", 0.20)):g} %'
+                else:
+                    s = s_f
+            elif ostanovka_po_razmeru(h):
                 prich = 'постановка остановилась по размеру: карточка к модели не ложится'
             elif max(abs(x) for x in zhel) > brak_pct:
                 prich = f'растяжка оси {max(zhel, key=abs):+.0f} % больше допуска {brak_pct:g} %'
@@ -93,6 +106,8 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None) 
            'rastyazhka_osi_pct': [round(100 * (x / sr - 1), 1) for x in s]}
     if otkaz:
         out['rastyazhka_otkazana'] = otkaz
+    if formula:
+        out['formula_razmerov'] = formula                         # оба расчёта (от среднего и от карточки), судьба глубины: читает `proverka_razmerov`
     return out
 
 
@@ -185,15 +200,38 @@ def prigovor_razmerov(rastyazhka_pct, frz: dict | None, R: dict | None = None) -
     return '', ''
 
 
+def prigovor_po_formule(formula: dict | None, frz: dict | None, ro: dict) -> tuple[str, str]:
+    """Формула Z267 → ('glazom' | '', причина). Брака нет (ADR-0578): судимые оси (Ш, В) — `razmer_osi.prigovor`; глубина — человеку только если подгонка не сделана из-за предела;
+    форма корпуса (`forma_razmery` с формулой, текст уже «проверить человеком») — отказ дополняет причину."""
+    teksty = []
+    if formula:
+        korpus = bool(frz and frz.get('primenimo'))             # у корпуса про глубину говорит forma_razmery («равномерно сплющен…»), второй раз не повторяем
+        p, t = RO.prigovor(formula['otkloneniya'], None if korpus else formula['glubina'], ro)
+        if p:
+            teksty.append(t)
+    if frz and frz.get('primenimo') and not frz.get('ok', True):
+        teksty.append(frz.get('prichina') or RO.HUMAN)
+    return ('glazom', ' · '.join(teksty)) if teksty else ('', '')
+
+
 def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why: str, R: dict) -> tuple[str, str]:
     """Размеры до покраски на поставленной модели: числа в паспорт, приговор вшит в полосу шага (брак/глазом). Сбой самой проверки — не брак: пометка в числах."""
+    ro = RO.iz_nastroek(R)
+    formula = chisla.get('formula_razmerov') if RO.vkl(ro) else None                 # формула Z267: ось «глубина» не судится, приговор — только «проверить человеком»
     try:
-        frz = FRZ.proverit_glb(dst, card, kar.get('role'))
+        frz = (FRZ.proverit_glb(dst, card, kar.get('role'), formula=ro, glubina=(formula or {}).get('glubina'))
+               if RO.vkl(ro) else FRZ.proverit_glb(dst, card, kar.get('role')))
     except Exception as e:  # noqa: BLE001 — сбой проверки не брак товара
         frz = None
         chisla['forma_razmery'] = {'oshibka': f'{type(e).__name__}: {str(e)[:120]}'}
     if frz is not None:
         chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
+    if RO.vkl(ro):
+        p, tekst = prigovor_po_formule(formula, frz, ro)
+        chisla['razmery_polosa'] = p or 'godna'
+        if p:
+            return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + tekst
+        return polosa, why
     zhel = (chisla.get('rastyazhka_otkazana') or {}).get('zhelaemaya_pct')           # растяжку не сделали (Z167-n9) — приговор судит ту, что понадобилась бы: форма не той пропорции
     p, tekst = prigovor_razmerov(zhel or chisla.get('rastyazhka_osi_pct'), frz, R)
     chisla['razmery_polosa'] = p or 'godna'
@@ -248,7 +286,8 @@ def run(tovar, kontekst):
         if card != kar.get('card_cm'):                                # и проверки формы (пропорции против карточки) читают те же числа, не исходные
             kar = dict(kar, card_cm=card, params=F._fake_params(card) if params_fake else kar['params'])
         chisla['karta_sm'] = card
-        chisla.update(postavit(src, dst, h, card, R))
+        kw_f = {'dims_source': kar.get('dims_source')} if RO.vkl(RO.iz_nastroek(R)) else {}          # выключено — вызов postavit ровно прежний
+        chisla.update(postavit(src, dst, h, card, R, **kw_f))
     except Exception as e:  # noqa: BLE001
         return K.ne_provereno(f'сырой файл не поставлен: {type(e).__name__}: {str(e)[:160]}', vremya_s=round(time.time() - t0, 2))
     polosa, why = otkaz_v_polosu(polosa, why, chisla.get('rastyazhka_otkazana'))

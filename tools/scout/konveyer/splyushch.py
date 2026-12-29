@@ -38,6 +38,7 @@ for _p in (ROOT, os.path.join(SCOUT, 'salad', 'trellis'), SCOUT):
         sys.path.insert(0, _p)
 
 from tools.scout.konveyer import kontrakt as K  # noqa: E402
+from tools.scout.konveyer import razmer_osi as RO  # noqa: E402
 from tools.scout.konveyer import shag_forma as SF  # noqa: E402
 
 PROSHLA, NE_PROSHLA, NE_PROVERENO, NE_PRIMENYAETSYA = K.STATUSY
@@ -83,7 +84,7 @@ def _gabarity(v, faces, card, role):
     return {'razmery': out, 'yaw': yaw}
 
 
-def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto'):
+def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto', formula=None, dims_source=None):
     """Вершины сырой модели (метры, y вверх) + карточка [Ш, В, Г] см → {'status','prichina','chisla'} как у шага конвейера. Файлов не пишет.
     yaw — как выровнять поворот вокруг вертикали перед замером: 'avto' = 'forma' (как шаг «форма» сейчас: по граням, нет граней — минимальный прямоугольник сверху),
     'staryj_forma' (по граням, нет граней — по осям сцены), 'bez_povorota' (по осям сцены, для сравнения)."""
@@ -112,6 +113,14 @@ def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto'):
     sign_minus = [OSI[j] for j in range(3) if dev[j] < -porog]
     chisla['splyushchena_po'] = sign_plus
     chisla['razduta_po'] = sign_minus
+    if formula is not None:                                  # формула Z267: судим Ш и В, глубина — подгонка (не флаг); флаг — только «проверить человеком» (ADR-0578)
+        ot = RO.otkloneniya([1.0 + float(a) for a in dev], formula)
+        gl = RO.glubina(ot, formula, RO.glubina_iz_tipa(dims_source, formula))
+        chisla['formula_razmerov'] = {'otkloneniya': ot, 'glubina': gl}
+        p, tekst = RO.prigovor(ot, gl, formula)
+        if p:
+            return {'status': NE_PROSHLA, 'prichina': f'splyushchivanie: {tekst}', 'chisla': chisla}
+        return {'status': PROSHLA, 'prichina': '', 'chisla': chisla}
     if abs(float(dev[i])) > porog:
         kak = 'сплющена' if dev[i] > 0 else 'раздута'
         tekst = ', '.join('%s %+g %%' % (OSI[j], chisla['otklonenie_pct'][j]) for j in range(3))
@@ -120,7 +129,7 @@ def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto'):
     return {'status': PROSHLA, 'prichina': '', 'chisla': chisla}
 
 
-def izmerit_glb(glb, card_whd_cm, role='', porog=POROG):
+def izmerit_glb(glb, card_whd_cm, role='', porog=POROG, formula=None, dims_source=None):
     """Файл glb_syroy (любая упаковка, прежние неравные масштабы узлов снимаются как у шага «форма») → то же, что `izmerit`. Не читается — ne_provereno."""
     import mesh_rovno_razmer as RR
     import mesh_c_pose as P
@@ -132,7 +141,7 @@ def izmerit_glb(glb, card_whd_cm, role='', porog=POROG):
         except Exception as e:  # noqa: BLE001
             return {'status': NE_PROVERENO, 'prichina': f'сырой файл не прочитан: {type(e).__name__}: {str(e)[:160]}',
                     'chisla': {'karta_sm': list(card_whd_cm) if card_whd_cm else None, 'rol': role}}
-        res = izmerit(v, card_whd_cm, role, faces, porog)
+        res = izmerit(v, card_whd_cm, role, faces, porog, formula=formula, dims_source=dims_source)
         res['chisla']['masshtabov_snyato'] = cut
         return res
 

@@ -356,7 +356,7 @@ def min_pryamougolnik(t):
     return a, (float(ext[0]), float(ext[1]))
 
 
-def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True, minrect=True):
+def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=None, align_plan=True, minrect=True, formula=None, dims_source=None):
     """Ровно → в плане по граням → размер по вершинам v (метры); f — грани (для плана; нет — шаг плана пропускается).
     -> (M 3×3, shift, отчёт, причина отказа или ''). v' = M·v + shift.
     minrect — граней для плана нет («не измерено», ножки не помогли): поворот в плане по минимальному прямоугольнику сверху (min_pryamougolnik)."""
@@ -420,7 +420,14 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=
         rep.update({'габарит_ровный_см': [round(float(x) * 100, 1) for x in size], 'искажение_формы': [round(float(x), 2) for x in ratio]})
         if dev2 < 0.7 * dev and dev > 0.45:
             return None, None, rep, 'оси карточки переставлены? сходится только в порядке Г-В-Ш (отклонение %.2f → %.2f)' % (dev, dev2)
-        rep['растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))
+        if formula is not None:                                   # Z267: судим Ш и В, отказа по растяжке нет (приговор «проверить человеком» — у вызывающего), глубина — подгонка или своя
+            from tools.scout.konveyer import razmer_osi as RO     # ленивый импорт: ручной запуск файла из папки scout формулу не включает
+            s, info = RO.masshtaby(s, formula, dims_source)
+            rep['формула'] = info
+            rep['растяжка_макс_%'] = round(max(abs(x) for _, x in RO.mera_sudimyh(info['otkloneniya'], formula)))
+            stretch_limit = 1e9
+        else:
+            rep['растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))
         if np.abs(ratio - 1).max() > stretch_limit:
             return None, None, rep, 'растяжка по оси %.0f %% > %.0f %% от равного масштаба: форма «проверить»' % (100 * np.abs(ratio - 1).max(), 100 * stretch_limit)
         M = np.diag(s) @ R
@@ -559,16 +566,17 @@ def angles_guard(v, f, fv, ff):
     return fail, look, {'до': {k: b.get(k) for k in ANGLE_KEYS}, 'после': {k: a.get(k) for k in ANGLE_KEYS}}
 
 
-def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limit=STRETCH_LIMIT):
+def apply(src, dst, card_cm, role='', force_level=False, pack=True, stretch_limit=STRETCH_LIMIT, formula=None, dims_source=None):
     """Готовый GLB → GLB «ровно и по карточке». -> отчёт с 'статус': готово / проверить / отказ.
-    'готово' (файл создан): True для «готово» и «проверить» — по «проверить» файл есть, но его смотрим глазом (вид сверху); при отказе dst не создаётся."""
-    rep = _apply(src, dst, card_cm, role, force_level, pack, stretch_limit)
+    'готово' (файл создан): True для «готово» и «проверить» — по «проверить» файл есть, но его смотрим глазом (вид сверху); при отказе dst не создаётся.
+    formula — правила `rules/razmery-osi.json` (Z267; None — как раньше): судим Ш и В, глубину подгоняем до предела или оставляем своей, отказа по растяжке нет."""
+    rep = _apply(src, dst, card_cm, role, force_level, pack, stretch_limit, formula, dims_source)
     if 'статус' not in rep:
         rep['статус'] = 'готово' if rep.get('готово') else 'отказ'
     return rep
 
 
-def _apply(src, dst, card_cm, role, force_level, pack, stretch_limit):
+def _apply(src, dst, card_cm, role, force_level, pack, stretch_limit, formula=None, dims_source=None):
     with tempfile.TemporaryDirectory(prefix='rovno-razmer-') as work:
         try:
             flat, cut = flatten(src, work)
@@ -577,7 +585,7 @@ def _apply(src, dst, card_cm, role, force_level, pack, stretch_limit):
             return {'готово': False, 'affine': True, 'причина': 'affine: %s' % e}
         except (ValueError, RuntimeError, OSError) as e:
             return {'готово': False, 'причина': 'не прочитан: %s' % e}
-        M, shift, rep, why = plan(v, card_cm, role, force_level, stretch_limit, f=faces)
+        M, shift, rep, why = plan(v, card_cm, role, force_level, stretch_limit, f=faces, formula=formula, dims_source=dims_source)
         rep['масштабов_снято'] = cut
         if why:
             rep.update({'готово': False, 'причина': why})

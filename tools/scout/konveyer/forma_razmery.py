@@ -21,6 +21,7 @@ import numpy as np
 
 PRAVILA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'forma-razmery.json')
 BRAK = 'брак: форма не сходится с размерами каталога'   # слово владельца TG 4332: брак по форме ставит код
+HUMAN_FORMA = 'проверить человеком: форма не сходится с размерами каталога'   # при включённой формуле размеров (Z267, ADR-0578): автопроверка только зовёт человека
 
 
 def pravila(path: str = PRAVILA) -> dict:
@@ -84,8 +85,11 @@ def _krysha(P, lo, hi, n: int, polosa: float, naklon_grad: float, niz: float) ->
     return float(ok.mean())
 
 
-def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | None = None) -> dict:
-    """→ {'primenimo', 'ok', 'prichina', 'chisla'}. karta_sm — [Ш, В, Г] каталога в см по осям модели."""
+def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | None = None, formula: dict | None = None, glubina: dict | None = None) -> dict:
+    """→ {'primenimo', 'ok', 'prichina', 'chisla'}. karta_sm — [Ш, В, Г] каталога в см по осям модели.
+    formula — правила `razmery-osi.json` ВКЛЮЧЕНЫ (Z267): ось «глубина» не судится по каталогу; клин — от собственной типичной глубины модели (порог `sloj_glubina_min` тот же), не от каталожной;
+    отказ — не брак, а «проверить человеком» (ADR-0578). glubina — судьба глубины из `razmer_osi.glubina` (подгонка не сделана из-за предела — у корпуса это «равномерно сплющен/вытянут»:
+    клин такого дефекта не видит, потому что слои равны между собой)."""
     R = R or pravila()
     out: dict = {'primenimo': False, 'ok': True, 'prichina': '', 'chisla': {}}
     if not R.get('enabled', True) or not primenimo(rol, R) or karta_sm is None or None in list(karta_sm):
@@ -103,6 +107,10 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
         s = P[(y >= i / R['sloev']) & (y < (i + 1) / R['sloev']), 2]
         sloi.append(None if len(s) < R['sloj_min_tochek'] else float((np.percentile(s, q1) - np.percentile(s, q0)) * 100 / karta[2]))
     est = [(i, g) for i, g in enumerate(sloi) if g is not None]
+    svoya = None
+    if formula is not None and est:                              # клин — от СВОЕЙ типичной глубины модели (медиана слоёв), не от каталожной: каталожная может быть из среднего по типу
+        svoya = float(np.median([g for _, g in est]))
+        est = [(i, g / max(svoya, 1e-9)) for i, g in est]
     hud = min(est, key=lambda t: t[1]) if est else None
     n, pol = R['setka'], R['polosa_ploskosti']
     zad = _zapolnenie(P, lo, hi, 0, 1, 2, 'min', n, pol)
@@ -114,29 +122,37 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
     why = []
     imena = ('ширина', 'высота', 'глубина')
     for k in range(3):
+        if formula is not None and k == 2:                      # глубину не судим (формула Z267): подгоняем, а не бракуем
+            continue
         if abs(otkl[k]) > R['gabarit_dopusk']:
             why.append(f'{imena[k]} модели {model[k]:.0f} см против {karta[k]:.0f} см каталога ({100 * otkl[k]:+.0f} %, допуск {100 * R["gabarit_dopusk"]:.0f} %)')
     if hud is not None and hud[1] < R['sloj_glubina_min']:
-        why.append(f'клин: глубина в слое {hud[0] + 1} из {R["sloev"]} снизу — {hud[1] * karta[2]:.0f} см при {karta[2]:.0f} см каталога '
-                   f'(доля {hud[1]:.2f}, нужно не меньше {R["sloj_glubina_min"]:.2f})')
+        if svoya is not None:
+            why.append(f'клин: глубина в слое {hud[0] + 1} из {R["sloev"]} снизу — {hud[1] * svoya:.0f} см при типичной {svoya:.0f} см этой модели '
+                       f'(доля {hud[1]:.2f}, нужно не меньше {R["sloj_glubina_min"]:.2f})')
+        else:
+            why.append(f'клин: глубина в слое {hud[0] + 1} из {R["sloev"]} снизу — {hud[1] * karta[2]:.0f} см при {karta[2]:.0f} см каталога '
+                       f'(доля {hud[1]:.2f}, нужно не меньше {R["sloj_glubina_min"]:.2f})')
+    if formula is not None and glubina and glubina.get('chelovek'):       # равномерно сплющенный/вытянутый корпус: слои равны между собой — клин молчит, нужна карточка
+        why.append('корпус равномерно сплющен или вытянут по глубине (клин этого не видит): ' + str(glubina.get('prichina')))
     if zad < R['zad_zapolnenie_min']:
         why.append(f'зад не сплошной: стенка у задней плоскости занимает {100 * zad:.0f} % (нужно не меньше {100 * R["zad_zapolnenie_min"]:.0f} %) — дыра или выступ')
     if verh < R['verh_zapolnenie_min']:
         why.append(f'крыша не сплошная или перекошена: у верхней плоскости и на ровных площадках {100 * verh:.0f} % (нужно не меньше {100 * R["verh_zapolnenie_min"]:.0f} %)')
     if why:
         out['ok'] = False
-        out['prichina'] = BRAK + ': ' + '; '.join(why)
+        out['prichina'] = (BRAK if formula is None else HUMAN_FORMA) + ': ' + '; '.join(why)
     return out
 
 
-def proverit_glb(path: str, karta_sm, rol: str | None, R: dict | None = None, rabota: str | None = None) -> dict:
+def proverit_glb(path: str, karta_sm, rol: str | None, R: dict | None = None, rabota: str | None = None, formula: dict | None = None, glubina: dict | None = None) -> dict:
     """То же по файлу GLB (в т. ч. сжатому meshopt — читает общий загрузчик mesh_rovno_razmer)."""
     import tempfile
     import mesh_rovno_razmer as RR
     with tempfile.TemporaryDirectory(prefix='forma-razm-', dir=rabota) as td:
         flat, _ = RR.flatten(path, td)
         V, F = RR.P.load(flat)[:2]
-    return proverit(np.asarray(V, float), np.asarray(F), karta_sm, rol, R)
+    return proverit(np.asarray(V, float), np.asarray(F), karta_sm, rol, R, formula, glubina)
 
 
 if __name__ == '__main__':                                  # прогон по папкам товаров: python forma_razmery.py <папка>... (glb.glb + pasport.json)
