@@ -244,8 +244,8 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
         {shown.map((p) => (
           <section key={p.id} aria-label={p.name} className="card flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3">
-              <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{p.name}</div>
-              <StatusBadge status={p.status} />
+              <div role="heading" aria-level={2} className="min-w-0 text-md font-semibold text-primary [overflow-wrap:anywhere]" data-testid="partner-card-name">{p.name}</div>
+              <span className="shrink-0" data-testid="partner-card-status"><StatusBadge status={p.status} /></span>
             </div>
             {p.request && <div><RequestBadge p={p} /></div>}
             <Row k="Пакет" v={`${packLabel(p)} · ${num(p.size)}`} />
