@@ -815,6 +815,50 @@ describe("статус проверки, кнопки владельца, «из
     expect(sent[2]).toEqual({ action: "brak", gk: "gk-свежий" });
     expect(again.msg?.kind).toBe("ok");
   });
+  it("окно «Брак»: поле «Что не так (по желанию)» — обычное поле дизайн-системы, до 300 символов; в окнах «Проверен» и «Не брак» поля нет", () => {
+    const brak = view({ ask: "brak" });
+    expect(brak).toContain('data-testid="chto-ne-tak"');
+    expect(brak).toContain("Что не так (по желанию)");
+    expect(brak).toContain("<textarea");
+    expect(brak).toContain('maxLength="300"');
+    expect(brak).toMatch(/Не больше 300 символов/);
+    expect(brak).toContain(">Отметить брак<");
+    expect(view({ ask: "proveren" })).not.toContain("chto-ne-tak");
+    expect(view({ ask: "ne_brak", status: "ozhidaet_peredelki" })).not.toContain("chto-ne-tak");
+    expect(view()).not.toContain("chto-ne-tak");
+    expect(view({ ask: "brak", comment: "x".repeat(250) })).toContain("250/300");
+    expect(P.COMMENT_MAX).toBe(300);
+    expect(P.kommentarOf("  кривые ножки ")).toBe("кривые ножки");
+    expect(P.kommentarOf("   ")).toBeUndefined();
+    expect(P.kommentarOf(null)).toBeUndefined();
+    expect(P.kommentarOf("я".repeat(400))!.length).toBe(300);
+  });
+  it("«Что не так» уходит в POST как comment только при браке и только непустое; без текста поля в теле нет", async () => {
+    const calls: unknown[] = [];
+    const real = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (_u: string, init: RequestInit) => {
+        calls.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true, id: "m1", status_proverki: "ozhidaet_peredelki", itog: "brak", kto: null, kogda: null, gk: "gk-1" });
+      }) as never;
+      const { realApi } = await import("@/components/admin/magaziny/api");
+      await realApi.otmetka(102, "x", "brak", "gk-1", "кривые ножки");
+      await realApi.otmetka(102, "x", "brak", "gk-1");
+      await realApi.otmetka(102, "x", "brak", "gk-1", "");
+      expect(calls).toEqual([{ action: "brak", gk: "gk-1", comment: "кривые ножки" }, { action: "brak", gk: "gk-1" }, { action: "brak", gk: "gk-1" }]);
+      expect(C.otmetkaZapros.safeParse(calls[0]).success).toBe(true);
+    } finally {
+      globalThis.fetch = real;
+    }
+    const got: (string | undefined)[] = [];
+    const api = { ...Z.zaglushkiApi, otmetka: async (_m: number, id: string, _a: "proveren" | "brak" | "ne_brak", gk: string, comment?: string) => { got.push(comment); return { ok: true as const, id, status_proverki: "ozhidaet_peredelki" as const, itog: "brak" as const, kto: null, kogda: null, gk }; } };
+    const bylo = { status: "ozhidaet_proverki" as const, itog: "ozhidaet" as const };
+    await O.otmetit(api, TOV, "x", "brak", "gk-1", bylo, "  не тот цвет  ");
+    await O.otmetit(api, TOV, "x", "brak", "gk-1", bylo, "   ");
+    await O.otmetit(api, TOV, "x", "proveren", "gk-1", bylo, "лишнее");      // комментарий только к браку
+    await O.otmetit(api, TOV, "x", "ne_brak", "gk-1", bylo, "лишнее");
+    expect(got).toEqual(["не тот цвет", undefined, undefined, undefined]);
+  });
   it("отказ другим кодом оставляет статус и ключ прежними и пишет фразу по коду", async () => {
     const mk = (code: "brak_stoit" | "net_modeli" | "limit") => ({
       ...Z.zaglushkiApi,

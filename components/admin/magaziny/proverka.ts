@@ -6,6 +6,13 @@ import type { Itog, OtmetkaOshibkaKod, StatusProverki } from "@/contracts/magazi
 export type { Itog, StatusProverki };
 /** Что нажал владелец (поле `action` запроса). */
 export type Deystvie = "proveren" | "brak" | "ne_brak";
+/** «Что не так» при браке — по желанию, до 300 символов (ручка отметки принимает необязательный `comment`). */
+export const COMMENT_MAX = 300;
+/** Текст поля → то, что уходит в запрос: без пробелов по краям, не длиннее предела; пусто — `undefined` (поле в запрос не кладём). */
+export const kommentarOf = (text: string | null | undefined): string | undefined => {
+  const t = (text ?? "").trim().slice(0, COMMENT_MAX).trim();
+  return t ? t : undefined;
+};
 /** Кто смотрит: кнопки — только владельцу; сотруднику и партнёру плашки видны, кнопок нет. */
 export type Rol = "vladelec" | "sotrudnik";
 

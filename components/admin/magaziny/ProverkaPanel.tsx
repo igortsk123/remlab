@@ -7,17 +7,18 @@
 
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { TextArea } from "@/components/base/textarea/textarea";
 import { StatusPlashka } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
 import { ApiError } from "@/components/admin/magaziny/api";
-import { ITOG_KNOPKI, ITOG_LABEL, KNOPKA_LABEL, PODTVERDI_LABEL, itogOf, itogOfStatus, otmetkaOshibka, stanet, type Deystvie, type Itog, type Rol, type StatusProverki } from "@/components/admin/magaziny/proverka";
+import { COMMENT_MAX, ITOG_KNOPKI, ITOG_LABEL, KNOPKA_LABEL, PODTVERDI_LABEL, itogOf, kommentarOf, itogOfStatus, otmetkaOshibka, stanet, type Deystvie, type Itog, type Rol, type StatusProverki } from "@/components/admin/magaziny/proverka";
 
 type Act = Deystvie;
 type Msg = { kind: "ok"; text: string } | { kind: "err"; text: string } | null;
 
 /** Чистая часть (без состояния) — проверяется тестом: плашка, кнопки по роли, вопрос подтверждения, сообщение. */
-export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, onAsk, onYes, onNo }: {
-  status: StatusProverki | null; itog?: Itog | null; /** Ключ модели из карточки: без него отметить нельзя — кнопок нет. */ gk?: string | null; rol: Rol; ask: Act | null; msg: Msg; busy: boolean; onAsk: (a: Act) => void; onYes: () => void; onNo: () => void;
+export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, comment = "", onComment, onAsk, onYes, onNo }: {
+  status: StatusProverki | null; itog?: Itog | null; /** Ключ модели из карточки: без него отметить нельзя — кнопок нет. */ gk?: string | null; rol: Rol; ask: Act | null; msg: Msg; busy: boolean; /** Текст «Что не так» (только в окне «Брак»). */ comment?: string; onComment?: (t: string) => void; onAsk: (a: Act) => void; onYes: () => void; onNo: () => void;
 }) {
   const v = itog ?? itogOfStatus(status);
   const knopki = v && rol === "vladelec" && gk ? ITOG_KNOPKI[v] : [];
@@ -37,6 +38,12 @@ export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, onA
       {ask && (
         <div role="alertdialog" aria-label="Подтверждение отметки" className="flex flex-col gap-2 rounded-xl border border-secondary px-4 py-3" data-testid="podtverzhdenie">
           <p className="text-sm text-primary">{`Отметить «${KNOPKA_LABEL[ask]}»? Станет: ${stanet(ask, v)}.`}</p>
+          {ask === "brak" && (
+            <div className="flex flex-col gap-1" data-testid="chto-ne-tak">
+              <TextArea label="Что не так (по желанию)" rows={3} maxLength={COMMENT_MAX} value={comment} onChange={onComment} isDisabled={busy} placeholder="Например: не тот цвет, кривые ножки" />
+              <span className="text-xs text-tertiary">{comment.length > COMMENT_MAX - 100 ? `${comment.length}/${COMMENT_MAX}` : "Не больше 300 символов. Можно оставить пустым."}</span>
+            </div>
+          )}
           <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="podtverzhdenie-knopki">
             <Button size="md" color={ask === "brak" ? "primary-destructive" : "primary"} isDisabled={busy} onPress={onYes} className="sm:w-48">{PODTVERDI_LABEL[ask]}</Button>
             <Button size="md" color="secondary" isDisabled={busy} onPress={onNo} className="sm:w-48">Отмена</Button>
@@ -58,9 +65,9 @@ export type Sostoyanie = { status: StatusProverki | null; itog: Itog | null; gk:
  * Одна отметка: POST с ключом модели `gk`; успех — новый статус, итог и ключ из ответа; отказ — фраза по коду (не по числу), состояние прежнее.
  * Код `stale` (модель пересобрали) — ещё и перечитываем карточку: свежий ключ, статус и итог, чтобы повторное нажатие прошло.
  */
-export async function otmetit(api: Api, mid: number, id: string, d: Deystvie, gk: string, bylo: { status: StatusProverki | null; itog: Itog | null }): Promise<Sostoyanie> {
+export async function otmetit(api: Api, mid: number, id: string, d: Deystvie, gk: string, bylo: { status: StatusProverki | null; itog: Itog | null }, comment?: string): Promise<Sostoyanie> {
   try {
-    const r = await api.otmetka(mid, id, d, gk);
+    const r = await api.otmetka(mid, id, d, gk, d === "brak" ? kommentarOf(comment) : undefined);
     const to = itogOf(r) ?? itogOfStatus(r.status_proverki);
     return { status: r.status_proverki, itog: to, gk: r.gk, msg: { kind: "ok", text: `Отмечено: «${KNOPKA_LABEL[d]}»${to ? ` — ${ITOG_LABEL[to].toLowerCase()}` : ""}.` } };
   } catch (e) {
@@ -83,24 +90,26 @@ export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = nu
   const [ask, setAsk] = useState<Act | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
+  const [comment, setComment] = useState("");
 
   const send = async (d: Deystvie) => {
     if (!gk) return;
     setBusy(true);
-    const r = await otmetit(api, mid, id, d, gk, { status, itog });
+    const r = await otmetit(api, mid, id, d, gk, { status, itog }, comment);
     setStatus(r.status);
     setItog(r.itog);
     setGk(r.gk);
     setMsg(r.msg);
     setBusy(false);
     setAsk(null);
+    setComment("");
   };
 
   return (
     <ProverkaView
-      status={status} itog={itog} gk={gk} rol={rol} ask={ask} msg={msg} busy={busy}
-      onAsk={(a) => { setMsg(null); setAsk(a); }}
-      onNo={() => setAsk(null)}
+      status={status} itog={itog} gk={gk} rol={rol} ask={ask} msg={msg} busy={busy} comment={comment} onComment={setComment}
+      onAsk={(a) => { setMsg(null); setComment(""); setAsk(a); }}
+      onNo={() => { setAsk(null); setComment(""); }}
       onYes={() => { if (ask) void send(ask); }}
     />
   );
