@@ -194,6 +194,9 @@ def fake_tmux(tmp_path):
     p = tmp_path / 'tmux'
     p.write_text(FAKE_TMUX, encoding='utf-8')
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    sl = tmp_path / 'sleep'      # паузы в командах (sleep 2) в тестах не ждём
+    sl.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+    sl.chmod(sl.stat().st_mode | stat.S_IEXEC)
     return dict(PATH=f'{tmp_path}:{os.environ["PATH"]}', TMUX_LOG=str(tmp_path / 'tmux.log'), tmp=tmp_path)
 
 
@@ -209,7 +212,7 @@ def test_komanda_pinka_net_okna_dialog_i_uspeh(fake_tmux):
     assert vypolnit(fake_tmux, kom, pane='Do you want to?\nEnter to confirm') == 3 and 'send-keys' not in log.read_text(encoding='utf-8')
     assert vypolnit(fake_tmux, kom) == 0
     t = log.read_text(encoding='utf-8')
-    assert 'send-keys -t work:remlab-a8 -l проверка: стоишь 25 мин; не «ломай»' in t and 'send-keys -t work:remlab-a8 Enter' in t
+    assert 'send-keys -t work:remlab-a8 -l -- проверка: стоишь 25 мин; не «ломай»' in t and 'send-keys -t work:remlab-a8 Enter' in t
 
 
 def test_snippet_zapros_vseh_okon_s_cwd_i_briefom():
@@ -1005,7 +1008,7 @@ def test_ekran_sig_sobytiya_monitora_ne_menyayut_podpis_i_prostoj_idet(tmp_path)
 
 
 # ───────────── Z180-n33 1д: зависший хук «running Stop hook · 34m 52s» (директор: a10 стояла 35 мин) ─────────────
-HOOK_34 = ['● Сдал Z286', '✢ Flambéing… (running Stop hook · 34m 52s)', '❯ ', '  ⏵⏵ accept edits on · esc to interrupt', '  done 05:30 PM']
+HOOK_34 = ['  done 05:30 PM', '● Сдал Z286', '✢ Flambéing… (running Stop hook · 34m 52s)', '❯ ', '  ⏵⏵ accept edits on · esc to interrupt']
 
 
 def test_hook_visit_bolshe_3_min_eto_zavisanie_a_do_3_min_rabota():
@@ -1127,7 +1130,7 @@ def test_komanda_esc_ne_zhmet_na_citatu_v_rabotayuschem_okne(fake_tmux):
     assert vypolnit(fake_tmux, kom, pane='\n'.join(CITATA + ['❯ '])) == 5
     assert vypolnit(fake_tmux, kom, pane='✢ Работаю… (running Stop hook · 2m 59s)\n❯ ') == 5
     assert vypolnit(fake_tmux, kom, pane='✢ Работаю… (running pre-commit hook · 1h 2m 3s)\n❯ ') == 0      # часы и дефис — висит
-    assert vypolnit(fake_tmux, kom, pane='  ⎿  ' + HOOK_34[1] + '\n❯ ') == 5
+    assert vypolnit(fake_tmux, kom, pane='  ⎿  ' + HOOK_34[2] + '\n❯ ') == 5
 
 
 def test_hook_v_mere_ustranimyj_prostoj_a_dir_stroka_bez_imeni_r13():
@@ -1350,7 +1353,7 @@ def test_zhdut_razresheniya_pervyj_raz_zapominaem_2_min_stroka_direktoru_s_tekst
     assert O.zhdut_razresheniya([_dlg()], sost, 1e6) == []
     assert O.zhdut_razresheniya([_dlg()], sost, 1e6 + 100) == []      # меньше 2 мин
     r = O.zhdut_razresheniya([_dlg()], sost, 1e6 + 130)
-    assert len(r) == 1 and r[0][0] == 'dir razr algor work:remlab-a10'
+    assert len(r) == 1 and r[0][0].startswith('dir razr algor work:remlab-a10 ')
     assert r[0][1] == '❗ окно algor work:remlab-a10 (Z286): ждёт разрешения Claude Code уже 2 мин («Do you want to proceed?»), команда: «Bash command ⏎ nohup x &» — сам не нажимаю, решает человек'
     assert O.zhdut_razresheniya([_dlg('другая команда')], sost, 1e6 + 400) == []      # другой запрос — отсчёт заново
     assert O.zhdut_razresheniya([_dlg('другая команда')], sost, 1e6 + 400 + 125)[0][1].count('уже 2 мин') == 1
@@ -1373,3 +1376,126 @@ def test_main_zapros_razresheniya_stroka_direktoru_i_nichego_oknu(tmp_path, monk
     out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'razr algor work:remlab-a10': {'sig': O.razreshenie(RAZR_A10), 't': time.time() - 400}})
     assert any('ИИ-директор' in k and 'ждёт разрешения Claude Code' in k and 'nohup ssh cpu1' in k for m, k in calls)
     assert not any('remlab-a10' in k and ('send-keys' in k or 'Enter' in k) and 'ИИ-директор' not in k for m, k in calls)      # окну ничего не жмём и не пишем
+
+
+# ───────────── Z180-n33 1к: дефекты чужого глаза r14 (Д1–Д8), настоящие экраны ─────────────
+PODVAL_A10 = '  ⏵⏵ accept edits on · 3 shells · esc to interrupt · ← 3 agents · ↓ to manage'
+
+
+def test_d6_zhivoj_podval_a10_3_shells_esc_to_interrupt_agents_manage_ne_rabota(fake_tmux):
+    ekran = ['● Сдал Z999, жду проверку', '', '✻ Brewed for 5m 18s · done 11:14 PM · 3 shells still running', '', '─' * 40, '❯\xa0', '─' * 40, '  Sonnet 5.5 · 5ч 79% · 7д 97%', PODVAL_A10]
+    assert O.sostoyanie(ekran, '23:20')[0] == 'prostoj'
+    for podval in ('  ⏵⏵ accept edits on · 1 shell · ← 3 agents · ↓ to manage', '  ⏵⏵ accept edits on (shift+tab to cycle) · ← 3 agents', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 1 agent'):
+        assert O.sostoyanie(ekran[:-1] + [podval], '23:20')[0] == 'prostoj'
+    assert O.sostoyanie(ekran[:-1] + ['  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt'], '23:20')[0] == 'zanyat'      # настоящий ход: «esc to interrupt» без фоновых задач
+    kom = O.komanda_pinka('work:remlab-a8', 'x')
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(ekran)) == 0      # в bash тот же подвал не «занято» (код 5 не уходит)
+
+
+def test_d7_tsitata_v_vyvode_instrumenta_ne_spinner(fake_tmux):
+    podval = '  ⏵⏵ accept edits on (shift+tab to cycle)'
+    a3 = ['  ⎿  [22:12] директор: подвал «x · esc to interrupt · ← 3 agents» не работа', '', '✻ Cooked for 41s · done 11:30 PM', '❯\xa0', podval]
+    a4 = ['  ⎿  ✻ Thinking… (3m 4s · esc to interrupt)', '', '✻ Cooked for 41s · done 11:30 PM', '❯\xa0', podval]
+    assert O.sostoyanie(a3, '23:35')[0] == 'prostoj' and O.sostoyanie(a4, '23:35')[0] == 'prostoj'
+    assert O.sostoyanie(['  ⎿  Running… (12s)', '❯ ', podval], '23:35')[0] == 'zanyat'      # настоящий ход инструмента
+    assert O.sostoyanie(['✻ Thinking… (3m 4s · esc to interrupt)', '❯ ', podval], '23:35')[0] == 'zanyat'
+    assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'x'), pane='\n'.join(a4)) == 0      # bash тоже не видит цитату как работу
+
+
+def test_d1_proza_i_tsitata_do_you_want_to_ne_dialog():
+    podval = '  ⏵⏵ accept edits on (shift+tab to cycle)'
+    e1 = ['● Спросил у владельца: Do you want to proceed? — он ответил 1. Yes', '', '✻ Cooked for 41s · done 11:30 PM', '❯\xa0', '', podval]
+    e2 = ['  ⎿  == remlab-a10', '     Do you want to proceed?', '     ❯ 1. Yes', '     2. No', '     Esc to cancel · Tab to amend', '✻ Thinking… (14s · esc to interrupt)', '❯\xa0', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt']
+    assert O.sostoyanie(e1, '23:35')[0] == 'prostoj' and O.sostoyanie(e2, '23:35')[0] == 'zanyat'
+    e3 = ['  ⎿  == remlab-a10', '     Do you want to proceed?', '     ❯ 1. Yes', '     2. No', '     Esc to cancel · Tab to amend', '', '✻ Cooked for 41s · done 11:30 PM', '❯\xa0', podval]      # цитата, ход стоит
+    assert O.sostoyanie(e3, '23:35')[0] == 'prostoj'
+    assert O.sostoyanie(RAZR_A10, '23:35')[0] == 'dialog'      # настоящий запрос по-прежнему диалог
+    assert O.sostoyanie(['Do you trust this folder?', ' ❯ 1. Yes, proceed', '   2. No, exit', ' Enter to confirm · Esc to cancel'], '23:35')[0] == 'dialog'
+
+
+def test_d2_zapros_plana_i_mcp_lovyatsya_razreshenie():
+    plan = ['● Я составил план.', ' Would you like to proceed?', ' ❯ 1. Yes, auto-accept edits', '   2. Yes, manually approve edits', '   3. No, keep planning', ' ctrl-g to edit in Notepad · Esc to cancel']
+    assert O.sostoyanie(plan, '23:35')[0] == 'dialog' and O.razreshenie(plan) == '(текст запроса не виден)'
+    mcp = ['● mcp__x(a)', ' Do you want to use mcp__x__tool?', ' ❯ 1. Yes', '   2. No', ' Esc to cancel']
+    assert O.sostoyanie(mcp, '23:35')[0] == 'dialog' and O.razreshenie(mcp) == '(текст запроса не виден)'
+
+
+def test_d3_komanda_zaprosa_bez_preduprezhdeniya_pro_amper():
+    ekran = ['● Запускаю', ' Bash command', '', "   r 'cd x && echo bg'", '   Фон', '╌╌╌╌╌╌╌╌╌╌╌╌', ' This command uses the `&` background operator, which defers execution', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']
+    assert O.razreshenie(ekran) == "Bash command ⏎ r 'cd x && echo bg' ⏎ Фон"
+
+
+def test_d4_novyj_zapros_v_tom_zhe_okne_novaya_stroka_direktoru_v_khod():
+    a = O.zhdut_razresheniya([_dlg('cmd X')], {'razr algor work:remlab-a10': {'sig': 'cmd X', 't': 1e6 - 400}}, 1e6)
+    b = O.zhdut_razresheniya([_dlg('cmd Y')], {'razr algor work:remlab-a10': {'sig': 'cmd Y', 't': 1e6 - 400}}, 1e6)
+    assert a[0][0] != b[0][0] and a[0][0].startswith('dir razr algor work:remlab-a10 ')
+
+
+def test_d5_vvod_podpis_po_vsemu_tekstu_i_okna_direktora_bez_enter():
+    dlinnyj = 'x' * 250
+    assert O.vvod_tekst(['❯ ' + dlinnyj + ' a']) != O.vvod_tekst(['❯ ' + dlinnyj + ' b'])      # хвост после 200-го знака виден
+    zapuski = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        zapuski.append(k)
+        return 0
+    for okno_ in ('рабочие:r13', 'common:tg-remlab', 'common:sovetnik-remlab'):
+        s = stroka('algor', okno_, mins=None, n='1', vid='vvod')
+        s['vvod_t'] = '[директор] черновик'
+        sost = {f'vvod algor {okno_}': {'sig': '[директор] черновик', 't': 1e6 - 400}}
+        r = O.neotpravlennyj_vvod([s], zapusk, sost, 1e6)
+        if okno_ == 'рабочие:r13':
+            assert r and r[0]['itog'] == 'Enter нажат' and zapuski
+        else:
+            assert r and r[0]['itog'].startswith('Enter не нажат: окно директора или советника') and len(zapuski) == 1      # новых вызовов нет
+
+
+def test_d8_tsitata_hooka_v_prodolzhenii_otveta_ne_hook_i_esc_ne_idet_v_okno_s_tekstom(fake_tmux):
+    podval = '  ⏵⏵ accept edits on (shift+tab to cycle)'
+    e = ['● Вот пример:', '  ✢ Flambéing… (running Stop hook · 34m 52s)', '', '✻ Cooked for 41s · done 11:30 PM', '❯\xa0', podval]
+    assert O.sostoyanie(e, '23:35')[0] == 'prostoj'
+    nastoyashchij = ['✻ Cooked for 41s · done 11:30 PM', '● Сдал', '✢ Flambéing… (running Stop hook · 34m 52s)', '❯ ', podval]
+    assert O.sostoyanie(nastoyashchij, '23:35')[0] == 'hook'
+    kom = O.komanda_esc('work:remlab-a8')
+    assert vypolnit(fake_tmux, kom, okna='work:remlab-a8', pane='\n'.join(HOOK_34[1:3] + ['❯ набираю ответ', podval])) == 6      # человек печатает — Esc не шлём
+
+
+# ───────────── Z180-n33 1к: доставка (r14, otchet-dostavka Д9–Д14) ─────────────
+def test_d9_kod_3_tolko_dlya_dialoga_vnizu_ekrana_tsitata_i_staryj_dialog_vyshe_vvoda_ne_blokiruyut(fake_tmux):
+    kom = O.komanda_pinka('work:remlab-a8', 'x')
+    prosa = ['● В диалоге внизу пишет Esc to cancel · Tab to amend — это я цитирую', '', '✻ Cooked for 41s · done 11:30 PM', '❯ ']
+    staryj = ['Enter to confirm · Esc to cancel', '(старый диалог, закрыт)', '● работа продолжена', '❯ ']
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(prosa)) == 0 and vypolnit(fake_tmux, kom, pane='\n'.join(staryj)) == 0
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(RAZR_A10[:-2] + [' Esc to cancel · Tab to amend'])) == 3      # настоящий запрос разрешения — 3
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(['Do you trust this folder?', ' ❯ 1. Yes, proceed', '   2. No, exit', ' Enter to confirm · Esc to cancel'])) == 3
+    assert vypolnit(fake_tmux, O.komanda_enter('work:remlab-a8'), pane='\n'.join(prosa)) == 7      # Enter: окно не в диалоге, ввод пуст
+
+
+def test_d10_d11_d14_tekst_s_defisom_tochkoj_s_zapyatoj_i_proverkoj_enter():
+    kom = O.komanda_pinka('work:remlab-a8', '- пункт;')
+    assert 'send-keys -t "$p" -l -- ' in kom and "'- пункт; '" in kom      # «--» от флага, «;» не в конце
+    assert "'пункт.'" in O.komanda_pinka('work:remlab-a8', 'пункт.')      # без «;» текст не меняется
+    assert 'Enter || exit 1; sleep 2;' in kom and kom.count('tmux send-keys -t "$p" Enter') == 2      # Enter, через 2 с проверка: текст остался и хода нет — ещё раз
+
+
+def test_d13_perenos_stroki_v_tekste_dlya_khod_stanovitsya_probelom():
+    zapuski = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        zapuski.append(k)
+        return 0
+    O.pisat_direktoru([('k', 'первая\nвторая\r\nтретья  двойной\xa0пробел')], zapusk, {}, 1e6)
+    assert '\n' not in zapuski[0] and 'первая вторая  третья  двойной\xa0пробел' in zapuski[0]
+
+
+def test_d1_d5_dobavka_prosa_bez_vvoda_nizhe_i_podpis_vvoda_iz_prompt_e():
+    assert O.sostoyanie(['● Цитирую диалог: Esc to cancel · Tab to amend', 'и всё, ввода ниже нет'], '23:35')[0] != 'dialog'      # проза «● » сама по себе не диалог
+    assert O.sostoyanie(['  ⎿  Esc to cancel · Tab to amend', 'и всё, ввода ниже нет'], '23:35')[0] != 'dialog'
+    dlinnyj = 'x' * 250
+    assert O.vvod_tekst([], '❯ ' + dlinnyj + ' a') != O.vvod_tekst([], '❯ ' + dlinnyj + ' b')      # подпись по всему тексту и в ветке с escape-кодами
+
+
+def test_d9_proza_s_esc_to_cancel_bez_vvoda_nizhe_ne_dialog_dlya_bash(fake_tmux):
+    kom = O.komanda_pinka('work:remlab-a8', 'x')
+    assert vypolnit(fake_tmux, kom, pane='● Цитирую: Esc to cancel · Tab to amend\nконец') == 0
+    assert vypolnit(fake_tmux, kom, pane='  ⎿  Esc to cancel · Tab to amend\nконец') == 0

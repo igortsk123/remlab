@@ -53,7 +53,7 @@ OTVET = re.compile(r'❓|жд[уёе]т? (?:ответа|слова|решени
 SZHATIE = re.compile(r'Compacting')
 SUDO = re.compile(r'\[sudo\] (?:password|пароль)|sudo: a password is required|sudo: необходимо ввести пароль')
 SROK = re.compile(r'(?:\bдо|срок|окончани\w*|закончит\w*|\bETA|\beta)\s*[≈~:]?\s*(\d{1,2}):(\d{2})')
-ITOG_KOD = {3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю', 7: 'ввод уже пуст'}
+ITOG_KOD = {8: 'окно директора или советника — решает человек', 3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю', 7: 'ввод уже пуст'}
 PINOK_MIN = 15          # пинок окну — не чаще раза в 15 мин (и между простоями)
 KOPII_PORIG = 10        # копий git в ~/remlab-wt за час (диск pakardev, директор 29.12 21:05)
 KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/null | wc -l'
@@ -144,9 +144,9 @@ HOOK_RAZ_MIN = 15   # Esc окну — не чаще раза в 15 мин
 def hook_zavis(stroki):
     """«✢ Flambéing… (running Stop hook · 34m 52s)» в строке спиннера (не в прозе «● …»): → (имя хука, минуты) если идёт ≥ HOOK_MIN мин, иначе None."""
     best = None
-    for x in stroki:
+    for i, x in enumerate(stroki):
         m1 = HOOK.match(x)
-        if not m1 or m1.group(4) is None:
+        if not m1 or m1.group(4) is None or any(DONE.search(y) for y in stroki[i + 1:]):      # ниже «✻ … done ЧЧ:ММ» — это цитата в продолжении ответа, настоящий спиннер последний (r14 Д8)
             continue
         mins = int(m1.group(2) or 0) * 60 + int(m1.group(3) or 0) + int(m1.group(4)) // 60
         if best is None or mins > best[1]:
@@ -154,19 +154,34 @@ def hook_zavis(stroki):
     return best if best and best[1] >= HOOK_MIN else None
 
 
-BG_PODVAL = re.compile(r'shift\+tab to cycle.*(?:\d+\s+(?:agents?|shells?|tasks?|monitors?)|to manage)')      # подвал при фоновых задачах: «⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents»
-BG_BASH = r'shift\+tab to cycle.*([0-9]+ +(agents?|shells?|tasks?|monitors?)|to manage)'
+BG_PODVAL = re.compile(r'⏵⏵.*(?:\d+\s+(?:agents?|shells?|tasks?|monitors?)|to manage)')      # подвал при фоновых задачах: «⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents»
+BG_BASH = r'⏵⏵.*([0-9]+ +(agents?|shells?|tasks?|monitors?)|to manage)'
 
 
 def rabotaet(stroki):
     """Z180-n33 (директор 21:31): признак работы — ТОЛЬКО спиннер «… (Nm Ns» / «Running… · Ns» / «esc to interrupt» вне кавычек. Слова «Running now», «…ing…» в прозе ответа
     (строки «● …» и их продолжения без таймера) работой не считаются: окно a5 стояло 22 мин невидимо. Строка ответа «● …» признаком не бывает — спиннер её не начинает."""
-    for x in stroki:
-        if x.lstrip().startswith('● '):
+    for i, x in enumerate(stroki):
+        if x.lstrip().startswith('● ') or re.match(r'\s*⎿\s+[^R\s]', x):      # проза «● …» и вывод/цитата «⎿ …» (кроме «⎿ Running…») — не спиннер (r14 Д7)
             continue
         if BG_PODVAL.search(x):      # подвал с фоновыми агентами/шеллами: «esc to interrupt» в нём — про них, не про ход окна (директор 22:12, a5)
             continue
-        if SPINNER.search(x) or ESC_PRERVAT.search(x) or HOOK.match(x):
+        if SPINNER.search(x) or ESC_PRERVAT.search(x) or (HOOK.match(x) and not any(DONE.search(y) for y in stroki[i + 1:])):      # хук-цитата выше «done ЧЧ:ММ» — не ход
+            return True
+    return False
+
+
+PROMPT_VVODA = re.compile(r'^[\s│]*❯(?!\s*\d+\.)')      # строка ввода «❯ …» (пункт запроса «❯ 1. Yes» — не она)
+
+
+def dialog_est(stroki):
+    """Диалог Claude Code (запрос разрешения, выбор, доверие папке) — фраза-признак в последних 12 строках, НЕ в «● »/«⎿ » и без строки ввода «❯» ниже неё: настоящий запрос закрывает
+    поле ввода, а цитата или проза про диалог идёт выше обычной строки ввода (r14 Д1: директор снимает чужой экран и цитирует)."""
+    hv = [x for x in stroki if x.strip()][-12:]
+    for i, x in enumerate(hv):
+        if not any(f in x for f in DIALOG) or x.lstrip().startswith(('● ', '⎿')):
+            continue
+        if not any(PROMPT_VVODA.match(y) for y in hv[i + 1:]):
             return True
     return False
 
@@ -178,7 +193,7 @@ def sostoyanie(tail, seichas_hm, prompt_e=None):
     last = next((x.strip() for x in reversed(stroki) if x.startswith('● ')), '')[:110]
     if VSTAVKA.search(t):
         return 'vstavka', None, last
-    if any(x in t for x in DIALOG):
+    if dialog_est(stroki):
         return 'dialog', None, last
     if any(SZHATIE.search(x) for x in stroki[-12:] if not x.lstrip().startswith('● ')):      # Z180-n33: сжимает контекст — не простой, не будим
         return 'szhatie', None, last
@@ -243,6 +258,7 @@ def ekran_sig(tail):
 
 
 VVOD_NEOTPR_MIN = 2      # набранный текст стоит без изменений дольше 2 мин и без спиннера — не отправлен (директор 22:12: «/compact …» + Enter съела подсказка слэш-команды, a5 стояла 21:43–22:12)
+VVOD_BEZ_ENTER = re.compile(r'(?:^|:)(?:tg-[\w-]+|sovetnik[\w-]*)$')      # окна директора и советника: черновик может быть чужой (владелец) — строка директору, Enter не жмём (r14 Д5)
 VVOD_RAZ_MIN = 10        # Enter окну — не чаще раза в 10 мин
 
 
@@ -251,15 +267,15 @@ def vvod_tekst(tail, prompt_e=None):
     if prompt_e:
         sirov = SGR.sub('', prompt_e)
         i = sirov.find('❯')
-        return sirov[i + 1:].replace('\xa0', ' ').strip()[:200] if i >= 0 else ''
+        return sirov[i + 1:].replace('\xa0', ' ').strip()[:2000] if i >= 0 else ''
     for x in reversed([x for x in tail if x.strip()]):
         if x.startswith('❯'):
-            return x[1:].replace('\xa0', ' ').strip()[:200]
+            return x[1:].replace('\xa0', ' ').strip()[:2000]
     return ''
 
 
 RAZR_MIN = 2        # запрос разрешения Claude Code стоит дольше 2 мин — окно ждёт человека (директор 29.12: a10 стояло на «Do you want to proceed?», команда с &)
-RAZR_VOPROS = re.compile(r'Do you want to (?:proceed|make this edit|create|overwrite|run|allow)[^\n]{0,80}\?', re.I)
+RAZR_VOPROS = re.compile(r'(?:Do you want to|Would you like to) \w+[^\n]{0,80}\?', re.I)
 RAZR_PUNKT = re.compile(r'^[\s│]*(?:❯\s*)?1\.\s+Yes')
 RAMKA = re.compile(r'[│╭╮╰╯─┌┐└┘]')
 
@@ -274,6 +290,9 @@ def razreshenie(tail):
             for x in reversed(stroki[:i]):
                 if x.lstrip().startswith(('● ', '✻ ', '❯ ')) or set(x.strip()) <= set('─━ '):
                     break
+                if x.strip() and set(x.strip()) <= set('╌ '):      # линия под командой: всё, что ниже неё (предупреждение про &, пояснения), в команду не берём
+                    kom = []
+                    continue
                 x = RAMKA.sub(' ', x).strip()
                 if x:
                     kom.append(x)
@@ -301,7 +320,7 @@ def zhdut_razresheniya(stroki, sost, teper):
         if mins < RAZR_MIN:
             continue
         z = f' ({s["z"]})' if s.get('z') else ''
-        rows.append((f'dir razr {s["mashina"]} {s["okno"]}',
+        rows.append((f'dir razr {s["mashina"]} {s["okno"]} {hashlib.md5(kom.encode("utf-8")).hexdigest()[:6]}',
                      f'❗ окно {s["mashina"]} {s["okno"]}{z}: ждёт разрешения Claude Code уже {mins} мин («Do you want to proceed?»), команда: «{kom}» — сам не нажимаю, решает человек'))
     return rows
 
@@ -531,6 +550,9 @@ def tekst_pinka(s, adr):
     return (f'[обход рабочих] окно {kto}' + (f' ({s["z"]})' if s['z'] else '') + f' стоит {s["minuty"]} мин без хода — дай рабочему задачу из плана или погаси окно (владелец TG 792).')
 
 
+DIALOG_AWK = ('{l[NR]=$0} END{s=NR-15; if(s<1)s=1; for(i=s;i<=NR;i++){'
+              'if(l[i] ~ /Enter to confirm|Esc to cancel/ && l[i] !~ /^[[:space:]]*(●|⎿)/){d=1} '
+              'else if(d && l[i] ~ /^[[:space:]│]*❯[[:space:]]*([^0-9[:space:]]|$)/){d=0}} exit !d}')      # диалог внизу экрана (r14 Д9): цитата или старый диалог выше строки ввода — не диалог
 BASH_RABOTA = r'(^[[:space:]]*|[·(] *)esc to interrupt *([)·]|$)|Compacting|… \([0-9]+(m [0-9]+)?s|Running.{0,60}(…|\.\.\.) *(\(|·) *([0-9]+m )?[0-9]+s'      # то же, что rabotaet()+SZHATIE, для bash (код 5)
 
 
@@ -538,10 +560,11 @@ def komanda_pinka(okno, tekst):
     """Строка в окно: нет окна — код 4; диалог выбора — 3 (клавиши выбрали бы пункт); занято или сжимает контекст — 5; в строке ввода набран текст — 6 (Z180-n33: будим только готовое окно); иначе текст + Enter."""
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-            f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
+            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
-            f'tmux send-keys -t "$p" -l {shlex.quote(tekst)} && tmux send-keys -t "$p" Enter')
+            f'tmux send-keys -t "$p" -l -- {shlex.quote(tekst.rstrip() + " " if tekst.rstrip().endswith(";") else tekst)} && tmux send-keys -t "$p" Enter || exit 1; sleep 2; '
+            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi; exit 0')
 
 
 VVOD_BASH = ('tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"')
@@ -551,11 +574,11 @@ def komanda_enter(okno):
     """Enter окну с не отправленным текстом: нет окна — 4; диалог — 3; идёт ход (спиннер) — 5; ввод уже пуст — 7; иначе Enter и, если текст остался (подсказка слэш-команды съела первый), ещё один."""
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-            f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
+            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if ! {VVOD_BASH}; then exit 7; fi; '
             f'tmux send-keys -t "$p" Enter; sleep 2; '
-            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi')
+            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi')
 
 
 def neotpravlennyj_vvod(stroki, zapusk, sost, teper):
@@ -573,7 +596,7 @@ def neotpravlennyj_vvod(stroki, zapusk, sost, teper):
             continue
         if teper - float(e.get('t', 0)) < VVOD_NEOTPR_MIN * 60 or teper - float(e.get('enter_t', 0) or 0) < VVOD_RAZ_MIN * 60:
             continue
-        rc = zapusk(s['mashina'], komanda_enter(s['okno']), '')
+        rc = 8 if VVOD_BEZ_ENTER.search(s['okno']) else zapusk(s['mashina'], komanda_enter(s['okno']), '')
         itog = 'Enter нажат' if rc == 0 else f'Enter не нажат: {ITOG_KOD.get(rc, f"код {rc}")}'
         if rc == 0:
             e['enter_t'] = teper
@@ -588,6 +611,7 @@ def komanda_esc(okno):
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if ! tmux capture-pane -p -t "$p" | tail -14 | grep -qE {shlex.quote(HOOK_BASH)}; then exit 5; fi; '
+            f'if {VVOD_BASH}; then exit 6; fi; '
             f'tmux send-keys -t "$p" Escape')
 
 
@@ -764,7 +788,7 @@ def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
         if teper - float(sost.get(kl, 0) or 0) < raz_min * 60:
             itogi.append((tx, 'недавно писали'))
             continue
-        kom = f'printf "[%s] ИИ-директор %s\\n" "$(date -u +%H:%M)" {shlex.quote(tx)} >> {HOD_FAJL}'
+        kom = f'printf "[%s] ИИ-директор %s\\n" "$(date -u +%H:%M)" {shlex.quote(tx.replace(chr(10), chr(32)).replace(chr(13), chr(32)))} >> {HOD_FAJL}'      # одна запись — одна строка (r14 Д13)
         rc = zapusk('pakardev', kom, '')
         if rc == 0:
             sost[kl] = teper
