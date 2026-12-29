@@ -52,7 +52,7 @@ export async function handleFidy(req: Request, midStr: string, d: Deps = {}): Pr
   try {
     const f = await magazinOf(d, midStr);
     if (!f) return notFoundJson();
-    const body: FidyOtvet = { svezhest: svezhestOf(f.snimok.sdelano, undefined, nowOf(d)), fidy: [buildFid(f.m, f.snimok.fidy[String(f.m.mid)] ?? [])] };
+    const body: FidyOtvet = { svezhest: svezhestOf(f.snimok.sdelano, undefined, nowOf(d)), fidy: [buildFid(f.m, f.snimok.fidy[String(f.m.mid)] ?? [], f.snimok)] };
     return json(body);
   } catch {
     return serverError();
@@ -81,7 +81,7 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
     const rows = snimok?.tovary ?? [];
     const found = filtrTovarov(rows, f.m.mid, z.data);
     if (csv) {
-      const text = toCsv(found.slice(0, CSV_MAX).map(mapTovar));
+      const text = toCsv(found.slice(0, CSV_MAX).map((t) => mapTovar(t, nowOf(d))));
       const day = new Date(nowOf(d)).toISOString().slice(0, 10);
       return new Response(text, {
         headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="tovary-${f.m.magazin.replace(/[^A-Za-z0-9.-]/g, "_")}-${day}.csv"` },
@@ -97,7 +97,7 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
       page: z.data.page,
       per_page: TOVARY_PER_PAGE,
       stranic,
-      items: found.slice(from, from + TOVARY_PER_PAGE).map(mapTovar),
+      items: found.slice(from, from + TOVARY_PER_PAGE).map((t) => mapTovar(t, nowOf(d))),
     };
     return json(body);
   } catch {
@@ -114,7 +114,7 @@ export async function handleKarta(req: Request, midStr: string, id: string, d: D
     const snimok = await readTovary(f.m.mid, dirOf(d));
     const t = snimok?.poId.get(id);
     if (!snimok || !t || t.mid !== f.m.mid) return notFoundJson();
-    const body: TovarKartaOtvet = { svezhest: svezhestOf(f.snimok.sdelano, snimok.sdelano, nowOf(d)), tovar: mapKarta(t, f.m.magazin) };
+    const body: TovarKartaOtvet = { svezhest: svezhestOf(f.snimok.sdelano, snimok.sdelano, nowOf(d)), tovar: mapKarta(t, f.m.magazin, nowOf(d), f.snimok.stili_porog) };
     return json(body);
   } catch {
     return serverError();

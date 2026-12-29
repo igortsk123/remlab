@@ -1,0 +1,31 @@
+{
+  "snyat": "2026-12-29T14:03:00Z",
+  "fidy": [
+    {
+      "mid": 900001, "magazin": "hoff.ru", "fid_url": null, "itog": "shrunk",
+      "zagruzhen_utc": "2026-12-29T11:38:00Z", "uspeshnyj_utc": "2026-12-28T13:13:00Z", "uspeshnyj_prinyato": 16774,
+      "vzyato": 27845, "prinyato": 11131, "dolya_pct": 66.4, "tovarov": 23009, "aktivnyh": 16774, "v_nalichii": 16774, "modelej_dopusheno": 0,
+      "istoriya": [
+        { "data": "2026-12-27", "prinyato": 16774, "itog": "ok" },
+        { "data": "2026-12-28", "prinyato": 16774, "itog": "ok" },
+        { "data": "2026-12-29", "prinyato": 11131, "itog": "shrunk" }
+      ]
+    },
+    {
+      "mid": 99272, "magazin": "tvoydom.ru", "fid_url": "https://tvoydom.example/feed.xml", "itog": "ok",
+      "zagruzhen_utc": "2026-12-29T11:38:00Z", "uspeshnyj_utc": "2026-12-29T11:38:00Z", "uspeshnyj_prinyato": 11727,
+      "vzyato": 57359, "prinyato": 11727, "dolya_pct": 100, "tovarov": 11750, "aktivnyh": 11727, "v_nalichii": 6861, "modelej_dopusheno": 380,
+      "istoriya": [{ "data": "2026-12-29", "prinyato": 11727, "itog": "ok" }]
+    },
+    {
+      "mid": 112923, "magazin": "divan.ru", "itog": "ok",
+      "zagruzhen_utc": "2026-12-29T11:38:00Z", "uspeshnyj_utc": "2026-12-29T11:38:00Z", "uspeshnyj_prinyato": 6629,
+      "vzyato": 10499, "prinyato": 6629, "dolya_pct": 100, "tovarov": 9975, "aktivnyh": 6629, "v_nalichii": 6587, "modelej_dopusheno": 2040
+    },
+    {
+      "mid": 110353, "magazin": "h-f-l.ru", "itog": "stale",
+      "zagruzhen_utc": "2026-11-03T10:40:00Z", "uspeshnyj_utc": "2026-11-03T10:40:00Z", "uspeshnyj_prinyato": 0,
+      "vzyato": 0, "prinyato": 0, "dolya_pct": null, "tovarov": 3, "aktivnyh": 0, "v_nalichii": 0, "modelej_dopusheno": 0
+    }
+  ]
+}

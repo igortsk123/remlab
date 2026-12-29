@@ -7,7 +7,7 @@ import { z } from "zod";
 
 /** Размер страницы товаров (владелец: по 50). */
 export const TOVARY_PER_PAGE = 50;
-/** Порог «прошёл по стилю» (`rules/demo-swap.json: in_style_min`; не утверждён владельцем — на экране подписывать «наш порог»). Баллов в снимке пока нет. */
+/** Порог «прошёл по стилю» (`rules/demo-swap.json: in_style_min`; не утверждён владельцем — на экране подписывать «наш порог»). Баллы и порог берём из снимка (c3, `stili_porog`). */
 export const STIL_POROG = 6.6;
 /** Сколько запусков истории «принято товаров» в карточке фида (график макета). */
 export const ISTORIYA_DNEJ = 30;
@@ -57,6 +57,8 @@ export const magazin = z.object({
   /** Когда последний раз успешно обновлён каталог по этому магазину (ISO UTC); `null` — никогда. */
   obnovlen: z.string().nullable(),
   status: statusMagazina,
+  /** Фид отдал 0 офферов или активных товаров 0 (c3 § 5). У h-f-l.ru: «Давно не обновлялся» + `pusto` — экран показывает оба. */
+  pusto: z.boolean(),
   fidov: z.number().int(),
   /** Адрес магазина для «Сайт ↗». */
   ssylka_sait: z.string().nullable(),
@@ -67,6 +69,8 @@ export const magaziniOtvet = z.object({
   svezhest,
   itogo: z.object({ tovarov: z.number().int(), model_est: z.number().int(), trebuyut_vnimaniya: z.number().int() }),
   magaziny: z.array(magazin),
+  /** Файлы фидов, которым не нашёлся магазин (c3 `fajly_fidov.bez_magazina`): строкой «Фид без магазина: пусто». */
+  fidy_bez_magazina: z.array(z.object({ fid: z.string(), offerov: z.number().int(), data_fajla: z.string().nullable() })),
 });
 export type MagaziniOtvet = z.infer<typeof magaziniOtvet>;
 
@@ -98,6 +102,10 @@ export const fid = z.object({
   bylo: z.number().int(),
   /** Расписание загрузки словами («каждый день 06:00»); `null` — конвейер пока не отдаёт, экран пишет «нет данных». Не выдумываем. */
   raspisanie: z.string().nullable(),
+  /** Ближайший старт ежедневного цикла (ISO UTC); `null` — снимок не отдаёт. */
+  sleduyushchij_start: z.string().nullable(),
+  /** Файл фида: дата файла (как в снимке, часовой пояс не подтверждён), офферов, fresh|stale; `null` — файла не нашли. */
+  fajl: z.object({ data_fajla: z.string().nullable(), offerov: z.number().int(), sostoyanie: z.string() }).nullable(),
   /** Кнопка «Принять всё равно» (владелец TG 735 — остаётся в макете). `false` — приёмки в конвейере ещё нет: экран показывает кнопку с пометкой «скоро». Ручка только читает. */
   prinyat_dostupno: z.boolean(),
   /** Принято / было × 100; `null` — не с чем сравнить. */
@@ -131,8 +139,8 @@ export type Nalichie = z.infer<typeof nalichie>;
 export const sostoyanie = z.enum(["model_est", "goden", "ne_goden", "ne_nuzhna"]);
 export type Sostoyanie = z.infer<typeof sostoyanie>;
 
-/** Одна стадия пути. `tekst` — причина этой стадии словами снимка («ждёт вырезки», «нет габаритов»); `null` — сказать нечего. */
-export const stadiyaTovara = z.object({ stadiya, status: stadiyaStatus, tekst: z.string().nullable() });
+/** Одна стадия пути. `tekst` — причина этой стадии словами снимка («ждёт вырезки», «нет габаритов»); `null` — сказать нечего. `kogda` — время последнего изменения исходной метки стадии (ISO UTC), не «с какого часа в стадии»: подпись «по последней проверке»; `null` — метки нет. */
+export const stadiyaTovara = z.object({ stadiya, status: stadiyaStatus, tekst: z.string().nullable(), kogda: z.string().nullable() });
 export type StadiyaTovara = z.infer<typeof stadiyaTovara>;
 
 export const tovar = z.object({
@@ -244,15 +252,23 @@ export const snimokMagazin = z.object({
   sostoyaniya: z.object({ model_est: z.number(), goden_net_modeli: z.number(), ne_goden: z.number(), ne_nuzhna: z.number() }),
   obnovlen: z.string().nullable(),
   status: z.enum(["ok", "karantin", "ustarel", "net_zapuskov"]),
+  pusto: z.boolean().default(false),
   fidov: z.number().default(1),
   zapuskov: z.number().default(0),
   posledniy_zapusk: snimokZapusk.nullable().default(null),
 });
 export type SnimokMagazin = z.infer<typeof snimokMagazin>;
 
+/** Расписание ежедневного цикла (c3: cron pakardev `40 10 * * *`, загрузка в базу около 11:30). */
+export const snimokRaspisanie = z.object({ cron: z.string(), posledniaya_zagruzka: z.string().nullable().default(null), sleduyushchij_start: z.string().nullable().default(null), zagruzka_okolo: z.string().nullable().default(null) });
+export const snimokFajlFida = z.object({ fid: z.string(), sostoyanie: z.string(), offerov: z.number(), data_fajla: z.string().nullable().default(null), mids: z.array(z.number()).default([]), bez_magazina: z.boolean().default(false) });
+
 /** `magaziny.json` — раз в час. `fidy` — запуски по mid, новые первыми. */
 export const snimokMagaziny = z.object({
   sdelano: z.string(),
+  raspisanie: snimokRaspisanie.nullable().default(null),
+  fajly_fidov: z.array(snimokFajlFida).default([]),
+  stili_porog: z.number().default(STIL_POROG),
   magaziny: z.array(snimokMagazin),
   fidy: z.record(z.string(), z.array(snimokZapusk)).default({}),
 });
@@ -260,7 +276,7 @@ export type SnimokMagaziny = z.infer<typeof snimokMagaziny>;
 
 /** Знак стадии в снимке: ok ✅ · fail ❌ · wip ⏳ · wait ○ · na — (не нужна). */
 export const snimokZnak = z.enum(["ok", "fail", "wip", "wait", "na"]);
-export const snimokStadiya = z.object({ znak: snimokZnak, prichina: z.string().default("") });
+export const snimokStadiya = z.object({ znak: snimokZnak, prichina: z.string().default(""), s: z.string().nullable().default(null) });
 
 export const snimokTovar = z.object({
   mid: z.number().int(),
@@ -277,6 +293,10 @@ export const snimokTovar = z.object({
   foto: z.string().nullable().default(null),
   ssylka: z.string().nullable().default(null),
   stil: z.string().nullable().default(null),
+  /** Баллы по шести стилям (ключи — русские названия), `{}` — «ждёт оценки»; сырые, не калиброванные (c3). */
+  stili: z.record(z.string(), z.number()).default({}),
+  stili_goden: z.array(z.string()).default([]),
+  zamechanie: z.string().default(""),
   stadii: z.object({ vybor: snimokStadiya, zagruzka: snimokStadiya, gabarity: snimokStadiya, stili: snimokStadiya, model: snimokStadiya }),
   dostig: z.number().default(0),
   sostoyanie: z.enum(["model_est", "goden_net_modeli", "ne_goden", "ne_nuzhna"]),

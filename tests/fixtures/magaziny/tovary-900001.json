@@ -8,9 +8,10 @@
       "name": "Диван угловой «Монреаль»", "rol": "диван", "price": 64990, "status": "active", "nalichie": "in_stock",
       "proverka": "2026-12-28 15:56:00+00", "videli": "2026-12-29", "foto": "//imgng.example/80412311/big.jpg",
       "ssylka": "https://hoff.ru/catalog/80412311/?erid=abc", "stil": "современный",
+      "stili": { "сканди": 6.0, "современный": 8.2, "минимализм": 6.9, "лофт": 6.6, "неоклассика": 4.1, "джапанди": 6.5 }, "stili_goden": ["современный", "минимализм", "лофт"],
       "stadii": {
         "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
-        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "ok", "prichina": "" }
+        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "ok", "prichina": "", "s": "2026-12-20 10:00:00+00" }
       },
       "dostig": 5, "sostoyanie": "model_est", "prichina": "",
       "vedomost": { "etap": 10, "itog": "done", "kod": "on_site", "ogrehi": ["stock_unconfirmed", "photo_not_assessed", "brand_new_code"] }, "v_3d": true
@@ -32,6 +33,7 @@
       "name": "Ковёр «Лофт» 200×300", "rol": "ковёр", "price": 8990, "status": "active", "nalichie": "in_stock",
       "proverka": null, "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/70001.jpg",
       "ssylka": "https://hoff.ru/catalog/70001/", "stil": "лофт",
+      "stili": { "сканди": 3.0, "современный": 5.5, "минимализм": 4.0, "лофт": 9.0, "неоклассика": 2.0, "джапанди": 3.5 }, "stili_goden": ["лофт"],
       "stadii": {
         "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
         "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "na", "prichina": "модель не нужна" }
@@ -83,7 +85,7 @@
         "vybor": { "znak": "fail", "prichina": "нет в наличии" }, "zagruzka": { "znak": "wait", "prichina": "" }, "gabarity": { "znak": "wait", "prichina": "" },
         "stili": { "znak": "wait", "prichina": "" }, "model": { "znak": "ok", "prichina": "" }
       },
-      "dostig": 0, "sostoyanie": "model_est", "prichina": "нет в наличии",
+      "dostig": 0, "sostoyanie": "model_est", "prichina": "", "zamechanie": "нет в наличии",
       "vedomost": { "etap": 10, "itog": "done", "kod": "on_site", "ogrehi": ["stock_out"] }, "v_3d": false
     },
     { "mid": 900001, "eid": "bad-row", "status": "active" }

@@ -78,6 +78,8 @@ describe("GET /magaziny", () => {
     expect(by("tvoydom.ru")).toMatchObject({ aktivnyh: 11727, v_nalichii: 6852, model_est: 740 });
     expect(by("mdm-complect.ru").v_nalichii).toBeNull();   // фид наличие не отдаёт — «нет данных», не 0
     expect(by("h-f-l.ru")).toMatchObject({ aktivnyh: 0, v_nalichii: 0, obnovlen: null });   // активных нет — честный 0
+    expect(b.fidy_bez_magazina).toEqual([{ fid: "e2fccbea46", offerov: 0, data_fajla: "2026-12-29 13:10" }]);
+    expect([by("h-f-l.ru").pusto, by("pustoj.example").pusto, by("divan.ru").pusto]).toEqual([true, true, false]);   // h-f-l: «Давно не обновлялся» и пусто сразу
     expect(by("divan.ru")).not.toHaveProperty("v3d");
     expect(by("divan.ru")).not.toHaveProperty("nalichie");
   });
@@ -130,6 +132,7 @@ describe("GET /magaziny/[mid]/fidy", () => {
       id: "900001-1", url: null, zagruzhen: "2026-12-29T11:38:39.238Z", itog: "shrunk", karantin: true, prinuditelno: false, magazin: 900001,
       vzyato: 27845, prinyato: 11131, bylo: 16774, dolya_pct: 66.4, porog_pct: 70, tovarov: 23009,
       poslednij_uspeshnyj: { kogda: "2026-12-28T13:13:09.936Z", prinyato: 16774 },
+      fajl: { data_fajla: "2026-12-29 13:18", offerov: 27845, sostoyanie: "fresh" },
     });
     expect(b.fidy[0]!.istoriya.map((h) => [h.data, h.itog])).toEqual([["2026-12-27", "ok"], ["2026-12-28", "ok"], ["2026-12-29", "shrunk"]]);
   });
@@ -140,7 +143,9 @@ describe("GET /magaziny/[mid]/fidy", () => {
     const old = fidyOtvet.parse(await (await handleFidy(get("/"), "110353", admin)).json()).fidy[0]!;
     expect(old).toMatchObject({ itog: "stale", zagruzhen: "2026-11-03T10:40:49.591Z", dolya_pct: null, poslednij_uspeshnyj: { kogda: null, prinyato: null } });
     const none = fidyOtvet.parse(await (await handleFidy(get("/"), "777001", admin)).json()).fidy[0]!;
-    expect([ok, old, none].map((f) => [f.raspisanie, f.prinyat_dostupno])).toEqual([[null, false], [null, false], [null, false]]);
+    const rasp = "каждый день в 10:40 по Лондону; загрузка: через ≈1 ч после старта; 26–29.12: 11:17–13:13";
+    expect([ok, old, none].map((f) => [f.raspisanie, f.sleduyushchij_start, f.prinyat_dostupno])).toEqual(Array(3).fill([rasp, "2026-12-30T10:40:00.000Z", false]));
+    expect([ok.fajl, old.fajl]).toEqual([null, null]);
     expect(none).toMatchObject({ itog: "net_zapuskov", zagruzhen: null, karantin: false, istoriya: [], vzyato: 0 });
   });
 
@@ -178,7 +183,7 @@ describe("GET /magaziny/[mid]/tovary", () => {
     const { b } = await list();
     const by = (id: string) => b!.items.find((x) => x.id === `900001_${id}`)!;
     expect(by("80455120").prichina).toBe("ждёт поворота +2");
-    expect(by("80455120").put3d[4]).toEqual({ stadiya: "model", status: "net", tekst: "ждёт поворота +2" });
+    expect(by("80455120").put3d[4]).toEqual({ stadiya: "model", status: "net", tekst: "ждёт поворота +2", kogda: null });
     expect(by("70002").prichina).toBe("пропал из фида");
     expect(by("70002").put3d.map((s) => s.status)).toEqual(["net", "ne_doshel", "ne_doshel", "ne_doshel", "ne_doshel"]);
     expect(by("70004").put3d.map((s) => s.status)).toEqual(["ok", "ok", "ok", "ok", "zhdet"]);
@@ -279,7 +284,7 @@ describe("GET /magaziny/[mid]/tovary/[id]", () => {
   const card = async (mid: string, id: string) => handleKarta(get("/x"), mid, id, admin);
   const body = async (id: string) => tovarKartaOtvet.parse(await (await card(HOFF, id)).json()).tovar;
 
-  it("карточка готового: тип, главный стиль, наличие, ссылка на 3D, замечания словами; баллы, габариты, возраст — null", async () => {
+  it("карточка готового: тип, главный стиль, наличие, ссылка на 3D, замечания словами; баллы по стилям, возраст; габаритов в снимке нет", async () => {
     const r = await card(HOFF, "900001_80412311");
     expect(r.status).toBe(200);
     const o = tovarKartaOtvet.parse(await r.json());
@@ -291,7 +296,14 @@ describe("GET /magaziny/[mid]/tovary/[id]", () => {
       zamechaniya: ["наличие не проверено", "ждёт оценки фото", "причина: brand_new_code"],
     });
     // баллов по стилям, габаритов, возраста в этапе снимок не отдаёт: элементы экрана остаются, данные — null («нет данных»), не выдуманные числа
-    expect(o.tovar).toMatchObject({ stili: null, gabarity: null, vozrast_v_etape_dnej: null });
+    expect(o.tovar).toMatchObject({ gabarity: null, vozrast_v_etape_dnej: 9 });   // модель: метка 20.12 10:00 → 9 суток к 29.12 17:00; габаритов в снимке нет
+    expect(o.tovar.stili).toEqual({
+      porog: 6.6, ocenen_kogda: null,
+      ocenki: [
+        { stil: "sovremennyj", ocenka: 8.2, proshel: true }, { stil: "minimalizm", ocenka: 6.9, proshel: true }, { stil: "neoklassika", ocenka: 4.1, proshel: false },
+        { stil: "skandi", ocenka: 6, proshel: false }, { stil: "dzhapandi", ocenka: 6.5, proshel: false }, { stil: "loft", ocenka: 6.6, proshel: true },   // ровно на пороге — прошёл
+      ],
+    });
   });
 
   it("не годен: все причины допуска по порядку справочника, код как есть + фраза; неизвестный — «причина: код»", async () => {
@@ -303,6 +315,8 @@ describe("GET /magaziny/[mid]/tovary/[id]", () => {
     ]);
     expect(t.ssylka_3d).toBeNull();
     expect(t.stil).toBeNull();
+    expect(t.stili).toBeNull();   // баллов нет («ждёт оценки») — не нули, а «нет данных»
+    expect(t.vozrast_v_etape_dnej).toBeNull();   // у стадии «модель» метки нет
     expect(t.nalichie_svedeniya.osnovanie).toBe("fid");   // карточкой не проверяли, наличие — по фиду
   });
 

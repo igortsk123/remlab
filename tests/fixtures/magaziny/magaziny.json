@@ -1,5 +1,11 @@
 {
   "sdelano": "2026-12-29T16:07:14+00:00",
+  "raspisanie": { "cron": "40 10 * * *", "poyas": "UTC (зимой = Лондон)", "posledniaya_zagruzka": "2026-12-29 11:38:39.23822+00", "sleduyushchij_start": "2026-12-30T10:40+00:00", "zagruzka_okolo": "через ≈1 ч после старта; 26–29.12: 11:17–13:13" },
+  "fajly_fidov": [
+    { "fid": "hoff", "sostoyanie": "fresh", "offerov": 27845, "data_fajla": "2026-12-29 13:18", "mids": [900001], "bez_magazina": false },
+    { "fid": "e2fccbea46", "sostoyanie": "fresh", "offerov": 0, "data_fajla": "2026-12-29 13:10", "mids": [], "bez_magazina": true }
+  ],
+  "stili_porog": 6.6,
   "magaziny": [
     {
       "mid": 900001, "magazin": "hoff.ru", "tovarov": 23009, "aktivnyh": 16774, "v_nalichii": 0, "v_3d": 0,
@@ -28,13 +34,13 @@
     {
       "mid": 110353, "magazin": "h-f-l.ru", "tovarov": 3, "aktivnyh": 0, "v_nalichii": 0, "v_3d": 0,
       "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 3, "ne_nuzhna": 0 },
-      "obnovlen": null, "status": "ustarel", "fidov": 1, "zapuskov": 60,
+      "obnovlen": null, "status": "ustarel", "pusto": true, "fidov": 1, "zapuskov": 60,
       "posledniy_zapusk": { "data": "2026-11-03", "vremya": "2026-11-03 10:40:49.591177+00", "vzyato": 1269, "prinyato": 0, "dubli": 0, "bylo": 0, "procent": null, "itog": "ok", "karantin": false, "prinuditelno": false }
     },
     {
       "mid": 777002, "magazin": "pustoj.example", "tovarov": 0, "aktivnyh": 0, "v_nalichii": 0, "v_3d": 0,
       "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 0, "ne_nuzhna": 0 },
-      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "fidov": 1, "zapuskov": 5,
+      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "pusto": true, "fidov": 1, "zapuskov": 5,
       "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 10, "prinyato": 0, "dubli": 0, "bylo": 0, "procent": null, "itog": "ok", "karantin": false, "prinuditelno": false }
     },
     {

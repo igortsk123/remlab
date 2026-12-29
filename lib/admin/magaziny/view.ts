@@ -5,6 +5,8 @@
 import {
   ISTORIYA_DNEJ,
   POROG_KARANTINA_PCT,
+  STIL_POROG,
+  STILI,
   STADII,
   type Fid,
   type ItogFida,
@@ -72,7 +74,8 @@ export function mapMagazin(m: SnimokMagazin): Magazin {
     sostoyaniya: { model_est: m.sostoyaniya.model_est, goden: m.sostoyaniya.goden_net_modeli, ne_goden: m.sostoyaniya.ne_goden, ne_nuzhna: m.sostoyaniya.ne_nuzhna },
     ne_godny: m.sostoyaniya.ne_goden,
     obnovlen: toIso(m.obnovlen),
-    status: m.status === "ok" && m.aktivnyh === 0 && m.zapuskov > 0 ? "Пусто" : STATUS_OF[m.status],
+    status: m.status === "ok" && m.pusto ? "Пусто" : STATUS_OF[m.status],
+    pusto: m.pusto,
     fidov: m.fidov,
     ssylka_sait: `https://${m.magazin}`,
   };
@@ -90,10 +93,19 @@ export function buildMagaziny(s: SnimokMagaziny | null, now: number): MagaziniOt
       trebuyut_vnimaniya: magaziny.filter((m) => m.status !== "Успех").length,
     },
     magaziny,
+    fidy_bez_magazina: (s?.fajly_fidov ?? []).filter((f) => f.bez_magazina).map((f) => ({ fid: f.fid, offerov: f.offerov, data_fajla: f.data_fajla })),
   };
 }
 
 // ── Фиды ────────────────────────────────────────────────────────────────────
+
+/** Расписание словами: «каждый день в 10:40 по Лондону; загрузка: …» (из крона снимка); крон не вида «M H * * *» показываем как есть. */
+export function raspisanieText(r: SnimokMagaziny["raspisanie"]): string | null {
+  if (!r) return null;
+  const c = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(r.cron.trim());
+  const kogda = c ? `каждый день в ${c[2]!.padStart(2, "0")}:${c[1]!.padStart(2, "0")} по Лондону` : `по расписанию ${r.cron}`;
+  return r.zagruzka_okolo ? `${kogda}; загрузка: ${r.zagruzka_okolo}` : kogda;
+}
 
 function itogOf(m: SnimokMagazin, z: SnimokZapusk | undefined): ItogFida {
   if (m.status === "ustarel") return "stale";
@@ -106,7 +118,8 @@ function itogOf(m: SnimokMagazin, z: SnimokZapusk | undefined): ItogFida {
 const itogZapuska = (z: SnimokZapusk): ItogFida => (z.karantin || z.itog === "shrunk" ? "shrunk" : "ok");
 
 /** Фид магазина по запускам (новые первыми). Снимок описывает один фид на магазин (`fidov` = 1); адрес файла фида он не отдаёт. */
-export function buildFid(m: SnimokMagazin, runs: SnimokZapusk[]): Fid {
+export function buildFid(m: SnimokMagazin, runs: SnimokZapusk[], shapka?: Pick<SnimokMagaziny, "raspisanie" | "fajly_fidov">): Fid {
+  const fajl = shapka?.fajly_fidov.find((f) => f.mids.includes(m.mid));
   const last = runs[0] ?? m.posledniy_zapusk ?? undefined;
   const obn = toIso(m.obnovlen);
   const uspeshnyj = obn ? runs.find((r) => toIso(r.vremya) === obn) : undefined;
@@ -118,7 +131,9 @@ export function buildFid(m: SnimokMagazin, runs: SnimokZapusk[]): Fid {
     itog: itogOf(m, last),
     karantin: !!last && (last.karantin || last.itog === "shrunk"),
     prinuditelno: last?.prinuditelno ?? false,
-    raspisanie: null,   // снимок расписание не отдаёт — экран «нет данных»
+    raspisanie: raspisanieText(shapka?.raspisanie ?? null),
+    sleduyushchij_start: toIso(shapka?.raspisanie?.sleduyushchij_start),
+    fajl: fajl ? { data_fajla: fajl.data_fajla, offerov: fajl.offerov, sostoyanie: fajl.sostoyanie } : null,
     prinyat_dostupno: false,   // приёмки «принять всё равно» в конвейере пока нет
     magazin: m.mid,
     vzyato: last?.vzyato ?? 0,
@@ -146,23 +161,32 @@ export function previewOf(t: SnimokTovar): string | null {
   return /^https?:\/\//i.test(abs) ? abs : null;
 }
 
-export function mapTovar(t: SnimokTovar): Tovar {
+/** Сколько дней назад менялась исходная метка текущей стадии (первая не пройденная, иначе «модель»). Это «по последней проверке», не «с какого часа в стадии» (c3 § 4); нет метки или времени «сейчас» — null. */
+export function vozrastDnej(t: SnimokTovar, now: number | undefined): number | null {
+  if (now === undefined) return null;
+  const st = STADII.find((s) => t.stadii[s].znak !== "ok") ?? "model";
+  const iso = toIso(t.stadii[st].s);
+  return iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86_400_000)) : null;
+}
+
+export function mapTovar(t: SnimokTovar, now?: number): Tovar {
   const sost = SOSTOYANIE[t.sostoyanie];
   const tekst = t.prichina.trim() || null;
+  const zam = t.zamechanie.trim() || tekst;
   return {
     id: t.model_id,
     nazvanie: t.name,
-    artikul: t.article,
+    artikul: t.article || null,
     cena: t.price,
     preview: previewOf(t),
-    vozrast_v_etape_dnej: null,   // снимок возраст в этапе пока не отдаёт
+    vozrast_v_etape_dnej: vozrastDnej(t, now),
     fid: fidIdOf(t.mid),
     nalichie: NALICHIE[t.nalichie],
-    put3d: STADII.map((stadiya) => ({ stadiya, status: STADIYA[t.stadii[stadiya].znak], tekst: t.stadii[stadiya].prichina.trim() || null })),
+    put3d: STADII.map((stadiya) => ({ stadiya, status: STADIYA[t.stadii[stadiya].znak], tekst: t.stadii[stadiya].prichina.trim() || null, kogda: toIso(t.stadii[stadiya].s) })),
     sostoyanie: sost,
     // у «Модель есть» то, что снимок называет причиной, — замечание (c2 п.3)
     prichina: sost === "model_est" ? null : tekst,
-    zamechanie: sost === "model_est" ? tekst : null,
+    zamechanie: sost === "model_est" ? zam : null,
     ssylka_sait: t.ssylka,
   };
 }
@@ -185,8 +209,19 @@ export function filtrTovarov(rows: SnimokTovar[], mid: number, f: Filtr): Snimok
 
 const STATUS_KATALOGA = new Set(["active", "missing", "archived"]);
 
-export function mapKarta(t: SnimokTovar, fidDomain: string): TovarKarta {
-  const base = mapTovar(t);
+/** Баллы по шести стилям (сырые) и порог; пустой словарь — «ждёт оценки», то есть null: экран пишет «нет данных», не нули. */
+export function stiliOf(t: SnimokTovar, porog: number): TovarKarta["stili"] {
+  const ocenki = (Object.keys(STIL_KEY) as string[]).map((ru) => {
+    const v = t.stili[ru];
+    return { stil: STIL_KEY[ru]!, ocenka: v ?? null, proshel: v === undefined ? null : v >= porog };
+  });
+  if (ocenki.every((o) => o.ocenka === null)) return null;
+  const order = STILI.map((k) => ocenki.find((o) => o.stil === k)!);
+  return { porog, ocenki: order, ocenen_kogda: null };
+}
+
+export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog: number = STIL_POROG): TovarKarta {
+  const base = mapTovar(t, now);
   const kod = t.vedomost.kod || null;
   // не годен / ждёт модели — причины из кода этапа; «модель не допущена» — все коды допуска по порядку справочника
   let prichiny: { kod: string; fraza: string }[] = [];
@@ -198,7 +233,7 @@ export function mapKarta(t: SnimokTovar, fidDomain: string): TovarKarta {
     ...base,
     tip: t.rol,
     gabarity: null,   // снимок размеров не отдаёт (c3 § 5.3)
-    stili: null,   // и баллов по шести стилям не отдаёт
+    stili: stiliOf(t, porog),
     stil: STIL_KEY[(t.stil ?? "").toLocaleLowerCase("ru")] ?? null,
     nalichie_svedeniya: { osnovanie: t.proverka ? "kartochka" : t.nalichie === "unknown" ? "net" : "fid", provereno_kogda: toIso(t.proverka), fid_videl_kogda: toIso(t.videli) },
     status_kataloga: STATUS_KATALOGA.has(t.status) ? (t.status as TovarKarta["status_kataloga"]) : "active",

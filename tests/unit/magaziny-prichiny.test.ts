@@ -77,6 +77,7 @@ describe("toIso", () => {
     expect(toIso("2026-12-29T16:07:14+00:00")).toBe("2026-12-29T16:07:14.000Z");
     expect(toIso("2026-12-29 18:00:00+02")).toBe("2026-12-29T16:00:00.000Z");
     expect(toIso("2026-12-29")).toBe("2026-12-29T00:00:00.000Z");
+    expect(toIso("2026-12-30T10:40+00:00")).toBe("2026-12-30T10:40:00.000Z");
     for (const bad of ["давно", "", null, undefined, "2026-13-45 99:00:00"]) expect(toIso(bad)).toBeNull();
   });
 });
