@@ -37,6 +37,15 @@ DNEJ_ZAPROSA = 8            # счёт читаем за 8 суток: запа�
 HRANIM_DNEJ = 21            # наш расчёт прошлых дней храним столько суток
 STAROST_DANNYH_S = 2 * 3600 + 600   # старше — экран пишет «данные устарели»
 ARM = CZ.ARM
+NACHALO_PERIODA = date(2026, 12, 21)          # старт кредита (владелец TG 5929/5930): «весь период» считаем отсюда
+
+# Владелец 29.12 (TG 844/846): расход считаем САМИ — потребление × тарифы, а не по счёту Azure (он опаздывает). Службы с постоянной ценой часа — по тарифу,
+# часы с 00:00 UTC. Тарифы — розничный прайс Azure (Швеция, Linux), СВЕРЕНЫ со счётом закрытых суток 28.12 до цента:
+# API Management Developer 0,0658 × 24 = 1,58 · AI Search Basic 0,101 × 24 = 2,42 · App Service B3 Linux 0,071 × 24 = 1,70 ·
+# Container Registry Premium 1,6666/сут + Basic 0,1666/сут = 0,0763 в час (1,83 + хранение) · Front Door Standard 35/мес ÷ (24 × 31) = 0,04704.
+# Службы с платой по использованию (GPT, хранилище, чтение листов, функции) — не здесь: GPT — по журналу токенов, остальные — по ставке закрытого дня.
+TARIF_SLUZHB = {'API Management': 0.0658, 'Azure Cognitive Search': 0.101, 'Azure App Service': 0.071,
+                'Container Registry': round(1.6666 / 24 + 0.1666 / 24, 4), 'Azure Front Door Service': round(35.0 / (24 * 31), 5)}
 
 # цена часа машины, долл.; размеры CPU — один источник со сторожем (remlab_guard.CPU_RAZMERY); прочие размеры — не считаем сами (ставка по счёту)
 try:
@@ -44,8 +53,9 @@ try:
     CENA_CHASA = dict(_RG.CPU_RAZMERY)
 except Exception:  # noqa: BLE001 — без сторожа рядом (тест вне /opt) — свой короткий список
     CENA_CHASA = {'Standard_D8as_v5': 0.368, 'Standard_D16as_v5': 0.736, 'Standard_D32as_v5': 1.472}
+CENA_CHASA.setdefault('Standard_D2as_v5', 0.092)      # z155-stend: прайс Azure 0,092 в час (1/8 от D16as_v5)
 
-METOD_PODPISI = {'zhurnal': 'по нашему журналу', 'chasy': 'часы × цена', 'stavka': 'по ставке последнего дня', 'raschet': 'наш расчёт',
+METOD_PODPISI = {'zhurnal': 'по нашему журналу', 'chasy': 'часы × цена', 'tarif': 'тариф × часы', 'stavka': 'по ставке последнего дня', 'raschet': 'наш расчёт',
                  'schet': 'по счёту Azure', 'net': 'нет данных'}
 
 
@@ -62,7 +72,8 @@ def schet_po_dnyam(az, oblast: str, now: datetime) -> dict:
     """{ГГГГ-ММ-ДД: {служба Azure: долл. CostUSD}} за последние 8 суток (UTC). Один запрос, при 429 — повторы CZ.povtor (3 попытки, ≤20 с).
     Не 200 → CZ.NeChitaetsya с кодом."""
     spat = getattr(az, 'spat', None) or __import__('time').sleep
-    nachalo = (now.astimezone(timezone.utc) - timedelta(days=DNEJ_ZAPROSA - 1)).strftime('%Y-%m-%dT00:00:00Z')
+    dnej_zaprosa = max(DNEJ_ZAPROSA, (now.astimezone(timezone.utc).date() - NACHALO_PERIODA).days + 1)     # весь период с 21.12, не только 8 суток
+    nachalo = (now.astimezone(timezone.utc) - timedelta(days=dnej_zaprosa - 1)).strftime('%Y-%m-%dT00:00:00Z')
     konec = now.astimezone(timezone.utc).strftime('%Y-%m-%dT23:59:59Z')
     telo = {'type': 'ActualCost', 'timeframe': 'Custom', 'timePeriod': {'from': nachalo, 'to': konec},
             'dataset': {'granularity': 'Daily',
@@ -124,6 +135,27 @@ def stavka_poslednego_dnya(schet: dict, imya: str, segodnya: str) -> float | Non
     return None
 
 
+def period_itogo(schet: dict, prev_raschet: dict, servisy: dict, segodnya: str) -> dict:
+    """Весь период с 21.12: по каждому дню — наш расчёт (сегодня — из servisy; прошлые — запись прежних снимков), нет записи — закрытый день по счёту.
+    {'ot': ДАТА, 'itogo': долл., 'dnej_nash': сколько дней нашим расчётом, 'dnej_schet': сколько по счёту}."""
+    itog, nash, po_schetu = 0.0, 0, 0
+    d = NACHALO_PERIODA
+    konec = date.fromisoformat(segodnya)
+    while d <= konec:
+        k = d.isoformat()
+        if k == segodnya:
+            itog += sum(float((v['dni'].get(k) or {}).get('usd') or 0) for v in servisy.values())
+            nash += 1
+        elif prev_raschet.get(k):
+            itog += sum(float(x) for x in prev_raschet[k].values())
+            nash += 1
+        else:
+            itog += sum(float(x) for x in (schet.get(k) or {}).values())
+            po_schetu += 1
+        d += timedelta(days=1)
+    return {'ot': NACHALO_PERIODA.isoformat(), 'itogo': round(itog, 4), 'dnej_nash': nash, 'dnej_schet': po_schetu}
+
+
 def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: dict, now: datetime) -> dict:
     """Чистая сборка снимка. `gpt_po_dnyam` — {ГГГГ-ММ-ДД: долл. или None} по нашему журналу; `prev` — прошлый снимок (для нашего расчёта прошлых дней)."""
     segodnya = now.astimezone(timezone.utc).strftime('%Y-%m-%d')
@@ -143,6 +175,11 @@ def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: di
                     continue
                 if imya == 'Virtual Machines' and mash is not None:
                     po_dnyam[d] = {'usd': round(max(mash, float(sch or 0)), 4), 'metod': 'chasy'}
+                    continue
+                tarif = TARIF_SLUZHB.get(imya)
+                if tarif is not None:
+                    chasy = now.astimezone(timezone.utc).hour + now.astimezone(timezone.utc).minute / 60.0
+                    po_dnyam[d] = {'usd': round(tarif * chasy, 4), 'metod': 'tarif'}
                     continue
                 st = stavka_poslednego_dnya(schet, imya, segodnya)
                 if st is not None:
@@ -171,7 +208,8 @@ def sobrat(prev: dict | None, schet: dict, resursy: list[dict], gpt_po_dnyam: di
         t = r.get('type', '')
         rabotaet.append({'imya': r.get('name') or '?', 'tip': t, 'podpis': (CZ.RABOTAET.get(t) or ('', ()))[0] or t,
                          'razmer': r.get('razmer') or '', 'kolvo': r.get('kolvo') or 1, 'usd_chas': CENA_CHASA.get(r.get('razmer') or '')})
-    return {'v': VERSIYA, 'sobrano': utc_stroka(now), 'dni': dni, 'segodnya': segodnya, 'servisy': servisy, 'rabotaet': rabotaet,
+    period = period_itogo(schet, prev_raschet, servisy, segodnya)
+    return {'v': VERSIYA, 'sobrano': utc_stroka(now), 'dni': dni, 'segodnya': segodnya, 'servisy': servisy, 'rabotaet': rabotaet, 'period': period,
             'mashiny_bez_ceny': mash_bez, 'dni_raschet': prev_raschet,
             'schet_azure_segodnya': round(sum(float(v) for v in (schet.get(segodnya) or {}).values()), 4),
             'popytka': utc_stroka(now), 'oshibka': None}

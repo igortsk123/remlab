@@ -179,13 +179,17 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None, mesyac:
         strok += ['', f'**{nazv} — всего ≈{vs[k]:.0f} долл.**'] + [t for _x, t in sorted(sp[k], key=lambda p: -p[0])]
     if nuli:
         strok.append(f'(без расхода за {len(dni)} дн.: {nuli} сервисов)')
-    strok.append('≈ — наш расчёт по часам работы, без ≈ — счёт Azure (он опаздывает до суток).')
+    pr = sn.get('period') or {}
+    if pr.get('itogo') is not None:
+        strok += ['', f'**Весь период с {pr["ot"][8:10]}.{pr["ot"][5:7]} — всего ≈{float(pr["itogo"]):.0f} долл.**']
+    strok.append('≈ — наш расчёт: часы работы × тариф, GPT по журналу токенов; без ≈ — счёт Azure (он опаздывает до суток).')
     strok += mesyac or []
     strok += sem_servisov_stroki(sn) + nagruzka_stroki(sn)
     strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), 'API чтения — ' + CHR.stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в суммах выше они не входят)']
     a = sn.get('azure') or {}
-    strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')
-              + ' — для сверки, не главное число.']
+    nash, schet_s = float(vs['seg']), float(sn.get('schet_azure_segodnya') or 0)
+    rash = (f'; расхождение {abs(nash - schet_s) / nash * 100:.0f} %' if nash > 0.005 else '')
+    strok += ['', 'Сверка со счётом Azure за сегодня (он опаздывает до суток): ' + f'{schet_s:.2f}'.replace('.', ',') + rash + ' — только проверка, главное число — наш расчёт.']
     if a:
         strok.append(f'Запросов к Azure в последнем обходе: {a.get("zaprosov", 0)}, ответов «слишком часто»: {a.get("r429", 0)}.')
     if sn.get('mashiny_bez_ceny'):

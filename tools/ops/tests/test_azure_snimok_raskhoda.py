@@ -76,6 +76,38 @@ def test_proshlye_dni_beryom_nash_raschet_esli_est():
     assert sn['dni_raschet']['2026-12-28']['Foundry Models'] == 12.5                  # сегодняшний итог записан в историю
 
 
+def test_sluzhby_s_postoyannoj_cenoj_schitayutsya_po_tarifu_a_ne_po_schetu():
+    """Владелец 29.12 (TG 844/846): расход — потребление × тариф. API Management Developer 0,0658 долл./ч × 18 ч = 1,18; счёт за сегодня (0,1) его не определяет."""
+    schet = {'2026-12-27': {'API Management': 1.5792, 'Azure Cognitive Search': 2.424},
+             '2026-12-28': {'API Management': 0.1, 'Azure Cognitive Search': 0.1}}
+    sn = SN.sobrat(None, schet, [VM], GPT, T0)
+    apim = sn['servisy']['API Management']['dni']['2026-12-28']
+    assert apim['metod'] == 'tarif' and abs(apim['usd'] - 0.0658 * 18) < 0.001
+    assert abs(sn['servisy']['Azure Cognitive Search']['dni']['2026-12-28']['usd'] - 0.101 * 18) < 0.001
+    # сверка с закрытыми сутками: тариф × 24 совпадает со счётом 27.12 до цента (API Management 1,58; Search 2,42)
+    assert round(SN.TARIF_SLUZHB['API Management'] * 24, 2) == 1.58 and round(SN.TARIF_SLUZHB['Azure Cognitive Search'] * 24, 2) == 2.42
+
+
+def test_tarify_machin_i_stend_d2_ne_pust():
+    assert SN.CENA_CHASA['Standard_D2as_v5'] == 0.092 and SN.CENA_CHASA['Standard_D32as_v5'] == 1.472
+    vm2 = dict(VM, name='z155-stend', id=VM['id'].replace('remlab-cpu1', 'z155-stend'), razmer='Standard_D2as_v5')
+    sn = SN.sobrat(None, SCHET, [vm2], GPT, T0)
+    assert sn['mashiny_bez_ceny'] == [] and abs(sn['servisy']['Virtual Machines']['dni']['2026-12-28']['usd'] - 0.092 * 12) < 0.01
+
+
+def test_ves_period_s_21_12_nashim_raschetom_i_schetom_za_ostalnye_dni():
+    schet = {'2026-12-24': {'Foundry Models': 2.98}, '2026-12-27': {'Foundry Models': 63.0}, '2026-12-28': {'Foundry Models': 3.0}}
+    prev = {'dni_raschet': {'2026-12-27': {'Foundry Models': 64.0}}}
+    sn = SN.sobrat(prev, schet, [VM], GPT, T0)
+    pr = sn['period']
+    seg = sum(v['dni']['2026-12-28']['usd'] for v in sn['servisy'].values() if '2026-12-28' in v['dni'])
+    assert pr['ot'] == '2026-12-21' and pr['dnej_nash'] == 2 and pr['dnej_schet'] == 6          # 27.12 и сегодня — наш расчёт, 21–26 — счёт (где его нет — 0)
+    assert abs(pr['itogo'] - (2.98 + 64.0 + seg)) < 0.01
+    t = SE.ekran(sn, T0)
+    assert f'**Весь период с 21.12 — всего ≈{pr["itogo"]:.0f} долл.**' in t
+    assert 'Сверка со счётом Azure за сегодня' in t and 'расхождение' in t           # счёт — только проверка
+
+
 def test_mashina_bez_ceny_ne_vydumyvaem():
     sn = SN.sobrat(None, SCHET, [VM_NOCENY], GPT, T0)
     assert sn['mashiny_bez_ceny'] == ['gpu-x']
