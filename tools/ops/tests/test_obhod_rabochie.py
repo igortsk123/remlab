@@ -1195,3 +1195,86 @@ def test_suhoj_rezhim_bez_pinkov_popolnyaet_pamyat_o_vedushchikh_i_nichego_bolsh
     assert O.main(['--bez-pinkov']) == 0
     d = json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))
     assert d['ved algor a8']['n'] == '7' and all(k.startswith('ved ') or k.startswith('du') for k in d)
+
+
+# ───────────── Z180-n33: подвал «esc to interrupt · ← 3 agents» и не отправленный ввод (директор 22:12, a5) ─────────────
+A5_PODVAL = ['● Состояние сохранено', '✻ Cogitated for 1m 27s · done 9:28 PM', '❯ /compact сохрани роль ведущей №7 и правила ночи', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents']
+
+
+def test_podval_s_fonovymi_agentami_ne_rabota_okno_a5_s_nenazhatym_enter_vidno():
+    assert O.rabotaet(A5_PODVAL) is False
+    assert O.sostoyanie(A5_PODVAL, '22:10')[0] == 'vvod'      # раньше «занято» из-за подвала с агентами — окно 29 минут не попадало ни в один список
+    assert O.sostoyanie(A5_PODVAL[:2] + ['❯ ', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents'], '22:10') == ('prostoj', 42, '● Состояние сохранено')
+    assert O.rabotaet(['  ⏵⏵ accept edits on (shift+tab to cycle) · 1 shell · esc to interrupt · ↓ to manage']) is False
+    assert O.rabotaet(BUSY) is True      # обычный подвал без фоновых задач — как было
+    assert O.rabotaet(['✢ Manifesting… (3m 4s · ↓ 3.6k tokens)', '❯ ', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents']) is True      # спиннер есть — работа при любом подвале
+
+
+def test_komanda_pinka_i_enter_podval_s_agentami_ne_zanyatost(fake_tmux):
+    log = fake_tmux['tmp'] / 'tmux.log'
+    pane = '\n'.join(['● Готово', '✻ Cooked for 21s · done 5:40 PM', '❯ ', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents'])
+    assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'проверка'), pane=pane) == 0 and 'send-keys -t work:remlab-a8 Enter' in log.read_text(encoding='utf-8')
+    busy = '\n'.join(['● Правлю', '✢ Manifesting… (3m 4s · ↓ 3.6k tokens)', '❯ ', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents'])
+    assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'проверка'), pane=busy) == 5
+
+
+def test_vvod_tekst_iz_okna_i_iz_stroki_s_escape():
+    assert O.vvod_tekst(A5_PODVAL) == '/compact сохрани роль ведущей №7 и правила ночи'
+    assert O.vvod_tekst(['❯\xa0набираю', '  ⏵⏵']) == 'набираю'
+    assert O.vvod_tekst(IDLE) == ''
+    assert O.vvod_tekst([], '\x1b[39m❯ \x1b[2mподсказка\x1b[0m') == 'подсказка'      # (для vid=vvod сюда попадает только набранное)
+
+
+def _vv(**kw):
+    s = stroka('algor', 'work:remlab-a5', n='7', z='')
+    s.update(vid='vvod', minuty=25, vvod_t='/compact сохрани роль', **kw)
+    return s
+
+
+def test_neotpravlennyj_vvod_pervyj_raz_zapominaem_tekst_menyaetsya_ne_zhmem_ne_menyaetsya_2_min_enter_i_stroka_direktoru():
+    sost, vyz = {}, []
+    zap = lambda m, k, v='': vyz.append((m, k)) or 0
+    assert O.neotpravlennyj_vvod([_vv()], zap, sost, 1e6) == [] and vyz == []      # первый раз — только запомнили
+    s2 = _vv()
+    s2['vvod_t'] = '/compact сохрани роль и правила'      # текст изменился — человек печатает
+    assert O.neotpravlennyj_vvod([s2], zap, sost, 1e6 + 300) == [] and vyz == []
+    assert O.neotpravlennyj_vvod([s2], zap, sost, 1e6 + 360) == [] and vyz == []      # прошло меньше 2 мин с изменения
+    r = O.neotpravlennyj_vvod([s2], zap, sost, 1e6 + 300 + 121)
+    assert len(vyz) == 1 and 'send-keys -t "$p" Enter' in vyz[0][1] and vyz[0][0] == 'algor'
+    assert r[0]['itog'] == 'Enter нажат' and r[0]['dir'].startswith('❗ окно algor work:remlab-a5: набранный текст «/compact сохрани роль и правила» стоит без отправки с 2 мин') and r[0]['kl'] == 'dir vvod algor work:remlab-a5'
+    assert O.neotpravlennyj_vvod([s2], zap, sost, 1e6 + 300 + 121 + 300) == [] and len(vyz) == 1      # Enter не чаще раза в 10 мин
+    assert len(O.neotpravlennyj_vvod([s2], zap, sost, 1e6 + 300 + 121 + 601)) == 1 and len(vyz) == 2
+
+
+def test_neotpravlennyj_vvod_okno_zanyalos_ili_ochistilos_pamyat_sbrasyvaetsya_i_kody_otkaza():
+    sost = {}
+    zap = lambda m, k, v='': 5
+    O.neotpravlennyj_vvod([_vv()], zap, sost, 1e6)
+    assert 'vvod algor work:remlab-a5' in sost
+    ok = stroka('algor', 'work:remlab-a5', n='7', z='')
+    O.neotpravlennyj_vvod([ok], zap, sost, 1e6 + 60)
+    assert 'vvod algor work:remlab-a5' not in sost
+    O.neotpravlennyj_vvod([_vv()], zap, sost, 2e6)
+    r = O.neotpravlennyj_vvod([_vv()], zap, sost, 2e6 + 130)
+    assert r[0]['itog'].startswith('Enter не нажат: не готово к вводу') and 'enter_t' not in sost['vvod algor work:remlab-a5']      # отказ — не считается нажатием, повторим в следующий обход
+    assert O.ITOG_KOD[7] and O.ITOG_KOD[4]
+
+
+def test_komanda_enter_kody_i_nazhatie_dvazhdy_esli_tekst_ostalsya(fake_tmux):
+    log = fake_tmux['tmp'] / 'tmux.log'
+    kom = O.komanda_enter('work:remlab-a8')
+    assert vypolnit(fake_tmux, kom, okna='work:remlab-a1', pane='❯ x') == 4
+    assert vypolnit(fake_tmux, kom, pane='Do you want to?\nEnter to confirm') == 3
+    assert vypolnit(fake_tmux, kom, pane='✢ Manifesting… (3m 4s · ↓ 3.6k tokens)\n❯ /compact abc') == 5      # идёт ход — не жмём
+    assert vypolnit(fake_tmux, kom, pane='● Готово\n❯ \n  ⏵⏵ auto') == 7      # ввод уже пуст
+    assert 'send-keys' not in log.read_text(encoding='utf-8')
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(A5_PODVAL)) == 0      # подвал с агентами — не занятость
+    assert log.read_text(encoding='utf-8').count('send-keys -t work:remlab-a8 Enter') == 2      # текст остался (фейк не меняется) — второй Enter
+
+
+def test_main_vvod_enter_okno_a5_i_stroka_direktoru(tmp_path, monkeypatch, capsys):
+    import time
+    okna = [okno('work', 'remlab-a5', ['● Состояние сохранено', '✻ Cogitated for 1m 27s · done 5:28 PM', '❯ /compact сохрани роль', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents'])]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'vvod algor work:remlab-a5': {'sig': '/compact сохрани роль', 't': time.time() - 400}})
+    assert any('send-keys -t "$p" Enter' in k and 'remlab-a5' in k and 'esc to interrupt' not in k for m, k in calls) or any('remlab-a5' in k and 'Enter; sleep 2' in k for m, k in calls)
+    assert any('ИИ-директор' in k and 'набранный текст' in k for m, k in calls)

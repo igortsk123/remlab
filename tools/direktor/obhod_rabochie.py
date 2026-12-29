@@ -53,7 +53,7 @@ OTVET = re.compile(r'❓|жд[уёе]т? (?:ответа|слова|решени
 SZHATIE = re.compile(r'Compacting')
 SUDO = re.compile(r'\[sudo\] (?:password|пароль)|sudo: a password is required|sudo: необходимо ввести пароль')
 SROK = re.compile(r'(?:\bдо|срок|окончани\w*|закончит\w*|\bETA|\beta)\s*[≈~:]?\s*(\d{1,2}):(\d{2})')
-ITOG_KOD = {3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю'}
+ITOG_KOD = {3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю', 7: 'ввод уже пуст'}
 PINOK_MIN = 15          # пинок окну — не чаще раза в 15 мин (и между простоями)
 KOPII_PORIG = 10        # копий git в ~/remlab-wt за час (диск pakardev, директор 29.12 21:05)
 KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/null | wc -l'
@@ -154,11 +154,17 @@ def hook_zavis(stroki):
     return best if best and best[1] >= HOOK_MIN else None
 
 
+BG_PODVAL = re.compile(r'shift\+tab to cycle.*(?:\d+\s+(?:agents?|shells?|tasks?|monitors?)|to manage)')      # подвал при фоновых задачах: «⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt · ← 3 agents»
+BG_BASH = r'shift\+tab to cycle.*([0-9]+ +(agents?|shells?|tasks?|monitors?)|to manage)'
+
+
 def rabotaet(stroki):
     """Z180-n33 (директор 21:31): признак работы — ТОЛЬКО спиннер «… (Nm Ns» / «Running… · Ns» / «esc to interrupt» вне кавычек. Слова «Running now», «…ing…» в прозе ответа
     (строки «● …» и их продолжения без таймера) работой не считаются: окно a5 стояло 22 мин невидимо. Строка ответа «● …» признаком не бывает — спиннер её не начинает."""
     for x in stroki:
         if x.lstrip().startswith('● '):
+            continue
+        if BG_PODVAL.search(x):      # подвал с фоновыми агентами/шеллами: «esc to interrupt» в нём — про них, не про ход окна (директор 22:12, a5)
             continue
         if SPINNER.search(x) or ESC_PRERVAT.search(x) or HOOK.match(x):
             return True
@@ -234,6 +240,22 @@ def ekran_sig(tail):
     """Подпись содержимого окна по последним строкам разговора (● ✻ ⎿), без полосы состояния: изменилась между обходами — окно между ними работало."""
     s = [x.strip() for x in tail if x.strip().startswith(('● ', '✻', '⎿')) and not MONITOR.search(x)][-6:]
     return hashlib.md5('\n'.join(s).encode('utf-8')).hexdigest()[:12] if s else None
+
+
+VVOD_NEOTPR_MIN = 2      # набранный текст стоит без изменений дольше 2 мин и без спиннера — не отправлен (директор 22:12: «/compact …» + Enter съела подсказка слэш-команды, a5 стояла 21:43–22:12)
+VVOD_RAZ_MIN = 10        # Enter окну — не чаще раза в 10 мин
+
+
+def vvod_tekst(tail, prompt_e=None):
+    """Набранный в строке ввода текст (без escape-кодов), до 200 знаков — подпись «не менялся»."""
+    if prompt_e:
+        sirov = SGR.sub('', prompt_e)
+        i = sirov.find('❯')
+        return sirov[i + 1:].replace('\xa0', ' ').strip()[:200] if i >= 0 else ''
+    for x in reversed([x for x in tail if x.strip()]):
+        if x.startswith('❯'):
+            return x[1:].replace('\xa0', ' ').strip()[:200]
+    return ''
 
 
 def vvod_nabran(stroki, prompt_e=None):
@@ -375,7 +397,7 @@ def sobrat(mashina, vyvod):
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -457,9 +479,48 @@ def komanda_pinka(okno, tekst):
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l {shlex.quote(tekst)} && tmux send-keys -t "$p" Enter')
+
+
+VVOD_BASH = ('tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"')
+
+
+def komanda_enter(okno):
+    """Enter окну с не отправленным текстом: нет окна — 4; диалог — 3; идёт ход (спиннер) — 5; ввод уже пуст — 7; иначе Enter и, если текст остался (подсказка слэш-команды съела первый), ещё один."""
+    win = shlex.quote(okno)
+    return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
+            f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
+            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if ! {VVOD_BASH}; then exit 7; fi; '
+            f'tmux send-keys -t "$p" Enter; sleep 2; '
+            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi')
+
+
+def neotpravlennyj_vvod(stroki, zapusk, sost, teper):
+    """Окна, где набранный текст стоит без изменений ≥ VVOD_NEOTPR_MIN мин (по обходам) и нет хода: Enter (не чаще раза в VVOD_RAZ_MIN мин) и строка директору.
+    Первое появление текста — только запоминаем: человек, который печатает, текст меняет. → [dict(s, itog, kl, dir)]."""
+    rows = []
+    for s in stroki:
+        k = f'vvod {s["mashina"]} {s["okno"]}'
+        if s['vid'] != 'vvod' or not s.get('vvod_t'):
+            sost.pop(k, None)
+            continue
+        e = sost.get(k)
+        if not isinstance(e, dict) or e.get('sig') != s['vvod_t']:
+            sost[k] = dict(sig=s['vvod_t'], t=teper)
+            continue
+        if teper - float(e.get('t', 0)) < VVOD_NEOTPR_MIN * 60 or teper - float(e.get('enter_t', 0) or 0) < VVOD_RAZ_MIN * 60:
+            continue
+        rc = zapusk(s['mashina'], komanda_enter(s['okno']), '')
+        itog = 'Enter нажат' if rc == 0 else f'Enter не нажат: {ITOG_KOD.get(rc, f"код {rc}")}'
+        if rc == 0:
+            e['enter_t'] = teper
+        z = f' ({s["z"]})' if s.get('z') else ''
+        rows.append(dict(s=s, itog=itog, kl=f'dir vvod {s["mashina"]} {s["okno"]}',
+                         dir=f'❗ окно {s["mashina"]} {s["okno"]}{z}: набранный текст «{s["vvod_t"][:80]}» стоит без отправки с {int((teper - float(e.get("t", teper))) // 60)} мин (подсказка слэш-команды часто съедает Enter) — {itog}'))
+    return rows
 
 
 def komanda_esc(okno):
@@ -852,7 +913,8 @@ def main(argv=None):
     rows = lestnica(stroki, ved, hod, zapusk, teper, sost)
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
-    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
+    vv_rows = neotpravlennyj_vvod(stroki, zapusk, sost, teper)
+    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
     zapisat_pinki(sost)
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)
