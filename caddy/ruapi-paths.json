@@ -32,6 +32,21 @@
   "app/admin/exit": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/magaziny": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/magaziny/[mid]/fidy": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/magaziny/[mid]/tovary": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/magaziny/[mid]/tovary.csv": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/magaziny/[mid]/tovary/[id]": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/partners": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
