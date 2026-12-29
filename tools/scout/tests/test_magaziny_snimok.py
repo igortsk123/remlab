@@ -143,6 +143,14 @@ def test_pusto_i_status_slovami():
     assert m['pusto'] is False and m['status_fraza'] == 'Работает'
 
 
+def test_stadii_nesut_metku_vremeni_ili_pusto():
+    """c2 29.12 п.4: у стадии — `s`, метка исходных данных (наличие, фото, оценка стилей, модель); нет метки — None («нет данных»)."""
+    t = MS.sobrat_tovar(_r(), _e(vremena={'vybor': '2026-12-29 10:00:00+00', 'stili': '2026-12-28 16:31:57+00'}))
+    assert t['stadii']['vybor']['s'] == '2026-12-29 10:00:00+00' and t['stadii']['stili']['s'] == '2026-12-28 16:31:57+00'
+    assert t['stadii']['gabarity']['s'] is None and t['stadii']['model']['s'] is None
+    assert MS.sobrat_tovar(_r(), _e())['stadii']['vybor']['s'] is None
+
+
 def test_unknown_code_is_shown_not_hidden():
     assert MS.fraza_koda('zzz_new_code') == 'причина: zzz_new_code'
     assert MS.fraza('site_blocked:x', '["zzz_new_code"]') == 'причина: zzz_new_code'

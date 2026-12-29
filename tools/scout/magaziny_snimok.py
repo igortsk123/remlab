@@ -266,7 +266,7 @@ def sobrat_tovar(r: dict, e: dict) -> dict:
         'status': r.get('status'), 'nalichie': e.get('availability_state'), 'proverka': e.get('stock_probe_at'), 'videli': e.get('last_seen'),
         'foto': e.get('foto'), 'ssylka': e.get('ssylka'), 'stil': e.get('top_style'),
         'stili': e.get('stili') or {}, 'stili_goden': [k for k, v in (e.get('stili') or {}).items() if v >= STILI_POROG],   # сырой балл из базы, без калибровки style_calib
-        'stadii': {k: st[k] for k in STADII}, 'dostig': sum(1 for k in STADII if st[k]['znak'] in ('ok', 'na')),
+        'stadii': {k: {**st[k], 's': (e.get('vremena') or {}).get(k)} for k in STADII},   # `s` — метка исходных данных стадии (не «вошёл в стадию»: журнала переходов нет), c2 29.12 п.4 'dostig': sum(1 for k in STADII if st[k]['znak'] in ('ok', 'na')),
         'sostoyanie': sost, 'prichina': '' if sost == 'model_est' else pr,
         'zamechanie': pr if sost == 'model_est' else '',       # «Модель есть, но сейчас нет в наличии / пропало фото» — не причина, а пометка (c2, 29.12)
         'vedomost': {'etap': ved['stage'], 'itog': ved['state'], 'kod': ved['reason'], 'ogrehi': VD.flags(r)},
@@ -283,14 +283,15 @@ select p.shop_mid || ':' || p.external_id, p.shop_mid::text, p.external_id, p.sh
        left(regexp_replace(coalesce(p.direct_url, ''), '[\\r\\n\\x1f]', ' ', 'g'), 300), coalesce(p.price_rub::text, ''),
        coalesce(s.top_style, ''), case when s.scores is not null and s.scores::text <> '{}' then 't' else 'f' end,
        coalesce(regexp_replace(s.scores::text, '[\\r\\n\\x1f]', ' ', 'g'), ''),
-       coalesce(ps.state, ''), 'e'
+       coalesce(ps.state, ''),
+       coalesce(p.stock_evidence_at::text, ''), coalesce(p.photo_alive_at::text, ''), coalesce(s.scored_at::text, ''), coalesce(p.mesh_at::text, ''), 'e'
   from products p
   left join product_style_scores s on s.shop_mid = p.shop_mid and s.external_id = p.external_id
   left join product_page_status ps on ps.shop_mid = p.shop_mid and ps.external_id = p.external_id
  order by 1
 """
 COLS_EXTRA = ('sku', 'mid', 'eid', 'shop', 'article', 'name', 'availability_state', 'stock_probe_at', 'last_seen', 'photo_alive',
-              'foto', 'ssylka', 'price', 'top_style', 'ima_stili', 'stili_json', 'page_state', 'end')
+              'foto', 'ssylka', 'price', 'top_style', 'ima_stili', 'stili_json', 'page_state', 't_vybor', 't_zagruzka', 't_stili', 't_model', 'end')
 
 SQL_RUNS = """
 select mid::text, run_date::text, created_at::text, raw_count::text, accepted_count::text, dedup_dropped::text,
@@ -419,7 +420,8 @@ def sobrat() -> tuple[list[dict], dict, dict]:
              'availability_state': x['availability_state'] or None, 'stock_probe_at': x['stock_probe_at'] or None,
              'last_seen': x['last_seen'] or None, 'photo_alive': {'true': True, 'false': False}.get(x['photo_alive']),
              'foto': x['foto'] or None, 'ssylka': x['ssylka'] or None, 'price': _int(x['price']), 'top_style': x['top_style'] or None,
-             'ima_stili': x['ima_stili'] == 't', 'stili': stili_tovara(x['stili_json']), 'page_state': x['page_state'] or None}
+             'ima_stili': x['ima_stili'] == 't', 'stili': stili_tovara(x['stili_json']), 'page_state': x['page_state'] or None,
+             'vremena': {k: x['t_' + k] or None for k in ('vybor', 'zagruzka', 'stili', 'model')}}
         tovary.append(sobrat_tovar(r, e))
     runs, skipped2 = _chitat(SQL_RUNS, COLS_RUNS)
     return tovary, zapuski(runs), {'propusheno_strok': skipped + skipped2 + getattr(VD.read_rows, 'skipped', 0)}
