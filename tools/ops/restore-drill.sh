@@ -20,6 +20,10 @@
 #   DRILL_RESET=1 — принять пропажу таблиц (так задумано) и записать новую базовую линию.
 #   Тесты подменяют: DOCKER, ALERT, DST, DRILL_NAME, DRILL_IMAGE.
 set -uo pipefail
+# Обрезка сообщений по числу ЗНАКОВ без поломки русской буквы: GNU cut режет по байтам (cpu1, образ CI), uutils — по символам (pakardev);
+# iconv -c отбрасывает недописанный хвост буквы (иначе тест читает drill.log и падает UnicodeDecodeError).
+cutc() { cut -c"$1" | iconv -c -f UTF-8 -t UTF-8; }
+headc() { head -c "$1" "$2" | iconv -c -f UTF-8 -t UTF-8; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 DST=${DST:-$HOME/remlab-backups}
 ALERT=${ALERT:-$HERE/../scout/alert.sh}
@@ -73,7 +77,7 @@ probe=$("$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "select ('[1,2,3]
 
 # 5. точные числа строк по всем таблицам → сверка с базовой линией
 counts_sql="select table_name || '|' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1"
-"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts.tsv" 2>"$DST/drill-counts.err" || fail "подсчёт строк: $(head -c 200 "$DST/drill-counts.err")"
+"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts.tsv" 2>"$DST/drill-counts.err" || fail "подсчёт строк: $(headc 200 "$DST/drill-counts.err")"
 [ "$MIGRATE" = 1 ] || cleanup      # с --migracii контейнер нужен ещё для шага 6; trap уберёт его при любом выходе
 # 5а. сверка с ПРОДОМ по справке ночного дампа (db-<ts>.counts рядом с копией; её снимает infra/server/db-backup.sh, забирает backup-pull.sh).
 #     Справки нет (сервер ещё на прежнем db-backup.sh или забор не донёс) — репетиция идёт без неё и пишет «справка=нет»; справка есть, но не сходится — провал.
@@ -82,17 +86,17 @@ prod_note="справка=нет"
 if [ -s "$side" ]; then
   pverdict=$(python3 "$HERE/restore_drill_check.py" prod --counts "$DST/drill-counts.tsv" --sidecar "$side" --dump "$dump"); prc=$?
   if [ "$prc" -ne 0 ]; then
-    fail "не сходится с продом: $(printf '%s\n' "$pverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+    fail "не сходится с продом: $(printf '%s\n' "$pverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cutc 1-600)"
   fi
   prod_note="справка=сверена с продом ($(printf '%s\n' "$pverdict" | sed -n 's/^INFO сверено с продом: //p'))"
-  pwarns=$(printf '%s\n' "$pverdict" | sed -n 's/^WARN //p' | paste -sd';' - | cut -c1-400)
+  pwarns=$(printf '%s\n' "$pverdict" | sed -n 's/^WARN //p' | paste -sd';' - | cutc 1-400)
 fi
 reset=(); [ "${DRILL_RESET:-0}" = 1 ] && reset=(--reset)
 verdict=$(python3 "$HERE/restore_drill_check.py" compare --counts "$DST/drill-counts.tsv" --baseline "$BASE" --update ${reset[@]+"${reset[@]}"}); vrc=$?
 if [ "$vrc" -ne 0 ]; then
-  fail "$(printf '%s\n' "$verdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+  fail "$(printf '%s\n' "$verdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cutc 1-600)"
 fi
-warns=$(printf '%s\n' "$verdict" | sed -n 's/^WARN //p' | paste -sd';' - | cut -c1-400)
+warns=$(printf '%s\n' "$verdict" | sed -n 's/^WARN //p' | paste -sd';' - | cutc 1-400)
 [ -z "${pwarns:-}" ] || warns="${warns:+$warns;}$pwarns"
 info=$(printf '%s\n' "$verdict" | sed -n 's/^INFO //p')
 line="$(date -u +%FT%TZ) ok $(basename "$dump") за $took с: $info; $prod_note"
@@ -113,14 +117,14 @@ for pass in 1 2; do
   mrc=$?
   if [ "$mrc" -ne 0 ]; then
     mfile=$(sed -n 's/^-- //p' "$MOUT" | tail -1)
-    merr=$(grep -m1 -E 'ERROR|FATAL' "$MOUT" | cut -c1-300)
+    merr=$(grep -m1 -E 'ERROR|FATAL' "$MOUT" | cutc 1-300)
     mfail "проход $pass из 2 упал на ${mfile:-?}: ${merr:-код $mrc} (полный вывод — $MOUT)"
   fi
 done
 mtook=$(( $(date +%s) - m0 ))
-"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts-migracii.tsv" 2>"$DST/drill-counts.err" || mfail "подсчёт строк после миграций: $(head -c 200 "$DST/drill-counts.err")"
+"$DOCKER" exec "$NAME" psql -U remlab -d remlab -tA -c "$counts_sql" > "$DST/drill-counts-migracii.tsv" 2>"$DST/drill-counts.err" || mfail "подсчёт строк после миграций: $(headc 200 "$DST/drill-counts.err")"
 mverdict=$(python3 "$HERE/restore_drill_check.py" migrated --before "$DST/drill-counts.tsv" --after "$DST/drill-counts-migracii.tsv"); mvrc=$?
-[ "$mvrc" -eq 0 ] || mfail "$(printf '%s\n' "$mverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cut -c1-600)"
+[ "$mvrc" -eq 0 ] || mfail "$(printf '%s\n' "$mverdict" | sed -n 's/^FAIL //p' | paste -sd';' - | cutc 1-600)"
 minfo=$(printf '%s\n' "$mverdict" | sed -n 's/^INFO //p')
 mline="$(date -u +%FT%TZ) ok $(basename "$dump") за $mtook с (2 прохода): $minfo"
 if [ "$mtook" -gt "${DRILL_MIGRATE_WARN_S:-120}" ]; then
