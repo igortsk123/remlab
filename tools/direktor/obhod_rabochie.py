@@ -406,7 +406,31 @@ def adresat(s, ved, hod=None):
     n = (hod or {}).get(korotkoe(s['okno']))                             # (3) ХОД: кого ведущий называл после стрелки
     if n and n in ved:
         return (n, *ved[n])
+    n = s.get('kesh')                                                    # (4) запомненный: ведущий, которого определяли раньше (шапка ушла из панели, строки ХОД нет)
+    if n and n in ved:
+        return (n, *ved[n])
     return None
+
+
+KESH_CHAS = 12      # запомненному ведущему окна верим 12 ч (r14, Z180-n28: a13 определялся в 1–2 проходах, потом шапка ушла из панели — «ведущий не определён»)
+
+
+def kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=True):
+    """Ведущего берём из видимого (шапка, ХОД), но запоминаем в состоянии обхода: когда видимого не стало — окно получает запомненного (s['kesh']) не дольше KESH_CHAS ч.
+    zapis=False («сухие» режимы) — только читаем, состояние не трогаем. Окна самих ведущих не запоминаем."""
+    for s in stroki:
+        k = f'ved {s["mashina"]} {korotkoe(s["okno"])}'
+        adr = adresat(s, ved, hod)
+        if adr and not (adr[1] == s['mashina'] and adr[2] == s['okno']):
+            if zapis:
+                sost[k] = dict(n=adr[0], t=teper)
+        elif not adr:
+            e = sost.get(k)
+            if isinstance(e, dict) and e.get('n') in ved and 0 <= teper - float(e.get('t', 0) or 0) <= KESH_CHAS * 3600:
+                s['kesh'] = e['n']
+    if zapis:
+        for k in [k for k, e in sost.items() if k.startswith('ved ') and isinstance(e, dict) and teper - float(e.get('t', 0) or 0) > 2 * KESH_CHAS * 3600]:
+            del sost[k]
 
 
 def tekst_pinka(s, adr):
@@ -800,6 +824,7 @@ def main(argv=None):
     hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
     if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
         hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
+        kesh_vedushchih(stroki, ved, hod, sostoyanie_pinkov(), teper, zapis=False)
         n = zapisat_snimok(stroki, ved, hod)
         import ochered_rabochih as _Q
         if not n and not SNIMOK_OSHIBKA and not _Q.dostupna():
@@ -807,12 +832,14 @@ def main(argv=None):
         print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
         return 1 if SNIMOK_OSHIBKA else 0
     if bez_pinkov:
+        kesh_vedushchih(stroki, ved, hod, sostoyanie_pinkov(), teper, zapis=False)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
         return 0
     zapusk = lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0]
     sost = sostoyanie_pinkov()
     sbros_lestnicy(stroki, sost)
+    kesh_vedushchih(stroki, ved, hod, sost, teper)
     rows = lestnica(stroki, ved, hod, zapusk, teper, sost)
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)

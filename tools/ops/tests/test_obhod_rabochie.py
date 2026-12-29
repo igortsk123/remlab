@@ -1133,3 +1133,52 @@ def test_hook_v_mere_ustranimyj_prostoj_a_dir_stroka_bez_imeni_r13():
     s = dict(_hook_s(), minuty=34)
     r = O.zavisshie_hooki([s], lambda m, k, v: 0, lambda m, k, v: (0, ''), {}, 1e6)
     assert 'r13' not in r[0]['dir'] and 'ХОД' in r[0]['dir']
+
+
+# ───────────── Z180-n28 итог r14: ведущий запоминается ─────────────
+def test_kesh_vedushchego_okno_bez_shapki_poluchaet_zapomnennogo_na_12_chasov():
+    sost = {}
+    s1 = stroka('algor', 'work:remlab-a13', n='2')
+    O.kesh_vedushchih([s1], VED7, {}, sost, 1_000_000)
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000}
+    s2 = stroka('algor', 'work:remlab-a13', n=None, z='')      # шапка ушла из панели, строки ХОД нет
+    assert O.adresat(s2, VED7) is None
+    O.kesh_vedushchih([s2], VED7, {}, sost, 1_000_000 + 3 * 3600)
+    assert s2['kesh'] == '2' and O.adresat(s2, VED7) == ('2', 'algor', 'work:remlab-a2')
+    s3 = stroka('algor', 'work:remlab-a13', n=None, z='')
+    O.kesh_vedushchih([s3], VED7, {}, sost, 1_000_000 + 13 * 3600)      # старше 12 ч — не верим
+    assert 'kesh' not in s3 and O.adresat(s3, VED7) is None
+
+
+def test_kesh_vidimoe_vazhnee_zapomnennogo_ved_okno_ne_zapominaetsya_i_chuzhie_okna_ne_putayutsya():
+    sost = {'ved algor a13': {'n': '2', 't': 1_000_000}}
+    s = stroka('algor', 'work:remlab-a13', n='3')      # теперь видно другого ведущего — берём его и обновляем память
+    O.kesh_vedushchih([s], VED7, {}, sost, 1_000_500)
+    assert O.adresat(s, VED7)[0] == '3' and sost['ved algor a13']['n'] == '3'
+    ved_okno = stroka('algor', 'work:remlab-a2', n=None, z='')
+    O.kesh_vedushchih([ved_okno], VED7, {}, sost, 1_000_500)
+    assert 'ved algor a2' not in sost
+    drugoj = stroka('common', 'common:remlab-a13', n=None, z='')      # то же короткое имя на другой машине — другая запись
+    O.kesh_vedushchih([drugoj], VED7, {}, sost, 1_000_600)
+    assert 'kesh' not in drugoj
+
+
+def test_kesh_sukhoj_rezhim_ne_pishet_i_staroe_chistitsya():
+    sost = {'ved algor a13': {'n': '2', 't': 1_000_000}}
+    s = stroka('algor', 'work:remlab-a8', n='3')
+    O.kesh_vedushchih([s], VED7, {}, sost, 1_000_100, zapis=False)
+    assert 'ved algor a8' not in sost
+    sost['ved algor a99'] = {'n': '2', 't': 1_000_000}
+    O.kesh_vedushchih([], VED7, {}, sost, 1_000_000 + 25 * 3600)
+    assert 'ved algor a99' not in sost and 'ved algor a13' not in sost
+
+
+def test_main_ved_ne_opredelyon_zamenyaetsya_zapomnennym_i_stroka_idet_vedushchemu(tmp_path, monkeypatch, capsys):
+    import time
+    okna = [okno('work', 'remlab-a13', prostoj('5:40 PM'))]      # шапки нет — раньше «ведущий не определён»
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'ved algor a13': {'n': '2', 't': time.time() - 3600}})
+    assert 'ведущий не определён' not in out
+    assert any('send-keys' in k and 'remlab-a2' in k for m, k in calls)
+    assert json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))['ved algor a13']['n'] == '2'
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={})      # без памяти — по-старому
+    assert 'ведущий не определён' in out and not any('send-keys' in k and 'remlab-a2' in k for m, k in calls)
