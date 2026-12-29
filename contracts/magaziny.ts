@@ -240,6 +240,12 @@ export type TovarKarta = z.infer<typeof tovarKarta>;
 export const tovarKartaOtvet = z.object({ svezhest, tovar: tovarKarta });
 export type TovarKartaOtvet = z.infer<typeof tovarKartaOtvet>;
 
+/** POST …/tovary/<id>/otmetka (Z177-n59л): отметка владельца. proveren — принял; brak — в переделку; ne_brak — снять брак. */
+export const otmetkaZapros = z.object({ action: z.enum(["proveren", "brak", "ne_brak"]) });
+export type OtmetkaZapros = z.infer<typeof otmetkaZapros>;
+export const otmetkaOtvet = z.object({ ok: z.literal(true), id: z.string(), status_proverki: statusProverki, kto: z.string().nullable(), kogda: z.string().nullable() });
+export type OtmetkaOtvet = z.infer<typeof otmetkaOtvet>;
+
 // ── Снимок: ровно то, что пишет `tools/scout/magaziny_snimok.py` (ветка c3/z177-n59-snimok), образец `T-20261229-z195/snimok/` ─────────
 
 /** Запуск фида (`catalog_import_runs`). Время — как в базе: «2026-12-29 11:38:39.23822+00». */
