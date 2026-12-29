@@ -20,7 +20,11 @@ export function ReportPage() {
     setState("loading");
     try {
       const res = await fetch("/api/partner/report", { headers: { "x-partner-key": keyFromHash() }, cache: "no-store" });
-      if (res.status === 403) return setState("denied");
+      // тело читаем и на 403: непрочитанный ответ chromium держит «незавершённым» — страница так и не становится «загруженной» (находка a6, n52 § 3)
+      if (res.status === 403) {
+        await res.text().catch(() => "");
+        return setState("denied");
+      }
       const j = await res.json().catch(() => null);
       if (!res.ok || !j?.ok) return setState("error");
       setData(j as ReportData);
