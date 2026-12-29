@@ -50,7 +50,8 @@ const lkCookie = async (id: string, role: string) => {
   const [s] = await pg`select id from partner_staff where partner_id = ${id} and role = ${role}`;
   return `${L.lk.LK_COOKIE}=${L.lk.signLkToken(Number(s!.id), Date.now())!}`;
 };
-const seqLast = async () => Number((await pg`select last_value::int as last from partner_invoice_seq`)[0]!.last);
+// Сколько номеров выдано: у свежей очереди last_value = 1 и is_called = false (ещё ни одного)
+const seqLast = async () => Number((await pg`select (case when is_called then last_value else last_value - 1 end)::int as last from partner_invoice_seq`)[0]!.last);
 const ledger = async (id: string) => (await pg`select count(*)::int as n, coalesce(sum(qty), 0)::int as s from partner_limit_ledger where partner_id = ${id}`)[0] as unknown as { n: number; s: number };
 const topups = (id: string) => pg`select id::int as id, status, staff_id, invoice_no from partner_topup_requests where partner_id = ${id} order by id`;
 const body = (partnerId: string, qty = 100, b: Record<string, unknown> = BUYER) => ({ partnerId, qty, ...b });
