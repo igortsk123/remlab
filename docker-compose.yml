@@ -78,6 +78,12 @@ services:
       - LEADS_MAX_TOKEN=${LEADS_MAX_TOKEN:-}
       - LEADS_SMTP_USER=${LEADS_SMTP_USER:-}
       - LEADS_SMTP_PASS=${LEADS_SMTP_PASS:-}
+      # Z177-n68: почта через вход Яндекса (OAuth2, владелец TG 603) — важнее пароля; пусто → прежний вход или деградация
+      - LEADS_SMTP_OAUTH_USER=${LEADS_SMTP_OAUTH_USER:-}
+      - LEADS_SMTP_OAUTH_ACCESS_TOKEN=${LEADS_SMTP_OAUTH_ACCESS_TOKEN:-}
+      - LEADS_SMTP_OAUTH_CLIENT_ID=${LEADS_SMTP_OAUTH_CLIENT_ID:-}
+      - LEADS_SMTP_OAUTH_CLIENT_SECRET=${LEADS_SMTP_OAUTH_CLIENT_SECRET:-}
+      - LEADS_SMTP_OAUTH_REFRESH_TOKEN=${LEADS_SMTP_OAUTH_REFRESH_TOKEN:-}
       # Трейсинг пайплайна (ADR-0013): картинки-ассеты на томе, сжатие через imagor.
       - TRACE_DIR=/app/data/traces
       - IMAGOR_BASE_URL=http://remlab-imagor:8000

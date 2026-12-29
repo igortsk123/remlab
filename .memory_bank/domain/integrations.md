@@ -409,7 +409,7 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 
 ## Лид-боты и почта заявок (перенесено из `core/leads.md` 14.10)
 Токены в `/opt/remlab/.env`: `LEADS_ADMIN_TG_TOKEN` + `LEADS_ADMIN_TG_CHAT_ID`, `LEADS_CLIENT_TG_TOKEN`,
-`LEADS_TG_WEBHOOK_SECRET`, `LEADS_MAX_TOKEN`, `LEADS_SMTP_USER/PASS` (palmarius.ru@yandex.ru временно; доступ — sup2
+`LEADS_TG_WEBHOOK_SECRET`, `LEADS_MAX_TOKEN`, `LEADS_SMTP_USER/PASS` (palmarius.ru@yandex.ru временно; с Z177-n68 вход — OAuth2 Яндекса, важнее пароля: `LEADS_SMTP_OAUTH_USER` + `_ACCESS_TOKEN` либо `_CLIENT_ID`+`_CLIENT_SECRET`+`_REFRESH_TOKEN`, `lib/leads/mailer.ts`; доступ — sup2
 `_secrets/ACCESS.md`) + setWebhook обоих ботов на `/api/leads/tg-{admin,client}`.
 **Письмо агенту (К9, владелец 09.11 TG 493) — пока Gmail владельца** (SMTP `smtp.gmail.com`, пароль приложения): ключи `GMAIL_USER` /
 `GMAIL_APP_PASSWORD`, значения — `/home/pakar/igor/work/.memory_bank/_secrets/ACCESS.md` (проект work); на прод — только в `.env` сервера,
