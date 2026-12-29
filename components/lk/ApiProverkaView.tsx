@@ -7,6 +7,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { limitText } from "@/lib/lk/api-proverka-text";
 
 type Company = { id: string; name: string; stopped?: boolean };
 type Raw = { status: number; body: unknown };
@@ -69,7 +70,7 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
     const raw = await call("limit");
     const b = obj(raw.body);
     setLimit(raw.status === 200
-      ? { text: `Осталось ${String(b.remaining)} планировок из ${String(b.total)}. Режим: ${b.mode === "live" ? "рабочий" : "тестовый"}.`, raw }
+      ? { text: limitText(b), raw }
       : { text: message(raw), bad: true, raw });
     setBusy(null);
   };

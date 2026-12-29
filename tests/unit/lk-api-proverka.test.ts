@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { adminItemsFor, lkItemsFor, LK_ITEMS, ADMIN_ITEMS } from "@/components/lk/menu";
 import { permsOf } from "@/lib/access/roles";
 import { lkApiProverkaOn } from "@/lib/lk/api-proverka-on";
+import { limitText, planirovok } from "@/lib/lk/api-proverka-text";
 
 // Z177-n43: «Проверка API» кабинета — только тест-сайт. Без `LK_API_PROVERKA=1` страница и все ручки — 404, пункта меню нет ни у партнёра, ни у владельца.
 // Без базы: выключатель решает раньше входа; с выключателем и без входа — 401. Права, деньги и ключ — `lk-api-proverka-db.test.ts` (настоящая Postgres).
@@ -66,6 +67,17 @@ describe("Z177-n43: выключатель LK_API_PROVERKA", () => {
     expect(read("components/lk/Shell.tsx")).toMatch(/apiProverka = false/);
     for (const f of ["app/lk/(kabinet)/layout.tsx", "app/admin/(kabinet)/layout.tsx"]) expect(read(f), f).toMatch(/apiProverka=\{lkApiProverkaOn\(\)\}/);
     for (const f of ["app/lk/api-proverka/page.tsx", "lib/lk/api-proverka.ts"]) expect(read(f), f).toMatch(/lkApiProverkaOn\(\)/);
+  });
+
+  it("«Остаток» простыми словами: склонение; остаток больше «всего пополнено» — без «25 из 20»", () => {
+    expect(planirovok(1)).toBe("планировка");
+    expect(planirovok(3)).toBe("планировки");
+    expect(planirovok(11)).toBe("планировок");
+    expect(planirovok(21)).toBe("планировка");
+    expect(planirovok(24)).toBe("планировки");
+    expect(limitText({ remaining: 9, total: 10, mode: "test" })).toBe("Осталось 9 планировок из 10. Режим: тестовый.");
+    expect(limitText({ remaining: 21, total: 30, mode: "live" })).toBe("Осталась 21 планировка из 30. Режим: рабочий.");
+    expect(limitText({ remaining: 25, total: 20, mode: "test" })).toBe("Осталось 25 планировок; всего пополнено 20. Режим: тестовый.");
   });
 
   it("в коде страницы нет ключа: экран не знает «rl_test_»/«rl_live_»", () => {
