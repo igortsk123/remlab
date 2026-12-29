@@ -32,6 +32,7 @@ type Lib = {
   apiPlan: typeof import("@/app/api/partner/v1/plans/[id]/route");
   apiPing: typeof import("@/app/api/partner/v1/ping/route");
   apiExt: typeof import("@/app/api/partner/v1/plans/[id]/extend/route");
+  apiVec: typeof import("@/app/api/partner/v1/plans/[id]/vector/route");
 };
 let L: Lib;
 let pg: ReturnType<typeof postgresT>;
@@ -98,6 +99,7 @@ describe.skipIf(!URL)("агент компании и права — Z177 зон
       apiPlan: await import("@/app/api/partner/v1/plans/[id]/route"),
       apiPing: await import("@/app/api/partner/v1/ping/route"),
       apiExt: await import("@/app/api/partner/v1/plans/[id]/extend/route"),
+      apiVec: await import("@/app/api/partner/v1/plans/[id]/vector/route"),
     };
   }, TRIAL_DB_LOCK_WAIT_MS);
 
@@ -164,6 +166,41 @@ describe.skipIf(!URL)("агент компании и права — Z177 зон
     expect((await L.me.GET(new Request("https://x.test/api/lk/me"))).status).toBe(401);
     const adm = (await L.me.GET(new Request("https://x.test/api/lk/me", { headers: { cookie: p.cookie } })));
     expect(((await adm.json()) as { role: string }).role).toBe("admin");
+  });
+
+  it("Z177-n37 (директор 29.12): личный ключ агента открывает только ЕГО задания — чужое той же компании 403 forbidden_perm (статус, чертёж, продление; ничего не списано); ключ компании — все; чужая компания 404", async () => {
+    const p = await make();
+    const a1 = await agent(p.id, false, true);
+    const a2 = await agent(p.id, false, true);
+    const k1 = ((await (await newKey(p.cookie, { label: "A1", staffId: a1 })).json()) as { key: string }).key;
+    const k2 = ((await (await newKey(p.cookie, { label: "A2", staffId: a2 })).json()) as { key: string }).key;
+    const kc = ((await (await newKey(p.cookie, { label: "компания" })).json()) as { key: string }).key;
+    const other = await make();
+    const ko = ((await (await newKey(other.cookie, { label: "чужая" })).json()) as { key: string }).key;
+    await pg`insert into partner_limit_ledger (partner_id, kind, qty) values (${p.id}, 'paid', 5)`;
+    const tail = "scope1".padEnd(18, "x");
+    await job(tail, p.id, a1);
+    const id = P + tail;
+    const ctx = { params: Promise.resolve({ id }) };
+    const rq = (m: string, u: string, k: string, body?: BodyInit) => new Request(`https://x.test/api/partner/v1${u}`, { method: m, body, headers: { authorization: `Bearer ${k}`, "x-forwarded-for": ip() } });
+    const codeOf = async (r: Response) => [r.status, ((await r.json()) as { error?: string }).error ?? "ok"];
+    const balance = async () => Number((await pg`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${p.id}`)[0]!.n);
+    // статус: свой — 200, чужой агент — 403, ключ компании — 200, чужая компания — 404
+    expect((await L.apiPlan.GET(rq("GET", `/plans/${id}`, k1), ctx)).status).toBe(200);
+    expect(await codeOf(await L.apiPlan.GET(rq("GET", `/plans/${id}`, k2), ctx))).toEqual([403, "forbidden_perm"]);
+    expect((await L.apiPlan.GET(rq("GET", `/plans/${id}`, kc), ctx)).status).toBe(200);
+    expect(await codeOf(await L.apiPlan.GET(rq("GET", `/plans/${id}`, ko), ctx))).toEqual([404, "not_found"]);
+    // чертёж: у чужого агента — 403 до всякой выдачи; у автора — своя проверка готовности (чертежа в тесте нет)
+    expect(await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, k2), ctx))).toEqual([403, "forbidden_perm"]);
+    expect((await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, k1), ctx)))[1]).not.toBe("forbidden_perm");
+    expect(await codeOf(await L.apiVec.GET(rq("GET", `/plans/${id}/vector`, ko), ctx))).toEqual([404, "not_found"]);
+    // продление: чужой агент — 403 и ничего не списано; чужая компания — 404
+    expect(await balance()).toBe(5);
+    expect(await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, k2), ctx))).toEqual([403, "forbidden_perm"]);
+    expect(await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, ko), ctx))).toEqual([404, "not_found"]);
+    expect(await balance()).toBe(5);
+    expect((await pg`select count(*)::int as n from partner_limit_ledger where partner_id = ${p.id} and kind = 'extend'`)[0]!.n).toBe(0);
+    expect((await codeOf(await L.apiExt.POST(rq("POST", `/plans/${id}/extend`, k1), ctx)))[1]).not.toBe("forbidden_perm");   // автору — не отказ по правам
   });
 
   it("личный ключ агента: выпускает админ агенту с API; принимается, пока агент активен и с API; снять флаг / остановить — нет; вернуть — снова да", async () => {

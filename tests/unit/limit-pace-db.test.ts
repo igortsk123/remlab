@@ -30,6 +30,36 @@ describe("paceEvent: переходы порогов (чистая функци�
     expect(paceEvent(1, 0, 1)).toBeNull();
   });
 
+  // Z177-n37 (a6): темп считался С новым резервом и для «было», и для «стало» — на шаге перехода «было» уже ниже порога, предупреждение терялось (15 из 42 размеров пакета)
+  const SIZES = [...Array.from({ length: 36 }, (_, i) => 5 + i), 50, 60, 80, 100, 150, 200];
+  const sim = (n: number, oldWay = false): number[] => {
+    const got: number[] = [];
+    for (let k = 1; k <= n; k++) {   // k-й резерв за сутки: остаток n-k+1 → n-k, темп с ним k/30, без него (k-1)/30
+      const e = oldWay ? paceEvent(n - k + 1, n - k, k / 30) : paceEvent(n - k + 1, n - k, k / 30, (k - 1) / 30);
+      if (e) got.push(e.threshold);
+    }
+    return got;
+  };
+
+  it("все 42 размера пакета, расход подряд: предупреждение «менее 14 суток» не теряется и не двоится (по одному на порог); пакет 12 — 14 суток, затем 3 суток", () => {
+    expect(SIZES).toHaveLength(42);
+    for (const n of SIZES) {
+      const got = sim(n);
+      expect(got.filter((t) => t === 14).length, `пакет ${n}: «14 суток» больше одного раза`).toBeLessThanOrEqual(1);
+      expect(got.filter((t) => t === 3).length, `пакет ${n}: «3 суток» больше одного раза`).toBeLessThanOrEqual(1);
+      expect(got.length, `пакет ${n}: предупреждения нет вовсе`).toBeGreaterThanOrEqual(1);
+      // «14 суток» не пропущен: он либо пришёл, либо перепрыгнут одним шагом сразу в «3 суток» (берётся более строгий)
+      if (!got.includes(14)) expect(got, `пакет ${n}`).toEqual([3]);
+    }
+    expect(sim(12)).toEqual([14, 3]);
+    expect(sim(30)).toEqual([14, 3]);
+    // как было до правки — «14 суток» терялось у части пакетов (пример a6: пакет 12)
+    expect(sim(12, true)).toEqual([3]);
+    expect(SIZES.filter((n) => !sim(n, true).includes(14)).length).toBeGreaterThan(10);   // прежнее правило теряло «14 суток» у десятков размеров (a6: 15 из 42)
+    expect(paceEvent(4, 3, 9 / 30, 8 / 30)).toEqual({ threshold: 14, perDay: 0.3 });
+    expect(paceEvent(4, 3, 9 / 30)).toBeNull();                    // без темпа «до» — прежний результат (продление тура)
+  });
+
   it("константы — те же, что в договоре (одно место: SUB_TERMS)", () => {
     expect([SUB_TERMS.lowDays, SUB_TERMS.criticalDays, SUB_TERMS.paceWindowDays, SUB_TERMS.mailsPerMonth]).toEqual([14, 3, 30, 3]);
   });
@@ -84,6 +114,12 @@ describe.skipIf(!URL)("уведомления об остатке по темп�
     const id = await partner("a", { size: 30 });
     for (let k = 1; k <= 30; k++) await reserve(id, `a${k}`);
     expect(await events(id)).toEqual([["limit.low", 14, 9], ["limit.low", 3, 2], ["limit.exhausted", null, 0]]);
+  });
+
+  it("Z177-n37: пакет 12, 12 приёмов подряд — «менее 14 суток» (остаток 3), «менее 3 суток» (остаток 1) и «исчерпан»; раньше «14 суток» терялось", async () => {
+    const id = await partner("g", { size: 12 });
+    for (let k = 1; k <= 12; k++) await reserve(id, `g${k}`);
+    expect(await events(id)).toEqual([["limit.low", 14, 3], ["limit.low", 3, 1], ["limit.exhausted", null, 0]]);
   });
 
   it("большой остаток при малом расходе — тихо: пакет 1000, 5 генераций — писем нет (темп мал, хватит на годы)", async () => {

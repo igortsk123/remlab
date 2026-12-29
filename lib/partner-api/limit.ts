@@ -82,7 +82,7 @@ export async function reserve(tx: Exec, partnerId: string, jobId: string, staffI
   // из какого пакета списано (ближайшее сгорание первым) — ставит триггер журнала `partner_limit_ledger_srok` (084), правило одно на все записи
   if (staffId === undefined) await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${partnerId}, 'reserve', -1, ${jobId})`);
   else await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, staff_id) values (${partnerId}, 'reserve', -1, ${jobId}, ${staffId})`);   // автор: сотрудник или null (ключ API)
-  const low = await lowEvents(tx, partnerId, jobId, before);
+  const low = await lowEvents(tx, partnerId, jobId, before, true);
   return { ok: true, remaining: before - 1, low };
 }
 
@@ -140,12 +140,13 @@ export async function extendTour(partnerId: string, jobId: string, expectedUntil
 }
 
 /** Сообщения «мало» и «исчерпан» после списания одной планировки (`before` → `before − 1`): общее место для резерва и продления тура. */
-async function lowEvents(tx: Exec, partnerId: string, jobId: string, before: number): Promise<boolean> {
+async function lowEvents(tx: Exec, partnerId: string, jobId: string, before: number, newReserve = false): Promise<boolean> {
   const last = (await q<{ qty: number }>(tx, LAST_TOPUP(partnerId)))[0]?.qty ?? 0;
   // Уведомления «по темпу» (Приложение № 2, п. 9): средний расход за 30 дней; письмо, когда остатка хватит менее чем на 14 дней и менее чем на 3 дня; ноль — «истёк».
   const used = (await q<{ n: number }>(tx, sql`select count(*)::int as n from partner_limit_ledger where partner_id = ${partnerId} and kind = 'reserve'
     and created_at > now() - make_interval(days => ${PACE_WINDOW_DAYS})`))[0]!.n;
-  const pace = paceEvent(before, before - 1, used / PACE_WINDOW_DAYS);
+  // `newReserve`: строка резерва уже записана и входит в `used`; темп «до» — без неё (продление строк резерва не пишет — темп тот же)
+  const pace = paceEvent(before, before - 1, used / PACE_WINDOW_DAYS, (newReserve ? used - 1 : used) / PACE_WINDOW_DAYS);
   if (pace) await tx.execute(limitEventSql(partnerId, jobId, "limit.low", before - 1, last, pace));
   if (before - 1 === 0) await tx.execute(limitEventSql(partnerId, jobId, "limit.exhausted", 0, last));
   return pace !== null;

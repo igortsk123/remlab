@@ -1,4 +1,6 @@
-import { papiFail, papiJson, partnerOf } from "@/lib/partner-api/http";
+import { actorFromApiKey } from "@/lib/access/actor";
+import { jobAccess } from "@/lib/access/jobs";
+import { papiFail, papiJson } from "@/lib/partner-api/http";
 import { extendTour } from "@/lib/partner-api/limit";
 import { validId } from "@/lib/trial/http";
 
@@ -10,7 +12,7 @@ export const dynamic = "force-dynamic";
 // Тело необязательно: `{ "expiresAt": "<срок из GET /plans/{id}>" }` — продлить, только если срок всё ещё этот (повтор запроса второй раз не спишет).
 // Чужая и несуществующая планировка — 404; не готова, снята или срок уже вышел — 409 `not_done`; нет планировок в пакете — 402 `limit_exhausted`, ничего не списано.
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const who = await partnerOf(req);
+  const who = await actorFromApiKey(req);
   if ("res" in who) return who.res;
   const { id } = await ctx.params;
   // необязательный `Idempotency-Key`: повтор с тем же ключом не спишет вторую планировку (Z130 №4); без него — окно повтора на тот же тур
@@ -36,6 +38,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     }
   }
   if (!validId(id)) return papiFail(404, "not_found");
+  const acc = await jobAccess(who.actor, id, "view");   // ключ агента продлевает только свои задания; чужое той же компании — 403 forbidden_perm
+  if (!acc.ok) return papiFail(acc.status, acc.error);
   const r = await extendTour(who.partner.partnerId, id, expectedUntil, rawKey ?? undefined);
   if (r.ok) return papiJson({ id, expiresAt: r.expiresAt, remaining: r.remaining, extendedDays: r.days });
   switch (r.error) {

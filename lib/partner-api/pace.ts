@@ -10,10 +10,12 @@ export type PaceEvent = { threshold: number; perDay: number };
 /** Сколько суток хватит остатка при темпе `perDay` (генераций в сутки); темп 0 — бесконечно (письма не нужны). */
 export const daysLeft = (remaining: number, perDay: number): number => (perDay > 0 ? remaining / perDay : Number.POSITIVE_INFINITY);
 
-/** Резерв сдвинул остаток с `before` на `after`: перешёл ли он порог 14 суток или 3 суток (берём более строгий). Ноль не здесь — его ловит «исчерпан». Темп 0 — писем нет. */
-export function paceEvent(before: number, after: number, perDay: number): PaceEvent | null {
+/** Резерв сдвинул остаток с `before` на `after`: перешёл ли он порог 14 суток или 3 суток (берём более строгий). Ноль не здесь — его ловит «исчерпан». Темп 0 — писем нет.
+ *  `perDay` — темп уже с этим резервом, `perDayBefore` — без него (по умолчанию тот же: продление тура в расход-резерв не входит). */
+export function paceEvent(before: number, after: number, perDay: number, perDayBefore: number = perDay): PaceEvent | null {
   if (!(perDay > 0) || after <= 0) return null;
-  const was = daysLeft(before, perDay), now = daysLeft(after, perDay);
+  // «Было» — по темпу ДО этого резерва (в расходе его ещё нет), «стало» — по темпу с ним: иначе рост темпа от самого резерва прячет переход порога (Z177-n37: пакет 12 терял «14 суток»)
+  const was = daysLeft(before, perDayBefore), now = daysLeft(after, perDay);
   if (was >= SUB_TERMS.criticalDays && now < SUB_TERMS.criticalDays) return { threshold: SUB_TERMS.criticalDays, perDay };
   if (was >= SUB_TERMS.lowDays && now < SUB_TERMS.lowDays) return { threshold: SUB_TERMS.lowDays, perDay };
   return null;
