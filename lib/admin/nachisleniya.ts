@@ -173,14 +173,15 @@ export type InvoiceRow = {
 export type InvoicesResult = { items: InvoiceRow[]; counts: Record<InvoiceFilter, number> };
 
 /** Раздел «Счета»: кто что заказал и что оплачено. «Заменён № N» — партнёр выставил новый счёт, старый закрылся сам (его всё равно можно зачесть из окна партнёра). */
-export async function listInvoices(filter: InvoiceFilter): Promise<InvoicesResult> {
+/** `partnerId` — только счета этого партнёра (фильтр в SQL; вкладка «Счета» на странице партнёра, Z177-n54в); счётчики тоже по нему. Нет партнёра — пусто. */
+export async function listInvoices(filter: InvoiceFilter, partnerId: string | null = null): Promise<InvoicesResult> {
   const all = await rows<{ id: string; partner_id: string; name: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: string; ledger: string | null;
     at: string; paid_on: string | null; pay_no: string | null; replaced_by: string | null; upd_at: string | null; by_admin: boolean }>(sql`
     select r.id, r.partner_id, p.name, r.invoice_no, r.qty, r.unit_rub, r.sum_rub, r.status, r.topup_ledger_id::text as ledger, (r.staff_id is null) as by_admin,
       to_char(r.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at, to_char(r.paid_on, 'YYYY-MM-DD') as paid_on, r.pay_no,
       (select n.invoice_no from partner_topup_requests n where n.partner_id = r.partner_id and n.id > r.id and n.invoice_no is not null order by n.id limit 1) as replaced_by,
       (select to_char(max(e.exported_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from partner_upd_exports e where e.topup_id = r.id) as upd_at
-    from partner_topup_requests r join partners p on p.id = r.partner_id where r.invoice_no is not null order by r.id desc limit 500`);
+    from partner_topup_requests r join partners p on p.id = r.partner_id where r.invoice_no is not null and (${partnerId}::text is null or r.partner_id = ${partnerId}) order by r.id desc limit 500`);
   const items = all.map((x): InvoiceRow => ({
     id: Number(x.id), partnerId: x.partner_id, partnerName: x.name, nomer: x.invoice_no, qty: x.qty, unit: x.unit_rub, sum: x.sum_rub, at: x.at,
     state: x.ledger !== null ? "paid" : x.status === "open" ? "open" : "replaced",
