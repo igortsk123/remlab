@@ -228,6 +228,7 @@ export const meshAuditItems = pgTable(
     mark: text("mark"), // ok | bad | null
     markAt: timestamp("mark_at", { withTimezone: true }),
     markBy: text("mark_by"),
+    markWasBad: boolean("mark_was_bad").notNull().default(false), // «ок» поставлен поверх «брака» → «Не брак» (104-mesh-audit-review.sql)
     note: text("note"), // последняя версия комментария
     noteSeq: bigint("note_seq", { mode: "number" }), // её client_seq: поздняя старая версия не затирает новую
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -287,10 +288,11 @@ export const meshAuditMarks = pgTable(
     mark: text("mark").notNull(), // ok | bad | clear
     expected: text("expected"), // какую отметку видела вкладка
     applied: boolean("applied").notNull().default(true),
-    reason: text("reason"), // stale | state_conflict | queued_kept
+    reason: text("reason"), // stale | state_conflict | queued_kept | release_requested
     reviewer: text("reviewer").notNull(),
     decisionId: integer("decision_id"),
     cancelledDecisionId: integer("cancelled_decision_id"),
+    wasBad: boolean("was_bad").notNull().default(false), // как markWasBad карточки: DEV различает accepted и not_defect
     idemKey: text("idem_key").notNull().unique("mesh_audit_marks_idem_uq"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -153,6 +153,11 @@ export type StadiyaTovara = z.infer<typeof stadiyaTovara>;
 export const statusProverki = z.enum(["ozhidaet_proverki", "proveren", "ozhidaet_peredelki"]);
 export type StatusProverki = z.infer<typeof statusProverki>;
 
+/** Итог владельца по текущей модели (Z177-n99; единственный источник — `lib/mesh-audit/marks.ownerStatus`): ждёт проверки · проверен · брак (идёт переделка) · не брак (брак снят) ·
+ *  замена (переделки кончились — третье «Брак» = «нужна замена товара или фото», модель отвяжется). Экран рисует плашку по `itog`, а не по трём значениям `status_proverki`. */
+export const itog = z.enum(["ozhidaet", "proveren", "brak", "ne_brak", "zamena"]);
+export type Itog = z.infer<typeof itog>;
+
 export const tovar = z.object({
   /** `<mid>_<external_id>` — он же id модели на сайте. */
   id: z.string(),
@@ -173,6 +178,10 @@ export const tovar = z.object({
   /** У «Модель есть»: замечание вместо причины («нет в наличии», «ждёт оценки фото»); значок, не ✅ чистый (a5 § 9). */
   zamechanie: z.string().nullable(),
   status_proverki: statusProverki.nullable(),
+  /** Итог владельца из пяти значений; `null` — не «Модель есть» или хранилище приёмки не отвечает («нет данных»). */
+  itog: itog.nullable(),
+  /** Ключ модели, которую видит экран (поколение в приёмке мешей); экран возвращает его в теле отметки — защита «модель обновилась». `null` — товара нет в приёмке (отметка недоступна). */
+  gk: z.string().nullable(),
   /** Сколько дней товар стоит на текущем этапе ведомости; `null` — снимок пока не отдаёт (экран: «нет данных»). */
   vozrast_v_etape_dnej: z.number().int().nullable(),
   /** Карточка товара в магазине (`direct_url`, с `?erid=`). */
@@ -240,11 +249,29 @@ export type TovarKarta = z.infer<typeof tovarKarta>;
 export const tovarKartaOtvet = z.object({ svezhest, tovar: tovarKarta });
 export type TovarKartaOtvet = z.infer<typeof tovarKartaOtvet>;
 
-/** POST …/tovary/<id>/otmetka (Z177-n59л): отметка владельца. proveren — принял; brak — в переделку; ne_brak — снять брак. */
-export const otmetkaZapros = z.object({ action: z.enum(["proveren", "brak", "ne_brak"]) });
+/** POST …/tovary/<id>/otmetka (Z177-n59л): отметка владельца. proveren — принял; brak — в переделку; ne_brak — снять брак.
+ *  `gk` — ключ модели, который экран получил вместе с карточкой (`tovar.gk`): модель за это время пересобрали → 409 `stale` «модель обновилась, обновите страницу», запись не делается (Z177-n99, a8). */
+export const otmetkaZapros = z.object({ action: z.enum(["proveren", "brak", "ne_brak"]), gk: z.string().min(1).max(200) });
 export type OtmetkaZapros = z.infer<typeof otmetkaZapros>;
-export const otmetkaOtvet = z.object({ ok: z.literal(true), id: z.string(), status_proverki: statusProverki, kto: z.string().nullable(), kogda: z.string().nullable() });
+export const otmetkaOtvet = z.object({
+  ok: z.literal(true),
+  id: z.string(),
+  status_proverki: statusProverki,
+  /** Итог из пяти значений после записи. */
+  itog,
+  kto: z.string().nullable(),
+  kogda: z.string().nullable(),
+  /** Тот же ключ модели (не менялся). */
+  gk: z.string(),
+  /** Уже было так — повторное нажатие ничего не изменило. */
+  povtor: z.literal(true).optional(),
+});
 export type OtmetkaOtvet = z.infer<typeof otmetkaOtvet>;
+/** Коды отказа ручки отметки (поле `error`); экран пишет фразу по коду, а не по числу 409. */
+export const otmetkaOshibkaKod = z.enum([
+  "bad_body", "forbidden", "not_found", "net_modeli", "stale", "state_conflict", "brak_stoit", "pending", "queued", "limit", "hranilishche_ne_podklyucheno", "server_error",
+]);
+export type OtmetkaOshibkaKod = z.infer<typeof otmetkaOshibkaKod>;
 
 // ── Снимок: ровно то, что пишет `tools/scout/magaziny_snimok.py` (ветка c3/z177-n59-snimok), образец `T-20261229-z195/snimok/` ─────────
 

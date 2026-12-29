@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NoteBody, PressBody } from "@/lib/mesh-audit/check-body";
-import { checkStateLine, isChecked, planPress, type MarkState } from "@/lib/mesh-audit/marks";
+import { checkStateLine, isChecked, ownerStatus, planPress, type MarkState } from "@/lib/mesh-audit/marks";
 import { decisionComment } from "@/lib/mesh-audit/repo-marks";
 import { noteVerdict } from "@/lib/mesh-audit/repo-notes";
 import { checkDecision, isAccepted } from "@/lib/mesh-audit/rules";
@@ -12,30 +12,30 @@ const open: MarkState = { generationKey: "g1", status: "open", manualAttempts: 0
 
 describe("mesh-check: нажатие", () => {
   it("«ок» на непроверенной — отметка без решения", () => {
-    expect(planPress(open, "g1", "ok", null)).toEqual({ applied: true, log: "ok", next: "ok" });
+    expect(planPress(open, "g1", "ok", null)).toEqual({ applied: true, log: "ok", next: "ok", wasBad: false });
   });
   it("«брак» — отметка и решение «переделать»; после двух переделок — «нужна замена»", () => {
-    expect(planPress(open, "g1", "bad", null)).toEqual({ applied: true, log: "bad", next: "bad", decide: "redo" });
+    expect(planPress(open, "g1", "bad", null)).toEqual({ applied: true, log: "bad", next: "bad", wasBad: true, decide: "redo" });
     expect(planPress({ ...open, manualAttempts: 2 }, "g1", "bad", null)).toMatchObject({ decide: "replace_needed" });
   });
   it("повтор того же нажатия снимает отметку («ок» → снято)", () => {
-    expect(planPress({ ...open, mark: "ok" }, "g1", "ok", "ok")).toEqual({ applied: true, log: "clear", next: null });
+    expect(planPress({ ...open, mark: "ok" }, "g1", "ok", "ok")).toEqual({ applied: true, log: "clear", next: null, wasBad: false });
   });
   it("снятие «брака», пока переделка не ушла в волну, отменяет решение", () => {
     const st = { ...open, mark: "bad", status: "redo_requested", manualAttempts: 1 };
-    expect(planPress(st, "g1", "bad", "bad")).toEqual({ applied: true, log: "clear", next: null, cancel: true });
+    expect(planPress(st, "g1", "bad", "bad")).toEqual({ applied: true, log: "clear", next: null, wasBad: false, cancel: true });
   });
-  it("снятие «брака», когда переделка уже в волне: отметка снимается, переделка идёт (queued_kept)", () => {
+  it("снятие «брака», когда переделка уже в волне: отметка снимается, отмена уходит конвейеру (release_requested)", () => {
     const st = { ...open, mark: "bad", status: "redo_queued", manualAttempts: 1 };
-    expect(planPress(st, "g1", "bad", "bad")).toEqual({ applied: true, log: "clear", next: null, reason: "queued_kept" });
+    expect(planPress(st, "g1", "bad", "bad")).toEqual({ applied: true, log: "clear", next: null, wasBad: false, reason: "release_requested" });
   });
   it("«ок» поверх «брака» отменяет ещё не ушедшее решение", () => {
     const st = { ...open, mark: "bad", status: "redo_requested", manualAttempts: 1 };
-    expect(planPress(st, "g1", "ok", "bad")).toEqual({ applied: true, log: "ok", next: "ok", cancel: true });
+    expect(planPress(st, "g1", "ok", "bad")).toEqual({ applied: true, log: "ok", next: "ok", wasBad: true, cancel: true });
   });
   it("«брак», когда переделка уже идёт (решение со старой страницы), второго решения не создаёт", () => {
     for (const status of ["redo_requested", "redo_queued", "replace_needed"]) {
-      expect(planPress({ ...open, status }, "g1", "bad", null)).toEqual({ applied: true, log: "bad", next: "bad" });
+      expect(planPress({ ...open, status }, "g1", "bad", null)).toEqual({ applied: true, log: "bad", next: "bad", wasBad: true });
     }
   });
   it("«брак» после неудачной переделки (redo_blocked) — новое решение", () => {
@@ -123,5 +123,36 @@ describe("mesh-check: разделы", () => {
       ["other", 0, 1],
     ]);
     expect(firstOpenSection(c)).toBe("kashpo");
+  });
+});
+
+// Z177-n59и: итог владельца «Ожидает проверки / Проверен / Брак / Не брак» — одна функция (проект a5w2 Z259 §1).
+describe("ownerStatus: четыре итога по текущему мешу", () => {
+  const it0 = { status: "open", mark: null as string | null, markWasBad: false };
+  it("нет отметки — ждёт проверки (в том числе «сделана заново»)", () => {
+    expect(ownerStatus(it0)).toBe("ozhidaet");
+  });
+  it("«ок» с нуля — проверен; «ок» поверх «брака» — не брак", () => {
+    expect(ownerStatus({ ...it0, mark: "ok" })).toBe("proveren");
+    expect(ownerStatus({ ...it0, mark: "ok", markWasBad: true })).toBe("ne_brak");
+  });
+  it("«брак» — по отметке или по идущей переделке/замене, даже без отметки (решение с /lab/mesh-audit)", () => {
+    expect(ownerStatus({ ...it0, mark: "bad", markWasBad: true })).toBe("brak");
+    for (const status of ["redo_requested", "redo_queued", "redo_blocked"]) expect(ownerStatus({ ...it0, status })).toBe("brak");
+    // переделки кончились (третье «Брак») — отдельный итог «замена»: плашка «Ожидает замены» (Z177-n99, a8 п.3), даже при отметке ok
+    expect(ownerStatus({ ...it0, status: "replace_needed" })).toBe("zamena");
+    expect(ownerStatus({ ...it0, status: "replace_needed", mark: "ok", markWasBad: true })).toBe("zamena");
+  });
+  it("снятие брака в очереди ещё не подтверждено конвейером — остаётся «брак», пока карточка не вернулась в open", () => {
+    expect(ownerStatus({ status: "redo_queued", mark: "ok", markWasBad: true })).toBe("brak");
+    expect(ownerStatus({ status: "open", mark: "ok", markWasBad: true })).toBe("ne_brak");
+  });
+  it("цепочка нажатий: ок → проверен; ок → снять; брак → ок = не брак; бит wasBad ведёт planPress", () => {
+    const a = planPress(open, "g1", "ok", null);
+    expect(a).toMatchObject({ next: "ok", wasBad: false });
+    const b = planPress({ ...open, mark: "ok" }, "g1", "ok", "ok");
+    expect(b).toMatchObject({ next: null, wasBad: false });
+    const c = planPress({ ...open, mark: "bad", status: "redo_requested", manualAttempts: 1 }, "g1", "ok", "bad");
+    expect(c).toMatchObject({ next: "ok", wasBad: true, cancel: true });
   });
 });

@@ -2,7 +2,7 @@
 // (`marks.planPress`) → решение/отмена переделки → текущая отметка → строка журнала. Журнал пишется и для не применённого
 // нажатия (старая вкладка, модель заменена) — ни одно нажатие не теряется. Повтор того же idem_key — ответ без новой строки.
 
-import { eq } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { meshAuditMarks, meshAuditItems } from "@/db/schema";
 import { planPress, type Mark, type Press } from "./marks";
@@ -65,11 +65,34 @@ export async function pressMark(p: PressIn): Promise<PressResult> {
     const now = new Date();
     const [upd] = await tx
       .update(meshAuditItems)
-      .set({ mark: plan.next, markAt: now, markBy: plan.next ? p.reviewer : null, updatedAt: now })
+      .set({ mark: plan.next, markAt: now, markBy: plan.next ? p.reviewer : null, markWasBad: plan.wasBad, updatedAt: now })
       .where(eq(meshAuditItems.id, cur.id))
       .returning();
     if (!upd) return { http: 404, body: { error: "карточка исчезла во время записи", code: "not_found" } };
-    await tx.insert(meshAuditMarks).values({ ...row, mark: plan.log, reason: reason ?? null, decisionId, cancelledDecisionId });
+    await tx.insert(meshAuditMarks).values({ ...row, mark: plan.log, reason: reason ?? null, decisionId, cancelledDecisionId, wasBad: plan.wasBad });
     return { http: 200, body: { ok: true, item: toView(upd), ...(reason ? { reason } : {}) } };
   });
+}
+
+// Курсор для DEV (Z177-n59и): применённые нажатия по возрастанию id после after_id. Конвейер двигает курсор у себя и только после применения
+// (как `repo-decisions.listDecisions`); `wasBad` + `mark='ok'` = «Не брак», без него = «Проверен»; `reason='release_requested'` — брак снят, пока переделка в очереди.
+export async function listMarks(afterId: number, limit = 200) {
+  return db()
+    .select({
+      id: meshAuditMarks.id,
+      itemId: meshAuditMarks.itemId,
+      sku: meshAuditMarks.sku,
+      generationKey: meshAuditMarks.generationKey,
+      mark: meshAuditMarks.mark,
+      wasBad: meshAuditMarks.wasBad,
+      reason: meshAuditMarks.reason,
+      reviewer: meshAuditMarks.reviewer,
+      decisionId: meshAuditMarks.decisionId,
+      cancelledDecisionId: meshAuditMarks.cancelledDecisionId,
+      createdAt: meshAuditMarks.createdAt,
+    })
+    .from(meshAuditMarks)
+    .where(and(gt(meshAuditMarks.id, afterId), eq(meshAuditMarks.applied, true)))
+    .orderBy(asc(meshAuditMarks.id))
+    .limit(limit);
 }

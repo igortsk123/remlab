@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { originOk, reviewerOk } from "@/lib/mesh-review/auth";
+import { machineOk, originOk, reviewerOk } from "@/lib/mesh-review/auth";
 import { PressBody } from "@/lib/mesh-audit/check-body";
-import { pressMark } from "@/lib/mesh-audit/repo-marks";
+import { listMarks, pressMark } from "@/lib/mesh-audit/repo-marks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,4 +24,11 @@ export async function POST(req: Request): Promise<Response> {
     }
     throw e;
   }
+}
+
+// GET ?after_id=N — конвейер (DEV) забирает применённые отметки курсором (Z177-n59и); только machine-токен, как у /decisions.
+export async function GET(req: Request): Promise<Response> {
+  if (!(await machineOk())) return NextResponse.json({ error: "нет доступа" }, { status: 401 });
+  const after = Number(new URL(req.url).searchParams.get("after_id") ?? "0");
+  return NextResponse.json({ marks: await listMarks(Number.isFinite(after) ? after : 0) });
 }

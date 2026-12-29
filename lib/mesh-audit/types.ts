@@ -1,5 +1,8 @@
 // Типы, общие для сервера и клиента /lab/mesh-audit (без импорта БД — их видит браузерный код).
 
+/** Итог владельца по текущему мешу (`marks.ownerStatus`): ждёт проверки · проверен · брак (ждёт переделки) · не брак (брак снят) · замена (переделки кончились, `replace_needed`). */
+export type ReviewState = "ozhidaet" | "proveren" | "brak" | "ne_brak" | "zamena";
+
 export interface AuditItemView {
   id: number;
   sku: string;
@@ -24,6 +27,8 @@ export interface AuditItemView {
   posterHdUrl: string | null; // снимок 1024 px для увеличения
   mark: string | null; // ok | bad | null
   markBy: string | null;
+  markWasBad: boolean; // «ок» поверх «брака» — «Не брак»
+  reviewState: ReviewState; // единственный источник статуса по товару: кабинет и /lab/mesh-check читают его
   note: string | null;
   noteSeq: number | null;
 }

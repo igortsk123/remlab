@@ -57,7 +57,7 @@ describe.skipIf(!url)("mesh-check: журнал и состояние в Postgre
     await press("bad", null, "e");
     await d.execute(sql`update mesh_audit_items set status = 'redo_queued' where id = ${id}`);
     const r = await press("bad", "bad", "f");
-    expect(r.body).toMatchObject({ reason: "queued_kept", item: { mark: null, status: "redo_queued" } });
+    expect(r.body).toMatchObject({ reason: "release_requested", item: { mark: null, status: "redo_queued" } });
   });
 
   it("старая вкладка и чужая вкладка — 409, но нажатие в журнале (applied=false)", async () => {
@@ -72,5 +72,68 @@ describe.skipIf(!url)("mesh-check: журнал и состояние в Postgre
     await items.upsertItems([{ sku, generationKey: "g2", role: "диван", modelPath: "x/model.glb" }]);
     expect(await one(sql`select mark, note, note_seq from mesh_audit_items where id = ${id}`)).toEqual({ mark: null, note: null, note_seq: null });
     expect(await items.retireItems([sku])).toBe(0);
+  });
+
+  // Z177-n59и: «Проверен» / «Не брак», журнал для DEV, ACK «cancelled» (брак снят, пока переделка в очереди).
+  describe("итог владельца: проверен / не брак / отмена в очереди", () => {
+    let id2 = 0;
+    let sku2 = "";
+    const press2 = (p: "ok" | "bad", expected: "ok" | "bad" | null, k: string) =>
+      m.pressMark({ itemId: id2, generationKey: "g1", press: p, expected, reviewer: "Аня", idemKey: `${k}-${Date.now()}-${Math.random()}` });
+    const state = () => one<{ mark: string | null; mark_was_bad: boolean; status: string; manual_attempts: number; rework_status: string | null }>(
+      sql`select mark, mark_was_bad, status, manual_attempts, rework_status from mesh_audit_items where id = ${id2}`);
+
+    beforeAll(async () => {
+      sku2 = `t259:${Date.now()}`;
+      await items.upsertItems([{ sku: sku2, generationKey: "g1", role: "стул", modelPath: "y/model.glb" }]);
+      id2 = (await one<{ id: number }>(sql`select id from mesh_audit_items where sku = ${sku2}`)).id;
+    });
+
+    it("«ок» с нуля — проверен, бита нет; в журнале для DEV wasBad=false", async () => {
+      await press2("ok", null, "p1");
+      expect(await state()).toMatchObject({ mark: "ok", mark_was_bad: false });
+      const last = (await m.listMarks(0, 100000)).filter((x) => x.sku === sku2).at(-1)!;
+      expect(last).toMatchObject({ mark: "ok", wasBad: false, reason: null });
+    });
+
+    it("брак → «ок» (до очереди): «Не брак», решение отменено, wasBad=true в журнале", async () => {
+      await press2("ok", "ok", "p2");   // снять «ок»
+      await press2("bad", null, "p3");
+      expect(await state()).toMatchObject({ mark: "bad", mark_was_bad: true, status: "redo_requested", manual_attempts: 1 });
+      await press2("ok", "bad", "p4");
+      expect(await state()).toMatchObject({ mark: "ok", mark_was_bad: true, status: "open", manual_attempts: 0 });
+      expect((await m.listMarks(0, 100000)).filter((x) => x.sku === sku2).at(-1)).toMatchObject({ mark: "ok", wasBad: true });
+    });
+
+    it("журнал для DEV: только применённые, по возрастанию id, курсор after_id", async () => {
+      const all = (await m.listMarks(0, 100000)).filter((x) => x.sku === sku2);
+      expect(all.length).toBeGreaterThanOrEqual(4);
+      expect(all.map((x) => x.id)).toEqual([...all.map((x) => x.id)].sort((a, b) => a - b));
+      expect((await m.listMarks(all.at(-1)!.id, 100)).filter((x) => x.sku === sku2)).toEqual([]);
+    });
+
+    it("брак снят, пока переделка в очереди: reason release_requested; ACK cancelled возвращает карточку в open и попытку", async () => {
+      await press2("ok", "ok", "p5");   // снять «ок»
+      await press2("bad", null, "p6");
+      await d.execute(sql`update mesh_audit_items set status = 'redo_queued' where id = ${id2}`);
+      const r = await press2("ok", "bad", "p7");
+      expect(r.body).toMatchObject({ reason: "release_requested", item: { mark: "ok", status: "redo_queued", reviewState: "brak" } });   // пока конвейер не подтвердил — «брак»
+      expect(await items.applyAcks([{ sku: sku2, reworkStatus: "cancelled" }])).toBe(1);
+      expect(await state()).toMatchObject({ status: "open", manual_attempts: 0, rework_status: "cancelled", mark: "ok", mark_was_bad: true });
+      expect(await one(sql`select count(*)::int as c from mesh_audit_decisions where item_id = ${id2}`)).toEqual({ c: 0 });
+      expect(await one(sql`select count(*)::int as c from mesh_audit_cancellations where item_id = ${id2}`)).toMatchObject({ c: expect.any(Number) });
+      expect(await items.applyAcks([{ sku: sku2, reworkStatus: "cancelled" }])).toBe(0);   // повтор ACK ничего не меняет
+    });
+
+    it("после отмены в очереди новое «Брак» не упирается в уникальность попытки", async () => {
+      await press2("ok", "ok", "p8");
+      expect((await press2("bad", null, "p9")).http).toBe(200);
+      expect(await state()).toMatchObject({ status: "redo_requested", manual_attempts: 1 });
+    });
+
+    it("новое поколение сбрасывает и бит «был брак»", async () => {
+      await items.upsertItems([{ sku: sku2, generationKey: "g9", role: "стул", modelPath: "y/model.glb" }]);
+      expect(await state()).toMatchObject({ mark: null, mark_was_bad: false, status: "open" });
+    });
   });
 });

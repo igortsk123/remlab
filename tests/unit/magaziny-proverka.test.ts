@@ -2,7 +2,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { magaziniOtvet, tovarKartaOtvet, tovaryOtvet } from "@/contracts/magaziny";
 import { handleKarta, handleMagaziny, handleTovary, type Deps } from "@/lib/admin/magaziny/handlers";
-import type { ProverkaStore, ProverkaZapis } from "@/lib/admin/magaziny/proverka";
+import { hranilisheNePodklyucheno, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 import { resetSnapshotCache } from "@/lib/admin/magaziny/snimok";
 
 // Z177-n59е (TG 872, ❓530/❓531): ТОЛЬКО ЧТЕНИЕ статуса проверки — `status_proverki` в списке и карточке, фильтр ?status=, «кто/когда» в карточке.
@@ -17,15 +17,15 @@ const MODEL2 = `${HOFF}_70005`;     // «Модель есть»
 const BEZ = `${HOFF}_70001`;        // «не нужна»
 
 const zapis = (status: "proveren" | "brak"): ProverkaZapis => ({ status, kto: "+7 *** **-45", kogda: "2026-12-29T16:00:00.000Z" });
-const nichego = async (): Promise<void> => {};
-const memStore = (data: Record<string, ProverkaZapis> = {}): ProverkaStore => ({ chitat: async () => new Map(Object.entries(data)), zapisat: nichego, snyat: nichego });
+const nope = async (): Promise<never> => { throw new Error("запись в этом тесте не нужна"); };
+const memStore = (data: Record<string, ProverkaZapis> = {}): ProverkaStore => ({ chitat: async () => new Map(Object.entries(data)), proveren: nope, brak: nope, neBrak: nope });
 const withStore = (store?: ProverkaStore): Deps => ({ isAdmin: async () => true, dir: FIX, now: NOW, ...(store ? { store } : {}) });
 beforeEach(() => resetSnapshotCache());
 const list = async (qs: string, d: Deps) => tovaryOtvet.parse(await (await handleTovary(get(`/${qs}`), HOFF, d)).json());
 
 describe("status_proverki и фильтр ?status=", () => {
   it("хранилище не подключено — status_proverki null у всех, фильтр пуст, карточка без отметки", async () => {
-    const d = withStore();
+    const d = withStore(hranilisheNePodklyucheno);
     const j = await list("", d);
     expect(j.items.length).toBeGreaterThan(0);
     expect(j.items.every((t) => t.status_proverki === null)).toBe(true);
@@ -36,7 +36,7 @@ describe("status_proverki и фильтр ?status=", () => {
   });
 
   it("хранилище упало на чтении — список и карточка не падают, статусы null", async () => {
-    const d = withStore({ chitat: async () => { throw new Error("db"); }, zapisat: nichego, snyat: nichego });
+    const d = withStore({ ...memStore(), chitat: async () => { throw new Error("db"); } });
     expect((await list("", d)).items.every((t) => t.status_proverki === null)).toBe(true);
     expect((await handleKarta(get("/"), HOFF, MODEL, d)).status).toBe(200);
   });

@@ -21,6 +21,7 @@
   ~/venvs/scout/bin/python mesh_audit_sync.py --tick     # крон раз в минуту под flock
   ~/venvs/scout/bin/python mesh_audit_sync.py --push     # только список
   ~/venvs/scout/bin/python mesh_audit_sync.py --pull     # только решения
+  MESH_REVIEW_PULL=1 ... --marks                          # «Проверен»/«Не брак» (по умолчанию выкл.); --marks --proba — проба без записи
   python3 mesh_audit_sync.py --selftest                  # комментарий: sidecar, журнал, отмена — без сети и базы
 """
 import json
@@ -41,6 +42,8 @@ POSTERS = os.path.join(STATE_DIR, 'posters')
 POSTERS_HD = os.path.join(STATE_DIR, 'posters-hd')   # снимки 1024 для увеличения на /lab/mesh-check (T-20261112-118)
 STUCK_S = 1800
 PIPELINE_VERSION = os.environ.get('PIPELINE_VERSION', 'v1')
+KNOWN_VERDICTS = ('redo', 'replace_needed')   # то, что умеет `apply_decision`; «Проверен»/«Не брак» идут отдельным путём `pull_marks`
+MARKS_CURSOR = os.path.join(STATE_DIR, 'marks.cursor')
 
 from mesh_queue import db, q  # noqa: E402
 
@@ -92,6 +95,8 @@ def apply_decision(d: dict) -> str:
     """Применить решение одной транзакцией. Возвращает статус для ACK: applied | blocked.
     Бросает, если поколение неизвестно — вызывающий решает, ждать или блокировать."""
     gk, sku, verdict, did = d['generationKey'], d['sku'], d['verdict'], int(d['id'])
+    if verdict not in KNOWN_VERDICTS:      # раньше любой вердикт кроме redo считался «нужна замена» и ОТВЯЗЫВАЛ модель (проект a5w2 Z259 §0 п.2)
+        raise ValueError(f'неизвестный вердикт {verdict!r}: решение не применено (известны {", ".join(KNOWN_VERDICTS)})')
     rows = db(f"select path, source_sha from mesh_generations where generation_key={q(gk)}")
     if not rows or len(rows[0]) != 2:
         raise LookupError(f'поколение {gk} неизвестно на DEV')
@@ -154,6 +159,9 @@ def pull() -> int:
             st = 'blocked'
             acks.append({'sku': d['sku'], 'reworkStatus': 'blocked', 'error': str(e)[:160]})
             print(f'  решение {key}: {e} — полчаса без поколения, blocked', flush=True)
+        except ValueError as e:          # неизвестный вердикт: не применяем и не вешаем очередь — blocked с текстом, курсор идёт дальше
+            acks.append({'sku': d['sku'], 'reworkStatus': 'blocked', 'error': str(e)[:160]})
+            print(f'  решение {d["id"]}: {e}', flush=True)
         else:
             acks.append({'sku': d['sku'], 'reworkStatus': st})
         _atomic_write(CURSOR, str(d['id']))     # курсор — после применения
@@ -210,6 +218,72 @@ def pull_cancellations() -> int:
         import mesh_bind
         mesh_bind.bind_ready()          # товар снова привязан к своему мешу
         print(f'[audit] отменено решений: {n}', flush=True)
+    return n
+
+
+# ---------------------------------------------------------------- pull: «Проверен» / «Не брак» (Z177-n59и, проект a5w2 Z259)
+
+def review_enabled() -> bool:
+    """Выключатель: по умолчанию ВЫКЛ — пока директор не посмотрит `--marks --proba` на живом курсоре."""
+    return os.environ.get('MESH_REVIEW_PULL', '0') == '1'
+
+
+def release_queued(gk: str, sku: str) -> str:
+    """Владелец снял брак, пока переделка стояла в очереди: откатываем её тем же `revert_decision`, что отмену клика, но только пока она не началась
+    (`requested`/`queued`) и нового поколения у товара ещё нет. Иначе — `too_late`: модель уже заменена или волна взяла задание, старую не воскрешаем.
+    Возвращает ACK для прода: cancelled | too_late. Повтор после сбоя безвреден (уже `cancelled` — снова `cancelled`)."""
+    rows = db(f"select prod_decision_id, status from mesh_rework_requests where rejected_generation_key={q(gk)} order by id desc limit 1")
+    if not rows or len(rows[0]) != 2:
+        return 'too_late'
+    did, status = rows[0]
+    if status == 'cancelled':
+        return 'cancelled'
+    newer = db(f"select count(*) from mesh_generations n join mesh_generations o on o.generation_key={q(gk)} "
+               f"where n.sku=o.sku and n.generated_at > o.generated_at")
+    if status not in ('requested', 'queued') or (newer and newer[0] and int(newer[0][0]) > 0):
+        return 'too_late'
+    revert_decision({'generationKey': gk, 'sku': sku, 'decisionId': int(did)})
+    return 'cancelled'
+
+
+def apply_review(m: dict) -> str | None:
+    """Отметка «ок» из журнала проверки → `mesh_generations.owner_review` (accepted | not_defect). НЕ трогает вердикт, ревизию и привязку модели:
+    «принял» — не отказ. На отвергнутое поколение (есть `owner_verdict`) отметка не пишется. Отметки «брак»/«снять» идут прежним путём
+    (/decisions, /cancellations) — здесь None. Возвращает ACK для прода (при снятии брака в очереди) или None."""
+    if m.get('mark') != 'ok':
+        return None
+    gk, sku, mid = m['generationKey'], m['sku'], int(m['id'])
+    ack = release_queued(gk, sku) if m.get('reason') == 'release_requested' else None
+    review = 'not_defect' if m.get('wasBad') else 'accepted'
+    db(f"update mesh_generations set owner_review={q(review)}, owner_review_at=now(), owner_review_mark_id={mid}, updated=now() "
+       f"where generation_key={q(gk)} and owner_verdict is null and (owner_review_mark_id is null or owner_review_mark_id < {mid});")
+    return ack
+
+
+def pull_marks(proba: bool = False) -> int:
+    """Курсор `marks.cursor`, под выключателем MESH_REVIEW_PULL=1. `proba` — только печать «применил бы», ни базы, ни курсора, ни ACK."""
+    if not (review_enabled() or proba):
+        return 0
+    r = api('GET', f'/api/lab/mesh-audit/marks?after_id={_cursor(MARKS_CURSOR)}')
+    n, released = 0, 0
+    for m in r.get('marks', []):
+        if proba:
+            kind = ('не брак' if m.get('wasBad') else 'проверен') if m.get('mark') == 'ok' else f"({m.get('mark')} — прежний путь)"
+            rel = ', снятие брака в очереди' if m.get('reason') == 'release_requested' else ''
+            print(f"  [proba] отметка {m['id']} {m['sku']} {m['generationKey'][:24]}: применил бы {kind}{rel}", flush=True)
+            n += 1
+            continue
+        ack = apply_review(m)                  # сбой — наружу: курсор не двигается, тик повторит
+        if ack:
+            api('POST', '/api/lab/mesh-audit/items', {'acks': [{'sku': m['sku'], 'reworkStatus': ack}]})
+            released += 1 if ack == 'cancelled' else 0
+        _atomic_write(MARKS_CURSOR, str(m['id']))
+        n += 1
+    if released:
+        import mesh_bind
+        mesh_bind.bind_ready()                 # товар снова привязан к своему мешу
+    if n:
+        print(f"[audit] {'проба: применил бы' if proba else 'применено'} отметок: {n}", flush=True)
     return n
 
 
@@ -363,7 +437,7 @@ def tick() -> None:
     """Шаги независимы: упавший pull (например, 502 во время деплоя прода) не должен отменять
     публикацию постеров и обслуживание партии — каждый шаг ловит своё и жалуется в лог."""
     os.makedirs(STATE_DIR, exist_ok=True)
-    for step in (pull, pull_cancellations, publish_posters, push, serve_batches):
+    for step in (pull, pull_cancellations, pull_marks, publish_posters, push, serve_batches):
         try:
             step()
         except Exception as e:  # noqa: BLE001 — следующий тик повторит; молчать нельзя
@@ -457,5 +531,8 @@ if __name__ == '__main__':
     elif '--pull' in sys.argv:
         os.makedirs(STATE_DIR, exist_ok=True)
         pull()
+    elif '--marks' in sys.argv:          # отметки «Проверен»/«Не брак»; --proba — только показать, что применил бы (работает и при MESH_REVIEW_PULL=0)
+        os.makedirs(STATE_DIR, exist_ok=True)
+        pull_marks(proba='--proba' in sys.argv)
     else:
         print(__doc__)

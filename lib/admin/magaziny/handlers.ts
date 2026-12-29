@@ -6,7 +6,8 @@ import { TOVARY_PER_PAGE, otmetkaZapros, tovaryZapros, type FidyOtvet, type Otme
 import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { otmetkaDopusk, type OtmetkaDopuskDeps } from "@/lib/admin/magaziny/otmetka";
-import { HranilisheNePodklyucheno, hranilisheNePodklyucheno, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
+import { meshStore } from "@/lib/admin/magaziny/proverka-store-mesh";
+import { HranilisheNePodklyucheno, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 import { readMagaziny, readTovary, snapshotDir } from "@/lib/admin/magaziny/snimok";
 import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
@@ -17,7 +18,7 @@ export type Deps = {
   /** Папка снимков; по умолчанию `CATALOG_SNAPSHOT_DIR`. */
   dir?: string;
   now?: number;
-  /** Хранилище отметок приёмки (a5); по умолчанию «не подключено»: статусы — null, запись — 503. */
+  /** Хранилище отметок приёмки (a5); по умолчанию — приёмка мешей (`meshStore`, без своей таблицы). Тесты без базы подставляют своё. */
   store?: ProverkaStore;
   /** Допуск POST otmetka (a11): вход, роль владельца, частота; тесты подставляют свои. По умолчанию — настоящие. */
   dopusk?: OtmetkaDopuskDeps;
@@ -37,7 +38,7 @@ async function gate(req: Request, d: Deps): Promise<Response | null> {
 /** Отметки приёмки магазина; хранилище молчит или упало — null (статус неизвестен, список не падает). */
 async function zapisiOf(d: Deps, mid: number): Promise<Map<string, ProverkaZapis> | null> {
   try {
-    return await (d.store ?? hranilisheNePodklyucheno).chitat(mid);
+    return await (d.store ?? meshStore).chitat(mid);
   } catch {
     return null;
   }
@@ -150,8 +151,9 @@ export async function handleKarta(req: Request, midStr: string, id: string, d: D
 }
 
 /**
- * POST …/tovary/<id>/otmetka {action} — отметка владельца. Допуск — `otmetkaDopusk` (a11, n59ж): вход живой + роль владельца + частота; не владелец → 404, избыток → 429.
- * `proveren` / `brak` пишут отметку «кто/когда» в хранилище приёмки, `ne_brak` снимает брак («проверен» не трогает; брака нет — ничего не меняет, 200).
+ * POST …/tovary/<id>/otmetka {action, gk} — отметка владельца. Допуск — `otmetkaDopusk` (a11, n59ж): вход живой + роль владельца + частота; не владелец → 404, избыток → 429.
+ * `proveren` / `brak` / `ne_brak` идут в приёмку мешей через `ProverkaStore` (адаптер `proverka-store-mesh.ts`, один `pressMark` на нажатие; второй таблицы нет).
+ * `gk` — ключ модели, который экран получил с карточкой: модель пересобрали → 409 `stale`, запись не делается. «Не брак» без брака и повтор «Проверен»/«Брак» — 200 `povtor`.
  * Отметка — только у «Модель есть» (иначе 409 `net_modeli`). Хранилище не подключено — 503 `hranilishche_ne_podklyucheno`, отметка не теряется молча.
  */
 export async function handleOtmetka(req: Request, midStr: string, id: string, d: Deps = {}): Promise<Response> {
@@ -173,29 +175,22 @@ export async function handleOtmetka(req: Request, midStr: string, id: string, d:
     const t = snimok?.poId.get(id);
     if (!snimok || !t || t.mid !== f.m.mid) return notFoundJson();
     if (t.sostoyanie !== "model_est") return json({ error: "net_modeli" }, 409);
-    const store = d.store ?? hranilisheNePodklyucheno;
+    const store = d.store ?? meshStore;
     const kto = (d.kto ?? ((r: Request) => adminActorOfRequest(r)))(req);
-    const kogda = new Date(nowOf(d)).toISOString();
-    const action = z.data.action;
-    let status: OtmetkaOtvet["status_proverki"];
-    let zapis: { kto: string; kogda: string } | null = { kto, kogda };
-    if (action === "ne_brak") {
-      const vse = await store.chitat(f.m.mid);
-      if (vse === null) throw new HranilisheNePodklyucheno();
-      const tek = vse.get(t.model_id) ?? null;
-      if (tek?.status === "brak") {
-        await store.snyat(f.m.mid, t.model_id);
-        status = "ozhidaet_proverki";
-        zapis = null;
-      } else {
-        status = tek ? "proveren" : "ozhidaet_proverki";
-        zapis = tek ? { kto: tek.kto, kogda: tek.kogda } : null;
-      }
-    } else {
-      await store.zapisat(f.m.mid, t.model_id, action, kto, kogda);
-      status = action === "proveren" ? "proveren" : "ozhidaet_peredelki";
-    }
-    const body: OtmetkaOtvet = { ok: true, id: t.model_id, status_proverki: status, kto: zapis?.kto ?? null, kogda: zapis?.kogda ?? null };
+    const { action, gk } = z.data;
+    const r = action === "proveren" ? await store.proveren(f.m.mid, t.eid, kto, gk) : action === "brak" ? await store.brak(f.m.mid, t.eid, kto, gk) : await store.neBrak(f.m.mid, t.eid, kto, gk);
+    if (!r.ok) return json({ error: r.code, detail: r.error }, r.http);
+    const body: OtmetkaOtvet = {
+      ok: true,
+      id: t.model_id,
+      // три значения старого экрана; точный итог — `itog`
+      status_proverki: r.itog === "brak" || r.itog === "zamena" ? "ozhidaet_peredelki" : r.itog === "ozhidaet" ? "ozhidaet_proverki" : "proveren",
+      itog: r.itog,
+      kto,
+      kogda: r.kogda,
+      gk: r.gk,
+      ...(r.povtor ? { povtor: true as const } : {}),
+    };
     return json(body);
   } catch (e) {
     if (e instanceof HranilisheNePodklyucheno) return json({ error: "hranilishche_ne_podklyucheno" }, 503);

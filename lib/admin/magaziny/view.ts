@@ -28,7 +28,7 @@ import {
 } from "@/contracts/magaziny";
 import { frazaVedomosti, kodyDopuska, prichinyPoryadkom } from "@/lib/admin/magaziny/prichiny";
 import { toIso } from "@/lib/admin/magaziny/snimok";
-import { statusProverki, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
+import { itogProverki, statusProverki, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 
 /** Через сколько часов снимок считается устаревшим (c3 § 3): магазины и фиды раз в час — 3 ч; товары раз в сутки — 26 ч. */
 export const FIDY_STALE_H = 3;
@@ -194,6 +194,8 @@ export function mapTovar(t: SnimokTovar, now?: number, zapisi: Map<string, Prove
     prichina: sost === "model_est" ? null : tekst,
     zamechanie: sost === "model_est" ? zam : null,
     status_proverki: statusProverki(sost, zapisi, t.model_id),
+    itog: itogProverki(sost, zapisi, t.model_id),
+    gk: zapisi?.get(t.model_id)?.gk ?? null,
     ssylka_sait: t.ssylka,
   };
 }
@@ -244,7 +246,7 @@ export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog:
     gabarity: null,   // снимок размеров не отдаёт (c3 § 5.3)
     stili: stiliOf(t, porog),
     stil: STIL_KEY[(t.stil ?? "").toLocaleLowerCase("ru")] ?? null,
-    proverka: zap ? { kto: zap.kto, kogda: zap.kogda } : null,
+    proverka: zap && zap.status !== "ozhidaet" ? { kto: zap.kto, kogda: zap.kogda } : null,
     nalichie_svedeniya: { osnovanie: t.proverka ? "kartochka" : t.nalichie === "unknown" ? "net" : "fid", provereno_kogda: toIso(t.proverka), fid_videl_kogda: toIso(t.videli) },
     status_kataloga: STATUS_KATALOGA.has(t.status) ? (t.status as TovarKarta["status_kataloga"]) : "active",
     fid_domain: fidDomain,

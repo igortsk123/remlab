@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { fidyOtvet, magaziniOtvet, tovarKartaOtvet, tovaryOtvet } from "@/contracts/magaziny";
 import { handleFidy, handleKarta, handleMagaziny, handleTovary } from "@/lib/admin/magaziny/handlers";
 import { readMagaziny, readTovary, resetSnapshotCache } from "@/lib/admin/magaziny/snimok";
+import type { ProverkaStore } from "@/lib/admin/magaziny/proverka";
+
+/** Пустое хранилище отметок: читать нечего, писать не умеет (Z177-n99: запись — через приёмку мешей). */
+const nope = async (): Promise<never> => { throw new Error("запись в этом тесте не нужна"); };
+const bezZapisi = (): ProverkaStore => ({ chitat: async () => new Map(), proveren: nope, brak: nope, neBrak: nope });
 
 // Z177-n59 (очередь n95): ручки на НАСТОЯЩЕМ снимке c3 — числа в ХОД. Только с REAL_SNAPSHOT_DIR (вне репозитория), иначе пропуск.
 // Печатает строки «ЗАМЕР …»; падает только на неверной форме ответа, расхождении числа товаров или времени одной ручки > 10 с.
@@ -70,7 +75,7 @@ describe.skipIf(!DIR)("настоящий снимок c3 — числа и бе
   it("сумма «Модель есть», магазины без потерь, поля карточки", async () => {
     resetSnapshotCache();
     const m = (await readMagaziny(DIR!))!;
-    const store = { chitat: async () => new Map(), zapisat: async () => {}, snyat: async () => {} };
+    const store = bezZapisi();
     const d = { isAdmin: async () => true, dir: DIR!, now: Date.parse(m.sdelano) + 3_600_000, store };
     const list = magaziniOtvet.parse(await (await handleMagaziny(get("/"), d)).json());
     const sumList = list.magaziny.reduce((s, x) => s + x.model_est, 0);

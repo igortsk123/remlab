@@ -1,9 +1,11 @@
 // Серверный слой /lab/mesh-audit: список карточек, push с DEV, ACK переделок, прогресс просмотра.
 
-import { and, asc, count, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { meshAuditDecisions, meshAuditItems, meshAuditMarks, meshAuditNotes } from "@/db/schema";
-import { PAGE_SIZE, reworkToItemStatus } from "./rules";
+import { meshAuditCancellations, meshAuditDecisions, meshAuditItems, meshAuditMarks, meshAuditNotes } from "@/db/schema";
+import { MAX_MANUAL_REDO, PAGE_SIZE, reworkToItemStatus } from "./rules";
+import { ownerStatus } from "./marks";
+import { decideTx } from "./repo-decisions-tx";
 import type { AuditItemView } from "./types";
 
 export type AuditItem = typeof meshAuditItems.$inferSelect;
@@ -32,6 +34,8 @@ export function toView(i: AuditItem): AuditItemView {
     posterHdUrl: i.posterHdUrl,
     mark: i.mark,
     markBy: i.markBy,
+    markWasBad: i.markWasBad,
+    reviewState: ownerStatus(i),
     note: i.note,
     noteSeq: i.noteSeq,
   };
@@ -117,6 +121,7 @@ export async function upsertItems(items: ItemIn[]): Promise<number> {
             mark: sql`case when ${same} then ${meshAuditItems.mark} else null end`,
             markAt: sql`case when ${same} then ${meshAuditItems.markAt} else null end`,
             markBy: sql`case when ${same} then ${meshAuditItems.markBy} else null end`,
+            markWasBad: sql`case when ${same} then ${meshAuditItems.markWasBad} else false end`,
             note: sql`case when ${same} then ${meshAuditItems.note} else null end`,
             noteSeq: sql`case when ${same} then ${meshAuditItems.noteSeq} else null end`,
             generationKey: sql`excluded.generation_key`,
@@ -136,10 +141,40 @@ export interface AckIn {
 
 // ACK конвейера меняет статус только у карточек, которые ждут переделки: решение «нужна замена»
 // или уже пришедшее новое поколение он не перебивает.
+/** ACK `cancelled` с DEV: владелец снял брак, пока переделка стояла в очереди, и конвейер её откатил. Как `cancelTx`: решение уходит из журнала (факт отмены
+ *  остаётся в `mesh_audit_cancellations`), карточка — `open`, попытка возвращается, иначе следующая «переделать» упрётся в уникальность (sku, номер попытки). */
+async function ackCancelled(sku: string): Promise<number> {
+  return db().transaction(async (tx) => {
+    const [item] = await tx.select().from(meshAuditItems).where(eq(meshAuditItems.sku, sku)).for("update");
+    if (!item || !["redo_requested", "redo_queued"].includes(item.status)) return 0;
+    const [last] = await tx.select().from(meshAuditDecisions).where(eq(meshAuditDecisions.itemId, item.id)).orderBy(desc(meshAuditDecisions.id)).limit(1);
+    let attempts = item.manualAttempts;
+    if (last && last.generationKey === item.generationKey) {
+      await tx.insert(meshAuditCancellations).values({
+        decisionId: last.id, itemId: item.id, sku, generationKey: last.generationKey, verdict: last.verdict, manualAttemptNo: last.manualAttemptNo,
+      });
+      await tx.delete(meshAuditDecisions).where(eq(meshAuditDecisions.id, last.id));
+      if (last.verdict === "redo") attempts = Math.max(0, attempts - 1);
+    }
+    const [upd] = await tx.update(meshAuditItems).set({ status: "open", manualAttempts: attempts, reworkStatus: "cancelled", reworkError: null, updatedAt: new Date() }).where(eq(meshAuditItems.id, item.id)).returning();
+    // Владелец снял брак, а до ответа конвейера нажал «Брак» снова (отметка bad): конвейер уже откатил ПЕРВУЮ переделку у себя, поэтому её решение снято, а брак,
+    // который владелец подтвердил, получает НОВОЕ решение — иначе отметка «брак» осталась бы без переделки (Z177-n99, a8 п.2).
+    if (upd && item.mark === "bad" && last && last.generationKey === item.generationKey) {
+      const verdict = attempts < MAX_MANUAL_REDO ? "redo" : "replace_needed";
+      await decideTx(tx, upd, { generationKey: item.generationKey, verdict, idemKey: `ack-recancel:${last.id}`, comment: last.comment, reviewer: item.markBy ?? "owner" });
+    }
+    return 1;
+  });
+}
+
 export async function applyAcks(acks: AckIn[]): Promise<number> {
   const d = db();
   let n = 0;
   for (const a of acks) {
+    if (a.reworkStatus === "cancelled") {
+      n += await ackCancelled(a.sku);
+      continue;
+    }
     const status = reworkToItemStatus(a.reworkStatus);
     const rows = await d
       .update(meshAuditItems)
