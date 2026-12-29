@@ -17,6 +17,9 @@ export const AGENT_GATE = {
   loginButton: { ru: "Войти в кабинет", en: "Sign in" },
   noRightTitle: { ru: "Нет права создавать задания", en: "You can't create jobs" },
   noRightText: { ru: "Вашей учётной записи не разрешено строить 3D. Обратитесь к администратору компании.", en: "Your account isn't allowed to build tours. Please ask your company administrator." },
+  // вошёл, но компания остановлена (Z177-n44): раньше экран писал «Войдите в кабинет» — сессия без readStopped остановленную компанию не видит
+  stoppedTitle: { ru: "Доступ компании остановлен", en: "Your company's access is stopped" },
+  stoppedText: { ru: "Доступ вашей компании остановлен — обратитесь к администратору.", en: "Your company's access has been stopped. Please contact your administrator." },
 } as const satisfies Record<string, Pair>;
 
 export const AGENT_UPLOAD_ERRORS: Record<string, Pair> = {
@@ -24,7 +27,7 @@ export const AGENT_UPLOAD_ERRORS: Record<string, Pair> = {
   limit_exhausted: { ru: "Генерации закончились. Обратитесь к администратору компании.", en: "No generations left. Please contact your company administrator." },
   forbidden_perm: { ru: AGENT_GATE.noRightText.ru, en: AGENT_GATE.noRightText.en },
   // ручка шлёт company_stopped (до n44 здесь был ключ stopped, и агент остановленной компании видел «проверьте связь»)
-  company_stopped: { ru: "Доступ вашей компании остановлен — обратитесь к администратору.", en: "Your company's access has been stopped. Please contact your administrator." },
+  company_stopped: { ru: AGENT_GATE.stoppedText.ru, en: AGENT_GATE.stoppedText.en },
   rate: { ru: "Слишком много загрузок подряд — подождите минуту.", en: "Too many uploads in a row. Please wait a minute." },
   too_many_uploads: { ru: "Уже идут другие загрузки вашей компании — подождите несколько секунд и повторите.", en: "Other uploads from your company are still in progress. Please wait a few seconds and try again." },
   ref_conflict: { ru: "Номер этой загрузки уже занят другим файлом. Загрузите план ещё раз.", en: "This upload number is already used for another file. Please upload the plan again." },

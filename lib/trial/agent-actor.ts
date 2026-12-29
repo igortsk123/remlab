@@ -20,3 +20,8 @@ export async function agentActorOfSession(): Promise<AgentActor | null> {
   const p = await partnerSession();
   return p ? toActor(p) : null;
 }
+
+/** Для страницы /try (Z177-n44): вошёл, но компания остановлена — `partnerSession()` без `readStopped` такого не видит, и экран писал «Войдите в кабинет». */
+export async function companyStoppedOfSession(): Promise<boolean> {
+  return (await partnerSession(true))?.stopped === true;
+}

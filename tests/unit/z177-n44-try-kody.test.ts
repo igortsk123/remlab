@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { AgentGate } from "@/components/trial/AgentGate";
 import { signedInUploadError } from "@/components/trial/agent-text";
 import { uploadError } from "@/components/lk/PlanUploadDialogs";
 import { LISTING_REQUIRED } from "@/lib/trial/listing-rule";
@@ -11,6 +14,8 @@ import type { TrialLang } from "@/lib/trial/i18n";
 // Z177-n44 (находка n41): форма /try за входом (`TRY_LOGIN=1`) знала не все коды `POST /api/trial` — остановленная компания (ручка шлёт
 // company_stopped, а в форме был ключ stopped), частота (rate), занятые слоты (too_many_uploads), занятый номер (ref_conflict), not_migrated, internal…
 // падали в общую «Загрузка не прошла. Проверьте связь». Страж берёт коды ИЗ ИСХОДНИКА ручки, приёма и разбора файла: новый код без фразы — красный.
+
+(globalThis as { React?: unknown }).React = React;                                       // JSX классического вида, как в z177-g-try-ekran
 
 const src = (p: string): string => readFileSync(join(process.cwd(), p), "utf8");
 const all = (re: RegExp, s: string): string[] => [...s.matchAll(re)].map((m) => m[1]!);
@@ -87,5 +92,26 @@ describe("Z177-n44: file_damaged — одна фраза в /try и в окне 
     expect(dialog).not.toMatch(/устроен непривычно/);                       // строка живёт в одном месте — lib/trial/steps.ts
     const occurrences = all(/(устроен непривычно)/g, [src("lib/trial/steps.ts"), src("components/trial/agent-text.ts"), dialog].join("\n"));
     expect(occurrences).toHaveLength(1);
+  });
+});
+
+describe("Z177-n44: агент остановленной компании открывает /try — «доступ остановлен», не «войдите»", () => {
+  it("экран stopped: та же фраза, что у отказа ручки; кнопки входа и формы нет; оба языка", () => {
+    const ru = renderToStaticMarkup(createElement(AgentGate, { lang: "ru", kind: "stopped" }));
+    expect(ru).toContain("Доступ компании остановлен");
+    expect(ru).toContain(signedInUploadError("company_stopped", "ru"));
+    expect(ru).toContain('data-testid="try-company-stopped"');
+    expect(ru).not.toContain("Войти");
+    expect(ru).not.toContain('type="file"');
+    const en = renderToStaticMarkup(createElement(AgentGate, { lang: "en", kind: "stopped" }));
+    expect(en).toContain("Your company&#x27;s access is stopped");
+    expect(en).not.toMatch(/[а-яё]/i);
+  });
+
+  it("страница /try спрашивает сессию с readStopped и показывает stopped раньше «войдите»", () => {
+    const page = src("app/try/page.tsx");
+    expect(page).toMatch(/companyStoppedOfSession\(\)/);
+    expect(page.indexOf('kind="stopped"')).toBeLessThan(page.indexOf('kind="login"'));
+    expect(src("lib/trial/agent-actor.ts")).toMatch(/partnerSession\(true\)\)\?\.stopped === true/);
   });
 });
