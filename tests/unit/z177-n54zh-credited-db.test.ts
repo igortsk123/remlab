@@ -22,7 +22,7 @@ async function make(): Promise<string> {
   return id;
 }
 const add = (id: string, kind: string, qty: number, price: number | null) =>
-  pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${id}, ${kind}, ${qty}, ${price})`;
+  pg`insert into partner_limit_ledger (partner_id, kind, qty, price_rub, note) values (${id}, ${kind}, ${qty}, ${price}, ${kind === "adjust" ? "ручная правка" : null})`;
 
 describe.skipIf(!URL)("Z177-n54ж: «осталось N из M» — M = начислено всего (real postgres)", () => {
   beforeAll(async () => {
