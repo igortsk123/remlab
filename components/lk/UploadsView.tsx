@@ -48,7 +48,7 @@ export function ManualCopy({ m, onClose }: { m: { short: string; url: string } |
                 <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
               </div>
               <p className="text-sm text-tertiary">Браузер не дал записать ссылку агента {m.short} в буфер обмена. Ссылка в поле уже выделена — нажмите Ctrl+C (на Mac — ⌘+C), на телефоне — долгое нажатие на поле и «Скопировать».</p>
-              <Input ref={ref} isReadOnly value={m.url} aria-label={`Ссылка агента ${m.short}`} inputClassName="font-mono text-sm" onFocus={(e) => (e.target as HTMLInputElement).select()} />
+              <Input ref={ref} isReadOnly value={m.url} aria-label={`Ссылка агента ${m.short}`} inputClassName="font-mono text-sm min-h-11 md:min-h-0" onFocus={(e) => (e.target as HTMLInputElement).select()} />
             </div>
           )}
         </Dialog>
@@ -172,7 +172,7 @@ export function UploadsView({ cardBase }: Props) {
         <div role="alert" className="card flex flex-col items-start gap-3">
           <p className="text-md font-semibold text-primary">Не получилось загрузить список</p>
           <p className="text-sm text-tertiary">Проверьте соединение и попробуйте ещё раз.</p>
-          <Button size="md" color="secondary" onPress={() => void load(query)}>
+          <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={() => void load(query)}>
             Повторить
           </Button>
         </div>
@@ -216,7 +216,7 @@ export function UploadsView({ cardBase }: Props) {
       </ButtonGroup>
       <div className="min-w-0 md:w-[140px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
       {filtered && (
-        <Button size="md" color="link-color" onPress={reset} className="self-start md:ml-auto md:self-auto">
+        <Button size="md" color="link-color" onPress={reset} className="self-start md:ml-auto md:self-auto min-h-11 md:min-h-0">
           Сбросить фильтры
         </Button>
       )}
@@ -228,7 +228,7 @@ export function UploadsView({ cardBase }: Props) {
       <p className="text-md font-semibold text-primary">{filtered ? "Ничего не найдено" : "Загрузок пока нет"}</p>
       <p className="text-sm text-tertiary">{filtered ? "Измените номер, IP или фильтры — или сбросьте их." : "Здесь появятся планировки, как только их загрузят."}</p>
       {filtered && (
-        <Button size="md" color="secondary" onPress={reset}>
+        <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={reset}>
           Сбросить фильтры
         </Button>
       )}
@@ -254,7 +254,7 @@ export function UploadsView({ cardBase }: Props) {
           tone={st.failed30 > 0 ? "error" : undefined}
           hint={
             st.failed30 > 0 ? (
-              <Button size="sm" color="link-color" className="p-0" style={{ whiteSpace: "normal", textAlign: "left", maxWidth: "100%" }} onPress={() => set({ status: "failed", period: "30d" })}>
+              <Button size="sm" color="link-color" className="p-0 min-h-11 md:min-h-0" style={{ whiteSpace: "normal", textAlign: "left", maxWidth: "100%" }} onPress={() => set({ status: "failed", period: "30d" })}>
                 {share(st.failed30, st.n30)} · показать ошибки →
               </Button>
             ) : (
@@ -271,7 +271,7 @@ export function UploadsView({ cardBase }: Props) {
         )}
         {failed && (
           <p role="alert" className="note mb-4">
-            Не удалось обновить список. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
+            Не удалось обновить список. <Button className="min-h-11 md:min-h-0" size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
           </p>
         )}
 
@@ -363,11 +363,11 @@ export function UploadsView({ cardBase }: Props) {
               <div className="mt-2 flex flex-col gap-2">
                 {u.linkKey === false ? (
                   <>
-                    <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`}>Скопировать ссылку агента</Button>
+                    <Button size="md" color="secondary" iconLeading={Copy01} className="w-full min-h-11 md:min-h-0" isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`}>Скопировать ссылку агента</Button>
                     <p className="text-sm text-tertiary">{NO_KEY_HINT}.</p>
                   </>
                 ) : (
-                  <Button size="md" color="secondary" iconLeading={copiedId === u.id ? Check : Copy01} className="w-full" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                  <Button size="md" color="secondary" iconLeading={copiedId === u.id ? Check : Copy01} className="w-full min-h-11 md:min-h-0" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
                     {copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}
                   </Button>
                 )}
@@ -375,7 +375,7 @@ export function UploadsView({ cardBase }: Props) {
             </RowCard>
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
-          <Button size="md" color="secondary" href={exportHref} download isDisabled={data.total === 0} className="w-full">
+          <Button size="md" color="secondary" href={exportHref} download isDisabled={data.total === 0} className="w-full min-h-11 md:min-h-0">
             Выгрузить в Excel
           </Button>
         </div>

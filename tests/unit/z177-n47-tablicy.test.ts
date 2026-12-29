@@ -55,7 +55,7 @@ describe("n47-4: кнопки в колонках действий таблиц 
     const s = src(`${DIR}/SchetaView.tsx`);
     expect(s).toContain("<Table.Cell className={ACT_CELL}>");
     expect(s.match(/<span className=\{ACT_ROW\}>/g)?.length).toBe(2);
-    expect(s).toMatch(/className=\{wide \? "w-full" : ACT_BTN\}[\s\S]*className=\{wide \? "w-full" : ACT_BTN\}/);
+    expect(s).toMatch(/className=\{wide \? "w-full min-h-11" : ACT_BTN\}[\s\S]*className=\{wide \? "w-full min-h-11" : ACT_BTN\}/);   // на телефоне — не ниже 44 (n54и)
   });
 });
 

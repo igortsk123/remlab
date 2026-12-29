@@ -63,13 +63,13 @@ function RowMenu({ p, up = false, onAccess, onEdit, onPredely, onStop }: { p: Pa
       <Dropdown.DotsButton className="flex size-11 items-center justify-center md:size-8" />
       <Dropdown.Popover className="w-56" placement={up ? "top end" : "bottom end"}>
         <Dropdown.Menu aria-label={`Действия: ${p.name}`}>
-          {onAccess && <Dropdown.Item onAction={() => onAccess(p)}>Вход в кабинет</Dropdown.Item>}
-          {onEdit && <Dropdown.Item onAction={() => onEdit(p)}>Изменить пакет</Dropdown.Item>}
-          {onPredely && <Dropdown.Item onAction={() => onPredely(p)}>Пределы API</Dropdown.Item>}
-          <Dropdown.Item href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
-          <Dropdown.Item href="/admin/scheta">Выставленные счета</Dropdown.Item>
+          {onAccess && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onAccess(p)}>Вход в кабинет</Dropdown.Item>}
+          {onEdit && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onEdit(p)}>Изменить пакет</Dropdown.Item>}
+          {onPredely && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onPredely(p)}>Пределы API</Dropdown.Item>}
+          <Dropdown.Item className="min-h-11 md:min-h-0" href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
+          <Dropdown.Item className="min-h-11 md:min-h-0" href="/admin/scheta">Выставленные счета</Dropdown.Item>
           {onStop && (
-            <Dropdown.Item onAction={() => onStop(p)}>
+            <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onStop(p)}>
               <span className={p.stopped ? "" : "text-error-primary"}>{p.stopped ? "Вернуть доступ" : "Остановить доступ…"}</span>
             </Dropdown.Item>
           )}
@@ -121,7 +121,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
         <p className="mt-1 text-sm text-tertiary">Пакеты планировок: у кого какой размер, сколько осталось и когда закончится</p>
       </div>
       {onAdd && (
-        <Button size="md" color="primary" onPress={onAdd} className="w-full md:w-auto">
+        <Button size="md" color="primary" onPress={onAdd} className="w-full md:w-auto min-h-11 md:min-h-0">
           Добавить партнёра
         </Button>
       )}
@@ -135,7 +135,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
         <div role="alert" className="card flex flex-col items-start gap-3">
           <p className="text-md font-semibold text-primary">Не получилось загрузить партнёров</p>
           <p className="text-sm text-tertiary">Проверьте соединение и попробуйте ещё раз.</p>
-          <Button size="md" color="secondary" onPress={() => void load()}>
+          <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={() => void load()}>
             Повторить
           </Button>
         </div>
@@ -168,7 +168,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
 
   const filters = (
     <div className="flex flex-col gap-3 md:flex-row md:px-5 md:py-4">
-      <Input size="md" placeholder="Название партнёра" icon={SearchLg} value={query} onChange={setQuery} wrapperClassName="md:w-60" aria-label="Название партнёра" />
+      <Input inputClassName="min-h-11 md:min-h-0" size="md" placeholder="Название партнёра" icon={SearchLg} value={query} onChange={setQuery} wrapperClassName="md:w-60" aria-label="Название партнёра" />
       <div className="md:w-48"><NativeSelect selectClassName="pr-9" aria-label="Пакет" size="md" value={pack} onChange={(e) => setPack(e.target.value)} options={PACK_OPTIONS} /></div>
     </div>
   );
@@ -179,7 +179,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
       {header}
       {failed && (
         <p role="alert" className="note">
-          Не удалось обновить список. <Button size="sm" color="link-color" onPress={() => void load()}>Повторить</Button>
+          Не удалось обновить список. <Button className="min-h-11 md:min-h-0" size="sm" color="link-color" onPress={() => void load()}>Повторить</Button>
         </p>
       )}
       {notice && (

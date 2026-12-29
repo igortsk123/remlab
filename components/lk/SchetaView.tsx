@@ -76,7 +76,7 @@ export function SchetaView() {
         <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Счета</div>
         <p className="mt-1 text-sm text-tertiary">Кто что заказал и что оплачено</p>
       </div>
-      <Button size="md" color="primary" className="w-full sm:w-auto" onPress={() => setIssue(true)} data-testid="vystavit-schet">Выставить счёт</Button>
+      <Button size="md" color="primary" className="w-full sm:w-auto min-h-11 md:min-h-0" onPress={() => setIssue(true)} data-testid="vystavit-schet">Выставить счёт</Button>
     </div>
   );
   if (failed && !data) {
@@ -85,7 +85,7 @@ export function SchetaView() {
         {header}
         <div role="alert" className="card flex flex-col items-start gap-3">
           <p className="text-md font-semibold text-primary">Не получилось загрузить счета</p>
-          <Button size="md" color="secondary" onPress={() => void load(filter)}>Повторить</Button>
+          <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={() => void load(filter)}>Повторить</Button>
         </div>
       </div>
     );
@@ -97,9 +97,9 @@ export function SchetaView() {
     <FilterGroup label="Какие счета" items={TABS.map((t) => ({ id: t.id, label: `${t.label}${t.id === "open" ? ` · ${num(data.counts.open)}` : ""}` }))} value={filter} onChange={setFilter} />
   );
   const paidBtn = (i: InvoiceRow, wide = false) =>
-    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ACT_BTN} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплата пришла`}>Оплата пришла</Button> : null;
+    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full min-h-11" : ACT_BTN} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплата пришла`}>Оплата пришла</Button> : null;
   const updBtn = (i: InvoiceRow, wide = false) =>
-    i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full" : ACT_BTN} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
+    i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full min-h-11" : ACT_BTN} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
   const paidTab = filter === "paid";
 
   return (
@@ -112,7 +112,7 @@ export function SchetaView() {
           <InvoiceLink id={issued.id} href={adminInvoiceUrl(issued.id)} />
         </div>
       )}
-      {failed && <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={() => void load(filter)}>Повторить</Button></p>}
+      {failed && <p role="alert" className="note">Не удалось обновить. <Button className="min-h-11 md:min-h-0" size="sm" color="link-color" onPress={() => void load(filter)}>Повторить</Button></p>}
       <div className={busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={busy}>
         {tabs}
         {items.length === 0 ? (

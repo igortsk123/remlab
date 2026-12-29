@@ -74,7 +74,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
         <div role="alert" className="card flex flex-col items-start gap-3">
           <p className="text-md font-semibold text-primary">Не получилось загрузить журнал</p>
           <p className="text-sm text-tertiary">Проверьте соединение и попробуйте ещё раз.</p>
-          <Button size="md" color="secondary" onPress={() => void load(query)}>Повторить</Button>
+          <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={() => void load(query)}>Повторить</Button>
         </div>
       </div>
     );
@@ -94,7 +94,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
 
   const filters = (
     <div className="flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4">
-      <div className="md:w-64"><Input size="md" placeholder="Загрузка или партнёр" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или партнёр" /></div>
+      <div className="md:w-64"><Input inputClassName="min-h-11 md:min-h-0" size="md" placeholder="Загрузка или партнёр" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или партнёр" /></div>
       <div className="md:w-56">
         <NativeSelect selectClassName="pr-9" aria-label="Действие" size="md" value={query.action} onChange={(e) => setQuery((p) => ({ ...p, action: e.target.value as JournalQuery["action"], page: 1 }))} options={ACTION_OPTIONS} />
       </div>
@@ -105,7 +105,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
     <div className="flex flex-col items-start gap-3 px-5 pb-8 pt-4">
       <p className="text-md font-semibold text-primary">{filtered ? "Ничего не найдено" : "Записей пока нет"}</p>
       <p className="text-sm text-tertiary">{filtered ? "Измените номер или действие — или сбросьте фильтры." : "Здесь появятся открытые карточки и показанные ссылки."}</p>
-      {filtered && <Button size="md" color="secondary" onPress={reset}>Сбросить фильтры</Button>}
+      {filtered && <Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={reset}>Сбросить фильтры</Button>}
     </div>
   );
 
@@ -121,13 +121,13 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
       {header}
       {failed && (
         <p role="alert" className="note">
-          Не удалось обновить журнал. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
+          Не удалось обновить журнал. <Button className="min-h-11 md:min-h-0" size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
         </p>
       )}
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {failed && (
           <p role="alert" className="note mb-4">
-            Не удалось обновить журнал. <Button size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
+            Не удалось обновить журнал. <Button className="min-h-11 md:min-h-0" size="sm" color="link-color" onPress={() => void load(query)}>Повторить</Button>
           </p>
         )}
 

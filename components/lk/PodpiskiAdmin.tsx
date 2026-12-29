@@ -43,25 +43,25 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
     <form noValidate className="card flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <div className="text-md font-semibold text-primary">Оформить подписку по письму клиента</div>
       <NativeSelect label="Партнёр" selectClassName="w-full min-w-0 truncate pr-9" value={f.partnerId} onChange={(e) => set("partnerId")(e.target.value)} options={[{ label: "— выберите —", value: "" }, ...d.partners.map((p) => ({ label: p.name, value: p.id }))]} />
-      <Input label="Планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint={qty ? `${num(qty)} × ${subQuote(qty).unit} ₽ = ${num(subQuote(qty).sum)} ₽ в месяц` : undefined} />
-      <Input label="Число месяца (1–28)" inputMode="numeric" value={f.day} onChange={set("day")} />
+      <Input inputClassName="min-h-11 md:min-h-0" label="Планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint={qty ? `${num(qty)} × ${subQuote(qty).unit} ₽ = ${num(subQuote(qty).sum)} ₽ в месяц` : undefined} />
+      <Input inputClassName="min-h-11 md:min-h-0" label="Число месяца (1–28)" inputMode="numeric" value={f.day} onChange={set("day")} />
       <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
       {shiftNote(first, day) && <p className="-mt-1 text-sm text-tertiary" data-testid="perenos-scheta">{shiftNote(first, day)}</p>}
-      <Input label="Почта для счетов" type="email" value={f.email} onChange={set("email")} />
+      <Input inputClassName="min-h-11 md:min-h-0" label="Почта для счетов" type="email" value={f.email} onChange={set("email")} />
       <div className="grid gap-3 sm:grid-cols-2">
-        <Input label="ЭДО: оператор" value={f.edoOperator} onChange={set("edoOperator")} hint="Не обязательно" />
-        <Input label="ЭДО: идентификатор" value={f.edoId} onChange={set("edoId")} hint="Не обязательно" />
-        <Input label="Договор №" value={f.contractNo} onChange={set("contractNo")} hint="Идёт в счёт строкой «Основание»" />
-        <Input label="Договор от (ГГГГ-ММ-ДД)" value={f.contractDate} onChange={set("contractDate")} />
+        <Input inputClassName="min-h-11 md:min-h-0" label="ЭДО: оператор" value={f.edoOperator} onChange={set("edoOperator")} hint="Не обязательно" />
+        <Input inputClassName="min-h-11 md:min-h-0" label="ЭДО: идентификатор" value={f.edoId} onChange={set("edoId")} hint="Не обязательно" />
+        <Input inputClassName="min-h-11 md:min-h-0" label="Договор №" value={f.contractNo} onChange={set("contractNo")} hint="Идёт в счёт строкой «Основание»" />
+        <Input inputClassName="min-h-11 md:min-h-0" label="Договор от (ГГГГ-ММ-ДД)" value={f.contractDate} onChange={set("contractDate")} />
       </div>
       <div className="text-sm text-tertiary">Данные покупателя — только если у партнёра их ещё нет:</div>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Input label="Организация" value={f.name} onChange={set("name")} />
-        <Input label="ИНН" inputMode="numeric" value={f.inn} onChange={set("inn")} />
-        <Input label="КПП" inputMode="numeric" value={f.kpp} onChange={set("kpp")} />
+        <Input inputClassName="min-h-11 md:min-h-0" label="Организация" value={f.name} onChange={set("name")} />
+        <Input inputClassName="min-h-11 md:min-h-0" label="ИНН" inputMode="numeric" value={f.inn} onChange={set("inn")} />
+        <Input inputClassName="min-h-11 md:min-h-0" label="КПП" inputMode="numeric" value={f.kpp} onChange={set("kpp")} />
       </div>
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div><Button type="submit" size="md" color="primary" isLoading={saving} isDisabled={!f.partnerId || qty === null || !day || !first}>Оформить и отправить подтверждение</Button></div>
+      <div><Button type="submit" size="md" color="primary" className="min-h-11 md:min-h-0" isLoading={saving} isDisabled={!f.partnerId || qty === null || !day || !first}>Оформить и отправить подтверждение</Button></div>
     </form>
   );
 }
@@ -101,19 +101,19 @@ function SubCard({ s, onDone }: { s: AdminSub; onDone: (m: string) => void }) {
       )}
       {s.advanceKop > 0 && <p className="text-sm text-secondary">Аванс: {rub(s.advanceKop)}</p>}
       <div className="flex flex-wrap gap-2">
-        {live && <Button size="sm" color="secondary" onPress={() => setOpen(!open)} isDisabled={busy}>Изменить по письму</Button>}
-        {live && <Button size="sm" color="secondary-destructive" isDisabled={busy} onPress={() => { if (window.confirm(`Отменить подписку ${s.partnerName}?`)) void act({ action: "change", cancel: true }, (j) => `Отменена: счета перестанут выставляться с ${ruDate(String(j.effectiveDate))}.`); }}>Отменить</Button>}
-        {s.advanceKop > 0 && <Button size="sm" color="secondary" isDisabled={busy} onPress={() => { if (window.confirm(`Вернуть аванс ${rub(s.advanceKop)}? Деньги отправляет бухгалтер — здесь снимается строка аванса.`)) void act({ action: "refund" }, (j) => `Аванс ${rub(Number(j.refundedKop))} снят — переведите деньги клиенту.`); }}>Вернуть аванс</Button>}
+        {live && <Button className="min-h-11 md:min-h-0" size="sm" color="secondary" onPress={() => setOpen(!open)} isDisabled={busy}>Изменить по письму</Button>}
+        {live && <Button className="min-h-11 md:min-h-0" size="sm" color="secondary-destructive" isDisabled={busy} onPress={() => { if (window.confirm(`Отменить подписку ${s.partnerName}?`)) void act({ action: "change", cancel: true }, (j) => `Отменена: счета перестанут выставляться с ${ruDate(String(j.effectiveDate))}.`); }}>Отменить</Button>}
+        {s.advanceKop > 0 && <Button className="min-h-11 md:min-h-0" size="sm" color="secondary" isDisabled={busy} onPress={() => { if (window.confirm(`Вернуть аванс ${rub(s.advanceKop)}? Деньги отправляет бухгалтер — здесь снимается строка аванса.`)) void act({ action: "refund" }, (j) => `Аванс ${rub(Number(j.refundedKop))} снят — переведите деньги клиенту.`); }}>Вернуть аванс</Button>}
       </div>
       {open && (
         <form noValidate className="flex flex-col gap-3 border-t border-secondary pt-3" onSubmit={(e) => { e.preventDefault(); const q = parseSize(qty); void act({ action: "change", ...(qty ? { qty: q } : {}), ...(day ? { day: Number(day) } : {}), ...(email ? { invoiceEmail: email } : {}) }, (j) => `Принято: действует со счёта от ${ruDate(String(j.effectiveDate))}.`); }}>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Input label="Планировок в месяц" inputMode="numeric" value={qty} onChange={setQty} hint="Пусто — не менять" />
-            <Input label="Число месяца" inputMode="numeric" value={day} onChange={setDay} hint="Пусто — не менять" />
-            <Input label="Почта для счетов" type="email" value={email} onChange={setEmail} hint="Пусто — не менять" />
+            <Input inputClassName="min-h-11 md:min-h-0" label="Планировок в месяц" inputMode="numeric" value={qty} onChange={setQty} hint="Пусто — не менять" />
+            <Input inputClassName="min-h-11 md:min-h-0" label="Число месяца" inputMode="numeric" value={day} onChange={setDay} hint="Пусто — не менять" />
+            <Input inputClassName="min-h-11 md:min-h-0" label="Почта для счетов" type="email" value={email} onChange={setEmail} hint="Пусто — не менять" />
           </div>
           {/^\d{1,2}$/.test(day.trim()) && shiftNote(firstMonthOptions(moscowToday(), Number(day))[0]?.value ?? "", Number(day)) && <p className="-mt-1 text-sm text-tertiary" data-testid="perenos-scheta">{shiftNote(firstMonthOptions(moscowToday(), Number(day))[0]?.value ?? "", Number(day))}</p>}
-          <div><Button type="submit" size="md" color="primary" isLoading={busy} isDisabled={!qty && !day && !email}>Сохранить</Button></div>
+          <div><Button type="submit" size="md" color="primary" className="min-h-11 md:min-h-0" isLoading={busy} isDisabled={!qty && !day && !email}>Сохранить</Button></div>
         </form>
       )}
     </li>
@@ -152,7 +152,7 @@ export function PodpiskiAdmin() {
   }
 
   const header = <div className="border-b border-secondary pb-5"><div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Подписки</div><p className="mt-1 text-sm text-tertiary">Подписки партнёров, счета, выписка банка и платежи, которые не нашли счёт</p></div>;
-  if (failed && !d) return <div className="flex flex-col gap-6">{header}<div role="alert" className="card flex flex-col items-start gap-3"><p className="text-md font-semibold text-primary">Не получилось загрузить</p><Button size="md" color="secondary" onPress={() => void load()}>Повторить</Button></div></div>;
+  if (failed && !d) return <div className="flex flex-col gap-6">{header}<div role="alert" className="card flex flex-col items-start gap-3"><p className="text-md font-semibold text-primary">Не получилось загрузить</p><Button className="min-h-11 md:min-h-0" size="md" color="secondary" onPress={() => void load()}>Повторить</Button></div></div>;
   if (!d) return <div className="flex flex-col gap-6">{header}<div className="flex justify-center py-16"><LoadingIndicator type="line-spinner" size="md" label="Загружаем…" /></div></div>;
   const openInvoices = d.subs.flatMap((s) => s.openInvoices.map((i) => ({ ...i, partner: s.partnerName })));
 
@@ -166,7 +166,7 @@ export function PodpiskiAdmin() {
         <div className="text-md font-semibold text-primary">Выписка банка</div>
         <p className="text-sm text-tertiary">Загрузите файл выписки для 1С (kl_to_1c.txt). Оплаты найдут свои счета по номеру, коду партнёра или ИНН; повторная загрузка того же файла ничего не зачислит второй раз.</p>
         <FileTrigger acceptedFileTypes={[".txt", "text/plain"]} onSelect={(list) => { void upload(list?.[0]); }}>
-          <Button size="md" color="secondary" isDisabled={uploading} aria-label="Файл выписки" className="self-start">Выбрать файл выписки</Button>
+          <Button size="md" color="secondary" isDisabled={uploading} aria-label="Файл выписки" className="self-start min-h-11 md:min-h-0">Выбрать файл выписки</Button>
         </FileTrigger>
       </section>
 
@@ -181,7 +181,7 @@ export function PodpiskiAdmin() {
                 {p.status === "waiting" ? (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="text-secondary">Ждём доплату по счёту № {p.invoiceNo}.</span>
-                    <Button size="sm" color="secondary" onPress={async () => { const r = await post({ action: "largest", invoiceNo: p.invoiceNo }); done(r.ok ? `Зачтено ${r.j.qty} шт. по ${r.j.unit} ₽, остаток ${rub(Number(r.j.restKop))} — в аванс.` : ERR[String(r.j.error)] ?? ERR.server!); }}>Зачесть наибольшим целым</Button>
+                    <Button className="min-h-11 md:min-h-0" size="sm" color="secondary" onPress={async () => { const r = await post({ action: "largest", invoiceNo: p.invoiceNo }); done(r.ok ? `Зачтено ${r.j.qty} шт. по ${r.j.unit} ₽, остаток ${rub(Number(r.j.restKop))} — в аванс.` : ERR[String(r.j.error)] ?? ERR.server!); }}>Зачесть наибольшим целым</Button>
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -189,7 +189,7 @@ export function PodpiskiAdmin() {
                       options={[{ label: "— счёт или партнёр —", value: "" },
                         ...openInvoices.map((i) => ({ label: `Счёт № ${i.no} · ${i.partner} · ${rub(i.sumKop)}`, value: `i:${i.no}` })),
                         ...d.partners.map((x) => ({ label: `В аванс партнёру: ${x.name}`, value: `p:${x.id}` }))]} />
-                    <Button size="sm" color="primary" isDisabled={!pick[p.id]} onPress={async () => {
+                    <Button className="min-h-11 md:min-h-0" size="sm" color="primary" isDisabled={!pick[p.id]} onPress={async () => {
                       const v = pick[p.id] ?? "";
                       const r = v.startsWith("i:") ? await post({ action: "assign", paymentId: p.id, invoiceNo: v.slice(2) }) : await post({ action: "to-advance", paymentId: p.id, partnerId: v.slice(2) });
                       done(r.ok ? (v.startsWith("i:") ? (r.j.outcome === "matched" ? "Платёж зачтён к счёту." : "Внесено не всё — ждём доплату.") : "Платёж ушёл в аванс.") : ERR[String(r.j.error)] ?? ERR.server!);
