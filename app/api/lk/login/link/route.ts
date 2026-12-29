@@ -27,7 +27,7 @@ export async function POST(req: Request): Promise<Response> {
   const lim = await checkLimits({ paid: false, rules: [{ key: `lk-link:ip:${ip}`, limit: 30, windowSec: 600 }] });
   if (!lim.ok) return go(STALE);
   const form = await req.formData().catch(() => null);
-  const login = await consumeLoginLink(form?.get("token"), ip);
+  const login = await consumeLoginLink(form?.get("token") ?? new URL(req.url).searchParams.get("t"), ip);   // токен: из тела (прежний вид) или из ?t= (форма страницы)
   if (!login) return go(STALE);
   if (login.kind === "admin") {
     const token = signAdminToken(Date.now(), process.env, login.phone);

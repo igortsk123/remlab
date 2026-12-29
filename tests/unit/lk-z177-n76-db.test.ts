@@ -53,9 +53,11 @@ const post = (route: { POST: (r: Request) => Promise<Response> }, url: string, b
   route.POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": addr }, body: JSON.stringify(body) }));
 const enter = (phone: unknown, code: unknown, kind = "tg", addr = ip()) => post(L.verify, "https://x.test/api/lk/login/verify", { phone, code, kind }, addr);
 const adminEnter = (phone: unknown, code: unknown, kind = "tg", addr = ip()) => post(L.adminEnter, "https://x.test/admin/enter", { action: "verify", phone, code, kind }, addr);
-/** Нажатие «Войти» на странице ссылки: форма отправляет токен POST-ом. */
-const followLink = (token: string, addr = ip()) =>
-  L.link.POST(new Request("https://x.test/api/lk/login/link", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": addr }, body: new URLSearchParams({ token }) }));
+/** Нажатие «Войти» на странице ссылки: форма отправляет токен POST-ом в адресе (?t=, как LinkEnter.tsx); how="body" — прежний вид, токен в теле. */
+const followLink = (token: string, addr = ip(), how: "query" | "body" = "query") =>
+  how === "body"
+    ? L.link.POST(new Request("https://x.test/api/lk/login/link", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": addr }, body: new URLSearchParams({ token }) }))
+    : L.link.POST(new Request(`https://x.test/api/lk/login/link?t=${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": addr }, body: new URLSearchParams() }));
 
 const CODE_MSG = /Код для входа[^:\n]*: <code>(\d{6})<\/code>/;
 const botTo = (chat: number) => sent.filter((x) => x.chat_id === chat);
@@ -409,7 +411,7 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(row!.link_hash).toMatch(/^[0-9a-f]{64}$/);
     await openPage(token);
     expect((await pg`select used_at from admin_login_codes where who like 'a:%'`)[0]!.used_at).toBeNull();
-    const ok = await followLink(token);
+    const ok = await followLink(token, undefined, "body");
     expect(ok.status).toBe(303);
     expect(pathOf(ok)).toBe("/admin/partners");
     expect(ok.headers.get("set-cookie")).toMatch(/^lk_admin=/);
