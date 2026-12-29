@@ -13,9 +13,9 @@ import { cx } from "@/utils/cx";
 import { fmtDateTime, fmtDay } from "@/lib/admin/dates";
 import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, useLoad } from "@/components/admin/magaziny/bits";
 import { Thumb } from "@/components/admin/magaziny/ProductsList";
-import { realApi, type Api } from "@/components/admin/magaziny/api";
+import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
-import type { Stil, TovarKarta } from "@/contracts/magaziny";
+import type { MagaziniOtvet, Stil, TovarKarta, TovarKartaOtvet } from "@/contracts/magaziny";
 
 const CATALOG: Record<TovarKarta["status_kataloga"], { label: string; color: "success" | "warning" | "gray" }> = {
   active: { label: "активен", color: "success" }, missing: { label: "пропал из фида", color: "warning" }, archived: { label: "в архиве", color: "gray" },
@@ -177,11 +177,20 @@ export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: s
   );
 }
 
-export function ProductView({ mid, id, api = realApi }: { mid: number; id: string; api?: Api }) {
-  const { data, failed, reload } = useLoad(async () => ({ shops: await api.magaziny(), card: await api.tovar(mid, id) }), [api, mid, id]);
+/** Ошибка ручки · загрузка · «Товара нет» (404) · иначе карточка. Без своего состояния — отдельно проверяется тестом. */
+export function ProductBody({ mid, data, failed, onRetry }: { mid: number; data: { shops: MagaziniOtvet; card: TovarKartaOtvet | null } | null; failed: boolean; onRetry: () => void }) {
   const back = <PageHead back="Магазины" backHref="/admin/magaziny" title="Товар" />;
-  if (failed && !data) return <div className="flex flex-col gap-6">{back}<Failed what="товар" onRetry={reload} /></div>;
+  if (failed && !data) return <div className="flex flex-col gap-6">{back}<Failed what="товар" onRetry={onRetry} /></div>;
   if (!data) return <div className="flex flex-col gap-6">{back}<Loading label="Загружаем товар…" /></div>;
-  const domain = data.shops.magaziny.find((m) => m.id === mid)?.domain ?? "Магазин";
-  return <ProductPage shopMid={mid} domain={domain} t={data.card.tovar} />;
+  const shop = data.shops.magaziny.find((m) => m.id === mid);
+  if (!data.card) return <div className="flex flex-col gap-6"><PageHead back={shop?.domain ?? "Магазины"} backHref={shop ? shopHref(mid) : "/admin/magaziny"} title="Товар" /><div className="card"><p className="text-md font-semibold text-primary">Товара нет</p><p className="mt-1 text-sm text-tertiary">Такого артикула нет в снимке магазина — возможно, ссылка устарела.</p></div></div>;
+  return <ProductPage shopMid={mid} domain={shop?.domain ?? "Магазин"} t={data.card.tovar} />;
+}
+
+export function ProductView({ mid, id, api = realApi }: { mid: number; id: string; api?: Api }) {
+  const { data, failed, reload } = useLoad(async () => ({
+    shops: await api.magaziny(),
+    card: await api.tovar(mid, id).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; }),
+  }), [api, mid, id]);
+  return <ProductBody mid={mid} data={data} failed={failed} onRetry={reload} />;
 }

@@ -8,7 +8,8 @@ import { RowCard, Table, TableCard } from "@/components/application/table/table"
 import { TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { ProductsList } from "@/components/admin/magaziny/ProductsList";
-import { realApi, type Api } from "@/components/admin/magaziny/api";
+import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
+import { noCatalogSnapshot } from "@/components/admin/magaziny/ShopsView";
 import { ITOG_COLOR, ITOG_LABEL, SHOPS_HREF, feedHref, feedName, num, numOrNone, runStamp, safeUrl, stampOf } from "@/components/admin/magaziny/model";
 import type { FidyOtvet, Magazin, MagaziniOtvet, Svezhest } from "@/contracts/magaziny";
 
@@ -92,21 +93,42 @@ export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialF
   );
 }
 
+type ShopData = { shops: MagaziniOtvet; feeds: FidyOtvet | null };
+
+/** Ошибка ручки · загрузка · «Магазина нет» / «Снимка каталога ещё нет» · иначе страница магазина. Без своего состояния — отдельно проверяется тестом. */
+export function ShopBody({ mid, data, failed, onRetry, tab, onTab, api, initialFid, now }: {
+  mid: number; data: ShopData | null; failed: boolean; onRetry: () => void; tab: ShopTab; onTab: (t: ShopTab) => void; api: Api; initialFid?: string; now?: Date;
+}) {
+  const head = <PageHead back="Магазины" backHref={SHOPS_HREF} title="Магазин" />;
+  if (failed && !data) return <div className="flex flex-col gap-6">{head}<Failed what="магазин" onRetry={onRetry} /></div>;
+  if (!data) return <div className="flex flex-col gap-6">{head}<Loading label="Загружаем магазин…" /></div>;
+  const shop = data.shops.magaziny.find((m) => m.id === mid);
+  if (!shop) {
+    const noSnapshot = noCatalogSnapshot(data.shops);
+    return (
+      <div className="flex flex-col gap-6">
+        {head}
+        <div className="card">
+          <p className="text-md font-semibold text-primary">{noSnapshot ? "Снимка каталога ещё нет" : "Магазина нет"}</p>
+          {noSnapshot && <p className="mt-1 text-sm text-tertiary">Магазин появится после первой выгрузки каталога.</p>}
+        </div>
+      </div>
+    );
+  }
+  return <ShopPage shop={shop} feeds={data.feeds?.fidy ?? []} tab={tab} api={api} initialFid={initialFid} svezhest={data.shops.svezhest} onTab={onTab} now={now} />;
+}
+
 export function ShopView({ mid, api = realApi }: { mid: number; api?: Api }) {
   const router = useRouter();
   const params = useSearchParams();
   const tab: ShopTab = params.get("tab") === "fidy" ? "fidy" : "tovary";
-  const { data, failed, reload } = useLoad<{ shops: MagaziniOtvet; feeds: FidyOtvet }>(async () => {
-    const [shops, feeds] = await Promise.all([api.magaziny(), api.fidy(mid)]);
+  const { data, failed, reload } = useLoad<ShopData>(async () => {
+    // 404 у фидов — «нет такого магазина» (или снимка нет): это не поломка, экран скажет словами, без «Повторить».
+    const [shops, feeds] = await Promise.all([api.magaziny(), api.fidy(mid).catch((e: unknown) => { if (isNotFound(e)) return null; throw e; })]);
     return { shops, feeds };
   }, [api, mid]);
-
-  if (failed && !data) return <div className="flex flex-col gap-6"><PageHead back="Магазины" backHref={SHOPS_HREF} title="Магазин" /><Failed what="магазин" onRetry={reload} /></div>;
-  if (!data) return <div className="flex flex-col gap-6"><PageHead back="Магазины" backHref={SHOPS_HREF} title="Магазин" /><Loading label="Загружаем магазин…" /></div>;
-  const shop = data.shops.magaziny.find((m) => m.id === mid);
-  if (!shop) return <div className="flex flex-col gap-6"><PageHead back="Магазины" backHref={SHOPS_HREF} title="Магазин" /><div className="card"><p className="text-md font-semibold text-primary">Магазина нет</p></div></div>;
   return (
-    <ShopPage shop={shop} feeds={data.feeds.fidy} tab={tab} api={api} initialFid={params.get("fid") ?? undefined} svezhest={data.shops.svezhest}
+    <ShopBody mid={mid} data={data} failed={failed} onRetry={reload} tab={tab} api={api} initialFid={params.get("fid") ?? undefined}
       onTab={(t) => router.replace(t === "fidy" ? `/admin/magaziny/${mid}?tab=fidy` : `/admin/magaziny/${mid}`, { scroll: false })} />
   );
 }

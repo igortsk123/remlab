@@ -12,11 +12,12 @@ const src = (f: string) => readFileSync(f, "utf8");
 
 const M = await import("@/components/admin/magaziny/model");
 const Z = await import("@/components/admin/magaziny/zaglushki");
-const { ShopsList } = await import("@/components/admin/magaziny/ShopsView");
+const { ShopsList, ShopsBody, noCatalogSnapshot } = await import("@/components/admin/magaziny/ShopsView");
 const { ProductsBody } = await import("@/components/admin/magaziny/ProductsList");
-const { FeedsList, ShopPage } = await import("@/components/admin/magaziny/ShopView");
+const { FeedsList, ShopPage, ShopBody } = await import("@/components/admin/magaziny/ShopView");
+const { ApiError, isNotFound } = await import("@/components/admin/magaziny/api");
 const { FeedPage, Chart } = await import("@/components/admin/magaziny/FeedView");
-const { ProductPage, PathPanel, StylesPanel } = await import("@/components/admin/magaziny/ProductView");
+const { ProductPage, ProductBody, PathPanel, StylesPanel } = await import("@/components/admin/magaziny/ProductView");
 const { Freshness, PathLegend, StageRow, Stats } = await import("@/components/admin/magaziny/bits");
 
 const noop = () => {};
@@ -490,5 +491,84 @@ describe("мелочи", () => {
   it("на сайте — настоящие ручки, не заглушка", () => {
     for (const f of ["ShopsView", "ShopView", "FeedView", "ProductView", "ProductsList"]) expect(src(`components/admin/magaziny/${f}.tsx`)).not.toContain("zaglushki");
     expect(src("components/admin/magaziny/api.ts")).toContain("/api/admin/magaziny");
+  });
+});
+
+describe("пустые и ошибочные состояния (Z177-n97)", () => {
+  const base = shops;
+  const emptyShops = { ...base, magaziny: [], fidy_bez_magazina: [], itogo: { tovarov: 0, model_est: 0, trebuyut_vnimaniya: 0 }, svezhest: { ...base.svezhest, fidy: null, tovary: null, ustarel: true } };
+
+  it("нет снимка: «Снимка каталога ещё нет», цифры «нет данных» (не нули), «Магазинов нет» не пишем", () => {
+    expect(noCatalogSnapshot(emptyShops)).toBe(true);
+    const h = html(createElement(ShopsBody, { data: emptyShops, failed: false, onRetry: noop }));
+    expect(h).toContain("Снимка каталога ещё нет");
+    expect(h).toContain("Список появится после первой выгрузки");
+    expect(h).toContain("Снимка ещё нет"); // метка свежести в шапке
+    expect(h).toContain("нет данных");
+    expect(h).not.toContain("Магазинов нет");
+    expect(h).not.toMatch(/Товаров<\/span><span[^>]*>0</);
+  });
+  it("снимок есть, магазинов в нём нет — «Магазинов нет», цифры нули", () => {
+    const some = { ...emptyShops, svezhest: { ...emptyShops.svezhest, fidy: base.svezhest.fidy } };
+    expect(noCatalogSnapshot(some)).toBe(false);
+    const h = html(createElement(ShopsBody, { data: some, failed: false, onRetry: noop }));
+    expect(h).toContain("Магазинов нет");
+    expect(h).not.toContain("Снимка каталога ещё нет");
+  });
+  it("ошибка ручки: «Не загрузилось: …» и «Повторить» на каждом экране; пока грузится — «Загружаем …»", () => {
+    const fail = html(createElement(ShopsBody, { data: null, failed: true, onRetry: noop }));
+    expect(fail).toContain("Не загрузилось: магазины");
+    expect(fail).toContain("Повторить");
+    expect(fail).toContain('role="alert"');
+    const shopFail = html(createElement(ShopBody, { mid: HOFF, data: null, failed: true, onRetry: noop, tab: "tovary", onTab: noop, api: Z.zaglushkiApi }));
+    expect(shopFail).toContain("Не загрузилось: магазин");
+    expect(shopFail).toContain("Повторить");
+    const prodFail = html(createElement(ProductBody, { mid: HOFF, data: null, failed: true, onRetry: noop }));
+    expect(prodFail).toContain("Не загрузилось: товар");
+    expect(html(createElement(ShopsBody, { data: null, failed: false, onRetry: noop }))).toContain("Загружаем магазины");
+    expect(html(createElement(ProductBody, { mid: HOFF, data: null, failed: false, onRetry: noop }))).toContain("Загружаем товар");
+  });
+  it("ошибка при повторном обновлении не стирает уже загруженное: данные остаются на экране", () => {
+    const h = html(createElement(ShopsBody, { data: base, failed: true, onRetry: noop }));
+    expect(h).toContain("hoff.ru");
+    expect(h).not.toContain("Не загрузилось");
+  });
+  it("404 ручки — «нет такого», а не поломка: isNotFound только для ApiError 404; заглушка отдаёт тот же ApiError", async () => {
+    expect(isNotFound(new ApiError(404))).toBe(true);
+    expect(isNotFound(new ApiError(500))).toBe(false);
+    expect(isNotFound(new Error("404"))).toBe(false);
+    await expect(Z.zaglushkiApi.tovar(HOFF, "нет-такого")).rejects.toSatisfy(isNotFound);
+    const api = src("components/admin/magaziny/api.ts");
+    expect(api).toContain("throw new ApiError(r.status)");
+  });
+  it("магазина с таким номером нет: «Магазина нет»; при отсутствии снимка — «Снимка каталога ещё нет»", () => {
+    const unknown = html(createElement(ShopBody, { mid: 999999, data: { shops: base, feeds: null }, failed: false, onRetry: noop, tab: "tovary", onTab: noop, api: Z.zaglushkiApi }));
+    expect(unknown).toContain("Магазина нет");
+    expect(unknown).not.toContain("Снимка каталога ещё нет");
+    const noSnap = html(createElement(ShopBody, { mid: HOFF, data: { shops: emptyShops, feeds: null }, failed: false, onRetry: noop, tab: "tovary", onTab: noop, api: Z.zaglushkiApi }));
+    expect(noSnap).toContain("Снимка каталога ещё нет");
+    expect(noSnap).not.toContain("Магазина нет");
+    expect(noSnap).not.toContain("Повторить");
+  });
+  it("товара с таким артикулом нет (404): «Товара нет» и возврат к магазину, без «Повторить»", () => {
+    const h = html(createElement(ProductBody, { mid: HOFF, data: { shops: base, card: null }, failed: false, onRetry: noop }));
+    expect(h).toContain("Товара нет");
+    expect(h).toContain(`href="/admin/magaziny/${HOFF}"`);
+    expect(h).not.toContain("Повторить");
+    const ok = html(createElement(ProductBody, { mid: 102, data: { shops: base, card: { svezhest: base.svezhest, tovar: Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items[0]!.id)! } }, failed: false, onRetry: noop }));
+    expect(ok).not.toContain("Товара нет");
+  });
+  it("магазин без товаров: страница открывается, числа 0, вкладка «Товары» — «Товаров нет», «Фиды» — «Фидов нет»", () => {
+    const empty = { ...hoff, tovarov: 0, aktivnyh: 0, v_nalichii: 0, model_est: 0, ne_godny: 0, fidov: 0, pusto: true, status: "Пусто" as const, sostoyaniya: { model_est: 0, goden: 0, ne_goden: 0, ne_nuzhna: 0 } };
+    const h = html(createElement(ShopPage, { shop: empty, feeds: [], tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: base.svezhest }));
+    expect(h).toContain("hoff.ru");
+    expect(h).toContain("Пусто");
+    expect(h).toContain("Товаров");
+    const list = body({ data: { ...page1, items: [], naideno: 0, stranic: 1 }, rows: [], filtered: false });
+    expect(list).toContain("Товаров нет");
+    expect(html(createElement(FeedsList, { mid: HOFF, feeds: [] }))).toContain("Фидов нет");
+    const fidTab = html(createElement(ShopPage, { shop: empty, feeds: [], tab: "fidy", onTab: noop, api: Z.zaglushkiApi, svezhest: base.svezhest }));
+    expect(fidTab).toContain("Фидов нет");
+    expect(fidTab).not.toContain("Второй фид");
   });
 });

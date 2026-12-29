@@ -3,7 +3,7 @@
 
 import type { Fid, Magazin, StadiyaStatus, Sostoyanie, Tovar, TovarKarta } from "@/contracts/magaziny";
 import { STADII, TOVARY_PER_PAGE } from "@/contracts/magaziny";
-import type { Api } from "@/components/admin/magaziny/api";
+import { ApiError, type Api } from "@/components/admin/magaziny/api";
 import type { ListQuery } from "@/components/admin/magaziny/model";
 
 const NOW = new Date("2026-12-29T09:00:00Z");
@@ -117,7 +117,7 @@ export const zaglushkiApi: Api = {
   fidy: async (mid) => ({ svezhest, fidy: fidy(mid) }),
   tovar: async (mid, id) => {
     const k = karta(mid, id);
-    if (!k) throw new Error("404");
+    if (!k) throw new ApiError(404);
     return { svezhest, tovar: k };
   },
 };

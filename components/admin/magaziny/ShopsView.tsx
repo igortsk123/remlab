@@ -12,21 +12,26 @@ import type { MagaziniOtvet } from "@/contracts/magaziny";
 
 export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
   const { itogo, magaziny } = data;
+  // Снимка нет вовсе (конвейер ещё не выгружал): вместо нулей — «нет данных», вместо «Магазинов нет» — «Снимка каталога ещё нет».
+  const noSnapshot = noCatalogSnapshot(data);
+  const figure = (n: number): string => (noSnapshot ? "нет данных" : num(n));
   return (
     <div className="flex flex-col gap-6">
       <PageHead title="Магазины" />
       <Freshness iso={data.svezhest.fidy} staleAfterH={data.svezhest.fidy_stale_after_h} now={now} />
       <Stats items={[
-        { label: "Товаров", value: num(itogo.tovarov) },
-        { label: "Модель есть", value: num(itogo.model_est) },
-        { label: "Требуют внимания", value: num(itogo.trebuyut_vnimaniya), alert: itogo.trebuyut_vnimaniya > 0 },
+        { label: "Товаров", value: figure(itogo.tovarov) },
+        { label: "Модель есть", value: figure(itogo.model_est) },
+        { label: "Требуют внимания", value: figure(itogo.trebuyut_vnimaniya), alert: !noSnapshot && itogo.trebuyut_vnimaniya > 0 },
       ]} />
 
       {data.fidy_bez_magazina.length > 0 && (
         <p className="text-sm text-tertiary">{data.fidy_bez_magazina.map((f) => `Фид без магазина: ${f.offerov === 0 ? "пусто" : `${num(f.offerov)} предложений`} (${f.fid.slice(0, 8)}…)`).join(" · ")}</p>
       )}
       {magaziny.length === 0 ? (
-        <div className="card"><p className="text-md font-semibold text-primary">Магазинов нет</p></div>
+        noSnapshot
+          ? <div className="card"><p className="text-md font-semibold text-primary">Снимка каталога ещё нет</p><p className="mt-1 text-sm text-tertiary">Список появится после первой выгрузки каталога.</p></div>
+          : <div className="card"><p className="text-md font-semibold text-primary">Магазинов нет</p></div>
       ) : (
         <>
           {/* ПК: таблица */}
@@ -82,9 +87,17 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
   );
 }
 
+/** Снимка каталога нет совсем: ручка отдала пустой список и не знает времени выгрузки. */
+export const noCatalogSnapshot = (data: MagaziniOtvet): boolean => data.magaziny.length === 0 && data.svezhest.fidy === null;
+
+/** Ошибка ручки · загрузка · иначе список. Без своего состояния — отдельно проверяется тестом. */
+export function ShopsBody({ data, failed, onRetry, now }: { data: MagaziniOtvet | null; failed: boolean; onRetry: () => void; now?: Date }) {
+  if (failed && !data) return <div className="flex flex-col gap-6"><PageHead title="Магазины" /><Failed what="магазины" onRetry={onRetry} /></div>;
+  if (!data) return <div className="flex flex-col gap-6"><PageHead title="Магазины" /><Loading label="Загружаем магазины…" /></div>;
+  return <ShopsList data={data} now={now} />;
+}
+
 export function ShopsView({ api = realApi }: { api?: Api }) {
   const { data, failed, reload } = useLoad(() => api.magaziny(), [api]);
-  if (failed && !data) return <div className="flex flex-col gap-6"><PageHead title="Магазины" /><Failed what="магазины" onRetry={reload} /></div>;
-  if (!data) return <div className="flex flex-col gap-6"><PageHead title="Магазины" /><Loading label="Загружаем магазины…" /></div>;
-  return <ShopsList data={data} />;
+  return <ShopsBody data={data} failed={failed} onRetry={reload} />;
 }

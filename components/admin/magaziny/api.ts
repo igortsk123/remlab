@@ -11,9 +11,19 @@ export type Api = {
   tovar: (mid: number, id: string) => Promise<TovarKartaOtvet>;
 };
 
+/** Ручка ответила не 2xx; `status` — код (404 = «нет такого магазина/товара», не поломка). */
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(String(status));
+  }
+}
+
+/** Ответ «нет такого» (404): экран говорит «Магазина нет»/«Товара нет», а не «Не загрузилось» с бесполезной кнопкой «Повторить». */
+export const isNotFound = (e: unknown): boolean => e instanceof ApiError && e.status === 404;
+
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error(String(r.status));
+  if (!r.ok) throw new ApiError(r.status);
   return (await r.json()) as T;
 }
 
