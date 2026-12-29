@@ -15,6 +15,7 @@
 | `push-ochered.py` (в `tools/direktor/`, в репозитории) | — | 23.12 | очередь пушей в файле: CI красный → ветка ждёт, не выпадает; конфликт — свой статус; переживает перезапуск; не ждёт себя и предков; нагрузка по памяти/диску (Z76 п.6) |
 | `obhod-shablon` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:49 | шаблон обхода: числа конвейеров, Salad, рабочие |
 | `obhod-problema` | pakardev `~/.local/bin/` (через `r`) | 14.12 10:33 | прогнозы задач, журнал `problemy.jsonl` |
+| `hod-zapis` | pakardev `tools/direktor/bin/` (с других машин — через `r`), код — `tools/direktor/hod_vremya.py` | 29.12 (Z180-n34) | запись в ХОД: метку [ЧЧ:ММ] по Лондону ставит инструмент, время в тексте агента срезается; `hod_vremya.py storozh` — метка впереди часов > 2 мин → пометка в ХОД раз в час; `schet` — счёт за день |
 | `limity-plan-chas` | pakardev `~/.local/bin/`, таймер `limity-plan.timer` (ЧЧ:02) | 29.11 15:23 | тревоги счёта лимитов (`limity_plan.py --trevoga`) — в окно директора |
 | `zadacha-ustanovka` (в репозитории) | — | 24.12 | установщик команды `zadacha` на common/algor/router: проба без действий, `--da` ставит `~/.local/bin/zadacha` (обёртка сама уходит на pakardev по ssh); ставит директор |
 | `pamyat-noch` | pakardev `~/.local/bin/` (источник; algor — копия), таймер `pamyat-noch.timer` | 17.11 14:21 | ночной свод памяти проектов машины |

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Z180-n34: запись в ХОД — метку [ЧЧ:ММ] (Лондон) ставит инструмент, время в тексте агента срезается.
+#   hod-zapis r14 №1 Z180-n34 ГОТОВО · SHA abc1234        (текст без времени)
+#   printf '%s' "$текст" | hod-zapis                       (или со stdin — любые кавычки)
+# ХОД — файл на pakardev (~/remlab-logs/T-20261225-proverka/hod.txt, переопределить: HOD_FAJL=…); с других машин: r 'hod-zapis …'
+exec python3 "$(dirname "$(readlink -f "$0")")/../hod_vremya.py" zapis "$@"
