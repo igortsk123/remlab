@@ -193,3 +193,20 @@ def test_poterya_otveta_na_zakrytie_ne_rushit_chtenie(env):
 
     rc, out, err = A.vyzov(argv(), data(), env, lambda req, timeout: otvet(), lambda: KEY, uchet=Rvyotsya())
     assert rc == 0 and AG.parse_stream(out)['result']['result'] == '{"rooms": []}' and A.stroki_trat(env)[0]['ok'] is True
+
+
+def test_z195_e4_rubilnik_na_servere_api_off_zadanie_zhdet_a_ne_otkaz(env):
+    """Z195-Э4: сервер выключил платное чтение — open вернул api_off: запроса к шлюзу нет, денег нет, в тексте код [api_off] и слово «пауза», по нему задание ждёт (не отказ)."""
+    u = Uchet(otkaz="api_off")
+    ne_zvat = []
+
+    def opener(req, timeout):
+        ne_zvat.append(1)
+        return otvet()
+
+    rc, out, err = A.vyzov(argv(), data(), env, opener, lambda: KEY, uchet=u)
+    assert rc == 1 and not ne_zvat and u.kinds() == ["open"]
+    assert "[api_off]" in err and "пауза" in err.lower()
+    assert A.stroki_trat(env) == []
+    assert te.prichina_ozhidaniya(err) == "api_off"                                   # ждём, пока директор не включит; не «лимит подписки» и не «нет денег»
+    assert RE.classify({"via": "api", "kind": "off", "text": ""})["code"] == "api_off"

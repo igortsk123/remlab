@@ -7,12 +7,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import apiRules from "@/tools/floorplan/rules/api-opus.json";
+import { getPaidRead } from "@/lib/trial/read-switch";
 
 export type CallPath = "api" | "subscription";
 export type OpenIn = {
   id: string; jobId: string; workerId: string; key: string; phase: string; path: CallPath; reason: string; transition: boolean; attempt: number; leaseToken: string;
 };
-export type OpenOut = { ok: true; again: boolean } | { ok: false; code: "api_cap" | "api_open" | "lease_lost" };
+export type OpenOut = { ok: true; again: boolean } | { ok: false; code: "api_cap" | "api_open" | "api_off" | "lease_lost" };
 export type CloseIn = { ok: boolean; errorCode?: string; usd?: number; tokensIn?: number; tokensOut?: number; requestSent?: boolean };
 export type CallState = "chosen" | "sent" | "answered" | "settled" | "failed" | "void" | "lost";
 
@@ -42,6 +43,7 @@ export async function openCall(c: OpenIn, now: Date = new Date()): Promise<OpenO
     const [job] = await q<{ partner_speed: string | null }>(tx, sql`select partner_speed from trial_jobs where id = ${c.jobId} and status = 'running'
       and attempt = ${c.attempt} and lease_token = ${c.leaseToken} and lease_until > now()`);
     if (!job) return { ok: false, code: "lease_lost" };               // платить за задание, которое ведёт другой воркер, нельзя
+    if (c.path === "api" && (await getPaidRead()).off) return { ok: false, code: "api_off" };   // Z195-Э4: рубильник на сервере — платного вызова нет, запись не создаём (ни денег, ни счёта переходов)
     await tx.execute(sql`update read_calls set state = 'lost', closed_at = coalesce(closed_at, ${at(now)})
       where job_id = ${c.jobId} and state in ${OPEN} and opened_at < ${at(new Date(now.getTime() - CALL_LOST_AFTER_MS))}`);
     if (c.transition && c.path === "api") {

@@ -406,6 +406,8 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
             kod = otvet.get('code') or 'api_cap'
             if kod == 'api_cap':
                 return _otkaz(model, 'API Vercel: [api_cap] потолок — по этому заданию на API уже ушло столько вызовов после отказа учётных записей, сколько разрешено, дальше не платим')
+            if kod == 'api_off':                                                           # Z195-Э4: рубильник платного чтения на сервере — запроса нет, задание ждёт (слово «пауза» — по нему ждём, а не отказ)
+                return _otkaz(model, 'API Vercel: [api_off] платное чтение выключено на сервере (рубильник) — пауза, пока директор не включит')
             return _otkaz(model, 'API Vercel: [%s] вызов не открыт сервером учёта' % kod)
     vt = vhod_tokenov(msg, _arg(argv, '--system-prompt'))
     zapisat({'vid': 'nachalo', 'zadanie': env.get('TRIAL_OPUS_ZADANIE') or '', 'id': cid, 'model': body['model'], 'perehod': perehod, 'vhod_tokenov': vt, 'srok_s': round(srok_fakt),

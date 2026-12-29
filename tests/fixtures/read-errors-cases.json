@@ -10,6 +10,7 @@
     {"name": "не успеваем: запроса не было", "in": {"via": "api", "kind": "no_time", "text": "API Vercel: не успеваем — до срока вызова осталось 70 с"}, "code": "api_no_time", "action": "wait", "alarm": null, "sub_limit": false, "request_sent": false},
     {"name": "нет ключа", "in": {"via": "api", "kind": "no_key", "text": "API Vercel: нет ключа VERCEL_AI_GATEWAY_KEY"}, "code": "api_no_key", "action": "final", "alarm": "klyuch", "sub_limit": false, "request_sent": false},
     {"name": "потолок переходов", "in": {"via": "api", "kind": "cap", "text": "API Vercel: потолок"}, "code": "api_cap", "action": "final", "alarm": null, "sub_limit": false, "request_sent": false},
+    {"name": "рубильник платного чтения выключен на сервере", "in": {"via": "api", "kind": "off", "text": "API Vercel: платное чтение выключено"}, "code": "api_off", "action": "wait", "alarm": null, "sub_limit": false, "request_sent": false},
     {"name": "подписка: лимит окна, без кода", "in": {"via": "subscription", "text": "You have hit your limit · resets 5pm"}, "code": "sub_limit", "action": "wait", "alarm": null, "sub_limit": true},
     {"name": "подписка: лимит недели по-русски", "in": {"via": "subscription", "text": "неделя: лимит учётки исчерпан"}, "code": "sub_limit", "action": "wait", "alarm": null, "sub_limit": true},
     {"name": "подписка: нет учётки", "in": {"via": "subscription", "kind": "no_account", "text": "нет свободной учётки"}, "code": "sub_no_account", "action": "wait", "alarm": null, "sub_limit": false},

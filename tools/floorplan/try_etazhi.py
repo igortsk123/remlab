@@ -2168,6 +2168,8 @@ def prichina_ozhidaniya(why: str) -> str:
     w = why or ''
     if '[api_no_money]' in w or DENGI_RX.search(w):
         return 'dengi'
+    if '[api_off]' in w:                                                        # Z195-Э4: платное чтение выключено рубильником на сервере — ни деньги, ни лимит
+        return 'api_off'
     if '[api_rate_limit]' in w or SHLYUZ_RX.search(w):                          # Z195-Э2: 429 шлюза — не лимит подписки (код ошибки, не слова: `read_errors`)
         return 'api_limit'
     return 'podpiska'
@@ -2233,6 +2235,8 @@ def collect(ctx: Ctx) -> dict:
             if prichina == 'dengi':
                 trevoga_dengi(why)
                 raise EtazhiError('waiting_capacity', True, f'etazhi: нет денег на API — {why}', 1800)
+            if prichina == 'api_off':                                            # Z195-Э4: рубильник платного чтения — ждём, пока директор не включит (сервер зажмёт повтор сроками online/queue)
+                raise EtazhiError('waiting_capacity', True, f'etazhi: платное чтение выключено на сервере (рубильник) — {why}', 600)
             if prichina == 'api_limit':                                          # 429 шлюза Vercel — не лимит подписки (Z195-Э1): не путать причину, пройдёт сам, повтор скоро
                 raise EtazhiError('waiting_capacity', True, f'etazhi: лимит шлюза API (429), подписка ни при чём — {why}', 300)
             import vyzyvalshchik

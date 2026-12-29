@@ -11,6 +11,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chtenie_raskhod as CHR  # noqa: E402
 import chto_zapushcheno as CZ  # noqa: E402
 import snimok_raskhoda as SN  # noqa: E402
 
@@ -144,7 +145,7 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None, mesyac:
     if not sn or not sn.get('sobrano'):
         return '\n'.join(vorota_stroki(vnesh, sejchas) + ['📊 Статистика расхода',
                 'Данных ещё нет: снимок расхода сторож собирает раз в час, первого пока не было. Подождите до следующего часа или скажите директору.']
-                         + ([''] + ['Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas)] if vnesh else []))
+                         + ([''] + ['Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), 'API чтения — ' + CHR.stroka(vnesh, sejchas)] if vnesh else []))
     dni = sn.get('dni') or []
     seg, vch = (dni[-1] if dni else None), (dni[-2] if len(dni) > 1 else None)
     strok = vorota_stroki(vnesh, sejchas) + shapka(sn, sejchas) + ['']
@@ -181,7 +182,7 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None, mesyac:
     strok.append('≈ — наш расчёт по часам работы, без ≈ — счёт Azure (он опаздывает до суток).')
     strok += mesyac or []
     strok += sem_servisov_stroki(sn) + nagruzka_stroki(sn)
-    strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в суммах выше они не входят)']
+    strok += ['', 'Salad — ' + salad_stroka(vnesh, sejchas), 'Clore — ' + clore_stroka(vnesh, sejchas), 'API чтения — ' + CHR.stroka(vnesh, sejchas), '(Salad и Clore считает отдельный счётчик раз в 10 минут; в суммах выше они не входят)']
     a = sn.get('azure') or {}
     strok += ['', 'Счёт Azure (опаздывает до суток) за сегодня: ' + f'{float(sn.get("schet_azure_segodnya") or 0):.2f}'.replace('.', ',')
               + ' — для сверки, не главное число.']

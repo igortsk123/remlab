@@ -9,6 +9,7 @@
     "api_no_time": {"action": "wait", "alarm": null, "request_sent": false, "_why": "до срока агента осталось слишком мало: запроса не было, денег нет"},
     "api_no_key": {"action": "final", "alarm": "klyuch", "request_sent": false, "_why": "нет ключа шлюза"},
     "api_cap": {"action": "final", "alarm": null, "request_sent": false, "_why": "потолок переходов на API на задание (считает сервер)"},
+    "api_off": {"action": "wait", "alarm": null, "request_sent": false, "_why": "рубильник платного чтения выключен на сервере (директор/владелец): запроса нет, денег нет, задание ждёт"},
     "api_ledger": {"action": "wait", "alarm": "uchet", "request_sent": false, "_why": "сервер учёта недоступен — платить вслепую нельзя"},
     "api_unknown": {"action": "retry", "alarm": null, "_why": "шлюз ответил, вид ошибки не определён по коду"},
     "sub_limit": {"action": "wait", "alarm": null, "sub_limit": true, "_why": "настоящий лимит подписки (окно/неделя)"},
@@ -16,7 +17,7 @@
   },
   "by_status": {"402": "api_no_money", "429": "api_rate_limit"},
   "server_from": 500,
-  "by_kind": {"network": "api_network", "timeout": "api_timeout", "no_time": "api_no_time", "no_key": "api_no_key", "cap": "api_cap", "ledger": "api_ledger", "no_account": "sub_no_account"},
+  "by_kind": {"network": "api_network", "timeout": "api_timeout", "no_time": "api_no_time", "no_key": "api_no_key", "cap": "api_cap", "off": "api_off", "ledger": "api_ledger", "no_account": "sub_no_account"},
   "sub_limit_words": ["hit your limit", "usage limit", "limit reached", "limit will reset", "лимит"],
   "_sub_limit_why": "только для via=subscription: у подписки HTTP-кода нет, остаются слова",
   "fallback": "api_unknown"

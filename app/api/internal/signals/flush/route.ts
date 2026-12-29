@@ -9,6 +9,7 @@ import { flushSrokMails } from "@/lib/partner-api/srok-mail";
 import { flushTourMails } from "@/lib/partner-api/tour-mail";
 import { flushPartnerWebhooks } from "@/lib/partner-api/webhook";
 import { runSubscriptions } from "@/lib/subscription/repo";
+import { flushReadAlarms } from "@/lib/trial/read-alarms";
 import { flushSignals } from "@/modules/sends/dispatch";
 
 export const runtime = "nodejs";
@@ -25,7 +26,9 @@ export async function POST(req: Request): Promise<Response> {
     return NextResponse.json({ ok: false }, { status: 403 });
   }
   const signals = await flushSignals();
-  if (!partnerApiOn()) return NextResponse.json({ ok: true, ...signals });
+  // Z195-Э4: тревоги чтения планов (дом молчит, лист ждёт без чтения, «нет денег», потерянные вызовы) — всегда, не только при включённом API партнёров; сбой не роняет сигналы.
+  const readAlarms = await flushReadAlarms().catch((e: unknown) => ({ error: e instanceof Error ? e.message.slice(0, 200) : "error" }));
+  if (!partnerApiOn()) return NextResponse.json({ ok: true, ...signals });   // при выключенном API ответ прежний (страж partner-webhook-db); поле readAlarms — только при включённом
   const err = (e: unknown) => ({ error: e instanceof Error ? e.message.slice(0, 200) : "error" });
   const partnerSettled = await settleAll().catch(err);
   const partner = await flushPartnerWebhooks().catch(err);
@@ -35,5 +38,5 @@ export async function POST(req: Request): Promise<Response> {
   const partnerTourMail = await flushTourMails().catch(err);   // «тур закончится» за 14 и за 3 суток (usloviya.json)
   // Подписка (Приложение № 2): ежемесячные счета — раз в 10 минут; повтор безопасен (один счёт на подписку и месяц), письмо со счётом дойдёт со следующего запуска.
   const subscription = new Date().getMinutes() % 10 === 0 ? await runSubscriptions().catch(err) : undefined;
-  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail, partnerTourMail, ...(subscription ? { subscription } : {}) });
+  return NextResponse.json({ ok: true, ...signals, partnerSettled, partner, partnerMail, partnerBurned, partnerSrokMail, partnerTourMail, readAlarms, ...(subscription ? { subscription } : {}) });
 }
