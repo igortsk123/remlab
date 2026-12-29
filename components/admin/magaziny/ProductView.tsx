@@ -1,0 +1,181 @@
+"use client";
+
+// Карточка товара «как в интернет-магазине»: фото и 3D слева, справа название, цена, метки, артикул и ссылки; ниже вкладки
+// «Характеристики · Путь в 3D · Стили · Наличие». Зачем: по одному товару понять, почему он (не) в 3D, и открыть его в магазине или модель.
+
+import { useState, type ReactNode } from "react";
+import Script from "next/script";
+import { Button } from "@/components/base/buttons/button";
+import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
+import { Tabs, TabList, TabPanel } from "@/components/application/tabs/tabs";
+import { LinkExternal01 } from "@untitledui/icons";
+import { cx } from "@/utils/cx";
+import { fmtDateTime, fmtDay } from "@/lib/admin/dates";
+import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, useLoad } from "@/components/admin/magaziny/bits";
+import { Thumb } from "@/components/admin/magaziny/ProductsList";
+import { realApi, type Api } from "@/components/admin/magaziny/api";
+import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
+import type { TovarKarta } from "@/contracts/magaziny";
+
+const CATALOG: Record<TovarKarta["status_kataloga"], { label: string; color: "success" | "warning" | "gray" }> = {
+  active: { label: "активен", color: "success" }, missing: { label: "пропал из фида", color: "warning" }, archived: { label: "в архиве", color: "gray" },
+};
+const OSNOVANIE: Record<TovarKarta["nalichie_svedeniya"]["osnovanie"], string> = { kartochka: "карточке", fid: "фиду", net: "нет данных" };
+
+/** Строка «название — значение» (образец — «Настройки» iOS; правило «Д»): свойства списком, а не плитками. */
+function Line({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-14 items-center justify-between gap-4 border-b border-secondary px-5 last:border-b-0">
+      <span className="text-sm text-tertiary">{label}</span>
+      <span className="text-right text-sm font-semibold text-primary">{children}</span>
+    </div>
+  );
+}
+const Panel = ({ children }: { children: ReactNode }) => <div className="overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs">{children}</div>;
+
+export function Characteristics({ t }: { t: TovarKarta }) {
+  const c = CATALOG[t.status_kataloga];
+  return (
+    <Panel>
+      <Line label="Тип">{dash(t.tip)}</Line>
+      <Line label="Габариты, см">{t.gabarity ? `${t.gabarity.w} × ${t.gabarity.d} × ${t.gabarity.h}` : "—"}</Line>
+      <Line label="Фид">{t.fid_domain}</Line>
+      <Line label="В каталоге"><Pill color={c.color}>{c.label}</Pill></Line>
+    </Panel>
+  );
+}
+
+/** Пять стадий: пройденные подряд с начала сворачиваем в одну строку, непройденная — отдельно, с причинами (по макету «не годен»). */
+export function PathPanel({ t }: { t: TovarKarta }) {
+  const firstBad = t.put3d.findIndex((s) => s.status !== "ok");
+  const groupTo = firstBad === -1 ? 0 : firstBad;
+  const rows = t.put3d.map((s, i) => ({ s, name: STAGES[i], i })).filter((r) => groupTo < 2 || r.i >= groupTo);
+  return (
+    <Panel>
+      {groupTo >= 2 && (
+        <div className="flex items-center gap-3 border-b border-secondary px-5 py-4">
+          <StageMark status="ok" size="lg" />
+          <span className="text-sm font-semibold text-primary">{STAGES.slice(0, groupTo).join(" · ")}</span>
+        </div>
+      )}
+      {rows.map(({ s, name }) => (
+        <div key={name} className="flex items-start gap-3 border-b border-secondary px-5 py-4 last:border-b-0">
+          <StageMark status={s.status} label={name} size="lg" />
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-sm font-semibold text-primary">{name}</span>
+            {s.tekst && <span className="text-xs text-tertiary">{s.tekst}</span>}
+            {name === "Модель" && t.prichiny.length > 0 && (
+              <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color="error">{p.fraza}</Pill>)}</span>
+            )}
+          </div>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
+export function StylesPanel({ t }: { t: TovarKarta }) {
+  if (!t.stili) return <Panel><Line label="Стили">не оценён</Line></Panel>;
+  const { porog, ocenki, ocenen_kogda } = t.stili;
+  return (
+    <Panel>
+      <div className="flex items-center justify-between px-5 pt-4 text-xs text-tertiary">
+        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)}` : ""}</span><span>порог {String(porog).replace(".", ",")}</span>
+      </div>
+      <ul className="flex flex-col gap-1 px-5 pb-4 pt-2">
+        {ocenki.map((o) => (
+          <li key={o.stil} className="grid grid-cols-[6.5rem_1fr_3rem] items-center gap-3 py-2 sm:grid-cols-[8rem_1fr_3rem_5rem]">
+            <span className="text-sm text-secondary">{STIL_LABEL[o.stil] ?? o.stil}</span>
+            <span className="relative h-2 rounded-full bg-secondary_alt" role="img" aria-label={o.ocenka === null ? "не оценён" : `оценка ${o.ocenka}`}>
+              {o.ocenka !== null && <span className={cx("absolute inset-y-0 left-0 rounded-full", o.proshel ? "bg-brand-solid" : "bg-utility-neutral-500")} style={{ width: `${Math.min(100, o.ocenka * 10)}%` }} />}
+              <span aria-hidden className="absolute -inset-y-1 w-px bg-border-primary" style={{ left: `${porog * 10}%` }} />
+            </span>
+            <span className="text-right text-sm font-semibold tabular-nums text-primary">{o.ocenka === null ? "—" : String(o.ocenka).replace(".", ",")}</span>
+            <span className="hidden text-xs text-tertiary sm:block">{o.ocenka === null ? "не оценён" : o.proshel ? "✓ прошёл" : "нет"}</span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+export function AvailabilityPanel({ t }: { t: TovarKarta }) {
+  const n = t.nalichie_svedeniya;
+  return (
+    <Panel>
+      <Line label="Наличие"><Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill></Line>
+      <Line label="По">{OSNOVANIE[n.osnovanie]}</Line>
+      <Line label="Проверено">{n.provereno_kogda ? fmtDateTime(n.provereno_kogda) : "—"}</Line>
+      <Line label="Фид видел">{n.fid_videl_kogda ? fmtDay(n.fid_videl_kogda) : "—"}</Line>
+    </Panel>
+  );
+}
+
+/** Слева — фото и 3D. 3D открывается по кнопке: тяжёлую модель сразу не грузим. */
+export function Gallery({ t }: { t: TovarKarta }) {
+  const [mode, setMode] = useState<"foto" | "3d">("foto");
+  const model = t.ssylka_3d;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-xl bg-secondary">
+        <ButtonGroup aria-label="Фото или 3D" size="md" className="absolute left-3 top-3 z-1" selectionMode="single" disallowEmptySelection selectedKeys={[mode]}
+          onSelectionChange={(k) => { const v = [...k][0]; if (v === "foto" || (v === "3d" && model)) setMode(v); }}>
+          <ButtonGroupItem id="foto" className="min-h-11 px-4 md:min-h-0">Фото</ButtonGroupItem>
+          <ButtonGroupItem id="3d" isDisabled={!model} className="min-h-11 px-4 md:min-h-0">3D</ButtonGroupItem>
+        </ButtonGroup>
+        {!model && <span className="absolute bottom-3 left-3 z-1 text-xs text-tertiary">3D: модели нет</span>}
+        {mode === "3d" && model ? (
+          <>
+            <Script src="/vendor/model-viewer.min.js" type="module" strategy="afterInteractive" />
+            <model-viewer src={model} alt={t.nazvanie} camera-controls="" auto-rotate="" shadow-intensity="1" style={{ width: "100%", height: "100%" }} />
+          </>
+        ) : (
+          <Thumb src={t.preview} alt={t.nazvanie} size="fill" className="rounded-none bg-transparent" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: string; t: TovarKarta }) {
+  const shop = safeUrl(t.ssylka_sait);
+  const model = t.ssylka_3d;
+  const [tab, setTab] = useState("char");
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHead back={domain} backHref={shopHref(shopMid)} title={t.nazvanie} />
+      <section className="card grid gap-6 p-5 md:grid-cols-2">
+        <Gallery t={t} />
+        <div className="flex min-w-0 flex-col gap-4">
+          <p className="text-display-sm font-semibold text-primary">{rub(t.cena)}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill>
+            <Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill>
+            {t.prichina && <Pill color="error">{t.prichina}</Pill>}
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
+          <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
+            {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}
+            {model && <Button href={model} target="_blank" rel="noopener noreferrer" size="md" color="secondary" iconTrailing={LinkExternal01}>3D-модель</Button>}
+          </div>
+        </div>
+      </section>
+      <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(String(k))}>
+        <TabList type="underline" size="md" aria-label="Разделы товара" items={[{ id: "char", label: "Характеристики" }, { id: "path", label: "Путь в 3D" }, { id: "style", label: "Стили" }, { id: "avail", label: "Наличие" }]} className="overflow-x-auto" />
+        <TabPanel id="char" className="pt-4"><Characteristics t={t} /></TabPanel>
+        <TabPanel id="path" className="pt-4"><PathPanel t={t} /></TabPanel>
+        <TabPanel id="style" className="pt-4"><StylesPanel t={t} /></TabPanel>
+        <TabPanel id="avail" className="pt-4"><AvailabilityPanel t={t} /></TabPanel>
+      </Tabs>
+    </div>
+  );
+}
+
+export function ProductView({ mid, id, api = realApi }: { mid: number; id: string; api?: Api }) {
+  const { data, failed, reload } = useLoad(async () => ({ shops: await api.magaziny(), card: await api.tovar(mid, id) }), [api, mid, id]);
+  const back = <PageHead back="Магазины" backHref="/admin/magaziny" title="Товар" />;
+  if (failed && !data) return <div className="flex flex-col gap-6">{back}<Failed what="товар" onRetry={reload} /></div>;
+  if (!data) return <div className="flex flex-col gap-6">{back}<Loading label="Загружаем товар…" /></div>;
+  const domain = data.shops.magaziny.find((m) => m.id === mid)?.domain ?? "Магазин";
+  return <ProductPage shopMid={mid} domain={domain} t={data.card.tovar} />;
+}

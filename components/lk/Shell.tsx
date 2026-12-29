@@ -13,7 +13,7 @@ import { CloseButton } from "@/components/base/buttons/close-button";
 import { cx } from "@/utils/cx";
 import { BrandMark } from "@/components/lk/BrandMark";
 import type { Perm } from "@/lib/access/roles";
-import { adminItemsFor, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
+import { adminSectionsFor, isActive, lkItemsFor, type MenuSection } from "@/components/lk/menu";
 
 export type ShellAccount = { name: string; hint: string; /** Права вошедшего (`permsOf`): меню ЛК строится по ним; не переданы — пунктов ЛК нет (закрыто по умолчанию). */ perms?: Perm[] };
 
@@ -23,7 +23,7 @@ type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; 
   /** Пункт «Проверка API» (только тест-сайт): сервер передаёт `lkApiProverkaOn()` (`lib/lk/api-proverka-on.ts`); по умолчанию — нет. */ apiProverka?: boolean };
 
 const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean, apiProverka: boolean): MenuSection[] =>
-  area === "admin" ? [{ title: "Админ", items: adminItemsFor({ apiProverka }) }] : [{ items: lkItemsFor(perms ?? [], readOnly, { apiProverka }) }];
+  area === "admin" ? adminSectionsFor({ apiProverka }) : [{ items: lkItemsFor(perms ?? [], readOnly, { apiProverka }) }];
 
 function Brand({ area }: { area: Props["area"] }) {
   return (

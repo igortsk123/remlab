@@ -3,7 +3,7 @@
 
 import type { ComponentType, SVGProps } from "react";
 import type { Perm } from "@/lib/access/roles";
-import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Eye, File05, Key01, List, Repeat01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
+import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Eye, File05, Key01, List, Repeat01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = {
@@ -32,6 +32,7 @@ export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/podpiski", label: "Подписки", icon: Repeat01 },
   { href: "/admin/uploads", label: "Все загрузки", icon: Table },
   { href: "/admin/journal", label: "Журнал просмотров", icon: Eye },
+  { href: "/admin/magaziny", label: "Магазины", icon: ShoppingBag01 },
   { href: "/admin/dokumentaciya", label: "Документация API", icon: BookOpen01 },
   { href: "/admin/kak-zavesti-partnera", label: "Как завести партнёра", icon: UserPlus01 },
 ];
@@ -49,3 +50,11 @@ export const adminItemsFor = (opts: { apiProverka?: boolean } = {}): MenuItem[] 
 
 /** Верно ли, что пункт `href` — текущий раздел (сам адрес или вложенный). */
 export const isActive = (pathname: string, href: string): boolean => pathname === href || pathname.startsWith(`${href}/`);
+
+/** Разделы бокового меню «Админ» (макет n59): «Админ» — партнёры и деньги, «Каталог» — магазины и их товары, ниже без заголовка — справка. Тот же набор пунктов, что `adminItemsFor`. */
+export const adminSectionsFor = (opts: { apiProverka?: boolean } = {}): MenuSection[] => {
+  const all = adminItemsFor(opts);
+  const katalog = all.filter((i) => i.href === "/admin/magaziny");
+  const sprav = all.filter((i) => ["/admin/dokumentaciya", "/admin/kak-zavesti-partnera", PROVERKA_ITEM.href].includes(i.href));
+  return [{ title: "Админ", items: all.filter((i) => !katalog.includes(i) && !sprav.includes(i)) }, { title: "Каталог", items: katalog }, { items: sprav }];
+};

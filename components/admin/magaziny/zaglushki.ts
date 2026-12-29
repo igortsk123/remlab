@@ -1,0 +1,112 @@
+// Заглушка ручек a14 по макету «Каталог → Магазины» (числа и товары — как на кадрах v2/v3). Нужна для кадров и тестов, на сайте не подключается:
+// страницы берут `realApi`. Те же типы `contracts/magaziny.ts`, поэтому подмена одной строкой.
+
+import type { Fid, Magazin, StadiyaStatus, Sostoyanie, Tovar, TovarKarta } from "@/contracts/magaziny";
+import { STADII, TOVARY_PER_PAGE } from "@/contracts/magaziny";
+import type { Api } from "@/components/admin/magaziny/api";
+import type { ListQuery } from "@/components/admin/magaziny/model";
+
+const NOW = new Date("2026-12-29T09:00:00Z");
+const iso = (hoursAgo: number): string => new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString();
+const svezhest = { fidy: iso(0.3), tovary: iso(3), fidy_stale_after_h: 3, tovary_stale_after_h: 30, ustarel: false };
+
+export const SHOPS: Magazin[] = [
+  { id: 101, domain: "hoff.ru", tovarov: 23009, v3d: 1120, nalichie: 16774, ne_godny: 412, obnovlen: iso(3), status: "Карантин", fidov: 1, ssylka_sait: "https://hoff.ru" },
+  { id: 102, domain: "tvoydom.ru", tovarov: 11750, v3d: 610, nalichie: 9800, ne_godny: 120, obnovlen: iso(3), status: "Успех", fidov: 1, ssylka_sait: "https://tvoydom.ru" },
+  { id: 103, domain: "divan.ru", tovarov: 9975, v3d: 455, nalichie: 8400, ne_godny: 90, obnovlen: iso(2.5), status: "Успех", fidov: 2, ssylka_sait: "https://divan.ru" },
+  { id: 104, domain: "sanok.ru", tovarov: 1887, v3d: 98, nalichie: 1500, ne_godny: 12, obnovlen: iso(2.4), status: "Успех", fidov: 1, ssylka_sait: "https://sanok.ru" },
+  { id: 105, domain: "mnogomebeli.com", tovarov: 1092, v3d: 61, nalichie: 900, ne_godny: 5, obnovlen: iso(30), status: "Успех", fidov: 1, ssylka_sait: "https://mnogomebeli.com" },
+  { id: 106, domain: "h-f-l.ru", tovarov: 3, v3d: 0, nalichie: 0, ne_godny: 0, obnovlen: iso(24 * 56), status: "Пусто", fidov: 1, ssylka_sait: null },
+];
+
+type Tpl = { name: string; art: string; price: number; nal: Tovar["nalichie"]; st: StadiyaStatus[]; sost: Sostoyanie; why: string | null; color: string };
+// Семь строк макета: модель есть · очередь · поворот · нет размеров · ковёр · нет в наличии · нет фото.
+const TPL: Tpl[] = [
+  { name: "Диван угловой «Монреаль»", art: "80412311", price: 64990, nal: "есть", st: ["ok", "ok", "ok", "ok", "ok"], sost: "model_est", why: null, color: "#8c9b8e" },
+  { name: "Кресло «Отто»", art: "80412377", price: 18999, nal: "есть", st: ["ok", "ok", "ok", "ok", "zhdet"], sost: "goden", why: "очередь", color: "#b8805a" },
+  { name: "Шкаф-купе «Прайм» 180", art: "80455120", price: 32490, nal: "есть", st: ["ok", "ok", "ok", "ok", "net"], sost: "ne_goden", why: "ждёт поворота +1", color: "#c8b79b" },
+  { name: "Стол обеденный «Берген»", art: "80422231", price: 12400, nal: "есть", st: ["ok", "ok", "net", "ne_doshel", "ne_doshel"], sost: "ne_goden", why: "нет размеров", color: "#8a5a3c" },
+  { name: "Ковёр «Сахара» 160×230", art: "80233019", price: 9299, nal: "есть", st: ["ok", "ok", "ok", "ok", "ne_nuzhno"], sost: "ne_nuzhna", why: "ковёр", color: "#d9a971" },
+  { name: "Тумба «Лайн»", art: "80410912", price: 4150, nal: "нет", st: ["net", "ne_doshel", "ne_doshel", "ne_doshel", "ne_doshel"], sost: "ne_goden", why: "нет в наличии", color: "#a3a38a" },
+  { name: "Люстра «Орбита»", art: "80422104", price: 7990, nal: "?", st: ["ok", "net", "ne_doshel", "ne_doshel", "ne_doshel"], sost: "ne_goden", why: "нет фото", color: "#7d7d6a" },
+];
+const TEXT: Record<number, string> = { 0: "активен, в наличии", 1: "фото живое", 2: "280 × 175 × 86", 3: "3 из 6", 4: "допущена" };
+const SCORES = [8.2, 6.9, 4.1, 7.4, 5.8, 3];
+const pic = (c: string): string => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="10" y="20" width="44" height="26" rx="6" fill="${c}"/></svg>`)}`;
+
+function product(mid: number, i: number, feedCount: number): Tovar {
+  const t = TPL[i % TPL.length] as Tpl;
+  const ext = String(80_000_000 + i);
+  return {
+    id: `${mid}_${ext}`, nazvanie: i < TPL.length ? t.name : `${t.name} № ${i}`, artikul: i < TPL.length ? t.art : ext, cena: t.price + (i < TPL.length ? 0 : (i % 40) * 10),
+    preview: t.st[1] === "net" ? null : pic(t.color), fid: `${mid}-${(i % feedCount) + 1}`, nalichie: t.nal,
+    put3d: STADII.map((stadiya, k) => ({ stadiya, status: t.st[k] ?? "ne_doshel", tekst: null })), sostoyanie: t.sost, prichina: t.why, ssylka_sait: `https://example.test/p/${ext}`,
+  };
+}
+
+const cache = new Map<number, Tovar[]>();
+const all = (mid: number): Tovar[] => {
+  const hit = cache.get(mid);
+  if (hit) return hit;
+  const shop = SHOPS.find((s) => s.id === mid);
+  const list = Array.from({ length: shop?.tovarov ?? 0 }, (_, i) => product(mid, i, shop?.fidov ?? 1));
+  cache.set(mid, list);
+  return list;
+};
+
+export function fidy(mid: number): Fid[] {
+  const shop = SHOPS.find((s) => s.id === mid);
+  if (!shop) return [];
+  const quarantine = shop.status === "Карантин";
+  return Array.from({ length: shop.fidov }, (_, i) => {
+    const base = Math.round(shop.tovarov / shop.fidov);
+    const prinyato = quarantine ? 11131 : base;
+    return {
+      id: `${mid}-${i + 1}`, url: null, zagruzhen: shop.obnovlen, poslednij_uspeshnyj: { kogda: iso(27), prinyato: quarantine ? 16774 : base },
+      itog: shop.status === "Карантин" ? "shrunk" : shop.status === "Пусто" ? "empty" : "ok", karantin: quarantine, magazin: mid, vzyato: base, prinyato,
+      dolya_pct: quarantine ? 66 : 100, porog_pct: 70, tovarov: base,
+      istoriya: Array.from({ length: 30 }, (_, d) => ({
+        data: new Date(NOW.getTime() - (29 - d) * 86_400_000).toISOString().slice(0, 10), prinyato: d === 29 ? prinyato : 16774 - (d % 3) * 120,
+        itog: d === 29 && quarantine ? ("shrunk" as const) : ("ok" as const),
+      })),
+    };
+  });
+}
+
+export function karta(mid: number, id: string): TovarKarta | null {
+  const t = all(mid).find((x) => x.id === id);
+  if (!t) return null;
+  const bad = t.sostoyanie === "ne_goden";
+  return {
+    ...t, put3d: t.put3d.map((s, k) => ({ ...s, tekst: s.status === "ok" ? (TEXT[k] ?? null) : k === 4 ? t.prichina : null })),
+    tip: "диван", gabarity: { w: 280, d: 175, h: 86 },
+    stili: { porog: 6.6, ocenen_kogda: iso(24 * 8), ocenki: (["sovremennyj", "minimalizm", "neoklassika", "skandi", "dzhapandi", "loft"] as const).map((stil, k) => ({ stil, ocenka: (SCORES[k] ?? null), proshel: (SCORES[k] ?? 0) >= 6.6 })) },
+    nalichie_svedeniya: { osnovanie: "kartochka", provereno_kogda: iso(17), fid_videl_kogda: iso(1) }, status_kataloga: "active", fid_domain: SHOPS.find((s) => s.id === mid)?.domain ?? "",
+    ssylka_3d: t.sostoyanie === "model_est" ? `/rt/${t.id}.glb` : null,
+    prichiny: bad ? [{ kod: "orientation_review_pending", fraza: "ждёт поворота" }, { kod: "family_colour_mismatch:дуб→белый", fraza: "цвет не совпал: дуб → белый" }] : [],
+  };
+}
+
+export function queryTovary(mid: number, q: ListQuery) {
+  const needle = q.q.trim().toLowerCase();
+  const found = all(mid).filter((t) => (!needle || t.nazvanie.toLowerCase().includes(needle) || (t.artikul ?? "").includes(needle))
+    && (q.fid === "all" || t.fid === q.fid) && (q.nalichie === "all" || t.nalichie === q.nalichie) && (q.sostoyanie === "all" || t.sostoyanie === q.sostoyanie));
+  const pages = Math.max(1, Math.ceil(found.length / TOVARY_PER_PAGE));
+  return {
+    svezhest, magazin: { id: mid, domain: SHOPS.find((s) => s.id === mid)?.domain ?? "" }, naideno: found.length, vsego: all(mid).length, page: q.page,
+    per_page: TOVARY_PER_PAGE, stranic: pages, items: found.slice((q.page - 1) * TOVARY_PER_PAGE, q.page * TOVARY_PER_PAGE),
+  };
+}
+
+export const zaglushkiApi: Api = {
+  magaziny: async () => ({
+    svezhest, itogo: { tovarov: 50253, v3d: 2506, trebuyut_vnimaniya: SHOPS.filter((s) => s.status !== "Успех").length }, magaziny: SHOPS,
+  }),
+  tovary: async (mid, q) => queryTovary(mid, q),
+  fidy: async (mid) => ({ svezhest, fidy: fidy(mid) }),
+  tovar: async (mid, id) => {
+    const k = karta(mid, id);
+    if (!k) throw new Error("404");
+    return { svezhest, tovar: k };
+  },
+};

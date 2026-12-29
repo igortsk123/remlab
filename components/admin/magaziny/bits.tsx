@@ -1,0 +1,157 @@
+"use client";
+
+// Общие мелочи экранов «Магазины»: числа в шапке, пять стадий пути, метки, шапка страницы, загрузка с ошибкой. Только токены дизайн-системы (n57), новых цветов нет.
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { ChevronLeft, LinkExternal01 } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
+import { Pill } from "@/components/lk/upload-bits";
+import { cx } from "@/utils/cx";
+import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, type Stamp } from "@/components/admin/magaziny/model";
+import type { StadiyaStatus } from "@/contracts/magaziny";
+
+export { Pill };
+
+/** Числа-итоги в одной карточке с разделителями (правило «Д»: плитки — только числа). Красное число — то, что требует решения. */
+export function Stats({ items, className }: { items: { label: string; value: string; alert?: boolean }[]; className?: string }) {
+  return (
+    <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : "grid-cols-2 md:grid-cols-4", className)}>
+      {items.map((s, i) => (
+        <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary md:border-l-0", i >= 2 && "border-t border-secondary md:border-t-0", i > 0 && "md:border-l md:border-secondary"))}>
+          <dt className="text-sm text-tertiary">{s.label}</dt>
+          <dd className={cx("text-display-xs font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const TONE: Record<"success" | "error" | "warning" | "gray", string> = {
+  success: "bg-utility-green-50 text-utility-green-700 ring-utility-green-200",
+  error: "bg-utility-red-50 text-utility-red-700 ring-utility-red-200",
+  warning: "bg-utility-yellow-50 text-utility-yellow-700 ring-utility-yellow-200",
+  gray: "bg-utility-neutral-50 text-utility-neutral-500 ring-utility-neutral-200",
+};
+
+/** Один значок стадии: ✓ ✕ ⏳ ○ —; смысл — в подсказке и для чтения с экрана («Загрузка: прошёл»). */
+export function StageMark({ status, label, size = "md" }: { status: StadiyaStatus; label?: string; size?: "md" | "lg" }) {
+  return (
+    <span
+      role="img"
+      aria-label={label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status]}
+      title={label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status]}
+      className={cx("inline-flex shrink-0 items-center justify-center rounded-md text-xs font-semibold ring-1 ring-inset", size === "lg" ? "size-6" : "size-5.5", TONE[STAGE_TONE[status]])}
+    >
+      <span aria-hidden>{STAGE_GLYPH[status]}</span>
+    </span>
+  );
+}
+
+/** Пять стадий в ряд (по порядку конвейера). */
+export function StageRow({ stages, className }: { stages: readonly { status: StadiyaStatus }[]; className?: string }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1", className)} data-stages>
+      {stages.map((s, i) => (
+        <StageMark key={STAGES[i]} status={s.status} label={STAGES[i]} />
+      ))}
+    </span>
+  );
+}
+
+/** Легенда над списком: «Путь в 3D: 1 Выбор · … 5 Модель» и расшифровка значков (v3 макета). */
+export function PathLegend({ className }: { className?: string }) {
+  return (
+    <div className={cx("flex flex-col gap-1 text-xs text-tertiary md:flex-row md:flex-wrap md:items-center md:gap-x-4", className)}>
+      <p><b className="font-semibold text-primary">Путь в 3D:</b> {STAGES.map((s, i) => `${i + 1} ${s}`).join(" · ")}</p>
+      <p>{STAGE_LEGEND.map((k) => `${STAGE_GLYPH[k]} ${STAGE_WORD[k]}`).join(" · ")}</p>
+    </div>
+  );
+}
+
+/** Время с точкой свежести: «● 06:10». */
+export function StampText({ stamp, className }: { stamp: Stamp; className?: string }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums", className)}>
+      {stamp.fresh !== "none" && <span aria-hidden className={cx("size-1.5 rounded-full", FRESH_DOT[stamp.fresh])} />}
+      {stamp.label}
+    </span>
+  );
+}
+
+/** Шапка страницы: «‹ Назад» (ведёт на уровень выше), один h1, метки под ним, действие справа (на телефоне — под текстом). */
+export function PageHead({ back, backHref, title, tags, action }: { back?: string; backHref?: string; title: string; tags?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+      <div className="flex min-w-0 flex-col gap-2">
+        {back && backHref && (
+          <Button href={backHref} size="sm" color="link-color" iconLeading={ChevronLeft} className="w-fit">
+            {back}
+          </Button>
+        )}
+        <div role="heading" aria-level={1} className="break-words text-display-xs font-semibold text-primary md:text-display-sm">{title}</div>
+        {tags && <div className="flex flex-wrap items-center gap-2">{tags}</div>}
+      </div>
+      {action && <div className="flex shrink-0 flex-col gap-2 md:flex-row [&>*]:min-h-11 md:[&>*]:min-h-0">{action}</div>}
+    </div>
+  );
+}
+
+/** «Сайт ↗» и подобные внешние ссылки — кнопка secondary с открытием в новой вкладке. */
+export function ExternalButton({ href, children, color = "secondary" }: { href: string; children: string; color?: "primary" | "secondary" }) {
+  return (
+    <Button href={href} target="_blank" rel="noopener noreferrer" size="md" color={color} iconTrailing={LinkExternal01}>
+      {children}
+    </Button>
+  );
+}
+
+/** Загрузка с «Повторить»: три состояния — крутилка, ошибка, данные. Старые данные при обновлении остаются на месте. */
+export function useLoad<T>(fn: () => Promise<T>, deps: readonly unknown[]): { data: T | null; failed: boolean; busy: boolean; reload: () => void } {
+  const [data, setData] = useState<T | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const seq = useRef(0);
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const run = useCallback(async () => {
+    const my = ++seq.current;
+    setFailed(false);
+    setBusy(true);
+    try {
+      const d = await fnRef.current();
+      if (my === seq.current) setData(d);
+    } catch {
+      if (my === seq.current) setFailed(true);
+    } finally {
+      if (my === seq.current) setBusy(false);
+    }
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void run(), [run, ...deps]);
+  return { data, failed, busy, reload: () => void run() };
+}
+
+export function Loading({ label }: { label: string }) {
+  return <div className="flex justify-center py-16"><LoadingIndicator type="line-spinner" size="md" label={label} /></div>;
+}
+
+export function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="card flex flex-col items-start gap-3">
+      <p className="text-md font-semibold text-primary">{`Не загрузилось: ${what}`}</p>
+      <Button size="md" color="secondary" onPress={onRetry}>Повторить</Button>
+    </div>
+  );
+}
+
+/** Снимок устарел (`svezhest.ustarel`) — одна жёлтая строка; снимка нет — «данных ещё нет». */
+export function Freshness({ ustarel, tovaryNull }: { ustarel: boolean; tovaryNull?: boolean }) {
+  if (!ustarel) return null;
+  return <p role="status" className="note">{tovaryNull ? "Данных ещё нет" : "Данные устарели"}</p>;
+}
+
+export function ShopLink({ href, children }: { href: string; children: ReactNode }) {
+  return <Link href={href} className="text-brand-secondary hover:underline">{children}</Link>;
+}
