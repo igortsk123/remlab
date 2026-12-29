@@ -98,7 +98,7 @@ describe.skipIf(!URL)("Z177 n34: «Корректировка» не начис�
     expect(await adjRows("n34-c")).toBe(2);
   });
 
-  it("повтор без ключа ПОСЛЕ окна (10 с) — новая корректировка; другая причина или другое число сразу — тоже новая", async () => {
+  it("повтор без ключа ПОСЛЕ окна (20 с) — новая корректировка; другая причина или другое число сразу — тоже новая", async () => {
     await partner("n34-d", 10);
     expect((await adj("n34-d", 4, "первая")).status).toBe(200);
     expect((await adj("n34-d", 4, "другая причина")).status).toBe(200);
@@ -108,6 +108,27 @@ describe.skipIf(!URL)("Z177 n34: «Корректировка» не начис�
     expect((await adj("n34-d", 4, "первая")).status).toBe(200);
     expect(await sum("n34-d")).toBe(10 + 4 + 4 + 5 + 4);
     expect(await adjRows("n34-d")).toBe(4);
+  });
+
+  it("запрос С ключом, сразу за ним тот же ± N и причина БЕЗ ключа → одно начисление (d1 03:02); и наоборот; и с другим ключом", async () => {
+    await partner("n34-g", 10);
+    expect((await adj("n34-g", 6, "ключ и без ключа", "key-n34-gggggggg")).status).toBe(200);
+    const second = await adj("n34-g", 6, "ключ и без ключа");
+    expect(second.status).toBe(200);
+    expect(((await second.json()) as { replayed?: boolean }).replayed).toBe(true);
+    expect(await sum("n34-g")).toBe(16);
+    expect(await adjRows("n34-g")).toBe(1);
+    expect(await auditRows("n34-g")).toBe(1);
+    expect(((await (await adj("n34-g", 6, "ключ и без ключа", "key-n34-g2222222")).json()) as { replayed?: boolean }).replayed).toBe(true);   // другое окно, то же содержимое сразу
+    await pg`update admin_audit_log set at = now() - interval '15 seconds' where partner_id = 'n34-g'`;
+    expect(((await (await adj("n34-g", 6, "ключ и без ключа")).json()) as { replayed?: boolean }).replayed).toBe(true);   // через 15 с — всё ещё повтор
+    await pg`update admin_audit_log set at = now() - interval '1 minute' where partner_id = 'n34-g'`;
+    expect((await adj("n34-g", 6, "ключ и без ключа")).status).toBe(200);   // через минуту — новая корректировка
+    expect(await sum("n34-g")).toBe(22);
+    await partner("n34-h", 10);   // сразу три: два с ключом и один без — любой порядок, одно начисление
+    await Promise.all([adj("n34-h", 3, "одновременно", "key-n34-hhhhhhhh"), adj("n34-h", 3, "одновременно"), adj("n34-h", 3, "одновременно", "key-n34-hhhhhhhh")]);
+    expect(await sum("n34-h")).toBe(13);
+    expect(await adjRows("n34-h")).toBe(1);
   });
 
   it("повтор не обходит защиту: «ниже нуля» и «суточный потолок» по-прежнему отказывают, второй сотрудник со своими ± N не считается повтором", async () => {

@@ -15,12 +15,12 @@ describe("«Корректировка»: ключ повтора", () => {
     const err = d.slice(d.indexOf('{ action: "adjust"'), d.indexOf("key.current = newKey();"));
     expect(err).not.toContain("newKey()");
   });
-  it("ручка передаёт ключ; ключ — 8–64 знака, окно без ключа — 10 с", () => {
+  it("ручка передаёт ключ; ключ — 8–64 знака, окно повтора — 20 с", () => {
     expect(src("app/api/admin/partners/[id]/nachisleniya/route.ts")).toContain("addAdjust(id, b.qty, b.reason, adminActorOfRequest(req), b.key)");
     expect(ADJUST_KEY_RE.test("abcdefgh")).toBe(true);
     expect(ADJUST_KEY_RE.test("short")).toBe(false);
     expect(ADJUST_KEY_RE.test("a".repeat(65))).toBe(false);
     expect(ADJUST_KEY_RE.test("bad key!!")).toBe(false);
-    expect(ADJUST_REPLAY_SEC).toBe(10);
+    expect(ADJUST_REPLAY_SEC).toBe(20);
   });
 });

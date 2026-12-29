@@ -62,7 +62,7 @@ export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: un
 export type AdjustOk = { ok: true; qty: number; balance: number; /** повтор уже записанной корректировки: вторая строка не добавлена */ replayed?: true };
 
 /** Окно повтора без ключа: те же ± N и причина от того же сотрудника за последние секунды — это второе нажатие, а не новая корректировка (Z177 n34, d1: два запроса — двойное начисление). */
-export const ADJUST_REPLAY_SEC = 10;
+export const ADJUST_REPLAY_SEC = 20;
 /** Ключ повтора окна «Корректировка»: свой на каждое открытие окна; тот же ключ — та же корректировка, как бы ни повторили запрос. */
 export const ADJUST_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -79,12 +79,12 @@ export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unk
     if (!p) return { ok: false, error: "not_found" };
     const [b] = await q<{ n: number }>(tx, sql`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${partnerId}`);
     // Повтор: строка партнёра заперта, поэтому два одновременных запроса идут по очереди — второй видит запись первого в журнале действий и ничего не добавляет.
-    // С ключом — та же корректировка по ключу (в любое время); без ключа — те же ± N, причина и сотрудник за ADJUST_REPLAY_SEC секунд.
-    const [again] = await q<{ qty: number }>(tx, key !== null
-      ? sql`select (detail->>'qty')::int as qty from admin_audit_log where action = 'partner.adjust' and partner_id = ${partnerId} and detail->>'key' = ${key} order by id desc limit 1`
-      : sql`select (detail->>'qty')::int as qty from admin_audit_log where action = 'partner.adjust' and partner_id = ${partnerId} and actor = ${actor}
-          and (detail->>'qty')::int = ${qtyIn} and detail->>'reason' = ${reason} and detail->>'key' is null
-          and at > now() - make_interval(secs => ${ADJUST_REPLAY_SEC}::int) order by id desc limit 1`);
+    // Повтор — это (а) тот же ключ окна в любое время, либо (б) те же ± N, причина и сотрудник за ADJUST_REPLAY_SEC секунд — и со строками С ключом, и БЕЗ него,
+    // в любом порядке (d1 03:02: запрос с ключом, сразу за ним тот же без ключа — это один и тот же клик). Осознанная вторая такая же корректировка — после окна или с другой причиной.
+    const [again] = await q<{ qty: number }>(tx, sql`select (detail->>'qty')::int as qty from admin_audit_log where action = 'partner.adjust' and partner_id = ${partnerId}
+      and (${key}::text is not null and detail->>'key' = ${key}
+        or actor = ${actor} and (detail->>'qty')::int = ${qtyIn} and detail->>'reason' = ${reason} and at > now() - make_interval(secs => ${ADJUST_REPLAY_SEC}::int))
+      order by id desc limit 1`);
     if (again) return { ok: true, qty: again.qty, balance: b!.n, replayed: true };
     if (b!.n + qtyIn < 0) return { ok: false, error: "below_zero" };
     // Суточный потолок ручных начислений (Z130, находка 1): корректировка вверх считается вместе с «тестом» и «компенсацией»; вниз потолок не трогает
