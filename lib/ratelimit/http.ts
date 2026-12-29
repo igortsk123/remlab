@@ -3,6 +3,7 @@
 import { NextResponse } from "next/server";
 import { checkLimits, PRESETS, type LimitResult, type Rule } from "@/lib/ratelimit";
 import { isNodeIp, nodeFactor, parseNodes, taucloudClient, taucloudOn } from "@/lib/ratelimit/taucloud";
+import { LIMIT_TEXT } from "@/lib/ratelimit/text";
 
 /** Адрес клиента. Caddy без trusted_proxies ЗАМЕНЯЕТ X-Forwarded-For реальным адресом,
  *  подделать первое значение снаружи нельзя. Без заголовка (локально) — "local".
@@ -90,11 +91,8 @@ export function rulesFor(h: Headers, preset: keyof typeof PRESETS, env = process
   return { paid: base.paid, rules: [...cap, ...own] };
 }
 
-const TEXT: Record<Exclude<LimitResult, { ok: true }>["reason"], string> = {
-  rate: "Слишком много запросов подряд. Подождите немного и попробуйте снова.",
-  daily_cap: "На сегодня лимит таких запросов исчерпан. Попробуйте завтра.",
-  unavailable: "Сервис временно недоступен. Попробуйте через минуту.",
-};
+// фразы — `lib/ratelimit/text.ts` (одно место: их же берёт список ошибок API партнёров, Z177-n41); тип проверяет, что фраза есть у каждой причины
+const TEXT: Record<Exclude<LimitResult, { ok: true }>["reason"], string> = LIMIT_TEXT;
 
 export function limitResponse(r: Exclude<LimitResult, { ok: true }>): Response {
   return NextResponse.json(

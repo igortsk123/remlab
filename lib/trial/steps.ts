@@ -242,7 +242,13 @@ const HEIC_BAD = {
   en: "We couldn't open this iPhone photo. Please save it as JPG (or take a screenshot of it) and upload again.",
   ru: "Не удалось открыть это фото с iPhone. Сохраните его как JPG (или сделайте скриншот) и загрузите ещё раз.",
 };
-const TOO_LARGE = { en: "This file is too big. The limit is 15 MB.", ru: "Файл слишком большой: можно до 15 МБ." };
+// файл не прошёл срез свойств при приёме (`lib/partner-api/prinyat.ts`, 415 `file_damaged`: битый или непривычно устроенный PDF/JPG) — /try за входом
+// в кабинет (Z177-n41, находка a6): раньше форма не знала кода и писала «проверьте связь»; API партнёра отвечает своей фразой из `PARTNER_API_ERRORS`
+const FILE_DAMAGED = {
+  en: "This file is damaged or built in an unusual way. Please re-save it as PDF or JPG and upload it again.",
+  ru: "Файл повреждён или устроен непривычно. Пересохраните его в PDF или JPG и загрузите снова.",
+};
+const TOO_LARGE = { en:"This file is too big. The limit is 15 MB.", ru: "Файл слишком большой: можно до 15 МБ." };
 const DAY_LIMIT = { en: "We've reached today's limit for new tours. Please try again tomorrow.", ru: "Новые туры на сегодня закончились. Попробуйте завтра." };
 const BUILD_FAIL = { en: "Something went wrong on our side while building the 3D. Please try again.", ru: "У нас что-то пошло не так при сборке 3D. Попробуйте ещё раз." };
 const INTERNAL = { en: "Something went wrong on our side. Please try again.", ru: "У нас что-то пошло не так. Попробуйте ещё раз." };
@@ -315,6 +321,7 @@ const UPLOAD_ERRORS: Record<string, Record<TrialLang, string>> = {
   too_large: TOO_LARGE,
   unsupported_type: WRONG_TYPE,
   heic_unreadable: HEIC_BAD,
+  file_damaged: FILE_DAMAGED,
   no_file: { en: "Please choose a floor plan file first.", ru: "Сначала выберите файл с планом." },
   // текст к плану обязателен (TG 2725; правило — lib/trial/listing-rule.ts): тот же текст под полем формы и при отказе ручки
   [LISTING_REQUIRED]: {
