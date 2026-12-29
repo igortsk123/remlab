@@ -5,6 +5,7 @@ topic: Автоочистка remlab-logs — забытые «ждуны» и �
 scope: tools/ops/logs_archive.py, tools/scout/rules/dev-disk.json
 status: draft
 updated: 2026-11-26
+review_after: 2027-01-12
 owner_word: TG 3008 (26.11, «2. да» — правка кода, план показать)
 ---
 

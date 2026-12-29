@@ -5,10 +5,12 @@ workstream: photo-render
 slug: render-salad-clore-01
 title: "Машина для «Сделать фото»: Salad или Clore — кто быстрее"
 scope: заказ снимка включает машину на Salad и на Clore; аренда Clore 30 мин с продлением по 15 мин, пока есть заказы
-status: in_progress
+status: partial
+pause_reason: "без движения с 14.12; с 27.12 Clore — только белый список (TG 6732), Salad — одна машина (TG 6589); сделанное по частям 1–2 не сверено с кодом"
+resume_trigger: "директор router сверяет план с render_exec/Clore белым списком и доводит или закрывает"
 approved: "директор 14.12: части 1 и 2; код — после 18:00"
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-29
 owner_source: TG 3365, TG 3367 (голос), TG 3422
 ---
 

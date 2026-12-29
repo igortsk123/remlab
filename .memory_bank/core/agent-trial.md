@@ -3,7 +3,7 @@ tier: 1
 topic: agent-trial
 scope: Проба агента (UK) — воркер, стадии, тур /try
 tier2: "../plans/MASTER-agent-trial.md"
-updated: 2026-12-25
+updated: 2026-12-29
 importance: high
 source: _intake/session-scratch.md
 status: working
@@ -23,7 +23,7 @@ review_after: 2027-01-08
   **Пул** (с 02.12): N заданий сразу, N = min((своб. ОЗУ − `TRIAL_MEM_MIN_GB`)/`TRIAL_POOL_MB_NA_LIST`,
   запас учёток по `TRIAL_POOL_PCT_NA_CHTENIE`); `TRIAL_POOL_MAX=1` — аварийно по одному.
 - **Стены:** `TRIAL_READER` (ADR-0498): `legacy` (умолч. в коде) — `pipeline.py`; `etazhi` — `try_etazhi.py`; **живой воркер — `etazhi`**.
-- **Стадии, тур, правка агентом, фото:** `conveyor.py` → `trial_demo.py` → `trial_bedroom.py`; тур `app/try/[id]/tour/`.
+- **Стадии, тур, правка агентом, фото:** `conveyor.py` → `trial_demo.py` → `trial_bedroom.py`; тур `app/try/[id]/tour/`. Старый Try, жесты — ADR-0586.
 
 ## Путь Этажей по шагам (живое, 02.12)
 - Задание = два процесса `try_etazhi.py job` подряд: **komnaty** (до таблицы), затем **build**. Внутри задания шаги по очереди;
