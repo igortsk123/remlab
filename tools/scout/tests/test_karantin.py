@@ -1,5 +1,5 @@
 """Z231: неполный фид не останавливает каталог и цепочку (tools/scout/karantin.py; владелец TG 870/872, Astra 29.12). Без базы и сети.
-Три основных исхода: (1) файл целый → всё как обычно; (2) файл читается, но тоньше 70 % → ЧАСТИЧНЫЙ режим (читаемое берём, отсутствующее не трогаем, цепочка идёт);
+Три основных исхода: (1) файл целый → всё как обычно; (2) файл читается, но тоньше 90 % основы (Z313; до этого 70 %) → ЧАСТИЧНЫЙ режим (читаемое берём, отсутствующее не трогаем, цепочка идёт);
 (3) файл повреждён (ноль читаемых, сбой разбора, не те id, массовая смена артикулов/цен/категорий) → магазин пропущен, остальные идут; общая ошибка → СТОП.
 Защитные: все три рубильника выключены в самом файле правил репозитория и при любой ошибке чтения; закрыто при битом/старом/отсутствующем итоге load3;
 «нет данных» ≠ «пройдено»; запрет автоснятия подключён во всех трёх обработчиках; кнопки «принять всё равно» в модуле нет.
@@ -136,8 +136,17 @@ rz, rez = K.opredelit_rezhim(900, 1500, 1000, 0.60, v, vybor(v, ushlo=[str(i) fo
 check('режим ПОЛНЫЙ: принято 90 % основы, файл целый', rz == K.POLNYJ and not K.provaly(rez), str(K.provaly(rez)))
 rz, rez = K.opredelit_rezhim(660, 1600, 1000, 660 / 1600, v, vybor(v, ushlo=[str(i) for i in range(340)]), R)
 check('режим ЧАСТИЧНЫЙ (как hoff): принято 66 % основы, доля читаемых как обычно, id те же', rz == K.CHASTICHNYJ and not K.provaly(rez), str(K.provaly(rez)))
-rz, rez = K.opredelit_rezhim(700, 1000, 1000, 0.70, v, vybor(v, ushlo=[str(i) for i in range(300)]), R)
-check('граница 70 %: принято ровно 70 % → ПОЛНЫЙ (как у старого карантина «< 70 %»)', rz == K.POLNYJ)
+rz, rez = K.opredelit_rezhim(900, 1000, 1000, 0.90, v, vybor(v, ushlo=[str(i) for i in range(100)]), R)
+check('граница 90 % (Z313): принято ровно 90 % → ПОЛНЫЙ', rz == K.POLNYJ)
+rz, rez = K.opredelit_rezhim(899, 1000, 1000, 0.90, v, vybor(v, ushlo=[str(i) for i in range(101)]), R)
+check('граница 90 % (Z313): принято 89,9 % → ЧАСТИЧНЫЙ', rz == K.CHASTICHNYJ and not K.provaly(rez), str(K.provaly(rez)))
+for acc_ in (700, 750, 850):
+    ush_ = [str(i) for i in range(1000 - acc_)]
+    rz, rez = K.opredelit_rezhim(acc_, round(acc_ / 0.6), 1000, 0.60, v, vybor(v, ushlo=ush_), R)   # доля читаемых как обычно (0,6), id те же
+    pl_ = K.plan_chastichnogo(v, vybor(v, ushlo=ush_))
+    check(f'дыра Z305 закрыта: принято {acc_ // 10} % основы (было ПОЛНЫЙ) → ЧАСТИЧНЫЙ, снято 0, обнулено 0, не вошли в файл {1000 - acc_} не трогаем',
+          rz == K.CHASTICHNYJ and not K.provaly(rez) and pl_['snyato'] == 0 and pl_['obnuleno_cen_i_nalichiya'] == 0 and pl_['net_v_fayle'] == 1000 - acc_, str((rz, pl_)))
+check('значение shrink_ratio: файл правил и код = 0,9, и оно меньше 1', raw['chastichnyj_fajl']['shrink_ratio'] == 0.9 == K.DEFAULTS['chastichnyj_fajl']['shrink_ratio'])
 rz, rez = K.opredelit_rezhim(500, 1000, None, 0.5, v, vybor(v), R)
 check('нет основы (новый магазин) → ПОЛНЫЙ, проверок нет', rz == K.POLNYJ and rez == [])
 rz, rez = K.opredelit_rezhim(0, 0, 1000, 0.41, v, K.Sostav(), R)
