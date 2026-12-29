@@ -42,8 +42,9 @@ const message = (raw: Raw): string => {
   return `Не получилось (код ${raw.status}).`;
 };
 
-export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string; company?: Company; companies?: Company[] }) {
-  const [pick, setPick] = useState<string>(company?.id ?? "");
+/** `pick0` — компания из ссылки `?p=<id>` (каркас «Админ»): выбрана сразу, если она есть в списке; чужое/несуществующее — «— выберите —» (Z177-n47). */
+export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl: string; company?: Company; companies?: Company[]; pick0?: string }) {
+  const [pick, setPick] = useState<string>(company?.id ?? (pick0 && companies?.some((c) => c.id === pick0) ? pick0 : ""));
   const [busy, setBusy] = useState<"limit" | "upload" | "status" | null>(null);
   const [limit, setLimit] = useState<Answer | null>(null);
   const [upload, setUpload] = useState<Answer | null>(null);
@@ -132,7 +133,7 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
       </div>
 
       {companies && (
-        <NativeSelect label="Проверять от имени компании" size="md" data-testid="proverka-company" value={pick}
+        <NativeSelect label="Проверять от имени компании" size="md" data-testid="proverka-company" value={pick} selectClassName="w-full min-w-0 truncate pr-9"
           onChange={(e) => { setPick(e.target.value); setLimit(null); setUpload(null); setStatus(null); setRecent([]); setCurrent(""); setTourUrl(null); }}
           options={[{ label: "— выберите —", value: "" }, ...companies.map((c) => ({ label: `${c.name}${c.stopped ? " (остановлена)" : ""} · ${c.id}`, value: c.id }))]} />
       )}
@@ -155,7 +156,7 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
 
       <Block title="3. Статус">
         {recent.length > 0 ? (
-          <NativeSelect label="Планировка" size="md" data-testid="proverka-recent" value={current}
+          <NativeSelect label="Планировка" size="md" data-testid="proverka-recent" value={current} selectClassName="w-full min-w-0 truncate pr-9"
             onChange={(e) => { setCurrent(e.target.value); setStatus(null); setTourUrl(null); }}
             options={recent.map((r) => ({ label: r.ref, value: r.id }))} />
         ) : <p className="text-sm text-tertiary">Сначала загрузите планировку.</p>}

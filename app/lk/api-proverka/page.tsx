@@ -12,10 +12,13 @@ import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 // Владелец (вход «Админ», партнёрской сессии нет) — каркас «Админ» и выбор компании: «проверять от имени …». Без входа — на вход.
 // Страница вне `(kabinet)`: макет кабинета пускает только сотрудника компании, а владельцу нужен свой каркас.
 
+/** `?p=<id>` из каркаса «Админ» — сразу «проверять от имени» этой компании (если она в списке; решает экран). */
+const pickOf = (v: string | string[] | undefined): string | undefined => (typeof v === "string" && v.length <= 100 ? v : undefined);
+
 export const metadata = { title: "Проверка API · RemLab ЛК" };
 export const dynamic = "force-dynamic";
 
-export default async function ApiProverkaPage() {
+export default async function ApiProverkaPage({ searchParams }: { searchParams?: Promise<{ p?: string | string[] }> } = {}) {
   if (!lkApiProverkaOn()) notFound();
   const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
   const p = await partnerSession(true);
@@ -31,7 +34,7 @@ export default async function ApiProverkaPage() {
     const companies = await proverkaPartners();
     return (
       <LkShell area="admin" account={{ name: "Владелец", hint: "вход по ключу владельца" }} exitAction="/admin/exit" apiProverka>
-        <ApiProverkaView appUrl={appUrl} companies={companies} />
+        <ApiProverkaView appUrl={appUrl} companies={companies} pick0={pickOf((await searchParams)?.p)} />
       </LkShell>
     );
   }

@@ -123,8 +123,10 @@ function Days({ d }: { d: LimitData }) {
   );
 }
 
-/** Тарифная сетка: цена за планировку зависит от объёма пакета и фиксируется на весь пакет (п. 2.1–2.2 договора). Плитка — быстрый выбор объёма для счёта. */
-function Prices({ onPick, disabled }: { onPick: (qty: number) => void; disabled: boolean }) {
+/** Тарифная сетка: цена за планировку зависит от объёма пакета и фиксируется на весь пакет (п. 2.1–2.2 договора). Плитка — быстрый выбор объёма для счёта.
+ * Плитка — кнопка дизайн-системы: она кладёт содержимое в один строчный <span data-text> и не переносит строки (whitespace-nowrap), поэтому
+ * столбец объём / цена задаём ей самой (*:data-text:flex-col) и разрешаем перенос объёма; цена с «₽/шт.» — одной строкой (Z177-n47: было «1 000–1 999 шт.100 ₽/шт.» в строку за край). */
+export function Prices({ onPick, disabled }: { onPick: (qty: number) => void; disabled: boolean }) {
   const all = tiers();
   return (
     <div className="card flex flex-col gap-4">
@@ -135,9 +137,9 @@ function Prices({ onPick, disabled }: { onPick: (qty: number) => void; disabled:
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
         {all.map((t, i) => (
-          <Button key={t.from} size="md" color="secondary" className="min-h-16 flex-col items-start justify-center gap-0 px-3 py-2 text-left" isDisabled={disabled} onPress={() => onPick(qtyForTier(i))}>
-            <span className="text-xs font-normal text-tertiary">{t.label} шт.</span>
-            <span className="whitespace-nowrap text-md font-semibold text-primary">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
+          <Button key={t.from} size="md" color="secondary" className="min-h-16 min-w-0 justify-start whitespace-normal px-3 py-2 text-left *:data-text:flex *:data-text:w-full *:data-text:min-w-0 *:data-text:flex-col *:data-text:items-start *:data-text:gap-0.5" data-testid="tarif-plitka" isDisabled={disabled} onPress={() => onPick(qtyForTier(i))}>
+            <span className="text-xs font-normal text-tertiary" data-testid="tarif-obem">{t.label}&nbsp;шт.</span>
+            <span className="whitespace-nowrap text-md font-semibold text-primary" data-testid="tarif-cena">{t.rub}&nbsp;₽<span className="text-xs font-normal text-tertiary">/шт.</span></span>
           </Button>
         ))}
       </div>
