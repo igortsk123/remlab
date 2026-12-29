@@ -157,14 +157,15 @@ describe.skipIf(!URL)("/try как было (real postgres, образец origi
     expect(got).toEqual(JSON.parse(await fs.readFile(FIXTURE, "utf8")));
   });
 
-  it("API партнёров включён, заданий партнёров нет: путь человека тот же (воркеру — лишь поле partner: false)", async () => {
+  it("API партнёров включён, заданий партнёров нет: путь человека тот же (воркеру — лишь поля partner: false и vyzov)", async () => {
     if (process.env.KAK_BYLO_ZAPISAT === "1") return;
     process.env.PARTNER_API = "1";
     const want = JSON.parse(await fs.readFile(FIXTURE, "utf8")) as Record<string, unknown>;
     const got = await scenario();
-    // включённый API добавляет воркеру ровно одно поле: `partner: false` у задания человека (воркер по нему не меняет путь человека)
+    // включённый API добавляет воркеру ровно два поля: `partner: false` у задания человека (воркер по нему не меняет путь человека)
+    // и `vyzov` — режим и возраст для вызывальщика чтения (Z195-Э1; у человека — «human»)
     expect(got.claimPartner).toBe(false);
-    expect(got.claimKeys).toEqual([...(want.claimKeys as string[]), "partner"].sort());
+    expect(got.claimKeys).toEqual([...(want.claimKeys as string[]), "partner", "vyzov"].sort());
     delete got.claimPartner;
     got.claimKeys = want.claimKeys;
     expect(got).toEqual(want);
