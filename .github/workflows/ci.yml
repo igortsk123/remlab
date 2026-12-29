@@ -650,7 +650,7 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
       - if: matrix.part == 1
-        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_foto_proverka.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
+        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_mesh_card_dims.py tools/scout/tests/test_foto_proverka.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
           PYTEST_POTOKI: -n auto
       - if: matrix.part == 1

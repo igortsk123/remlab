@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import photo_hash as PH  # noqa: E402 — хеш фото считает только он (план mesh-14)
 import pool_gate as PG  # noqa: E402 — граница качества 0.65 включительно (план mesh-14)
 import mesh_photo as MP  # noqa: E402 — ЕДИНОЕ правило выбора фото меша: HD, иначе превью (ADR-0452)
+import mesh_card_dims as MD  # noqa: E402 — ЕДИНОЕ правило «размеры задания = размеры карточки» (Z188)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SETS = os.path.join(HERE, 'sets3.json')
@@ -549,6 +550,8 @@ def run() -> None:
     want = prefer_hd(want)
     want = photo_gate(want)
     want = enrichment_gate(want)
+    # Z188: размеры задания = размеры карточки у ВСЕХ источников спроса (раньше отбор после вырезки, альтернативы и резерв клали None)
+    want = MD.apply_card_dims(want, db)
     passport_observe({sku: v['role'] for sku, v in want.items()})     # фаза 1 «тень»: гейт спроса в observe, только счётчик
     for sku, v in want.items():
         db(f"""insert into mesh_demand (sku, role, priority, image_url, dims, name)
@@ -564,6 +567,8 @@ def run() -> None:
                  -- (`export`). Ключей заданий и ревизий роль не задаёт — готовый меш не перегенерируется
                  role=excluded.role,
                  image_url=excluded.image_url, last_seen=now(),
+                 -- Z188: размеры обновляются осями (пришедшее число главнее, пустое старое не затирает; прежде не обновлялись вовсе)
+                 {MD.UPSERT_DIMS_SQL},
                  -- Смена картинки под тем же URL обязана сбросить хеш: `ingest()` считает его
                  -- только там, где он null, поэтому без сброса новые байты остаются незамеченными
                  -- и меш от старого фото продолжает числиться свежим.
@@ -625,10 +630,12 @@ def export(path: str) -> None:
         pin = {}
     if pin:
         rows = sorted(rows, key=lambda r: (pin.get(r[1], len(pin)),))
-    jobs = []
+    jobs, waiting = [], []      # waiting — Z188: «ждёт размер»; задержанные по фото (held) сюда не попадают: порядок ворот — фото-задержка → размер
     rows = [r for r in rows if len(r) == 8]
     held = photo_hold({r[1]: (r[0].split('|') + [''])[1] for r in rows})      # Z191 п.2: плохое/устаревшее фото в новую выдачу не идёт; задание остаётся queued
     photo_hold_say(held, len(rows), 'export')
+    # Z188: размеры карточки главнее записанных в спросе (спрос мог устареть); читаем только не задержанных по фото
+    card = MD.load_card([r[1] for r in rows if r[1] not in held], db)
     for r in rows:
         jk, sku, role, img, dims, name, verdict, av = r
         if sku in held:
@@ -636,15 +643,24 @@ def export(path: str) -> None:
         if verdict != 'ok':
             continue          # на карту — ТОЛЬКО прошедшее обрезку (Codex P2-11): «unknown»
             # в задании обходил бы весь этап; неоценённое остаётся спросом и ждёт маску
+        dims_cm = MD.merge(json.loads(dims) if dims and dims != '\\N' else None, card.get(sku))
+        why = MD.block_reason(dims_cm, role)
+        if why:           # Z188: нет обязательных осей («w,d,h» или «dia,h») — в генерацию не идёт, ждёт размер (в отчёт, не в Salad)
+            waiting.append({'sku': sku, 'role': role, 'reason': why, 'missing': MD.missing_axes(dims_cm), 'dims': dims_cm})
+            print(f'[mesh_queue] ждёт размер: {sku} ({role}) — {why}, нет осей {",".join(MD.missing_axes(dims_cm)) or "всех"}', flush=True)
+            continue
         jobs.append({'sku': sku, 'mid': int(sku.split(':')[0]), 'eid': sku.split(':')[1],
                      'role': role, 'name': name, 'image_url': img,
-                     'dims_cm': json.loads(dims) if dims and dims != '\\N' else None,
+                     'dims_cm': dims_cm,
                      'source_sha': jk.split('|')[1],
                      'photo_verdict': verdict, 'assessor_version': av or ASSESSOR_VERSION,
                      'seeds': [0]})
     json.dump({'source': 'mesh_queue', 'pipeline': PIPELINE_VERSION,
                'skus': len(jobs), 'jobs': jobs},
               open(path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    if waiting:
+        json.dump({'source': 'mesh_queue', 'waiting_size': len(waiting), 'items': waiting}, open(path + '.waiting-size.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        print(f'[mesh_queue] ждут размер (не ушли в генерацию): {len(waiting)} → {path}.waiting-size.json', flush=True)
     npin = sum(1 for jb in jobs if jb['sku'] in pin)
     print(f'[mesh_queue] экспорт {len(jobs)} заданий → {path}'
           + (f'; из них закреплённых владельцем первыми: {npin}' if npin else ''), flush=True)
