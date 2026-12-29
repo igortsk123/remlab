@@ -321,6 +321,8 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(JSON.stringify(row)).not.toContain(token);
     expect(Math.round(row!.ttl)).toBe(600);
     // предпросмотр ссылки Телеграмом и антивирус: сколько угодно GET страницы — токен жив
+    // Chrome при Referrer-Policy no-referrer шлёт форме Origin: null — вход по ссылке тогда всегда «устарела» (кадры на сборке 29.12): страница держит same-origin
+    expect((await import("@/app/lk/vhod/t/[token]/page")).metadata.referrer).toBe("same-origin");
     for (let i = 0; i < 3; i++) await openPage(token);
     expect((await pg`select used_at from lk_login_codes where staff_id = ${sid}`)[0]!.used_at).toBeNull();
     const ok = await followLink(token);
