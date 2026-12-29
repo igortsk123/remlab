@@ -1,0 +1,60 @@
+{
+  "sdelano": "2026-12-29T16:07:14+00:00",
+  "magaziny": [
+    {
+      "mid": 900001, "magazin": "hoff.ru", "tovarov": 23009, "aktivnyh": 16774, "v_nalichii": 0, "v_3d": 0,
+      "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 7356, "ne_nuzhna": 15653 },
+      "obnovlen": "2026-12-28 13:13:09.936177+00", "status": "karantin", "fidov": 1, "zapuskov": 15,
+      "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 27845, "prinyato": 11131, "dubli": 0, "bylo": 16774, "procent": 66.4, "itog": "shrunk", "karantin": true, "prinuditelno": false }
+    },
+    {
+      "mid": 99272, "magazin": "tvoydom.ru", "tovarov": 11750, "aktivnyh": 11727, "v_nalichii": 6852, "v_3d": 880,
+      "sostoyaniya": { "model_est": 740, "goden_net_modeli": 136, "ne_goden": 4010, "ne_nuzhna": 6864 },
+      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "fidov": 1, "zapuskov": 60,
+      "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 57359, "prinyato": 11727, "dubli": 0, "bylo": 11727, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false }
+    },
+    {
+      "mid": 112923, "magazin": "divan.ru", "tovarov": 9975, "aktivnyh": 6629, "v_nalichii": 6583, "v_3d": 1805,
+      "sostoyaniya": { "model_est": 1805, "goden_net_modeli": 12, "ne_goden": 6346, "ne_nuzhna": 1812 },
+      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "fidov": 1, "zapuskov": 60,
+      "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 10499, "prinyato": 6629, "dubli": 0, "bylo": 6629, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false }
+    },
+    {
+      "mid": 96431, "magazin": "mdm-complect.ru", "tovarov": 1166, "aktivnyh": 823, "v_nalichii": 0, "v_3d": 0,
+      "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 1166, "ne_nuzhna": 0 },
+      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "fidov": 1, "zapuskov": 60,
+      "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 11472, "prinyato": 823, "dubli": 0, "bylo": 823, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false }
+    },
+    {
+      "mid": 110353, "magazin": "h-f-l.ru", "tovarov": 3, "aktivnyh": 0, "v_nalichii": 0, "v_3d": 0,
+      "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 3, "ne_nuzhna": 0 },
+      "obnovlen": null, "status": "ustarel", "fidov": 1, "zapuskov": 60,
+      "posledniy_zapusk": { "data": "2026-11-03", "vremya": "2026-11-03 10:40:49.591177+00", "vzyato": 1269, "prinyato": 0, "dubli": 0, "bylo": 0, "procent": null, "itog": "ok", "karantin": false, "prinuditelno": false }
+    },
+    {
+      "mid": 777002, "magazin": "pustoj.example", "tovarov": 0, "aktivnyh": 0, "v_nalichii": 0, "v_3d": 0,
+      "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 0, "ne_nuzhna": 0 },
+      "obnovlen": "2026-12-29 11:38:39.23822+00", "status": "ok", "fidov": 1, "zapuskov": 5,
+      "posledniy_zapusk": { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 10, "prinyato": 0, "dubli": 0, "bylo": 0, "procent": null, "itog": "ok", "karantin": false, "prinuditelno": false }
+    },
+    {
+      "mid": 777001, "magazin": "novyj.example", "tovarov": 0, "aktivnyh": 0, "v_nalichii": 0, "v_3d": 0,
+      "sostoyaniya": { "model_est": 0, "goden_net_modeli": 0, "ne_goden": 0, "ne_nuzhna": 0 },
+      "obnovlen": null, "status": "net_zapuskov", "fidov": 1, "zapuskov": 0, "posledniy_zapusk": null
+    }
+  ],
+  "fidy": {
+    "900001": [
+      { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 27845, "prinyato": 11131, "dubli": 0, "bylo": 16774, "procent": 66.4, "itog": "shrunk", "karantin": true, "prinuditelno": false },
+      { "data": "2026-12-28", "vremya": "2026-12-28 13:13:09.936177+00", "vzyato": 40722, "prinyato": 16774, "dubli": 0, "bylo": 16774, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false },
+      { "data": "2026-12-27", "vremya": "2026-12-27 11:40:02.1+00", "vzyato": 40722, "prinyato": 16774, "dubli": 0, "bylo": 16774, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false }
+    ],
+    "99272": [
+      { "data": "2026-12-29", "vremya": "2026-12-29 11:38:39.23822+00", "vzyato": 57359, "prinyato": 11727, "dubli": 0, "bylo": 11727, "procent": 100.0, "itog": "ok", "karantin": false, "prinuditelno": false }
+    ],
+    "110353": [
+      { "data": "2026-11-03", "vremya": "2026-11-03 10:40:49.591177+00", "vzyato": 1269, "prinyato": 0, "dubli": 0, "bylo": 0, "procent": null, "itog": "ok", "karantin": false, "prinuditelno": false }
+    ]
+  },
+  "propusheno_strok": 0
+}

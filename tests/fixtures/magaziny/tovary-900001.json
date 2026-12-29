@@ -1,0 +1,91 @@
+{
+  "sdelano": "2026-12-29T16:07:14+00:00",
+  "mid": 900001,
+  "magazin": "hoff.ru",
+  "tovary": [
+    {
+      "mid": 900001, "eid": "80412311", "sku": "900001:80412311", "model_id": "900001_80412311", "magazin": "hoff.ru", "article": "80412311",
+      "name": "Диван угловой «Монреаль»", "rol": "диван", "price": 64990, "status": "active", "nalichie": "in_stock",
+      "proverka": "2026-12-28 15:56:00+00", "videli": "2026-12-29", "foto": "//imgng.example/80412311/big.jpg",
+      "ssylka": "https://hoff.ru/catalog/80412311/?erid=abc", "stil": "современный",
+      "stadii": {
+        "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
+        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "ok", "prichina": "" }
+      },
+      "dostig": 5, "sostoyanie": "model_est", "prichina": "",
+      "vedomost": { "etap": 10, "itog": "done", "kod": "on_site", "ogrehi": ["stock_unconfirmed", "photo_not_assessed", "brand_new_code"] }, "v_3d": true
+    },
+    {
+      "mid": 900001, "eid": "80455120", "sku": "900001:80455120", "model_id": "900001_80455120", "magazin": "hoff.ru", "article": "80455120",
+      "name": "Шкаф-купе «Прайм» 180", "rol": "шкаф", "price": 32490, "status": "active", "nalichie": "in_stock",
+      "proverka": null, "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/80455120.jpg",
+      "ssylka": "https://hoff.ru/catalog/80455120/", "stil": null,
+      "stadii": {
+        "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
+        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "fail", "prichina": "ждёт поворота +2" }
+      },
+      "dostig": 4, "sostoyanie": "ne_goden", "prichina": "ждёт поворота +2",
+      "vedomost": { "etap": 9, "itog": "stopped", "kod": "site_blocked:[\"family_colour_mismatch:дуб→белый\", \"rep:orientation_review_pending\", \"fresh_unknown_code\"]", "ogrehi": [] }, "v_3d": false
+    },
+    {
+      "mid": 900001, "eid": "70001", "sku": "900001:70001", "model_id": "900001_70001", "magazin": "hoff.ru", "article": "KOV-70001",
+      "name": "Ковёр «Лофт» 200×300", "rol": "ковёр", "price": 8990, "status": "active", "nalichie": "in_stock",
+      "proverka": null, "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/70001.jpg",
+      "ssylka": "https://hoff.ru/catalog/70001/", "stil": "лофт",
+      "stadii": {
+        "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
+        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "na", "prichina": "модель не нужна" }
+      },
+      "dostig": 4, "sostoyanie": "ne_nuzhna", "prichina": "модель не нужна",
+      "vedomost": { "etap": 7, "itog": "not_required", "kod": "mesh_not_required", "ogrehi": [] }, "v_3d": false
+    },
+    {
+      "mid": 900001, "eid": "70002", "sku": "900001:70002", "model_id": "900001_70002", "magazin": "hoff.ru", "article": "ST-70002",
+      "name": "=1+1 Стул «Хак»", "rol": null, "price": 2490, "status": "missing", "nalichie": "unknown",
+      "proverka": null, "videli": "2026-12-20", "foto": null, "ssylka": "https://hoff.ru/catalog/70002/", "stil": null,
+      "stadii": {
+        "vybor": { "znak": "fail", "prichina": "пропал из фида" }, "zagruzka": { "znak": "wait", "prichina": "" }, "gabarity": { "znak": "wait", "prichina": "" },
+        "stili": { "znak": "wait", "prichina": "" }, "model": { "znak": "wait", "prichina": "" }
+      },
+      "dostig": 0, "sostoyanie": "ne_goden", "prichina": "пропал из фида",
+      "vedomost": { "etap": 1, "itog": "stopped", "kod": "feed_missing", "ogrehi": [] }, "v_3d": false
+    },
+    {
+      "mid": 900001, "eid": "70003", "sku": "900001:70003", "model_id": "900001_70003", "magazin": "hoff.ru", "article": "LU-70003",
+      "name": "Люстра «Орбита»", "rol": "люстра", "price": 12990, "status": "active", "nalichie": "out_of_stock",
+      "proverka": "2026-12-28 10:00:00+00", "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/70003.jpg",
+      "ssylka": "https://hoff.ru/catalog/70003/", "stil": "современный",
+      "stadii": {
+        "vybor": { "znak": "fail", "prichina": "нет в наличии" }, "zagruzka": { "znak": "wait", "prichina": "" }, "gabarity": { "znak": "wait", "prichina": "" },
+        "stili": { "znak": "wait", "prichina": "" }, "model": { "znak": "wait", "prichina": "" }
+      },
+      "dostig": 0, "sostoyanie": "ne_goden", "prichina": "нет в наличии",
+      "vedomost": { "etap": 5, "itog": "stopped", "kod": "stock_out", "ogrehi": [] }, "v_3d": false
+    },
+    {
+      "mid": 900001, "eid": "70004", "sku": "900001:70004", "model_id": "900001_70004", "magazin": "hoff.ru", "article": "KR-70004",
+      "name": "Кресло «Уют»", "rol": "кресло", "price": 15990, "status": "active", "nalichie": "in_stock",
+      "proverka": "2026-12-28 10:00:00+00", "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/70004.jpg",
+      "ssylka": "https://hoff.ru/catalog/70004/", "stil": "сканди",
+      "stadii": {
+        "vybor": { "znak": "ok", "prichina": "" }, "zagruzka": { "znak": "ok", "prichina": "" }, "gabarity": { "znak": "ok", "prichina": "" },
+        "stili": { "znak": "ok", "prichina": "" }, "model": { "znak": "wip", "prichina": "в очереди на модель" }
+      },
+      "dostig": 4, "sostoyanie": "goden_net_modeli", "prichina": "в очереди на модель",
+      "vedomost": { "etap": 7, "itog": "waiting", "kod": "model_queued", "ogrehi": [] }, "v_3d": false
+    },
+    {
+      "mid": 900001, "eid": "70005", "sku": "900001:70005", "model_id": "900001_70005", "magazin": "hoff.ru", "article": "PF-70005",
+      "name": "Пуф «Тихий»", "rol": "пуф", "price": 4990, "status": "active", "nalichie": "out_of_stock",
+      "proverka": "2026-12-28 10:00:00+00", "videli": "2026-12-29", "foto": "https://cdn.hoff.example/img/70005.jpg",
+      "ssylka": "https://hoff.ru/catalog/70005/", "stil": "джапанди",
+      "stadii": {
+        "vybor": { "znak": "fail", "prichina": "нет в наличии" }, "zagruzka": { "znak": "wait", "prichina": "" }, "gabarity": { "znak": "wait", "prichina": "" },
+        "stili": { "znak": "wait", "prichina": "" }, "model": { "znak": "ok", "prichina": "" }
+      },
+      "dostig": 0, "sostoyanie": "model_est", "prichina": "нет в наличии",
+      "vedomost": { "etap": 10, "itog": "done", "kod": "on_site", "ogrehi": ["stock_out"] }, "v_3d": false
+    },
+    { "mid": 900001, "eid": "bad-row", "status": "active" }
+  ]
+}

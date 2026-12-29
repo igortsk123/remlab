@@ -1,51 +1,60 @@
 // Контракт экрана «Каталог → Магазины → магазин → Товары / Фиды» (Z177-n59a; макет v2, согласован владельцем TG 656).
-// Ручки только читают снимок каталога (JSON на диске, пишет конвейер на pakardev — c3): таблиц каталога на проде нет.
-// Ключи — латиницей (как в других файлах проекта), надписи для людей — русские значения только там, где их видит владелец (статус магазина).
+// Ручки только читают снимок каталога (JSON на диске, пишет конвейер c3 `tools/scout/magaziny_snimok.py`): таблиц каталога на проде нет.
+// Поля стадий, причин, стилей и ссылок — из справки a5/a9 `T-20261229-z177/konveyer-dlya-lk.md` и сверки c3 `T-20261229-n59/c3-sverka.md` (29.12 17:2x); не придуманы.
+// Ключи — латиницей snake_case, надписи для людей — русские значения только там, где их видит владелец (статус магазина, наличие).
 
 import { z } from "zod";
 
 /** Размер страницы товаров (владелец: по 50). */
 export const TOVARY_PER_PAGE = 50;
-/** Порог «прошёл по стилю» (`rules/demo-swap.json: in_style_min`). */
+/** Порог «прошёл по стилю» (`rules/demo-swap.json: in_style_min`; не утверждён владельцем — на экране подписывать «наш порог»). Баллов в снимке пока нет. */
 export const STIL_POROG = 6.6;
-/** Сколько дней истории «принято товаров» в карточке фида (график макета). */
+/** Сколько запусков истории «принято товаров» в карточке фида (график макета). */
 export const ISTORIYA_DNEJ = 30;
+/** Порог карантина feed_guard (`tools/scout/load3.py`): принято меньше 70 % от прошлого успешного. */
+export const POROG_KARANTINA_PCT = 70;
 
 /** Шесть стилей витрины, в порядке экрана. */
 export const STILI = ["sovremennyj", "minimalizm", "neoklassika", "skandi", "dzhapandi", "loft"] as const;
 export const stil = z.enum(STILI);
 export type Stil = z.infer<typeof stil>;
 
-/** Статус магазина по последнему запуску его фида. «Требуют внимания» = всё, кроме «Успех». */
-export const statusMagazina = z.enum(["Успех", "Карантин", "Пусто", "Устарел"]);
+/** Статус магазина (c3 § 1.5): Пусто — загрузки были, активных товаров нет (владелец TG 735: ничего из макета не убираем). Успех · Карантин (принято меньше порога, каталог не тронут) · Давно не обновлялся (нет успешной загрузки >3 суток) · Не запускался. «Требуют внимания» = всё, кроме «Успех». */
+export const statusMagazina = z.enum(["Успех", "Карантин", "Давно не обновлялся", "Не запускался", "Пусто"]);
 export type StatusMagazina = z.infer<typeof statusMagazina>;
 
-/** Откуда и как давно данные: время снятия снимка (ISO UTC). `null` — файла снимка нет. Экран показывает «данные на …» и предупреждает, если старше `staleAfterH`. */
+/** Откуда и как давно данные. `fidy` — время снимка магазинов/фидов (час); `tovary` — время снимка товаров этого магазина (сутки); `null` — файла нет
+ *  или ручка товаров не читала (список магазинов). `ustarel`: фиды старше 3 ч, товары старше 26 ч (c3 § 3) или нужного файла нет. Цифры при этом не прячем. */
 export const svezhest = z.object({
   fidy: z.string().nullable(),
   tovary: z.string().nullable(),
-  /** Через сколько часов снимок считается устаревшим: фиды 3, товары 30. */
   fidy_stale_after_h: z.number(),
   tovary_stale_after_h: z.number(),
-  /** `true`, если хотя бы одного из двух снимков нет или он старше своего срока. */
   ustarel: z.boolean(),
 });
 export type Svezhest = z.infer<typeof svezhest>;
 
 // ── Магазины ────────────────────────────────────────────────────────────────
 
+/** Сколько товаров магазина в каждом из четырёх состояний; сумма = `tovarov`. */
+export const sostoyaniya = z.object({ model_est: z.number().int(), goden: z.number().int(), ne_goden: z.number().int(), ne_nuzhna: z.number().int() });
+export type Sostoyaniya = z.infer<typeof sostoyaniya>;
+
 export const magazin = z.object({
   /** mid магазина (`products.shop_mid`). */
   id: z.number().int(),
   domain: z.string(),
   tovarov: z.number().int(),
-  /** Моделей допущено к показу (`offer_asset_binding.status = ready`). */
-  v3d: z.number().int(),
-  /** Активных товаров в наличии. */
-  nalichie: z.number().int(),
-  /** Не годны для 3D (состояние `ne_goden`). */
+  /** Активных товаров в фиде. */
+  aktivnyh: z.number().int(),
+  /** Активных в наличии; `null` — фид наличие не отдаёт (у hoff.ru, mdm-complect.ru, ormatek.com подтверждённого наличия нет): экран пишет «нет данных», не 0. */
+  v_nalichii: z.number().int().nullable(),
+  /** «Модель есть» (`sostoyaniya.model_est`, c3 § 1.2) — единственное число «в 3D», совпадает с фильтром «Модель есть»; `v_3d` снимка и «2 506» не показывать. */
+  model_est: z.number().int(),
+  sostoyaniya,
+  /** Не годны для 3D (= `sostoyaniya.ne_goden`; у hoff.ru это в основном «в архиве» и «пропал из фида» — в шапке без акцента). */
   ne_godny: z.number().int(),
-  /** Когда последний раз обновлён каталог по этому фиду (ISO UTC, последняя успешная загрузка в базу); `null` — никогда. */
+  /** Когда последний раз успешно обновлён каталог по этому магазину (ISO UTC); `null` — никогда. */
   obnovlen: z.string().nullable(),
   status: statusMagazina,
   fidov: z.number().int(),
@@ -56,42 +65,47 @@ export type Magazin = z.infer<typeof magazin>;
 
 export const magaziniOtvet = z.object({
   svezhest,
-  itogo: z.object({ tovarov: z.number().int(), v3d: z.number().int(), trebuyut_vnimaniya: z.number().int() }),
+  itogo: z.object({ tovarov: z.number().int(), model_est: z.number().int(), trebuyut_vnimaniya: z.number().int() }),
   magaziny: z.array(magazin),
 });
 export type MagaziniOtvet = z.infer<typeof magaziniOtvet>;
 
 // ── Фиды ────────────────────────────────────────────────────────────────────
 
-/** Итог последнего запуска: ok — загружен; shrunk — карантин (принято меньше порога от прошлого успешного); stale — файл магазина устарел; empty — файл пустой. */
-export const itogFida = z.enum(["ok", "shrunk", "stale", "empty"]);
+/** Итог последнего запуска: ok — загружен; shrunk — карантин; stale — файл магазина давно не обновлялся; net_zapuskov — запусков нет; empty — принято 0. */
+export const itogFida = z.enum(["ok", "shrunk", "stale", "empty", "net_zapuskov"]);
 export type ItogFida = z.infer<typeof itogFida>;
 
 export const fid = z.object({
   /** Устойчивый номер фида внутри магазина; сейчас у каждого магазина один фид — `<mid>-1`. */
   id: z.string(),
-  /** Адрес файла фида; `null`, если снимок его не отдал (экран пишет «hoff.ru/…» по домену магазина). */
+  /** Адрес файла фида; снимок его не отдаёт — `null` (экран пишет «<домен>/…»). */
   url: z.string().nullable(),
-  /** Последняя загрузка в базу (ISO UTC); `null` — не загружался. */
+  /** Последний запуск (ISO UTC); `null` — запусков не было. */
   zagruzhen: z.string().nullable(),
-  /** Последняя успешная загрузка (ISO UTC) и сколько принято тогда. */
+  /** Последняя успешная загрузка в каталог (ISO UTC) и сколько принято тогда. */
   poslednij_uspeshnyj: z.object({ kogda: z.string().nullable(), prinyato: z.number().int().nullable() }),
   itog: itogFida,
   /** `true` = карантин: каталог не тронут, цены и наличие вчерашние. */
   karantin: z.boolean(),
+  /** Загрузку приняли принудительно (последний запуск). */
+  prinuditelno: z.boolean(),
   /** mid магазина. */
   magazin: z.number().int(),
-  /** Взято из файла (офферов). */
+  /** Взято из файла (офферов) / принято в каталог / принято при прошлом успешном. */
   vzyato: z.number().int(),
-  /** Принято в каталог. */
   prinyato: z.number().int(),
-  /** Принято / было при прошлом успешном × 100 (порог карантина — 70). */
+  bylo: z.number().int(),
+  /** Расписание загрузки словами («каждый день 06:00»); `null` — конвейер пока не отдаёт, экран пишет «нет данных». Не выдумываем. */
+  raspisanie: z.string().nullable(),
+  /** Кнопка «Принять всё равно» (владелец TG 735 — остаётся в макете). `false` — приёмки в конвейере ещё нет: экран показывает кнопку с пометкой «скоро». Ручка только читает. */
+  prinyat_dostupno: z.boolean(),
+  /** Принято / было × 100; `null` — не с чем сравнить. */
   dolya_pct: z.number().nullable(),
-  /** Порог карантина, %. */
   porog_pct: z.number(),
-  /** Товаров фида в базе (все статусы). */
+  /** Товаров магазина в базе (все статусы). */
   tovarov: z.number().int(),
-  /** История: принято по дням, не больше 30, от старых к новым. */
+  /** Запусков всего в снимке (≤ 60) и история «принято» по дням, не больше 30, от старых к новым. */
   istoriya: z.array(z.object({ data: z.string(), prinyato: z.number().int(), itog: itogFida })),
 });
 export type Fid = z.infer<typeof fid>;
@@ -106,18 +120,18 @@ export const STADII = ["vybor", "zagruzka", "gabarity", "stili", "model"] as con
 export const stadiya = z.enum(STADII);
 export type Stadiya = z.infer<typeof stadiya>;
 
-/** ok ✓ прошёл · net ✕ не прошёл · zhdet ⏳ в работе · ne_doshel ○ не дошёл (предыдущая стадия не пройдена) · ne_nuzhno — стадия не нужна (ковёр плоскостью и т.п.). */
+/** ok ✓ прошёл · net ✕ не прошёл · zhdet ⏳ в работе · ne_doshel ○ не дошёл (предыдущая стадия не пройдена) · ne_nuzhno — не нужна (модель не нужна). Из снимка: ok/fail/wip/wait/na. */
 export const stadiyaStatus = z.enum(["ok", "zhdet", "net", "ne_doshel", "ne_nuzhno"]);
 export type StadiyaStatus = z.infer<typeof stadiyaStatus>;
 
 export const nalichie = z.enum(["есть", "нет", "?"]);
 export type Nalichie = z.infer<typeof nalichie>;
 
-/** Общее состояние товара: модель есть · годен (модели ещё нет) · не годен · модель не нужна. */
+/** Общее состояние товара: модель есть · годен (стадии 1–4 пройдены, модель ещё не готова; слово «годен» ждёт формулировки №2) · не годен · модель не нужна. */
 export const sostoyanie = z.enum(["model_est", "goden", "ne_goden", "ne_nuzhna"]);
 export type Sostoyanie = z.infer<typeof sostoyanie>;
 
-/** Одна стадия пути. `tekst` — короткая фраза для карточки («активен, в наличии», «ждёт поворота»); `null`, если сказать нечего. */
+/** Одна стадия пути. `tekst` — причина этой стадии словами снимка («ждёт вырезки», «нет габаритов»); `null` — сказать нечего. */
 export const stadiyaTovara = z.object({ stadiya, status: stadiyaStatus, tekst: z.string().nullable() });
 export type StadiyaTovara = z.infer<typeof stadiyaTovara>;
 
@@ -128,7 +142,7 @@ export const tovar = z.object({
   artikul: z.string().nullable(),
   /** Цена, ₽; `null` — не указана. */
   cena: z.number().nullable(),
-  /** Адрес картинки (https, `image_url_hd`, иначе `image_url`); `null` или фото мёртвое — экран рисует заглушку. */
+  /** Адрес картинки магазина (https); `null` — нет фото (136 товаров) → заглушка. Показ с чужого CDN из кабинета не проверен (hotlink). */
   preview: z.string().nullable(),
   /** id фида (`fid.id`). */
   fid: z.string(),
@@ -136,9 +150,13 @@ export const tovar = z.object({
   /** Ровно 5 элементов в порядке STADII. */
   put3d: z.array(stadiyaTovara).length(5),
   sostoyanie,
-  /** Причина первой непройденной стадии, 1–2 слова (+ «+N», если причин несколько); `null`, если всё в порядке. */
+  /** Причина «почему нет 3D»: первая +N («ждёт поворота +1», как отдаёт снимок); `null` — причины нет. У «Модель есть» всегда `null`, замечание — в `zamechanie`. */
   prichina: z.string().nullable(),
-  /** Карточка товара в магазине (`direct_url`). */
+  /** У «Модель есть»: замечание вместо причины («нет в наличии», «ждёт оценки фото»); значок, не ✅ чистый (a5 § 9). */
+  zamechanie: z.string().nullable(),
+  /** Сколько дней товар стоит на текущем этапе ведомости; `null` — снимок пока не отдаёт (экран: «нет данных»). */
+  vozrast_v_etape_dnej: z.number().int().nullable(),
+  /** Карточка товара в магазине (`direct_url`, с `?erid=`). */
   ssylka_sait: z.string().nullable(),
 });
 export type Tovar = z.infer<typeof tovar>;
@@ -171,81 +189,103 @@ export type TovaryOtvet = z.infer<typeof tovaryOtvet>;
 export const tovarKarta = tovar.extend({
   /** Тип товара (роль): «диван», «шкаф»… */
   tip: z.string().nullable(),
-  /** Габариты, см (ширина × глубина × высота); `null`, если нет. */
+  /** Габариты, см; `null` — снимок c3 пока не отдаёт (экран: «нет данных»). */
   gabarity: z.object({ w: z.number(), d: z.number(), h: z.number() }).nullable(),
-  /** Оценки по шести стилям (0–10) + порог прохождения; `null` — не оценён (обувницы, модули и т.п. — «не оценён», а не «не прошёл»). */
+  /** Оценки по шести стилям (0–10) и порог 6,6 («наш порог», не утверждён владельцем); `null` — снимок баллов пока не отдаёт (экран: порог и шесть строк с «нет данных», не числа). */
   stili: z
     .object({ porog: z.number(), ocenki: z.array(z.object({ stil, ocenka: z.number().nullable(), proshel: z.boolean().nullable() })), ocenen_kogda: z.string().nullable() })
     .nullable(),
-  /** Наличие подробно: чем подтверждено и когда. */
+  /** Главный стиль (`top_style`), ключ из STILI; `null` — не оценён. Баллов по стилям и порога 6,6 в снимке нет и на экране не показываем (c2 п.5). */
+  stil: stil.nullable(),
+  /** Наличие подробно: чем подтверждено и когда. «карточка» — проба страницы магазина; «фид» — только флаг фида; «нет» — не проверено. */
   nalichie_svedeniya: z.object({ osnovanie: z.enum(["kartochka", "fid", "net"]), provereno_kogda: z.string().nullable(), fid_videl_kogda: z.string().nullable() }),
   /** Статус в каталоге: active / missing / archived. */
   status_kataloga: z.enum(["active", "missing", "archived"]),
   fid_domain: z.string(),
-  /** Адрес 3D-модели (`/rt/<id>.glb`) — только если опубликована; иначе `null`. */
+  /** Этап ведомости (1–10) и его код как есть — для разбора («site_blocked:[…]», «photo_not_assessed»). */
+  etap: z.number().int().nullable(),
+  kod: z.string().nullable(),
+  /** Исходник модели `/test/mesh-pilot10/<id>/model.glb` (публичный) — только где состояние «Модель есть» и снимок отметил её опубликованной (`v_3d`); иначе `null`. Лёгкой копии `/rt/` в снимке нет. */
   ssylka_3d: z.string().nullable(),
-  /** Все причины непрохода модели: код как есть + фраза (неизвестный код — фраза «причина: <код>»). */
+  /** Причины непрохода: из кода ведомости; для «модель не допущена» — все коды допуска по порядку справочника, код как есть + фраза (неизвестный — «причина: <код>»). */
   prichiny: z.array(z.object({ kod: z.string(), fraza: z.string() })),
+  /** Замечания у готового (огрехи ведомости), словами. */
+  zamechaniya: z.array(z.string()),
 });
 export type TovarKarta = z.infer<typeof tovarKarta>;
 
 export const tovarKartaOtvet = z.object({ svezhest, tovar: tovarKarta });
 export type TovarKartaOtvet = z.infer<typeof tovarKartaOtvet>;
 
-// ── Снимок (то, что пишет конвейер c3 и читает сервер; ручки наружу этих полей не отдают как есть) ──────────────────
+// ── Снимок: ровно то, что пишет `tools/scout/magaziny_snimok.py` (ветка c3/z177-n59-snimok), образец `T-20261229-z195/snimok/` ─────────
 
-/** `magaziny-fidy.json` — раз в час. Время снятия — `snyat` (ISO UTC). */
-export const snimokFidyFid = z.object({
+/** Запуск фида (`catalog_import_runs`). Время — как в базе: «2026-12-29 11:38:39.23822+00». */
+export const snimokZapusk = z.object({
+  data: z.string(),
+  vremya: z.string().nullable().default(null),
+  vzyato: z.number(),
+  prinyato: z.number(),
+  dubli: z.number().default(0),
+  bylo: z.number().nullable().default(null),
+  procent: z.number().nullable().default(null),
+  itog: z.string(),
+  karantin: z.boolean().default(false),
+  prinuditelno: z.boolean().default(false),
+});
+export type SnimokZapusk = z.infer<typeof snimokZapusk>;
+
+export const snimokMagazin = z.object({
   mid: z.number().int(),
   magazin: z.string(),
-  fid_url: z.string().nullable().default(null),
-  itog: itogFida,
-  zagruzhen_utc: z.string().nullable(),
-  uspeshnyj_utc: z.string().nullable(),
-  uspeshnyj_prinyato: z.number().int().nullable(),
-  vzyato: z.number().int(),
-  prinyato: z.number().int(),
-  dolya_pct: z.number().nullable(),
-  tovarov: z.number().int(),
-  aktivnyh: z.number().int(),
-  v_nalichii: z.number().int(),
-  modelej_dopusheno: z.number().int(),
-  istoriya: z.array(z.object({ data: z.string(), prinyato: z.number().int(), itog: itogFida })).default([]),
+  tovarov: z.number(),
+  aktivnyh: z.number(),
+  v_nalichii: z.number(),
+  v_3d: z.number().default(0),
+  sostoyaniya: z.object({ model_est: z.number(), goden_net_modeli: z.number(), ne_goden: z.number(), ne_nuzhna: z.number() }),
+  obnovlen: z.string().nullable(),
+  status: z.enum(["ok", "karantin", "ustarel", "net_zapuskov"]),
+  fidov: z.number().default(1),
+  zapuskov: z.number().default(0),
+  posledniy_zapusk: snimokZapusk.nullable().default(null),
 });
-export type SnimokFidyFid = z.infer<typeof snimokFidyFid>;
-export const snimokFidy = z.object({ snyat: z.string(), fidy: z.array(snimokFidyFid) });
-export type SnimokFidy = z.infer<typeof snimokFidy>;
+export type SnimokMagazin = z.infer<typeof snimokMagazin>;
 
-/** Строка `magaziny-tovary.json` — раз в сутки. Названия полей — как в `tovary-stadii-c3.md` § 6 там, где поле есть в базе. */
+/** `magaziny.json` — раз в час. `fidy` — запуски по mid, новые первыми. */
+export const snimokMagaziny = z.object({
+  sdelano: z.string(),
+  magaziny: z.array(snimokMagazin),
+  fidy: z.record(z.string(), z.array(snimokZapusk)).default({}),
+});
+export type SnimokMagaziny = z.infer<typeof snimokMagaziny>;
+
+/** Знак стадии в снимке: ok ✅ · fail ❌ · wip ⏳ · wait ○ · na — (не нужна). */
+export const snimokZnak = z.enum(["ok", "fail", "wip", "wait", "na"]);
+export const snimokStadiya = z.object({ znak: snimokZnak, prichina: z.string().default("") });
+
 export const snimokTovar = z.object({
-  shop_mid: z.number().int(),
-  external_id: z.string(),
-  name: z.string(),
+  mid: z.number().int(),
+  eid: z.string(),
+  model_id: z.string(),
   article: z.string().nullable().default(null),
-  cat_role: z.string().nullable().default(null),
-  price_rub: z.number().nullable().default(null),
-  status: z.enum(["active", "missing", "archived"]),
-  availability_state: z.enum(["in_stock", "out_of_stock", "unknown"]),
-  stock_probe_at: z.string().nullable().default(null),
-  last_seen: z.string().nullable().default(null),
-  photo_alive: z.boolean().nullable().default(null),
-  image_url_hd: z.string().nullable().default(null),
-  image_url: z.string().nullable().default(null),
-  direct_url: z.string().nullable().default(null),
-  w_cm: z.number().nullable().default(null),
-  d_cm: z.number().nullable().default(null),
-  h_cm: z.number().nullable().default(null),
-  scores: z.record(z.string(), z.number()).nullable().default(null),
-  scored_at: z.string().nullable().default(null),
-  published_3d: z.boolean().default(false),
-  /** Пять статусов стадий по порядку STADII (считает конвейер: «стадия идёт следом, только если предыдущая ✓»). */
-  stadii: z.array(stadiyaStatus).length(5),
-  /** Короткие фразы стадий (по порядку), `null` — нет. */
-  stadii_tekst: z.array(z.string().nullable()).length(5).default([null, null, null, null, null]),
-  sostoyanie,
-  /** Коды причин модели (`offer_asset_binding.reasons`). */
-  model_reasons: z.array(z.string()).default([]),
+  name: z.string(),
+  rol: z.string().nullable().default(null),
+  price: z.number().nullable().default(null),
+  status: z.string().default("active"),
+  nalichie: z.enum(["in_stock", "out_of_stock", "unknown"]),
+  proverka: z.string().nullable().default(null),
+  videli: z.string().nullable().default(null),
+  foto: z.string().nullable().default(null),
+  ssylka: z.string().nullable().default(null),
+  stil: z.string().nullable().default(null),
+  stadii: z.object({ vybor: snimokStadiya, zagruzka: snimokStadiya, gabarity: snimokStadiya, stili: snimokStadiya, model: snimokStadiya }),
+  dostig: z.number().default(0),
+  sostoyanie: z.enum(["model_est", "goden_net_modeli", "ne_goden", "ne_nuzhna"]),
+  prichina: z.string().default(""),
+  vedomost: z.object({ etap: z.number().nullable().default(null), itog: z.string().default(""), kod: z.string().default(""), ogrehi: z.array(z.string()).default([]) }),
+  v_3d: z.boolean().default(false),
 });
 export type SnimokTovar = z.infer<typeof snimokTovar>;
-export const snimokTovary = z.object({ snyat: z.string(), tovary: z.array(snimokTovar) });
-export type SnimokTovary = z.infer<typeof snimokTovary>;
+
+/** `tovary-<mid>.json` — раз в сутки, по файлу на магазин (hoff.ru ≈ 22 МБ). */
+export const snimokTovaryFajl = z.object({ sdelano: z.string(), mid: z.number().int(), magazin: z.string(), tovary: z.array(z.unknown()) });
+export type SnimokTovaryFajl = z.infer<typeof snimokTovaryFajl>;

@@ -1,12 +1,12 @@
 // Ручки «Каталог → Магазины» (Z177-n59a): тела GET-запросов. Тонкие `app/api/admin/magaziny/**/route.ts` только зовут их.
-// Только владелец, вошедший в «Админ»: не вошёл — «нет такой» (404), как у остальных /api/admin. Данные — из снимка (`snimok.ts`), базу не трогаем.
-// Снимка нет — это не ошибка: 200, пустые списки, `svezhest.ustarel = true` (экран скажет «данных ещё нет»).
+// Только владелец, вошедший в «Админ»: не вошёл — «нет такой» (404), как у остальных /api/admin. Данные — из снимка c3 (`snimok.ts`), базу не трогаем.
+// Снимка нет — это не ошибка: 200, пустые списки, `svezhest.ustarel = true` (экран скажет «Снимка ещё нет»).
 
 import { TOVARY_PER_PAGE, tovaryZapros, type FidyOtvet, type TovarKartaOtvet, type TovaryOtvet } from "@/contracts/magaziny";
 import { isAdminRequest } from "@/lib/admin/session";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
-import { readSnimki, snapshotDir, idTovara, type Snimki } from "@/lib/admin/magaziny/snimok";
-import { CSV_MAX, buildFidy, buildMagaziny, fidIdOf, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
+import { readMagaziny, readTovary, snapshotDir } from "@/lib/admin/magaziny/snimok";
+import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
 
 export type Deps = {
   /** Проверка входа владельца; по умолчанию настоящая (cookie + список отозванных входов в базе). Тесты без базы подставляют свою. */
@@ -25,36 +25,34 @@ async function gate(req: Request, d: Deps): Promise<Response | null> {
   return (await (d.isAdmin ?? isAdminRequest)(req)) ? null : notFound();
 }
 
-type Ctx = { snimki: Snimki; now: number };
-const ctxOf = async (d: Deps): Promise<Ctx> => ({ snimki: await readSnimki(d.dir ?? snapshotDir()), now: d.now ?? Date.now() });
-
-/** Магазин из снимка фидов; нет — undefined. */
-function magazinOf(s: Snimki, midStr: string) {
-  if (!MID_RE.test(midStr)) return undefined;
-  const mid = Number(midStr);
-  const fs = (s.fidy?.fidy ?? []).filter((f) => f.mid === mid);
-  return fs.length ? { mid, fs, domain: fs[0]!.magazin } : undefined;
-}
+const dirOf = (d: Deps): string => d.dir ?? snapshotDir();
+const nowOf = (d: Deps): number => d.now ?? Date.now();
 
 export async function handleMagaziny(req: Request, d: Deps = {}): Promise<Response> {
   const denied = await gate(req, d);
   if (denied) return denied;
   try {
-    const c = await ctxOf(d);
-    return json(buildMagaziny(c.snimki, c.now));
+    return json(buildMagaziny(await readMagaziny(dirOf(d)), nowOf(d)));
   } catch {
     return serverError();
   }
+}
+
+/** Магазин из снимка магазинов по номеру из адреса; нет — undefined. */
+async function magazinOf(d: Deps, midStr: string) {
+  if (!MID_RE.test(midStr)) return undefined;
+  const snimok = await readMagaziny(dirOf(d));
+  const m = snimok?.magaziny.find((x) => x.mid === Number(midStr));
+  return snimok && m ? { snimok, m } : undefined;
 }
 
 export async function handleFidy(req: Request, midStr: string, d: Deps = {}): Promise<Response> {
   const denied = await gate(req, d);
   if (denied) return denied;
   try {
-    const c = await ctxOf(d);
-    const m = magazinOf(c.snimki, midStr);
-    if (!m) return notFoundJson();
-    const body: FidyOtvet = { svezhest: svezhestOf(c.snimki, c.now), fidy: buildFidy(m.fs, m.mid) };
+    const f = await magazinOf(d, midStr);
+    if (!f) return notFoundJson();
+    const body: FidyOtvet = { svezhest: svezhestOf(f.snimok.sdelano, undefined, nowOf(d)), fidy: [buildFid(f.m, f.snimok.fidy[String(f.m.mid)] ?? [])] };
     return json(body);
   } catch {
     return serverError();
@@ -77,31 +75,29 @@ export async function handleTovary(req: Request, midStr: string, d: Deps = {}, c
   try {
     const z = parseQuery(req);
     if (!z.success) return json({ error: "bad_query" }, 400);
-    const c = await ctxOf(d);
-    const m = magazinOf(c.snimki, midStr);
-    if (!m) return notFoundJson();
-    const rows = c.snimki.tovary?.tovary ?? [];
-    const fidOf = (mid: number) => fidIdOf(mid, 0);
-    const found = filtrTovarov(rows, m.mid, z.data, fidOf);
-    const fidId = fidOf(m.mid);
+    const f = await magazinOf(d, midStr);
+    if (!f) return notFoundJson();
+    const snimok = await readTovary(f.m.mid, dirOf(d));
+    const rows = snimok?.tovary ?? [];
+    const found = filtrTovarov(rows, f.m.mid, z.data);
     if (csv) {
-      const text = toCsv(found.slice(0, CSV_MAX).map((t) => mapTovar(t, fidId)));
-      const day = new Date(c.now).toISOString().slice(0, 10);
+      const text = toCsv(found.slice(0, CSV_MAX).map(mapTovar));
+      const day = new Date(nowOf(d)).toISOString().slice(0, 10);
       return new Response(text, {
-        headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="tovary-${m.domain.replace(/[^A-Za-z0-9.-]/g, "_")}-${day}.csv"` },
+        headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="tovary-${f.m.magazin.replace(/[^A-Za-z0-9.-]/g, "_")}-${day}.csv"` },
       });
     }
     const stranic = Math.max(1, Math.ceil(found.length / TOVARY_PER_PAGE));
     const from = (z.data.page - 1) * TOVARY_PER_PAGE;
     const body: TovaryOtvet = {
-      svezhest: svezhestOf(c.snimki, c.now),
-      magazin: { id: m.mid, domain: m.domain },
+      svezhest: svezhestOf(f.snimok.sdelano, snimok?.sdelano ?? null, nowOf(d)),
+      magazin: { id: f.m.mid, domain: f.m.magazin },
       naideno: found.length,
-      vsego: rows.reduce((a, t) => a + (t.shop_mid === m.mid ? 1 : 0), 0),
+      vsego: rows.length,
       page: z.data.page,
       per_page: TOVARY_PER_PAGE,
       stranic,
-      items: found.slice(from, from + TOVARY_PER_PAGE).map((t) => mapTovar(t, fidId)),
+      items: found.slice(from, from + TOVARY_PER_PAGE).map(mapTovar),
     };
     return json(body);
   } catch {
@@ -113,12 +109,12 @@ export async function handleKarta(req: Request, midStr: string, id: string, d: D
   const denied = await gate(req, d);
   if (denied) return denied;
   try {
-    const c = await ctxOf(d);
-    const m = magazinOf(c.snimki, midStr);
-    if (!m) return notFoundJson();
-    const t = c.snimki.tovary?.poId.get(id);
-    if (!t || t.shop_mid !== m.mid || idTovara(t) !== id) return notFoundJson();
-    const body: TovarKartaOtvet = { svezhest: svezhestOf(c.snimki, c.now), tovar: mapKarta(t, fidIdOf(m.mid, 0), m.domain) };
+    const f = await magazinOf(d, midStr);
+    if (!f) return notFoundJson();
+    const snimok = await readTovary(f.m.mid, dirOf(d));
+    const t = snimok?.poId.get(id);
+    if (!snimok || !t || t.mid !== f.m.mid) return notFoundJson();
+    const body: TovarKartaOtvet = { svezhest: svezhestOf(f.snimok.sdelano, snimok.sdelano, nowOf(d)), tovar: mapKarta(t, f.m.magazin) };
     return json(body);
   } catch {
     return serverError();
