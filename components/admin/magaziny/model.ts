@@ -114,7 +114,7 @@ export const toZapros = (q: ListQuery): Partial<TovaryZapros> => ({
   q: q.q, fid: q.fid, nalichie: q.nalichie === "all" ? undefined : q.nalichie, sostoyanie: q.sostoyanie === "all" ? undefined : q.sostoyanie, page: q.page,
   ...(q.proverka === "all" ? {} : { status: q.proverka }),
 });
-/** Ссылка «Скачать список (CSV)»: те же фильтры, что у списка, все найденные товары (ручка `tovary.csv`, только владелец; страница в запросе не нужна). */
+/** Ссылка «Скачать список (CSV)»: те же фильтры, что у списка, все найденные товары (ручка `tovary.csv`; кнопку показываем владельцу, сама ручка — по входу администратора; страница в запросе не нужна). */
 export const csvHref = (mid: number, q: ListQuery): string => {
   const p = new URLSearchParams(tovaryParams(toZapros(q)));
   p.delete("page");

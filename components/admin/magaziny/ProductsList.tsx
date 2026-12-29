@@ -128,7 +128,7 @@ export function ProductsBody({ mid, data, failed, filtered, rows, onRetry, onRes
   return <ProductsTable mid={mid} data={data} rows={rows} onPage={onPage} onMore={onMore} />;
 }
 
-export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", now, csv = false }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string; now?: Date; /** Показать «Скачать список (CSV)» — только владельцу (ручка CSV другим отвечает 404). */ csv?: boolean }) {
+export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", now, csv = false }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string; now?: Date; /** Показать «Скачать список (CSV)» — кнопка только владельцу (ручка CSV сама закрыта входом админа). */ csv?: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ ...DEFAULT_QUERY, fid: feeds.some((f) => f.id === initialFid) ? initialFid : "all" });
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Tovar[]>([]);
