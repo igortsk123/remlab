@@ -2,7 +2,7 @@
 // Без базы: файл уходит в браузер (цена — `unitPrice` из `lib/admin/partners-view.ts`, та же лестница `pakety.json`, что у счёта).
 
 import { MAX_SIZE, num, unitPrice } from "@/lib/admin/partners-view";
-import { addMonths, invoiceDate, monthOf, ruDate } from "@/lib/subscription/calendar";
+import { addMonths, invoiceDate, monthOf, ruDate, validDate } from "@/lib/subscription/calendar";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 
 export const SUB_ERRORS: Record<string, string> = {
@@ -34,6 +34,22 @@ export const subQuote = (qty: number): { unit: number; sum: number } => {
 };
 
 /** Месяцы для «Первый счёт»: ближайшие 6, у которых счёт с этим числом ещё впереди (не раньше сегодня). Подпись — когда придёт счёт. */
+const DEN_MESYACA = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+const denMesyaca = (d: string): string => DEN_MESYACA.format(new Date(`${d}T00:00:00Z`));
+
+/**
+ * Подпись про перенос счёта (Z177-n49, владелец «ок» 10:20): выбранное число месяца `month` (ГГГГ-ММ или ГГГГ-ММ-ДД) нерабочее —
+ * «5 января — нерабочий день, счёт выставим 11 января (первый рабочий день)». Число рабочее — null (строки нет).
+ * День счёта — та же `invoiceDate` из `lib/subscription/calendar.ts`, что выставляет счёт; второй копии календаря нет.
+ */
+export function shiftNote(month: string, day: number): string | null {
+  if (!/^\d{4}-\d{2}/.test(month) || !Number.isInteger(day) || day < SUB_TERMS.dayMin || day > SUB_TERMS.dayMax) return null;
+  const want = `${month.slice(0, 7)}-${String(day).padStart(2, "0")}`;
+  if (!validDate(want)) return null;
+  const real = invoiceDate(`${month.slice(0, 7)}-01`, day);
+  return real === want ? null : `${denMesyaca(want)} — нерабочий день, счёт выставим ${denMesyaca(real)} (первый рабочий день)`;
+}
+
 export function firstMonthOptions(today: string, day: number): { value: string; label: string }[] {
   const out: { value: string; label: string }[] = [];
   for (let i = 0, m = monthOf(today); out.length < 6 && i < 8; i++, m = addMonths(m, 1)) {

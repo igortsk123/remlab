@@ -16,7 +16,8 @@ import { checkBuyer, digits, type Buyer } from "@/lib/lk/buyer";
 
 export type SentRequest = { id: number; nomer: string; qty: number; unit: number; sum: number };
 
-const ERRORS: Record<string, string> = {
+/** Тексты отказов счёта — общие для «Пополнить» и «Админ → Выставить счёт» (`IssueInvoiceDialog` берёт их и меняет только свои). */
+export const TOPUP_ERRORS: Record<string, string> = {
   bad_qty: `Введите число планировок: целое от 1 до ${num(MAX_SIZE)}.`,
   bad_name: "Введите название организации или ИП (от 2 знаков).",
   bad_inn: "Проверьте ИНН: 10 цифр у организации, 12 у ИП.",
@@ -30,10 +31,10 @@ const ERRORS: Record<string, string> = {
 export const invoiceUrl = (id: number): string => `/api/lk/limit/invoice/${id}`;
 
 /** Ссылка-кнопка «Скачать счёт»: настоящая ссылка на файл (не переход по сайту), поэтому не `Button`. */
-export function InvoiceLink({ id, nomer, primary = false }: { id: number; nomer?: string | null; primary?: boolean }) {
+export function InvoiceLink({ id, nomer, primary = false, href }: { id: number; nomer?: string | null; primary?: boolean; /** другой адрес файла («Админ»: `/api/admin/scheta/<id>/pdf`) */ href?: string }) {
   return (
     <a
-      href={invoiceUrl(id)}
+      href={href ?? invoiceUrl(id)}
       download
       className={`inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold outline-focus-ring focus-visible:outline-2 md:min-h-9 ${
         primary ? "bg-brand-solid text-white hover:bg-brand-solid_hover" : "border border-primary bg-primary text-secondary hover:bg-primary_hover"
@@ -69,13 +70,13 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
 
   const qty = parseSize(text);
   const q = qty ? quote(qty) : null;
-  const qtyProblem = text.trim() === "" ? null : qty === null ? ERRORS.bad_qty! : null;
+  const qtyProblem = text.trim() === "" ? null : qty === null ? TOPUP_ERRORS.bad_qty! : null;
   const b = checkBuyer({ name, inn, kpp });
   // Подсказку по полю показываем, когда человек с ним поработал: ИНН — как только введены все цифры, остальное — после попытки отправить.
   const innDigits = digits(inn);
-  const innProblem = !b.ok && b.error === "bad_inn" && innDigits !== "" && (touched || innDigits.length === 10 || innDigits.length === 12) ? ERRORS.bad_inn! : null;
-  const nameProblem = touched && !b.ok && b.error === "bad_name" ? ERRORS.bad_name! : null;
-  const kppProblem = !b.ok && b.error === "bad_kpp" ? ERRORS.bad_kpp! : null;
+  const innProblem = !b.ok && b.error === "bad_inn" && innDigits !== "" && (touched || innDigits.length === 10 || innDigits.length === 12) ? TOPUP_ERRORS.bad_inn! : null;
+  const nameProblem = touched && !b.ok && b.error === "bad_name" ? TOPUP_ERRORS.bad_name! : null;
+  const kppProblem = !b.ok && b.error === "bad_kpp" ? TOPUP_ERRORS.bad_kpp! : null;
   // У ИП (12 цифр) КПП не бывает: перешли с организации на ИП — прежний КПП убираем сами, чтобы он не мешал отправке
   useEffect(() => {
     if (innDigits.length === 12) setKpp("");
@@ -85,7 +86,7 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
   async function send() {
     setTouched(true);
     if (qty === null) {
-      setError(ERRORS.bad_qty!);
+      setError(TOPUP_ERRORS.bad_qty!);
       return;
     }
     if (!b.ok) return;   // причина уже написана под своим полем (touched включил подсказки) — внизу не дублируем
@@ -95,14 +96,14 @@ function Form({ initialQty, buyer, onClose, onSent }: Omit<Props, "open">) {
       const r = await fetch("/api/lk/limit/request", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ qty, name: b.buyer.name, inn: b.buyer.inn, kpp: b.buyer.kpp }) });
       const j = (await r.json().catch(() => ({}))) as { error?: string } & Partial<SentRequest>;
       if (!r.ok || j.id === undefined || j.nomer === undefined) {
-        setError(ERRORS[j.error ?? "server"] ?? ERRORS.server!);
+        setError(TOPUP_ERRORS[j.error ?? "server"] ?? TOPUP_ERRORS.server!);
         setSaving(false);
         return;
       }
       setSent({ id: j.id, nomer: j.nomer, qty: j.qty ?? qty, unit: j.unit ?? 0, sum: j.sum ?? 0 });
       setSaving(false);
     } catch {
-      setError(ERRORS.server!);
+      setError(TOPUP_ERRORS.server!);
       setSaving(false);
     }
   }

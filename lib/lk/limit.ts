@@ -12,6 +12,7 @@ import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { TOPUP_KINDS } from "@/lib/partner-api/limit";
 import USLOVIYA from "@/lib/lk/usloviya.json";
 import { NO_CONTRACT, dogovorOf, osnovanieDogovora } from "@/lib/partner/dogovor";
+import { auditInsert } from "@/lib/admin/audit";
 
 type Raw = {
   name: string; low_mail: boolean; remaining: number; total: number; last_topup: number | null; issued_at: string | null; mail_sent: boolean;
@@ -86,6 +87,30 @@ export { osnovanieDogovora };
  * Заявка одна открытая: новый счёт снимает прежний неоплаченный (он остаётся в базе со статусом «cancelled»). Данные покупателя запоминаются.
  */
 export async function requestTopup(partnerId: string, staffId: number, qtyRaw: unknown, buyerRaw?: { name?: unknown; inn?: unknown; kpp?: unknown }): Promise<RequestResult> {
+  const r = await issueTopup(partnerId, { staffId }, qtyRaw, buyerRaw);
+  if (!r.ok || r.replayed) return r.ok ? { ok: true, id: r.id, nomer: r.nomer, qty: r.qty, sum: r.sum, unit: r.unit, replayed: true } : r;   // повтор — администратору второй раз не пишем
+  // Администратору — в служебный бот с расчётом; без токена молча (заявка всё равно в базе и видна в журнале). Не ждём ответа Telegram.
+  void tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), `Счёт № ${r.nomer} на пополнение: ${r.partnerName}\n${plan(r.qty)} × ${r.unit} ₽ = ${num(r.sum)} ₽\nКогда оплата придёт — «Админ → Партнёры → Пакет».`);
+  return { ok: true, id: r.id, nomer: r.nomer, qty: r.qty, sum: r.sum, unit: r.unit };
+}
+
+/**
+ * «Админ → Счета → Выставить счёт» (Z177-n49): тот же счёт, что «Пополнить» у партнёра, — то же ядро `issueTopup` (договор, цена по ступени, повтор, одна очередь номеров,
+ * прежний открытый → cancelled). Отличия: `staff_id` пуст (так в строке счёта видно «выставил администратор»), в журнал «Админ» — `partner.invoice` с маской телефона входа,
+ * письма в служебный бот нет (администратор выставил сам).
+ */
+export async function adminIssueTopup(partnerId: string, actor: string, qtyRaw: unknown, buyerRaw?: { name?: unknown; inn?: unknown; kpp?: unknown }): Promise<RequestResult> {
+  if (!actor) throw new Error("adminIssueTopup: нужен actor — кто выставил");
+  const r = await issueTopup(partnerId, { actor }, qtyRaw, buyerRaw);
+  return r.ok ? { ok: true, id: r.id, nomer: r.nomer, qty: r.qty, sum: r.sum, unit: r.unit, ...(r.replayed ? { replayed: true as const } : {}) } : r;
+}
+
+/** Кто выставляет: сотрудник кабинета (`staffId`) или администратор (`actor` — маска телефона входа, `staff_id` пуст). */
+type Issuer = { staffId: number } | { actor: string };
+type Issued = { ok: true; id: number; nomer: string; qty: number; sum: number; unit: number; partnerName: string; replayed: boolean } | { ok: false; error: Exclude<RequestResult, { ok: true }>["error"] };
+
+/** Ядро счёта — ОДНО для «Пополнить» и «Выставить счёт»: условие договора, расчёт `quote`, повтор `TOPUP_REPLAY_SEC`, номер из `partner_invoice_seq`. */
+async function issueTopup(partnerId: string, by: Issuer, qtyRaw: unknown, buyerRaw?: { name?: unknown; inn?: unknown; kpp?: unknown }): Promise<Issued> {
   if (!isQty(qtyRaw)) return { ok: false, error: "bad_qty" };
   const qty = qtyRaw;
   const b = checkBuyer(buyerRaw);
@@ -104,7 +129,7 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
     // Повтор: партнёр уже под блокировкой строки; открытый счёт на те же штуки и того же покупателя, выставленный только что, — он и есть ответ
     const [dup] = (await tx.execute(sql`select id, invoice_no from partner_topup_requests where partner_id = ${partnerId} and status = 'open' and qty = ${qty}
       and buyer = ${JSON.stringify(buyer)}::jsonb and created_at > now() - make_interval(secs => ${TOPUP_REPLAY_SEC}) order by id desc limit 1`)) as unknown as { id: string; invoice_no: string }[];
-    if (dup) return { id: Number(dup.id), name: own[0].name, nomer: dup.invoice_no, unit, sum, replayed: true as const };
+    if (dup) return { id: Number(dup.id), name: own[0].name, nomer: dup.invoice_no, unit, sum, replayed: true };
     const [seq] = (await tx.execute(sql`select nextval('partner_invoice_seq')::int as n`)) as unknown as { n: number }[];
     const poryadkovyj = nastrojkiScheta().nomer.nachalo - 1 + seq!.n;
     const day = today!.day;
@@ -120,16 +145,31 @@ export async function requestTopup(partnerId: string, staffId: number, qtyRaw: u
     const nomer = nomerScheta(poryadkovyj, day);
     await tx.execute(sql`update partner_topup_requests set status = 'cancelled', closed_at = now() where partner_id = ${partnerId} and status = 'open'`);
     const [row] = (await tx.execute(sql`insert into partner_topup_requests (partner_id, staff_id, qty, unit_rub, sum_rub, invoice_no, invoice_date, buyer, invoice_pdf)
-      values (${partnerId}, ${staffId}, ${qty}, ${unit}, ${sum}, ${nomer}, ${day}::date, ${JSON.stringify(buyer)}::jsonb, ${pdf}) returning id`)) as unknown as { id: string }[];
+      values (${partnerId}, ${"staffId" in by ? by.staffId : null}, ${qty}, ${unit}, ${sum}, ${nomer}, ${day}::date, ${JSON.stringify(buyer)}::jsonb, ${pdf}) returning id`)) as unknown as { id: string }[];
     await tx.execute(sql`update partners set legal_name = ${buyer.name}, inn = ${buyer.inn}, kpp = ${buyer.kpp || null} where id = ${partnerId}`);
-    return { id: Number(row!.id), name: own[0].name, nomer, unit, sum, replayed: undefined };
+    if ("actor" in by) await tx.execute(auditInsert("partner.invoice", partnerId, { invoiceId: Number(row!.id), invoiceNo: nomer, qty, unit, sum }, by.actor));
+    return { id: Number(row!.id), name: own[0].name, nomer, unit, sum, replayed: false };
   });
   if (done === null) return { ok: false, error: "not_found" };
   if (done === NO_CONTRACT) return { ok: false, error: NO_CONTRACT };
-  // Администратору — в служебный бот с расчётом; без токена молча (заявка всё равно в базе и видна в журнале). Не ждём ответа Telegram.
-  if (done.replayed) return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit, replayed: true };   // повтор — администратору второй раз не пишем
-  void tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), `Счёт № ${done.nomer} на пополнение: ${done.name}\n${plan(qty)} × ${done.unit} ₽ = ${num(done.sum)} ₽\nКогда оплата придёт — «Админ → Партнёры → Пакет».`);
-  return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit };
+  return { ok: true, id: done.id, nomer: done.nomer, qty, sum: done.sum, unit: done.unit, partnerName: done.name, replayed: done.replayed };
+}
+
+/** «Выставить счёт» в «Админ»: партнёры для выбора — договор («Договор № … от …» или null), данные покупателя из карточки, открытый неоплаченный счёт (его заменит новый). */
+export type IssueOption = { id: string; name: string; dogovor: string | null; buyer: Buyer; openNo: string | null };
+export async function issueOptions(): Promise<IssueOption[]> {
+  const r = await rows<{ id: string; name: string; contract_no: string | null; contract_date: string | null; legal_name: string | null; inn: string | null; kpp: string | null; open_no: string | null }>(sql`
+    select p.id, p.name, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date, p.legal_name, p.inn, p.kpp,
+      (select t.invoice_no from partner_topup_requests t where t.partner_id = p.id and t.status = 'open' and t.invoice_no is not null order by t.id desc limit 1) as open_no
+    from partners p order by lower(p.name), p.id limit 2000`);
+  return r.map((x) => ({ id: x.id, name: x.name, dogovor: dogovorOf(x.contract_no, x.contract_date)?.osnovanie ?? null, buyer: { name: x.legal_name ?? "", inn: x.inn ?? "", kpp: x.kpp ?? "" }, openNo: x.open_no }));
+}
+
+/** Счёт (PDF) для «Админ → Счета» — любой партнёр, по номеру заявки; нет — null. */
+export async function adminInvoicePdf(requestId: number): Promise<{ nomer: string; pdf: Buffer } | null> {
+  if (!Number.isSafeInteger(requestId) || requestId < 1) return null;
+  const [r] = await rows<{ invoice_no: string; invoice_pdf: Buffer }>(sql`select invoice_no, invoice_pdf from partner_topup_requests where id = ${requestId} and invoice_pdf is not null`);
+  return r ? { nomer: r.invoice_no, pdf: Buffer.from(r.invoice_pdf) } : null;
 }
 
 /** Готовый счёт партнёра (PDF) — только свой, по номеру заявки; чужой или несуществующий — null. */

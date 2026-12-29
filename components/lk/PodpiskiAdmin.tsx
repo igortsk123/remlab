@@ -11,7 +11,7 @@ import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num, parseSize } from "@/lib/admin/partners-view";
 import { moscowToday, ruDate } from "@/lib/subscription/calendar";
-import { SUB_ERRORS, firstMonthOptions, subQuote } from "@/lib/subscription/view";
+import { SUB_ERRORS, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
 import type { AdminOverview, AdminSub } from "@/lib/subscription/admin";
 
 const rub = (kop: number): string => `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: kop % 100 ? 2 : 0 }).format(kop / 100)}\u00a0₽`;
@@ -46,6 +46,7 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
       <Input label="Планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint={qty ? `${num(qty)} × ${subQuote(qty).unit} ₽ = ${num(subQuote(qty).sum)} ₽ в месяц` : undefined} />
       <Input label="Число месяца (1–28)" inputMode="numeric" value={f.day} onChange={set("day")} />
       <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
+      {shiftNote(first, day) && <p className="-mt-1 text-sm text-tertiary" data-testid="perenos-scheta">{shiftNote(first, day)}</p>}
       <Input label="Почта для счетов" type="email" value={f.email} onChange={set("email")} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Input label="ЭДО: оператор" value={f.edoOperator} onChange={set("edoOperator")} hint="Не обязательно" />
@@ -104,6 +105,7 @@ function SubCard({ s, onDone }: { s: AdminSub; onDone: (m: string) => void }) {
             <Input label="Число месяца" inputMode="numeric" value={day} onChange={setDay} hint="Пусто — не менять" />
             <Input label="Почта для счетов" type="email" value={email} onChange={setEmail} hint="Пусто — не менять" />
           </div>
+          {/^\d{1,2}$/.test(day.trim()) && shiftNote(firstMonthOptions(moscowToday(), Number(day))[0]?.value ?? "", Number(day)) && <p className="-mt-1 text-sm text-tertiary" data-testid="perenos-scheta">{shiftNote(firstMonthOptions(moscowToday(), Number(day))[0]?.value ?? "", Number(day))}</p>}
           <div><Button type="submit" size="md" color="primary" isLoading={busy} isDisabled={!qty && !day && !email}>Сохранить</Button></div>
         </form>
       )}

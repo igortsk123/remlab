@@ -14,7 +14,7 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { num, parseSize } from "@/lib/admin/partners-view";
 import { checkBuyer } from "@/lib/lk/buyer";
 import { moscowToday, ruDate } from "@/lib/subscription/calendar";
-import { SUB_ERRORS, firstMonthOptions, subQuote } from "@/lib/subscription/view";
+import { SUB_ERRORS, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 import type { SubView } from "@/lib/subscription/repo";
 
@@ -80,6 +80,7 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
       {mode === "new" && (
         <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
       )}
+      {dayOk && shiftNote(mode === "new" ? first : months[0]?.value ?? "", dayN) && <p className="-mt-1 text-sm text-tertiary" data-testid="perenos-scheta">{shiftNote(mode === "new" ? first : months[0]?.value ?? "", dayN)}</p>}
       <Input label="Почта для счетов" type="email" value={f.email} onChange={set("email")} hint="Сюда придут счёт и подтверждение" />
       {mode === "new" && (
         <div className="flex flex-col gap-3">

@@ -69,6 +69,13 @@
   "app/api/admin/scheta": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
+  "app/api/admin/scheta/issue": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
+   "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/scheta/[id]/pdf": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/podpiski": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"

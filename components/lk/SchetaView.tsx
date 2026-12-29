@@ -12,6 +12,8 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { Table, TableCard } from "@/components/application/table/table";
 import { PayDialog } from "@/components/lk/NachisleniyaDialogs";
 import { UpdDialog } from "@/components/lk/UpdDialog";
+import { IssueInvoiceDialog, adminInvoiceUrl } from "@/components/lk/IssueInvoiceDialog";
+import { InvoiceLink } from "@/components/lk/TopupDialog";
 import { num } from "@/lib/admin/partners-view";
 import type { InvoiceFilter, InvoiceRow, InvoicesResult } from "@/lib/admin/nachisleniya";
 import { rubles, ruDay } from "@/lib/lk/ledger-view";
@@ -41,6 +43,8 @@ export function SchetaView() {
   const [pay, setPay] = useState<InvoiceRow | null>(null);
   const [upd, setUpd] = useState<InvoiceRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [issue, setIssue] = useState(false);
+  const [issued, setIssued] = useState<{ id: number; nomer: string } | null>(null);
   const seq = useRef(0);
 
   const load = useCallback(async (f: InvoiceFilter) => {
@@ -62,10 +66,14 @@ export function SchetaView() {
     void load(filter);
   }, [load, filter]);
 
+  // «Выставить счёт» (Z177-n49) — над таблицей и на ПК, и на телефоне; окно то же, что «Пополнить» у партнёра (`IssueInvoiceDialog`)
   const header = (
-    <div>
-      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Счета</div>
-      <p className="mt-1 text-sm text-tertiary">Кто что заказал и что оплачено</p>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div>
+        <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Счета</div>
+        <p className="mt-1 text-sm text-tertiary">Кто что заказал и что оплачено</p>
+      </div>
+      <Button size="md" color="primary" className="w-full sm:w-auto" onPress={() => setIssue(true)} data-testid="vystavit-schet">Выставить счёт</Button>
     </div>
   );
   if (failed && !data) {
@@ -95,6 +103,12 @@ export function SchetaView() {
     <div className="flex flex-col gap-6">
       {header}
       {notice && <p role="status" className="note">{notice}</p>}
+      {issued && (
+        <div role="status" className="note flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between" data-testid="schet-vystavlen-plashka">
+          <span>Счёт № {issued.nomer} выставлен — он в «Ждут оплаты».</span>
+          <InvoiceLink id={issued.id} href={adminInvoiceUrl(issued.id)} />
+        </div>
+      )}
       {failed && <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={() => void load(filter)}>Повторить</Button></p>}
       <div className={busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={busy}>
         {tabs}
@@ -121,7 +135,7 @@ export function SchetaView() {
                           <span className="block text-sm text-tertiary">{num(i.qty)} планировок</span>
                         </Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-primary">{rubles(i.sum)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{paidTab && i.paidOn ? ruDay(i.paidOn).slice(0, 5) : day(i.at)}{i.state === "paid" && i.payNo ? <span className="block text-sm text-tertiary">платёжка № {i.payNo}</span> : null}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{paidTab && i.paidOn ? ruDay(i.paidOn).slice(0, 5) : day(i.at)}{i.state === "paid" && i.payNo ? <span className="block text-sm text-tertiary">платёжка № {i.payNo}</span> : null}{i.byAdmin ? <span className="block text-sm text-tertiary">выставил администратор</span> : null}</Table.Cell>
                         <Table.Cell className={ACT_CELL}>
                           {i.state === "paid"
                             ? <span className={ACT_ROW}>{paidTab ? <UpdState i={i} /> : <State i={i} />}{updBtn(i)}</span>
@@ -141,7 +155,7 @@ export function SchetaView() {
                     <State i={i} />
                   </div>
                   <a href={`/admin/partners/${encodeURIComponent(i.partnerId)}`} className="text-sm font-semibold text-primary">{i.partnerName}</a>
-                  <p className="text-sm text-tertiary">{num(i.qty)} планировок · {rubles(i.sum)} · выставлен {day(i.at)}{i.state === "paid" && i.payNo ? ` · платёжка № ${i.payNo}` : ""}</p>
+                  <p className="text-sm text-tertiary">{num(i.qty)} планировок · {rubles(i.sum)} · выставлен {day(i.at)}{i.byAdmin ? " администратором" : ""}{i.state === "paid" && i.payNo ? ` · платёжка № ${i.payNo}` : ""}</p>
                   {i.state === "paid" ? <div className="flex flex-wrap items-center gap-2"><UpdState i={i} /></div> : null}
                   {paidBtn(i, true)}
                   {updBtn(i, true)}
@@ -152,6 +166,11 @@ export function SchetaView() {
         )}
         <p className="text-sm text-tertiary">«Оплачен» — планировки сразу в пакет партнёра, дата и № платёжки в журнале.</p>
       </div>
+      <IssueInvoiceDialog
+        open={issue}
+        onClose={() => setIssue(false)}
+        onDone={(r) => { setIssue(false); setNotice(null); setIssued({ id: r.id, nomer: r.nomer }); if (filter === "open") void load(filter); else setFilter("open"); }}
+      />
       <UpdDialog invoice={upd} onClose={() => setUpd(null)} onDone={() => void load(filter)} />
       {pay && (
         <PayDialog
