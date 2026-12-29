@@ -671,6 +671,9 @@ export type TrialClaimed = {
   /** true — задание партнёра API (`trial_jobs.partner_id`): «не план» — одним голосом Gemini и сразу `not_plan`, экрана Э2 и отказа нет (TG 4851).
    *  Поле есть только при включённом API (`lib/partner-api/switch.ts`); выключен — ответ claim как на origin/main (тест «/try как было»). */
   partner?: boolean;
+  /** Z195-Э1: режим задания и ВОЗРАСТ — по ним вызывальщик чтения дома решает «подписка / ждать / API» (`lib/trial/vyzyvalshchik.ts`, `tools/floorplan/vyzyvalshchik.py`).
+   *  Поле есть только при включённом API (как `partner`); выключен — ответ claim как на origin/main. */
+  vyzov?: { speed: "online" | "queue" | "human"; ageSec: number; startedAgoSec: number | null; apiInSec: number; failInSec: number | null };
 };
 
 // ── Отметка владельца к заданию (T-try-etazhi-1): «можно строить» / «нужна правка» + комментарий; только по ссылке владельца (`lib/trial/owner-key.ts`) ──

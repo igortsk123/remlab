@@ -58,7 +58,7 @@ def put(env=os.environ) -> str:
         return 'podpiska'
 
 
-def otmetit_zadanie(env, job_id: str) -> str:
+def otmetit_zadanie(env, job_id: str, faza: str | None = None) -> str:
     """Пометить окружение процесса задания: каким путём читать и чьи это траты. Дальше его наследуют агент, агент фоном и обёртки.
     Рубильник не `api`, но учётки нет (ни одна не ответила / у всех нет запаса) — задание идёт по API само, владельцу сообщение (T-20261215-try-api, TG 3624/3625);
     метка `TRIAL_OPUS_AVTO` — «не рубильник, а нехватка учётки». Учётка освободилась — следующее задание пойдёт по подписке."""
@@ -68,14 +68,43 @@ def otmetit_zadanie(env, job_id: str) -> str:
         env['TRIAL_OPUS_PUT'] = 'podpiska'
         return 'podpiska'
     env['TRIAL_OPUS_PUT'] = put(env)
+    for k in ('TRIAL_OPUS_ZHDAT', 'TRIAL_OPUS_OTKAZ', 'TRIAL_OPUS_AVTO'):           # решение берётся заново на каждую фазу
+        env.pop(k, None)
+    if faza:
+        env['TRIAL_OPUS_FAZA'] = str(faza)
+    else:
+        env.pop('TRIAL_OPUS_FAZA', None)
     if env['TRIAL_OPUS_PUT'] != 'api' and avto_vkl(env):
         why = net_uchetok()
         if why:
-            env['TRIAL_OPUS_PUT'] = 'api'
-            env['TRIAL_OPUS_AVTO'] = '1'
-            _zhurnal_perehoda(why, 'задание %s' % job_id)
-            soobshchit_perehod(why, env)
+            r = reshenie(env, why)                      # сроки online/queue (Z195-Э1): сразу на API, ждать подписку или отказать
+            if r['put'] == 'api':
+                env['TRIAL_OPUS_PUT'] = 'api'
+                env['TRIAL_OPUS_AVTO'] = '1'
+                zapisat({'vid': 'perehod', 'id': uuid.uuid4().hex, 'zadanie': str(job_id), 'faza': faza or '', 'perehod': True, 'prichina': r['prichina'][:200]}, env)   # ОДИН переход на фазу — в счёт потолка «≤2 на задание»
+                _zhurnal_perehoda(why, 'задание %s' % job_id)
+                soobshchit_perehod(why, env)
+            elif r['put'] == 'otkaz' and r.get('kod') == 'potolok':
+                env['TRIAL_OPUS_PUT'] = 'api'           # путь API даст честный отказ с причиной (`main_claude`), платного вызова не будет
+                env['TRIAL_OPUS_AVTO'] = '1'
+                env['TRIAL_OPUS_OTKAZ'] = r['prichina']
+            else:                                       # ждать (или срок queue 24 ч — вернёт сервер): чтение по подписке вернёт «нет запаса», задание уйдёт в очередь на срок решения
+                env['TRIAL_OPUS_ZHDAT'] = str(r['zhdat_s'] or 0)
     return env['TRIAL_OPUS_PUT']
+
+
+def reshenie(env=os.environ, why: str = 'учётки нет', now: float | None = None) -> dict:
+    """Решение вызывальщика для задания из `env` (`vyzyvalshchik.reshit`): учётки нет — идти на API, ждать подписку или отказать по сроку задания.
+    У задания нет режима (воркер его не передал — старый путь) — сразу API, как было до Z195."""
+    import vyzyvalshchik
+    job = vyzyvalshchik.zadanie_iz_okruzheniya(env)
+    if job is None:
+        return {'put': 'api', 'zhdat_s': None, 'prichina': why}
+    zid = env.get('TRIAL_OPUS_ZADANIE') or ''
+    n = perehodov_zadaniya(zid, env) if zid else 0
+    faza = env.get('TRIAL_OPUS_FAZA') or None
+    return vyzyvalshchik.reshit(job, True, now, perehodov=n, dom_molchit=str(env.get('TRIAL_DOM_MOLCHIT', '')).strip() == '1',
+                                faza=faza, fazy=fazy_perehodov(zid, env) if zid else ())
 
 
 def avto_vkl(env=os.environ) -> bool:
@@ -96,7 +125,10 @@ def net_uchetok() -> str | None:
 
 def mozhno_bez_uchetok(argv: list, env=os.environ) -> bool:
     """Вызов `claude -p` можно отдать шлюзу, когда учётки нет: это задание /try (метка `TRIAL_OPUS_ZADANIE`, её у экзаменов и мерок нет) и наша модель."""
-    return avto_vkl(env) and bool(env.get('TRIAL_OPUS_ZADANIE')) and '-p' in argv and _arg(argv, '--model') == rules()['model']
+    if not (avto_vkl(env) and bool(env.get('TRIAL_OPUS_ZADANIE')) and '-p' in argv and _arg(argv, '--model') == rules()['model']):
+        return False
+    r = reshenie(env)                                    # сроки online/queue (Z195-Э1): рано — ждём подписку (вызов вернёт «нет запаса»), не платим
+    return r['put'] == 'api' or (r['put'] == 'otkaz' and r.get('kod') == 'potolok')    # потолок — идём в `perehod_na_api`: он даст честный отказ с причиной; срок 24 ч — сервер вернёт резерв
 
 
 def _zhurnal_perehoda(why: str, kto: str) -> None:
@@ -198,9 +230,14 @@ def vhod_tokenov(msg: dict, system: str | None) -> int:
 
 
 def perehodov_zadaniya(job: str, env=os.environ) -> int:
-    """Сколько раз это задание уходило на API из-за отказа учёток (по журналу трат: начатые вызовы с пометкой `perehod`)."""
-    ids = {r.get('nachalo_id') or r.get('id') for r in stroki_trat_syrye(env) if r.get('zadanie') == job and r.get('perehod') and r.get('vid') in ('nachalo', 'vyzov')}
+    """Сколько раз это задание уходило на API из-за отказа учёток (по журналу трат: начатые вызовы с пометкой `perehod` и решения на старте фазы — строки `vid=perehod`)."""
+    ids = {r.get('nachalo_id') or r.get('id') for r in stroki_trat_syrye(env) if r.get('zadanie') == job and r.get('perehod') and r.get('vid') in ('nachalo', 'vyzov', 'perehod')}
     return len(ids)
+
+
+def fazy_perehodov(job: str, env=os.environ) -> tuple:
+    """Фазы задания, где переход на API уже решён на старте (строки `perehod` с фазой): у queue на одну фазу — ОДНА попытка по API (Z195-Э1)."""
+    return tuple(sorted({str(r.get('faza')) for r in stroki_trat_syrye(env) if r.get('zadanie') == job and r.get('vid') == 'perehod' and r.get('faza')}))
 
 
 def potolok_perehodov(why: str, env=os.environ) -> tuple | None:
@@ -387,7 +424,10 @@ def main_claude(argv: list) -> int:
     if '-p' not in argv:
         print('api-vercel (%s)' % rules()['model_shlyuza'])
         return 0
-    return otdat(*vyzov(argv, sys.stdin.buffer.read().decode('utf-8')))
+    data = sys.stdin.buffer.read().decode('utf-8')
+    if os.environ.get('TRIAL_OPUS_OTKAZ'):                # старт фазы решил «потолок переходов исчерпан» (`otmetit_zadanie`): честный отказ с причиной, платного вызова нет
+        return otdat(*_otkaz(rules()['model'], 'API Vercel: потолок — %s' % os.environ['TRIAL_OPUS_OTKAZ']))
+    return otdat(*vyzov(argv, data))
 
 
 def otdat(rc: int, out: str, err: str) -> int:

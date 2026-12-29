@@ -29,6 +29,11 @@ export const trialWaitCapMin = (env = process.env) => envInt(env.TRIAL_WAIT_CAP_
 /** Потолок ожидания у заданий партнёров «за сутки» (`trial_jobs.partner_speed = 'queue'`): им обещано до 24 ч (Z120, директор 24.12, ❓2),
  *  поэтому 30 мин к ним не применяем — иначе при лимите подписки (возврат через 30 мин) задание получило бы один повтор и отказ. */
 export const TRIAL_WAIT_CAP_QUEUE_MIN = 24 * 60;
+/** Сроки вызывальщика чтения (Z195-Э1, владелец TG 540; те же числа — `tools/floorplan/rules/vyzyvalshchik.json`, тест сверяет): online и человек ждут подписку 1 + 1 мин, потом API;
+ *  queue — подписка до 23-го часа, с 23-го одна попытка по API, с 24 ч — отказ с возвратом (`lib/trial/vyzyvalshchik.ts`). */
+export const TRIAL_ONLINE_API_AFTER_SEC = 120;
+export const TRIAL_QUEUE_API_FROM_SEC = 23 * 3600;
+export const TRIAL_QUEUE_FAIL_SEC = TRIAL_WAIT_CAP_QUEUE_MIN * 60;
 export const TRIAL_TOMBSTONE_DAYS = 90; // «надгробие» (410) живёт ещё 90 дней после снятия результата
 
 /** Суточный потолок заданий на весь сайт: 300 (владелец 10.11, TG 744: с адреса 30 в сутки — общий 30 упёрся бы раньше адресного).

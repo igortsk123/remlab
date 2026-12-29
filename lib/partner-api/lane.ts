@@ -3,6 +3,7 @@
 // Только при включённом API (`switch.ts`); выключен — фильтров нет, SQL как на origin/main, воркер партнёров заданий не получает.
 import { type SQL, sql } from "drizzle-orm";
 import { partnerApiOn } from "@/lib/partner-api/switch";
+import { TRIAL_QUEUE_API_FROM_SEC } from "@/lib/trial/config";
 import { claimable } from "@/lib/trial/sql";
 
 export type Lane = "try" | "partner";
@@ -18,9 +19,11 @@ export const laneFilter = (t: SQL, lane: Lane): SQL => {
   return lane === "partner" ? sql` and ${t}.partner_id is not null` : sql` and ${t}.partner_id is null`;
 };
 
-/** Задание уже начато: брали раньше (повтор после сбоя, «Далее» после таблицы комнат) или аренда истекла посреди работы. */
-const started = (t: SQL): SQL => sql`(${t}.attempt > 0 or ${t}.status = 'running')`;
-const isQueue = (t: SQL): SQL => sql`coalesce(${t}.partner_speed, 'online') = 'queue'`;
+/** Задание уже начато: его брали (`started_at` ставит первый claim и больше не меняет) или аренда истекла посреди работы. Раньше стояло `attempt > 0`, но после таблицы комнат и после
+ *  `waiting_capacity` попытка возвращается (`attempt - 1`) — наполовину сделанное queue-задание теряло приоритет «начатого» (Z195-Э1, Astra п. 3). */
+const started = (t: SQL): SQL => sql`(${t}.started_at is not null or ${t}.status = 'running')`;
+/** `queue` в очереди — низкий приоритет; с 23-го часа от приёма — уже нет: иначе при потоке людей и online оно не дождалось бы последней попытки по API (`lib/trial/vyzyvalshchik.ts`). */
+const isQueue = (t: SQL): SQL => sql`(coalesce(${t}.partner_speed, 'online') = 'queue' and ${t}.created_at > now() - make_interval(secs => ${TRIAL_QUEUE_API_FROM_SEC}::int))`;
 
 /** Правило выбора у воркера партнёров (план § «Онлайн и очередь», п. 1–3; режим — `partners.speed`, копия в `trial_jobs.partner_speed` при приёме):
  *  1) начатые и зависшие; 2) `online` по времени приёма; 3) `queue` — только когда ждущих `online` и людей нет (нагрузки нет — сразу, без ожидания).

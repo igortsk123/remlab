@@ -69,6 +69,7 @@ sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
 import conveyor  # noqa: E402 — стадии мебели после стен
 import try_trace  # noqa: E402 — запись шагов /try и копия фактуры (С1)
+import vyzyvalshchik  # noqa: E402 — сроки online/queue: режим и возраст задания → окружение чтения (Z195-Э1)
 from conveyor import child_failure  # noqa: E402
 
 VERSION = 'trial-worker/1'
@@ -1108,7 +1109,7 @@ class Worker:
                     (wd / 'error.json').replace(wd / f'error-a{lease["attempt"]}-{time.strftime("%H%M%S")}.json')
         limit_s = self.cfg.etazhi_timeout_s if etazhi else self.cfg.job_timeout_s
         rc, why = self.run_child(cmd, wd / 'pipeline.log', limit_s, hb,   # стены — класс загрузки тура (T-31)
-                                 env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL)})
+                                 env={**os.environ, 'HEAVY_SLOT_PRIO': str(conveyor.SLOT_PRIO_TRIAL), **vyzyvalshchik.okruzhenie(job.get('vyzov'))})   # + режим и возраст задания для вызывальщика (Z195-Э1)
         if why == 'lost':
             self.done.append((jid, 'lost'))
             return

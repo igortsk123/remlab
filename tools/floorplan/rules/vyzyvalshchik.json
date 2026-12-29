@@ -1,0 +1,12 @@
+{
+  "_why": "Сроки вызывальщика чтения (Z195-Э1, план vyzyvalshchik-01, владелец TG 540; ADR-0570). Читает tools/floorplan/vyzyvalshchik.py. Те же числа знает сервер (lib/trial/config.ts, vyzyvalshchik.ts): воркер лишь исполняет решение.",
+  "online_do_api_s": 120,
+  "_online_why": "online и человек /try: ждёт свободную подписку 1 мин, ещё 1 мин, потом API",
+  "povtor_zhdat_s": 60,
+  "queue_api_s": 82800,
+  "_queue_api_why": "queue: только подписки до 23-го часа (23 ч от приёма), с 23-го часа — одна попытка по API",
+  "queue_otkaz_s": 86400,
+  "_queue_otkaz_why": "через 24 ч от приёма — отказ с возвратом резерва (сервер: TRIAL_WAIT_CAP_QUEUE_MIN)",
+  "queue_povtor_s": 1800,
+  "_queue_povtor_why": "ждущее queue-задание возвращается в очередь не реже раза в 30 мин и не позже границ 23 ч / 24 ч"
+}

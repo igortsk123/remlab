@@ -2157,6 +2157,7 @@ def _agent_ne_gotov(ctx: Ctx) -> str:
     return s[i + len('отказ: '):].strip() if i >= 0 else ''
 
 
+SHLYUZ_RX = re.compile(r'API Vercel.*(rate limit|HTTP 429)', re.I)                    # лимит самого шлюза (api_opus.vyzov: 429 → «rate limit»), а не подписки
 DENGI_RX = re.compile(r'нет денег|HTTP 402|insufficient|out of credit', re.I)   # слова api_opus.vyzov: 402 → «нет денег на счёте (quota)»
 DENGI_TREVOGA_S = 6 * 3600                                                      # повтор тревоги про деньги не чаще раза в 6 часов
 
@@ -2226,7 +2227,10 @@ def collect(ctx: Ctx) -> dict:
             if prichina_ozhidaniya(why) == 'dengi':
                 trevoga_dengi(why)
                 raise EtazhiError('waiting_capacity', True, f'etazhi: нет денег на API — {why}', 1800)
-            raise EtazhiError('waiting_capacity', True, f'etazhi: лимит подписки — {why}', 1800)
+            if SHLYUZ_RX.search(why or ''):                                            # 429 шлюза Vercel — не лимит подписки (Z195-Э1): не путать причину, пройдёт сам, повтор скоро
+                raise EtazhiError('waiting_capacity', True, f'etazhi: лимит шлюза API (429), подписка ни при чём — {why}', 300)
+            import vyzyvalshchik
+            raise EtazhiError('waiting_capacity', True, f'etazhi: лимит подписки — {why}', vyzyvalshchik.povtor_s())   # online ждёт минуту, queue — не дольше границ 23/24 ч; без режима задания — 1800 как было
         raise EtazhiError('pipeline_error', False, f'etazhi: ответ агента не разобран ({why})')
     g = json.loads(gj.read_text(encoding='utf-8'))
     plan = json.loads(pc.read_text(encoding='utf-8'))
@@ -4219,7 +4223,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == 'job':
         import api_opus
-        if api_opus.otmetit_zadanie(os.environ, a.job_id) == 'api':     # подписка или API — решается здесь, один раз на фазу задания
+        if api_opus.otmetit_zadanie(os.environ, a.job_id, a.phase) == 'api':     # подписка или API — решается здесь, один раз на фазу задания (сроки online/queue — `vyzyvalshchik`)
             print('чтение листа: API Vercel (%s)' % ('нет свободной учётки подписки' if os.environ.get('TRIAL_OPUS_AVTO') else 'рубильник trial-opus-put'), flush=True)
         try:
             return run_job(a)

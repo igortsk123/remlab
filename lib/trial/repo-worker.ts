@@ -12,8 +12,9 @@ import { type Lane, laneFilter, laneOrder, lanePick } from "@/lib/partner-api/la
 import { NO_FURNITURE, WITH_FURNITURE, settleIfOn, type SettleEx } from "@/lib/partner-api/settle";
 import { partnerApiOn } from "@/lib/partner-api/switch";
 import { randomToken } from "@/lib/token";
-import { TRIAL_LEASE_SEC, TRIAL_WAIT_CAP_QUEUE_MIN, trialWaitCapMin } from "@/lib/trial/config";
+import { TRIAL_LEASE_SEC, TRIAL_QUEUE_FAIL_SEC, TRIAL_WAIT_CAP_QUEUE_MIN, trialWaitCapMin } from "@/lib/trial/config";
 import { claimable, iso, jsonOf, notWaiting, rows, terminalSet, workerLeaseHeld } from "@/lib/trial/sql";
+import { jobSpeed, retryClamp, vyzovOf } from "@/lib/trial/vyzyvalshchik";
 
 const NOW_ISO = iso(sql`now()`);
 export const fence = (f: { id: string; attempt: number; leaseToken: string }) => sql`id = ${f.id} and status = 'running'
@@ -54,6 +55,20 @@ const exRows = async <T>(ex: Ex, q: SQL): Promise<T[]> => (await ex.execute(q)) 
  *  очередь /try идёт дальше, резерв догоняет `settleAll`. Выключено — без транзакции, ровно как на origin/main. */
 const settling = <T>(fn: (ex: Ex) => Promise<T>): Promise<T> => (partnerApiOn() ? db().transaction((tx) => fn(tx)) : fn(db()));
 
+/** Серверный срок queue (Z195-Э1): задание партнёра «за сутки» старше 24 ч от приёма, которое ждёт воркера (queued), закрывается честным отказом `stale` с возвратом резерва —
+ *  не дожидаясь, пока воркер вернётся с `waiting_capacity` или пройдёт уборка. Идущее сейчас (running, аренда живая) не трогаем. Возврат один: расчёт на задание уникален (`settleSql`). */
+export async function failOverdueQueue(): Promise<number> {
+  if (!partnerApiOn()) return 0;
+  return settling(async (ex) => {
+    const r = await exRows<{ id: string }>(ex, sql`update trial_jobs set status = 'failed', error_code = 'stale', ${terminalSet()},
+        error_detail = 'ждало подписки дольше 24 ч: сутки на очереди «за сутки» вышли'
+      where partner_id is not null and partner_speed = 'queue' and status = 'queued' and ${notWaiting()}
+        and created_at <= now() - make_interval(secs => ${TRIAL_QUEUE_FAIL_SEC}::int) returning id`);
+    if (r.length) await settleIfOn(ex, sql.join(r.map((x) => sql`${x.id}`), sql`, `));
+    return r.length;
+  });
+}
+
 /** Исчерпанные попытки с истёкшей арендой → failed/lease_lost (иначе висели бы «running» навсегда). */
 export async function exhaustExpired(): Promise<number> {
   return settling(async (ex) => {
@@ -68,6 +83,7 @@ type ClaimRow = {
   id: string; kind: string; attempt: number; lease_token: string; lease_until: string; input_mime: string;
   input_bytes: number; input_hash: string | null; listing_text: string | null; budget_usd: string;
   komnaty_state: string | null; komnaty_pravki: unknown; by_machine: boolean; partner: boolean;
+  partner_speed: string | null; age_s: number; started_ago_s: number;
 };
 
 /** С1 (Э2): после «Далее» — `go` и журнал правок человека; иначе null (задание с `wait` claim не отдаёт — `claimable`). */
@@ -85,6 +101,7 @@ const komnatyOf = (r: ClaimRow): TrialClaimedS1["komnaty"] => {
 export async function claim(workerId: string, lane: Lane = "try"): Promise<TrialClaimedS1 | null> {
   if (lane === "partner" && !partnerApiOn()) return null;       // API выключен — воркеру партнёров заданий нет (`lib/partner-api/lane.ts`)
   await exhaustExpired();
+  await failOverdueQueue();                                    // Z195-Э1: сутки queue вышли — отказ с возвратом, задание воркеру не отдаём
   const token = randomToken(24);
   const [r] = await rows<ClaimRow>(sql`update trial_jobs j set status = 'running', attempt = j.attempt + 1,
       lease_token = ${token}, lease_until = now() + make_interval(secs => ${TRIAL_LEASE_SEC}::int), worker_id = ${workerId},
@@ -92,12 +109,13 @@ export async function claim(workerId: string, lane: Lane = "try"): Promise<Trial
     where j.id = (select id from trial_jobs t where ${claimable(sql.raw("t"))}${laneFilter(sql.raw("t"), lane)}${lanePick(sql.raw("t"), lane)}
       order by ${laneOrder(sql.raw("t"), lane)} for update skip locked limit 1)
     returning j.id, j.kind, j.attempt, j.lease_token, ${iso(sql`j.lease_until`)} as lease_until, j.input_mime, j.input_bytes,
-      j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki, j.by_machine, j.partner_id is not null as partner`);
+      j.input_hash, j.listing_text, j.budget_usd, j.komnaty_state, j.komnaty_pravki, j.by_machine, j.partner_id is not null as partner,
+      j.partner_speed, extract(epoch from now() - j.created_at)::float8 as age_s, extract(epoch from now() - j.started_at)::float8 as started_ago_s`);
   if (!r) return null;
   return {
     id: r.id, kind: r.kind, attempt: r.attempt, leaseToken: r.lease_token, leaseUntil: r.lease_until, inputMime: r.input_mime,
     inputBytes: r.input_bytes, inputHash: r.input_hash, listingText: r.listing_text, budgetUsd: Number(r.budget_usd), byMachine: r.by_machine === true,
-    ...(partnerApiOn() ? { partner: r.partner === true } : {}), komnaty: komnatyOf(r),
+    ...(partnerApiOn() ? { partner: r.partner === true, vyzov: vyzovOf(jobSpeed(r.partner === true, r.partner_speed), Number(r.age_s), Number(r.started_ago_s)) } : {}), komnaty: komnatyOf(r),
   };
 }
 
@@ -136,9 +154,12 @@ export async function acceptResult(
 export async function failJob(f: TrialFailIn, env = process.env): Promise<"queued" | "failed" | { waitCap: number } | "lease_lost"> {
   return db().transaction(async (tx) => {
     const capMin = sql`(case when partner_speed = 'queue' then ${TRIAL_WAIT_CAP_QUEUE_MIN}::int else ${trialWaitCapMin(env)}::int end)`;
+    // у queue сутки считаются и от ПРИЁМА (Z195-Э1, «через 24 ч — отказ»), а не только от первого возврата: задание, которое долго не доходило до воркера, закрывается ровно по сроку
     const got = (await tx.execute(sql`select attempt, max_attempts, ${capMin} as cap_min,
-        coalesce(waiting_since, now()) <= now() - make_interval(mins => ${capMin}) as wait_over
-      from trial_jobs where ${fence(f)} for update`)) as unknown as { attempt: number; max_attempts: number; cap_min: number; wait_over: boolean }[];
+        (coalesce(waiting_since, now()) <= now() - make_interval(mins => ${capMin})
+          or (partner_speed = 'queue' and partner_id is not null and created_at <= now() - make_interval(secs => ${TRIAL_QUEUE_FAIL_SEC}::int))) as wait_over,
+        partner_id is not null as partner, partner_speed, extract(epoch from now() - created_at)::float8 as age_s
+      from trial_jobs where ${fence(f)} for update`)) as unknown as { attempt: number; max_attempts: number; cap_min: number; wait_over: boolean; partner: boolean; partner_speed: string | null; age_s: number }[];
     const cur = got[0];
     if (!cur) return "lease_lost";
     const waiting = f.code === "waiting_capacity";
@@ -147,11 +168,13 @@ export async function failJob(f: TrialFailIn, env = process.env): Promise<"queue
     const attempt = refund ? cur.attempt - 1 : cur.attempt;
     const requeue = (refund || f.retryable) && attempt < cur.max_attempts && !capped;
     const code = refund ? null : f.code;
+    // серверный таймер (Z195-Э1): повтор ждущего задания — не позже ближайшей границы срока (2 мин у online/человека; 23 ч и 24 ч у queue); API партнёров выключен — как просил воркер
+    const retrySec = refund && partnerApiOn() ? retryClamp(jobSpeed(cur.partner, cur.partner_speed), Number(cur.age_s), f.retryAfterSec ?? 30) : (f.retryAfterSec ?? 30);
     const why = f.detail?.slice(0, 2000) ?? null;
     const detail = capped ? `ждало мощности дольше ${cur.cap_min} мин: ${why ?? "без причины"}`.slice(0, 2000) : why;
     await tx.execute(requeue
       ? sql`update trial_jobs set status = 'queued', attempt = ${attempt}, lease_token = null, lease_until = null,
-          next_run_at = now() + make_interval(secs => ${f.retryAfterSec ?? 30}::int), error_code = ${code},
+          next_run_at = now() + make_interval(secs => ${retrySec}::int), error_code = ${code},
           waiting_since = ${refund ? sql`coalesce(waiting_since, now())` : sql`waiting_since`},
           error_detail = ${detail}, ${spentSet(f.spentUsd)} where id = ${f.id}`
       : sql`update trial_jobs set status = 'failed', error_code = ${capped ? "stale" : waiting ? "timeout" : f.code},
