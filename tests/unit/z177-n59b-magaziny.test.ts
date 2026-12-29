@@ -903,12 +903,12 @@ describe("телефон 375: цели нажатия и фильтры (зам�
     expect(shopHtml).toContain("flex flex-col gap-3 md:flex-row md:flex-wrap");
     for (const l of ["Фид", "Наличие", "Проверка"]) expect(shopHtml).toContain(`aria-label="${l}"`);
   });
-  it("левое меню: значок не сжимается, длинное название переносится по словам (d1: «Инструкция для программиста» в 2 строки на 1280) — у пункта есть отступ сверху и снизу", () => {
+  it("левое меню: значок не сжимается, длинное название переносится по словам (d1: «Инструкция для программиста» в 2 строки на 1280) — у пункта есть отступ сверху и снизу, ширина меню прежняя", () => {
     const sh = src("components/lk/Shell.tsx");
     expect(sh).toContain('className={cx("size-5 shrink-0"');
     expect(sh).toContain('<span className="min-w-0">{it.label}</span>');
     expect(sh.split("px-3 py-1.5 text-sm font-semibold").length - 1).toBe(2);
-    expect(sh).toContain("w-72 shrink-0 border-r");
+    expect(sh).toContain("w-70 shrink-0 border-r");   // ширину меню не трогаем: длинная подпись переносится, содержимое не сужается
   });
   it("название товара в таблице не режется молча: до двух строк, полное — в подсказке (title)", () => {
     const h = body({});

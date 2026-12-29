@@ -128,7 +128,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}
       {/* Колонка тянется на всю высоту страницы (фон не обрывается), само меню внутри — липкое на высоту окна */}
-      <aside className="hidden w-72 shrink-0 border-r border-secondary bg-primary md:block">
+      <aside className="hidden w-70 shrink-0 border-r border-secondary bg-primary md:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-4 py-6">
           <div className="px-3">
             <Brand area={area} />
