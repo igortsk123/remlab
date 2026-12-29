@@ -369,11 +369,14 @@ class Rs:
         return subprocess.CompletedProcess(cmd, self.rc, self.out, self.err)
 
 
-def run_publish(d, rules, suho=False, rs=None):
+STEND = 'remlab@stend.example:/srv/test/lk-thumbs/'
+
+
+def run_publish(d, rules, suho=False, rs=None, dest=STEND):
     rs = rs or Rs()
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        rc = LK.publish(d, suho=suho, rules=rules, run_fn=rs)
+        rc = LK.publish(d, suho=suho, dest=dest, rules=rules, run_fn=rs)
     return rc, rs, buf.getvalue()
 
 
@@ -391,8 +394,13 @@ rc, rs, text = run_publish(d, rules_file({'publish': True}))
 cmd = rs.calls[0] if rs.calls else []
 check('publish: включено — rsync -a, без удаления и без -n, манифест/замок/part не едут, источник со слешем, адрес прод-папки',
       rc == 0 and cmd[:2] == ['rsync', '-a'] and not any('delete' in c for c in cmd) and '-n' not in cmd
-      and all(x in cmd for x in (LK.MANIFEST, '.lock', '*.part')) and cmd[-2] == d + '/' and cmd[-1] == LK.PUBLISH_DEST
-      and LK.PUBLISH_DEST.endswith('/opt/remlab/test/lk-thumbs/'), str(cmd))
+      and all(x in cmd for x in (LK.MANIFEST, '.lock', '*.part')) and cmd[-2] == d + '/' and cmd[-1] == STEND
+      and 'PUBLISH_DEST' not in src, str(cmd))
+for name, dst, want in (('нет --dest', None, 'не указан --dest'), ('пустой --dest', '', 'не указан --dest'),
+                        ('адрес прода', 'root@' + LK.PROD_HOST + ':/opt/remlab/test/lk-thumbs/', 'отвергнут')):
+    for suho_ in (False, True):
+        rc2, rs2, text2 = run_publish(d, rules_file({'publish': True}), suho=suho_, dest=dst)
+        check(f'publish: {name}{" (--suho)" if suho_ else ""} — код 4, rsync не вызван, рубильник не спасает', rc2 == 4 and rs2.calls == [] and want in text2, text2)
 check('publish: итоговая строка — файлов 1,234 и 10,0 МБ', 'файлов 1,234' in text and '10.0 МБ' in text, text)
 rc, rs, text = run_publish(d, rules_file({'publish': False}), suho=True)
 check('publish --suho: рубильник не нужен, rsync -n (ничего не пишет), «ушло бы»', rc == 0 and '-n' in rs.calls[0] and 'ушло бы' in text, str(rs.calls))
@@ -417,7 +425,7 @@ rc, rs, text = run_publish(os.path.join(d, 'нет'), on)
 check('publish: нет папки — код 4', rc == 4 and rs.calls == [])
 
 d = mk_out()
-sys.argv = ['lk_thumbs.py', '--publish', '--out', d]
+sys.argv = ['lk_thumbs.py', '--publish', '--dest', STEND, '--out', d]
 with contextlib.redirect_stdout(io.StringIO()):
     rc_main = LK.main()
 check('publish: через main() с боевым rules/lk-thumbs.json (publish=false) — код 2, ничего не выложено', rc_main == 2)

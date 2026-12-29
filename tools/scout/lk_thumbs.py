@@ -12,11 +12,11 @@
   python lk_thumbs.py --bulk plan.tsv --out DIR            # ПОЛНЫЙ проход (на cpu1 через heavy-slot, по слову директора)
   python lk_thumbs.py --tick [plan.tsv] --out DIR          # НОЧНОЙ шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; план из базы (чтение) или TSV
   python lk_thumbs.py --nochnoj --out DIR                  # НОЧНОЙ шаг refresh_daily (Z344): рубильник rules/lk-thumbs.json:nochnoj_tick (ВЫКЛ), лимит за ночь, WARN вместо отказа
-  python lk_thumbs.py --publish [--suho] --out DIR         # ВЫКЛАДКА на сайт (Z343): только при publish=true в rules/lk-thumbs.json (включает директор); --suho — проверка и счёт без записи
+  python lk_thumbs.py --publish --dest ХОСТ:ПАПКА/ [--suho] --out DIR   # ВЫКЛАДКА на СТЕНД (Z343): адрес --dest обязателен, прод отвергается; только при publish=true в rules/lk-thumbs.json (включает директор); --suho — проверка и счёт без записи
   python lk_thumbs.py --selftest
 
-ЧТО ДЕЛАЕТ `--publish`: проверяет папку (манифест, файлы готовых товаров, заглушка, нет `*.part` и идущего `--tick`) и делает `rsync -a` в /opt/remlab/test/lk-thumbs/
-  БЕЗ удаления; `manifest.json`, `.lock`, `*.part` не едут. Рубильник выключен — код 2, ничего не пишет; проблема папки — код 4. Базу и Caddy не трогает;
+ЧТО ДЕЛАЕТ `--publish`: проверяет папку (манифест, файлы готовых товаров, заглушка, нет `*.part` и идущего `--tick`) и делает `rsync -a` в папку `--dest`
+  (стенд; адреса по умолчанию нет, адрес прода отвергается — слово директора 29.12) БЕЗ удаления; `manifest.json`, `.lock`, `*.part` не едут. Рубильник выключен — код 2, ничего не пишет; проблема папки — код 4. Базу и Caddy не трогает;
   ЛК сам по себе ничего не покажет, пока в снимок не вложат `thumb_url`. Перед первой выкладкой нужен блок Caddy `/test/lk-thumbs/*` (Z340 §3, кнопка владельца).
 
 ЧТО ДЕЛАЕТ `--tick` (по умолчанию не запускается нигде — только руками или кроном по слову директора; на прод не пишет):
@@ -403,7 +403,7 @@ def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pau
 
 # ---------- выкладка на сайт (Z343) ----------
 RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'lk-thumbs.json')
-PUBLISH_DEST = 'root@89.167.127.0:/opt/remlab/test/lk-thumbs/'
+PROD_HOST = '89.167.127.0'     # прод: миниатюры туда не выкладываем (слово директора через c8, 29.12 23:09; на прод в /test — только разрешённое владельцем)
 PUBLISH_SSH = 'ssh -p 22222 -o BatchMode=yes -o ConnectTimeout=20'   # тот же канал и ключ, что у постеров (mesh_audit_sync.py)
 
 
@@ -437,9 +437,16 @@ def publish_problems(out: str) -> list[str]:
     return res
 
 
-def publish(out: str, suho: bool = False, dest: str = PUBLISH_DEST, rules: str = RULES, run_fn=subprocess.run) -> int:
+def publish(out: str, suho: bool = False, dest: str | None = None, rules: str = RULES, run_fn=subprocess.run) -> int:
     """`rsync -a` без удаления: файлы только добавляются; manifest.json и служебное не едут. `suho` — `rsync -n`, ничего не пишет.
-    Коды: 0 — готово, 2 — рубильник выключен, 4 — выкладке мешает проблема из publish_problems, иначе код rsync."""
+    Адрес `dest` (`хост:/папка/` стенда) обязателен — по умолчанию его нет; адрес прода отвергается.
+    Коды: 0 — готово, 2 — рубильник выключен, 4 — нет/запрещён адрес или выкладке мешает проблема из publish_problems, иначе код rsync."""
+    if not dest:
+        print('[publish] не указан --dest (куда: хост:/папка/ стенда); адреса по умолчанию нет — на прод не выкладываем')
+        return 4
+    if PROD_HOST in dest:
+        print(f'[publish] адрес прода ({PROD_HOST}) отвергнут: миниатюры на прод не выкладываем (слово директора 29.12); нужен стенд')
+        return 4
     if not suho and not publish_on(rules):
         print('[publish] выключено (rules/lk-thumbs.json: publish ≠ true) — ничего не пишу; проверка без записи: --publish --suho')
         return 2
@@ -628,6 +635,7 @@ def main() -> int:
     ap.add_argument('--tick', action='store_true', help='ночной шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; TSV не нужен — план из базы (чтение)')
     ap.add_argument('--nochnoj', action='store_true', help='ночной шаг refresh_daily (Z344): --tick с лимитом под рубильником nochnoj_tick в rules/lk-thumbs.json (по умолчанию ВЫКЛ); WARN и код 0 вместо отказа')
     ap.add_argument('--limit', type=int, metavar='N', help='за раз не больше N товаров (новые → сменившиеся → повторы); для --tick/--bulk')
+    ap.add_argument('--dest', metavar='ХОСТ:ПАПКА/', help='для --publish: куда выкладывать (стенд); обязателен, адрес прода отвергается')
     ap.add_argument('--publish', action='store_true', help='выкладка папки --out на сайт (Z343): rsync без удаления; нужен рубильник publish=true в rules/lk-thumbs.json (включает директор); с --suho — проверка без записи')
     ap.add_argument('--per-shop', type=int, default=PER_SHOP, metavar='N', help=f'соединений на магазин, 1…{PER_SHOP} (по умолчанию {PER_SHOP})')
     ap.add_argument('--out', default=os.path.expanduser('~/scout-scenes/lk-thumbs'))
@@ -644,7 +652,7 @@ def main() -> int:
     if a.limit is not None and a.limit < 1:
         ap.error('--limit: не меньше 1')
     if a.publish:
-        return publish(a.out, suho=a.suho)
+        return publish(a.out, suho=a.suho, dest=a.dest)
     if a.nochnoj:
         return nochnoj(a.out, a.tsv)
     if a.tick:
