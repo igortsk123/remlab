@@ -810,7 +810,7 @@ def test_brauzer_berjot_metriku_iz_vypuska():
 
 # ── кабинет на стенде (Z144/Z148): имена входа «Админ» по телефону и бота кабинета — постоянные «только на стенде», не «на одну ночь» (29.12: красный Г1 из-за 5 имён) ──
 
-KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET"]
+KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET", "LK_API_PROVERKA"]
 
 
 def test_imena_kabineta_stenda_postoyannoe_isklyuchenie_bez_sroka():

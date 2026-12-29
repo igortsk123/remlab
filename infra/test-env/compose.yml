@@ -148,6 +148,9 @@ services:
       # LK_TG_OUTBOX (Z148) — только стенд: контейнер без выхода наружу кладёт исходящие боту строками в этот файл (на томе remlab-trial), наружу их отправляет мост на машине
       # (`infra/test-env/lk-tg-most.py`). Имя должно быть здесь: из stend.env в контейнер попадает только то, что перечислено в этом списке. Пусто — ящик выключен (как на проде).
       - LK_TG_OUTBOX=${LK_TG_OUTBOX:-}
+      # LK_API_PROVERKA (Z177-n43) — только тест-сайт: `1` включает в кабинете страницу «Проверка API» (/lk/api-proverka) и пункт меню; пусто = страницы и пункта нет, как на проде
+      # (на проде имя не задано). Включает директор строкой в stend.env + `stend.sh obnovit app`; откат — убрать строку и тот же `obnovit app` (лист `stend-api-proverka-sudo.md`).
+      - LK_API_PROVERKA=${LK_API_PROVERKA:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN (по умолчанию пусто; Z130 — только на время проверки, см. выше), PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
