@@ -14,8 +14,10 @@ export default function LinkStale() {
         <span className="text-lg font-semibold text-primary">RemLab</span>
       </div>
       <div className="flex w-full max-w-[420px] flex-col gap-5 rounded-2xl border border-secondary bg-white p-6 shadow-xs sm:p-8">
-        <h1 className="text-xl font-semibold text-primary">Эта ссылка уже использована или устарела</h1>
-        <p className="text-sm text-secondary">Если вы уже вошли — кнопка откроет кабинет. Если нет — на странице входа нажмите «Получить код в Телеграме», бот пришлёт новую ссылку.</p>
+        <div>
+          <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Эта ссылка уже использована или устарела</div>
+          <p className="mt-3 text-sm leading-6 text-tertiary">Если вы уже вошли — кнопка откроет кабинет. Если нет — на странице входа нажмите «Получить код в Телеграме», бот пришлёт новую ссылку.</p>
+        </div>
         <div className="flex flex-col gap-3">
           <Button href="/lk/vhod" size="lg" color="primary" className="w-full">
             Открыть вход
