@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 APP = ROOT / "app"
-STRAZHI = {"admin": ("isAdminRequest(", "isAdmin("), "lk": ("partnerOfRequest(", "gate(", "requirePerm(", "actorFromRequest(", "lkWriter(")}
+STRAZHI = {"admin": ("isAdminRequest(", "isAdmin("), "lk": ("partnerOfRequest(", "gate(", "requirePerm(", "actorFromRequest(", "lkWriter(", "proverkaWho(")}   # proverkaWho — «Проверка API» (Z177-n43): включено ли → Origin → админ компании ИЛИ владелец «Админ» → частота; ничего не делает раньше
 PUBLICHNYE = {  # путь ручки → почему без входа
     "api/lk/login/route.ts": "вход по телефону: шлёт код, частота по адресу и номеру",
     "api/lk/login/verify/route.ts": "проверка кода входа: выдаёт cookie, частота по адресу",
@@ -29,6 +29,8 @@ VNE_KARKASA = {  # страница кабинета вне `(kabinet)` → (п�
     "lk/vhod/page.tsx": ("страница входа: её смотрят как раз без входа", "export default"),
     "lk/dokumentaciya/page.tsx": ("«Документация API» (Z119, 76daa8409): не вошёл — переадресация на открытую /partner/api с тем же текстом; "
                                   "каркас отправил бы программиста партнёра на вход", "if (!partner) redirect(PUBLIC_DOCS_HREF)"),
+    "lk/api-proverka/page.tsx": ("«Проверка API» (Z177-n43, только тест-сайт): каркас ставит сама — админ компании в каркас кабинета, владелец «Админ» в каркас «Админ» "
+                                 "(макет `(kabinet)` пускает только сотрудника компании); выключатель LK_API_PROVERKA — 404; без входа — на /lk/vhod", "const p = await partnerSession(true);"),
 }
 DO_STRAZHA = re.compile(r"await (ctx\.params|params|guard\(req|bodyOf\(req\)|readJson\(req\)|req\.json\(\))")
 BAZA = re.compile(r"from \"(drizzle-orm|@/lib/trial/sql|@/lib/db[^\"]*)\"|\bsql`|\brows<")
