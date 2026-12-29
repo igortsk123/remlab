@@ -668,7 +668,7 @@ def test_lestnica_vopros_vedushchemu_s_10_min_a_okno_beret_drugoe_i_ved_ne_opred
     r = O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, sost)
     assert len(vyz) == 1 and 'вопрос ждёт ответа 11 мин' in vyz[0][1].replace('Твой вопрос ждёт', 'вопрос ждёт') and 'возьми другое дело' in vyz[0][1]
     assert r[0]['ved'] == 'ведущий не определён'      # без ведущего: не молчим, директору уйдёт с 20 мин, а сейчас — в таблице
-    assert O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6 + 60, sost)[0]['ved'] is None and len(vyz) == 1      # без повторов
+    assert O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6 + 60, sost)[0]['ved'] == 'ведущий не определён' and len(vyz) == 1 and 'r2' not in sost['lest algor work:remlab-a8']      # ступень не закрыта (появится ведущий — дойдёт), сообщений нет
     s2 = stroka(okno_='work:remlab-a9', mins=11, n='3', z='Z1')
     s2['last'] = '● ❓ вопрос: как поступить?'
     O.lestnica([s2], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, sost)
@@ -818,10 +818,10 @@ def test_komanda_pinka_podskazka_ne_pomeha_a_nabrannyj_tekst_da(fake_tmux):
 
 
 def test_srok_fona_do_22_40_v_08_00_eto_vperedi_a_ne_prosrocheno():
-    assert O.srok_fona(['● до 22:40'], '08:00') == 880
-    assert O.srok_fona(['● до 22:40'], '04:00') == 1120
-    assert O.srok_fona(['● до 12:00'], '13:00') == -60
-    assert O.srok_fona(['● ETA 23:50'], '00:10') == -20 and O.srok_fona(['● до 00:10'], '23:50') == 20
+    assert O.srok_fona(['● фон: до 22:40'], '08:00') == 880
+    assert O.srok_fona(['● фон: до 22:40'], '04:00') == 1120
+    assert O.srok_fona(['● фон: до 12:00'], '13:00') == -60
+    assert O.srok_fona(['● ETA 23:50'], '00:10') == -20 and O.srok_fona(['● фон: до 00:10'], '23:50') == 20
 
 
 def _vyz():
@@ -927,3 +927,77 @@ def test_snimok_ne_na_router_ne_pishet(tmp_path, monkeypatch):
     import ochered_rabochih as Q
     monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'algor')
     assert O.zapisat_snimok([stroka()], VED7, {}) == 0
+
+
+# ───────────── Z180-n33 1г: второй проход r14 (NBSP, ведущий не определён, Compacting в прозе, посторонние «до ЧЧ:ММ», срок от записи, монитор) ─────────────
+NBSP_PUSTO = '❯\xa0'
+NBSP_TEKST = '❯\xa0набранный текст'
+
+
+def test_komanda_pinka_nerazryvnyj_probel_posle_znaka_vvoda(fake_tmux):
+    kom = O.komanda_pinka('work:remlab-a8', 'проверка')
+    assert vypolnit(fake_tmux, kom, pane=NBSP_PUSTO) == 0      # пустой ввод живого окна: ❯ + U+00A0
+    assert vypolnit(fake_tmux, kom, pane=NBSP_TEKST) == 6      # набранный текст после такого же пробела — не будим
+    assert vypolnit(fake_tmux, kom, pane='❯ набранный текст') == 6
+
+
+def test_sostoyanie_nbsp_pustoj_vvod_prostoj_i_nbsp_tekst_vvod():
+    assert O.sostoyanie(_idle(NBSP_PUSTO), '18:05')[0] == 'prostoj'
+    assert O.sostoyanie(_idle(NBSP_TEKST), '18:05')[0] == 'vvod'
+    assert O.sostoyanie(_idle(NBSP_PUSTO), '18:05', '\x1b[39m❯\xa0\x1b[7m \x1b[0m')[0] == 'prostoj'
+
+
+OBRAZCY_RABOTY = [
+    (['● ответ', '✻ Cogitating… (3m 4s · ↓ 1.2k tokens)', '❯ '], True), (['● ответ', '  ⎿  Running… (12s)', '❯ '], True), (['● ответ', '  · Running tests… · 45s', '❯ '], True),
+    (['● ответ', '  ⏵⏵ accept edits on · esc to interrupt', '❯ '], True), (['● ответ', '✶ Thinking… (5s · esc to interrupt)', '❯ '], True),
+    (['● Running now — запускаю', '  идёт Cogitating… вроде', '❯ '], False), (['● ответ про esc to interrupt', '  Окно пишет: «esc to interrupt» — признак', '❯ '], False),
+    (['● Compacting в тексте ответа', '❯ '], False), (['✻ Compacting conversation…', '❯ '], True),
+]
+
+
+@pytest.mark.parametrize('stroki,rabota', OBRAZCY_RABOTY)
+def test_kod_5_bash_ravnyj_priznaku_raboty_python(fake_tmux, stroki, rabota):
+    py = O.rabotaet(stroki) or any(O.SZHATIE.search(x) for x in stroki if not x.lstrip().startswith('● '))
+    assert py == rabota
+    assert (vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'проверка'), pane='\n'.join(stroki)) == 5) == rabota
+
+
+def test_szhatie_v_proze_ne_szhatie():
+    assert O.sostoyanie(['● Compacting в тексте', '❯ ', '  done 05:30 PM'], '06:00')[0] == 'prostoj'
+    assert O.sostoyanie(['✻ Compacting conversation…', '❯ ', '  done 05:30 PM'], '06:00')[0] == 'szhatie'
+
+
+def test_srok_fona_postoronnee_do_chm_ne_srok():
+    assert O.srok_fona(['● до 17:00 в офисе у владельца'], '12:00') is None
+    assert O.srok_fona(['● фон: прогон до 17:00'], '12:00') == 300
+    assert O.srok_fona(['● ETA 17:00 в офисе'], '12:00') == 300      # ETA/срок — всегда срок
+
+
+def test_srok_fona_ot_zapisi_starshe_3_chasov_eto_prosrocheno_a_ne_zavtra():
+    # «до 08:00» записано в 06:00 (done 06:00), сейчас 12:00 → просрочено на 240 мин, а не «завтра в 08:00»
+    assert O.srok_fona(['● фон: прогон до 08:00'], '12:00', 360) == -240
+    assert O.srok_fona(['● фон: прогон до 22:40'], '08:00', 60) == 880      # записано в 07:00 → вечером, впереди
+    assert O.srok_fona(['● фон: до 22:40'], '23:50', 170) == -70      # записано в 21:00 → 22:40 прошло
+    assert O.srok_fona(['● фон: до 00:10'], '23:50', 10) == 20      # через полночь
+
+
+def test_sobrat_fon_prosrochennyj_srok_starshe_3_chasov_zavisanie():
+    okna = vyvod('12:00', okno('work', 'remlab-a8', ['● фон: прогон до 08:00', '❯ ', '  ⏵⏵ bypass · 1 shell', '  done 06:00 AM']))
+    s = O.sobrat('algor', okna)[0]
+    assert s['vid'] == 'prostoj' and s['minuty'] == 240
+
+
+def test_ekran_sig_sobytiya_monitora_ne_menyayut_podpis_i_prostoj_idet(tmp_path):
+    a = ['● Сдал Z286', '❯ ']
+    b = ['● Сдал Z286', '● Monitor event: ничего нового', '❯ ']
+    assert O.ekran_sig(a) == O.ekran_sig(b) and O.ekran_sig(a) != O.ekran_sig(['● Сдал Z287', '❯ '])
+    vyz = []
+    zapusk = lambda m, k, v: vyz.append((m, k)) or 0
+    sost = {}
+    s = stroka(mins=10)
+    s['ekran'] = O.ekran_sig(a)
+    O.lestnica([s], VED7, {}, zapusk, 1e6, sost)
+    s2 = stroka(mins=1)      # монитор «разбудил» окно на минуту: done свежее, а экран тот же
+    s2['ekran'] = O.ekran_sig(b)
+    r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 300, sost)[0]
+    assert r['min'] >= 10      # простой не обнулился
