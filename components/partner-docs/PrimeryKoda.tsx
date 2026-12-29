@@ -135,7 +135,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
         className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-3.5 py-2.5 text-sm text-secondary ${bar === "none" ? "bg-warning-primary" : bar === "filled" ? "bg-success-primary" : "bg-secondary"}`}
       >
         <span aria-hidden className={`size-2 flex-none rounded-full ${bar === "none" ? "bg-fg-warning-secondary" : bar === "filled" ? "bg-fg-success-secondary" : "bg-quaternary"}`} />
-        <span className="min-w-0 flex-1" title={bar === "have" ? "Или переменная REMONTLAB_API_KEY. Ключ показываем один раз, не храним" : undefined}>
+        <span className="min-w-0 flex-1" title={bar === "have" ? "Ключ можно не вставлять в код, а задать переменной REMONTLAB_API_KEY. Мы показываем его один раз и не сохраняем" : undefined}>
           {bar === "have" && (
             <>
               <mark className="rounded bg-brand-secondary px-0.5 font-semibold text-brand-secondary">{PRIMERY_KEY_MARK}</mark> → ваш ключ
