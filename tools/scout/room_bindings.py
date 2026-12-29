@@ -218,11 +218,13 @@ def dims_hash(dims_list: list, keys: list) -> str:
 
 def pick_revision(revs: list, photo_ok) -> tuple:
     """Ревизия текущего фото: среди ревизий товара те, чьё фото — текущее (`photo_ok(rev)`); при нескольких (конвейеры) —
-    сперва с годным статусом, затем старшая версия конвейера и ключ. → (ревизия | None, есть ли ревизии вообще)."""
+    сперва с годным статусом, затем боевая (Hunyuan) раньше конвейерной (`origin` `konveyer-*`, мост к1 Z203: «кто главнее» — явно, не по алфавиту
+    `v1` > `k1v1`), затем старшая версия конвейера и ключ. → (ревизия | None, есть ли ревизии вообще)."""
     match = [r for r in revs if photo_ok(r)]
     if not match:
         return None, bool(revs)
-    return max(match, key=lambda r: (r['status'] in ('accepted', 'generated'), r['pipeline'], r['revision_key'])), True
+    return max(match, key=lambda r: (r['status'] in ('accepted', 'generated'), not str(r.get('origin') or '').startswith('konveyer-'),
+                                     r['pipeline'], r['revision_key'])), True
 
 
 def glb_header_ok(head: bytes, size: int) -> bool:
@@ -1428,6 +1430,13 @@ def _selftest() -> int:
     ok('обрезанный файл — не ready', 'glb_truncated' in bind('1:a', cat(1, 'a', 176, 214, 100), F2)['reasons'])
     F2.glb = lambda g: ('eeee' + '0' * 60, None)
     ok('sha не совпал с БД — не ready', 'glb_sha_mismatch' in bind('1:a', cat(1, 'a', 176, 214, 100), F2)['reasons'])
+    rv = lambda pl, org, st='generated': {'revision_key': f'x|ph|{pl}', 'sha16': 'ph', 'pipeline': pl, 'status': st, 'origin': org}  # noqa: E731
+    ok('выбор ревизии: боевая Hunyuan главнее конвейера к1 при том же фото (не по алфавиту: z9 > v1)',
+       all(pick_revision(rs, lambda r: True)[0]['origin'] == 'salad-pilot'
+           for rs in ([rv('v1', 'salad-pilot'), rv('z9', 'konveyer-k1', 'accepted')], [rv('z9', 'konveyer-k1', 'accepted'), rv('v1', 'salad-pilot')])))
+    ok('выбор ревизии: к1 берётся, когда боевой нет или её фото устарело',
+       pick_revision([rv('k1v1', 'konveyer-k1', 'accepted')], lambda r: True)[0]['pipeline'] == 'k1v1'
+       and pick_revision([rv('v1', 'salad-pilot'), rv('k1v1', 'konveyer-k1', 'accepted')], lambda r: r['pipeline'] == 'k1v1')[0]['pipeline'] == 'k1v1')
     ok('заголовок GLB: магия, версия, длина', glb_header_ok(b'glTF' + (2).to_bytes(4, 'little') + (100).to_bytes(4, 'little'), 100)
        and not glb_header_ok(b'glTF' + (2).to_bytes(4, 'little') + (100).to_bytes(4, 'little'), 60) and not glb_header_ok(b'xx', 2))
     F3 = copy.deepcopy(F.__dict__)

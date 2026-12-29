@@ -1,0 +1,309 @@
+"""Мост «принятый человеком файл к1 → склад → реестр мешей» (Z203, a12 №7 для a5; проект a9 Z197/Z200).
+
+Правила (все — общие, не «товар такой-то»):
+  * «принято» — ТОЛЬКО решение человека (директор|владелец) на ИТОГОВЫЙ файл (`itog.sha_glb`); оценки программы (цвет, форма) не бракуют — идут в предупреждения;
+  * файл на диске целый: sha256 = `itog.sha_glb`, заголовок GLB верный;
+  * размеры — из карточки магазина (паспорт к1 их не даёт: у шкафа Ш/Г там перепутаны);
+  * хеш фото — текущего фото магазина, но только если вырезка сделана с него (адрес известен и совпал; не записан — предупреждение);
+  * у к1 свой `pipeline` (`k1v1`): тот же ключ ревизии, что у боевой Hunyuan (`v1`), молча затёр бы её;
+  * мост НИЧЕГО не пишет в базу: даже «записать на склад» — только по явному вызову, а сухой прогон не пишет ничего.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+
+from tools.scout.konveyer import most_reestr as M
+
+NOMER = '112923:555'
+SHA_FOTO = 'ab' * 32            # текущее фото магазина (product_photo_current.source_sha)
+ADRES = 'https://cdn0.divan.ru/img/v1/AAA/rs:fit:800:600:1:1:ce:0:0/g:ce:0:0/bg:ffffff/q:85/czM6Ly9kaXZhbi9wcm9kdWN0LzU4MDIzODgucG5n.jpg'
+ADRES_ORIGINAL = 'https://cdn0.divan.ru/img/v1/AAA/czM6Ly9kaXZhbi9wcm9kdWN0LzU4MDIzODgucG5n.png'
+KARTOCHKA = {'w_cm': 80.0, 'd_cm': 41.0, 'h_cm': 82.0, 'cat_role': 'комод', 'image_url_hd': ADRES, 'mesh_required': True}
+FOTO = {'url': ADRES, 'sha': SHA_FOTO}
+CHELOVEK_OK = {'vid': 'ok', 'kto': 'директор', 'pochemu': 'годен, как на фото', 'stroka': {'itog': 'годен', 'kto': 'директор'}}
+
+
+def _glb(n: int = 200) -> bytes:
+    """Минимальный GLB по заголовку: магия, версия 2, длина = размеру файла."""
+    return b'glTF' + (2).to_bytes(4, 'little') + (12 + n).to_bytes(4, 'little') + b'\x07' * n
+
+
+def _papka(tmp_path, nomer=NOMER, itog='gotovo', put='odno', foto_url=None, glb=None, shagi_dop=()):
+    d = tmp_path / 'k1' / nomer.replace(':', '_')
+    d.mkdir(parents=True)
+    data = _glb() if glb is None else glb
+    (d / 'glb.glb').write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    vhod = {'foto': ['c' * 64], 'maska': 'c' * 64, 'istochnik': 'vyrezki-mcp', 'razmery': {'sh': 60.0, 'g': 177.0, 'v': 220.0, 'istochnik': 'карточка'}}
+    if foto_url:
+        vhod['foto_url'] = foto_url
+    pas = {'skhema': 1, 'nomer': nomer, 'versiya_koda': 'd2da3deb4670', 'vhod': vhod, 'put': {'put': put},
+           'gen': {'seed': 42, 'graf_sha': 'd4a0' * 16, 'vetka': 'pixal3d-tex/comfy'},
+           'shagi': [{'imya': 'gen', 'status': 'proshla', 'vyhod': {'glb_syroy': ['glb_syroy.glb', 'e' * 64]}},
+                     {'imya': 'upak', 'status': 'proshla', 'vyhod': {'glb': ['glb.glb', sha]}}, *shagi_dop],
+           'itog': {'status': itog, 'prichina': '' if itog == 'gotovo' else 'цвет не прошёл', 'sha_glb': sha}}
+    (d / 'pasport.json').write_text(json.dumps(pas, ensure_ascii=False), encoding='utf-8')
+    return str(d), pas, data, sha
+
+
+def _naiti(otvet):
+    return lambda klyuch, nomer, puti: otvet
+
+
+def _reshit(tmp_path, kart=KARTOCHKA, foto=FOTO, naiti=CHELOVEK_OK, **kw):
+    papka, pas, data, sha = _papka(tmp_path, **kw)
+    return M.reshit(papka, pas, kart, foto, naiti=_naiti(naiti)), papka, pas, data, sha
+
+
+# ───────────── «принято» — только слово человека на итоговый файл ─────────────
+def test_prinyato_chelovekom_dayot_zapis(tmp_path):
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    assert r['prinyato'] is True and r['prichiny'] == []
+    z = r['zapis']
+    assert z['sku'] == NOMER and z['pipeline_version'] == 'k1v1' and z['origin'] == 'konveyer-k1' and z['status'] == 'accepted'
+    assert z['glb_sha256'] == sha and z['seed'] == 42 and z['role'] == 'комод'
+    assert z['input']['input_hash'] == SHA_FOTO[:16]            # хеш текущего фото магазина — по нему привязка сверяет «то же фото»
+    assert z['input']['cutout_sha256'] == 'c' * 64                # а хеш вырезки к1 — отдельно, ничего не теряем
+    assert z['input']['dims_cm'] == {'w': 80.0, 'd': 41.0, 'h': 82.0}
+    assert z['input']['foto_osnovanie'] == 'adres'
+    assert z['reshenie'] == {'kto': 'директор', 'pochemu': 'годен, как на фото'}
+    assert z['istochnik']['pasport'].endswith('pasport.json') and z['istochnik']['versiya_koda'] == 'd2da3deb4670'
+
+
+def test_bez_resheniya_cheloveka_ne_prinyato_i_ne_brak(tmp_path):
+    r = _reshit(tmp_path, naiti=None)[0]
+    assert r['prinyato'] is False and r['prichiny'] == ['net_resheniya_cheloveka']
+    assert r['zapis'] is None and not any('brak' in p for p in r['prichiny'])      # «нет слова» — не «брак»: бракует только человек
+
+
+def test_chelovek_skazal_brak_ili_proverka_ne_prinyato(tmp_path):
+    for vid in ('brak', 'proverka', '?'):
+        r = _reshit(tmp_path / vid, naiti={**CHELOVEK_OK, 'vid': vid})[0]
+        assert r['prinyato'] is False and r['prichiny'] == ['chelovek_ne_prinyal:' + vid]
+
+
+def test_reshil_ne_chelovek_ne_prinyato(tmp_path):
+    r = _reshit(tmp_path, naiti={**CHELOVEK_OK, 'kto': 'программа'})[0]
+    assert r['prinyato'] is False and r['prichiny'] == ['reshil_ne_chelovek:программа']
+
+
+def test_reshenie_sprashivaetsya_o_konkretnom_itogovom_fajle(tmp_path):
+    papka, pas, data, sha = _papka(tmp_path)
+    videl = []
+    M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=lambda k, n, puti: videl.append((k, n, [os.path.basename(p) for p in puti])) or CHELOVEK_OK)
+    assert videl == [('k1', NOMER, ['glb.glb'])]                    # о форме или сырой модели решение не переносится
+
+
+def test_programma_ne_brakuet_cvet_i_forma_tolko_predupr(tmp_path):
+    dop = [{'imya': 'cvet', 'status': 'ne_proshla', 'vyhod': {}}, {'imya': 'forma', 'status': 'ne_provereno', 'vyhod': {}}]
+    r = _reshit(tmp_path, foto_url=ADRES_ORIGINAL, shagi_dop=dop)[0]
+    assert r['prinyato'] is True
+    assert 'shag_cvet:ne_proshla' in r['predupr'] and 'shag_forma:ne_provereno' in r['predupr']
+
+
+# ───────────── файл ─────────────
+def test_itog_ne_gotovo_net_fajla_prinyatogo(tmp_path):
+    r = _reshit(tmp_path, itog='ne_gotovo')[0]
+    assert r['prinyato'] is False and r['prichiny'][0].startswith('net_gotovogo_fajla')
+
+
+def test_fajl_podmenen_posle_gotovo(tmp_path):
+    papka, pas, data, sha = _papka(tmp_path)
+    (tmp_path / 'k1' / NOMER.replace(':', '_') / 'glb.glb').write_bytes(_glb(300))
+    r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))
+    assert r['prinyato'] is False and r['prichiny'][0].startswith('net_gotovogo_fajla')
+
+
+def test_ne_glb_ne_prinyato(tmp_path):
+    r = _reshit(tmp_path, glb=b'not a glb at all' * 20)[0]
+    assert r['prinyato'] is False and 'fajl_ne_glb' in r['prichiny']
+
+
+def test_ne_odno_foto_ne_prinyato(tmp_path):
+    r = _reshit(tmp_path, put='mv')[0]
+    assert r['prinyato'] is False and 'ne_odno_foto' in r['prichiny']
+
+
+# ───────────── размеры — только из карточки ─────────────
+def test_razmery_ne_iz_pasporta(tmp_path):
+    z = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)[0]['zapis']
+    assert z['input']['dims_cm'] == {'w': 80.0, 'd': 41.0, 'h': 82.0}      # в паспорте 60×177×220 — не берём
+
+
+def test_net_kartochki(tmp_path):
+    r = _reshit(tmp_path, kart=None)[0]
+    assert r['prinyato'] is False and r['prichiny'] == ['net_kartochki']
+
+
+def test_net_razmera_v_kartochke(tmp_path):
+    for k in ('w_cm', 'd_cm', 'h_cm'):
+        r = _reshit(tmp_path / k, kart={**KARTOCHKA, k: None})[0]
+        assert r['prinyato'] is False and r['prichiny'] == ['net_razmerov_kartochki:' + k[0]]
+
+
+# ───────────── фото ─────────────
+def test_net_foto_magazina(tmp_path):
+    r = _reshit(tmp_path, foto=None)[0]
+    assert r['prinyato'] is False and r['prichiny'] == ['net_foto_magazina']
+
+
+def test_foto_izmenilos_adres_vyrezki_ne_tot(tmp_path):
+    r = _reshit(tmp_path, foto_url='https://cdn0.divan.ru/img/v1/BBB/other-picture.png')[0]
+    assert r['prinyato'] is False and r['prichiny'] == ['foto_izmenilos']
+
+
+def test_adres_vyrezki_ne_zapisan_prinyato_s_predupr(tmp_path):
+    r = _reshit(tmp_path)[0]
+    assert r['prinyato'] is True and 'foto_adres_ne_zapisan' in r['predupr']
+    assert r['zapis']['input']['foto_osnovanie'] == 'po_dogovoru_image_url_hd'
+
+
+def test_adres_sravnivaetsya_po_imeni_kartinki():
+    assert M.adres_odin(ADRES, ADRES_ORIGINAL)                       # ужатая копия и оригинал — одна картинка
+    assert M.adres_odin('https://a/x/y%20z.jpeg?v=1', 'https://b/q/y z.png')
+    assert not M.adres_odin(ADRES, 'https://cdn0.divan.ru/img/v1/AAA/other.png')
+    assert not M.adres_odin('', ADRES) and not M.adres_odin(None, None)
+
+
+# ───────────── склад на диске (не база) ─────────────
+def test_na_sklad_kladet_fajl_i_manifest_kak_u_hunyuan(tmp_path):
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    sklad = tmp_path / 'sklad'
+    kuda = M.na_sklad(str(sklad), r['zapis'], os.path.join(papka, 'glb.glb'))
+    assert kuda == str(sklad / NOMER.replace(':', '_') / ('k1-' + sha[:12]))
+    assert open(os.path.join(kuda, 'model.glb'), 'rb').read() == data
+    assert open(os.path.join(kuda, 'sha256.txt')).read().split()[0] == sha
+    man = json.load(open(os.path.join(kuda, 'manifest.json'), encoding='utf-8'))
+    assert man['sku'] == NOMER and man['job_id'] == 'k1-' + sha[:12] and man['seed'] == 42
+    assert man['input']['input_hash'] == SHA_FOTO[:16] and man['input']['dims_cm']['h'] == 82.0
+    assert man['registry_pipeline'] == 'k1v1' and man['registry_origin'] == 'konveyer-k1' and man['registry_status'] == 'accepted'
+    assert man['glb_sha256'] == sha
+
+
+def test_na_sklad_povtor_bez_izmeneniya_i_bez_podmeny(tmp_path):
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    sklad = str(tmp_path / 'sklad')
+    a = M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb'))
+    b = M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb'))
+    assert a == b
+    open(os.path.join(a, 'model.glb'), 'wb').write(b'broken')        # на складе файл испорчен — молча не затираем
+    try:
+        M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb'))
+    except ValueError as e:
+        assert 'sha' in str(e)
+    else:
+        raise AssertionError('испорченный файл на складе перезаписан молча')
+
+
+def test_na_sklad_ne_kopiruet_esli_sha_fajla_ne_ta(tmp_path):
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    drugoj = tmp_path / 'drugoj.glb'
+    drugoj.write_bytes(_glb(999))
+    try:
+        M.na_sklad(str(tmp_path / 'sklad'), r['zapis'], str(drugoj))
+    except ValueError:
+        assert not (tmp_path / 'sklad').exists()
+    else:
+        raise AssertionError('положили не тот файл, который принял человек')
+
+
+def test_suhoj_progon_nichego_ne_pishet(tmp_path):
+    papka, pas, data, sha = _papka(tmp_path)
+    do = sorted(os.listdir(tmp_path))
+    strok = M.tablica([M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))])
+    assert strok and NOMER in strok[0] and sorted(os.listdir(tmp_path)) == do
+
+
+def test_tablica_pokazyvaet_prichinu_otkaza(tmp_path):
+    papka, pas, data, sha = _papka(tmp_path)
+    t = '\n'.join(M.tablica([M.reshit(papka, pas, None, FOTO, naiti=_naiti(None))]))
+    assert 'net_resheniya_cheloveka' in t and 'net_kartochki' in t and 'не принято' in t
+
+
+def test_modul_ne_pishet_v_bazu():
+    """Мост даёт файлы на диске; в БД их вносит `ingest_registry` отдельным шагом и по слову директора."""
+    src = open(M.__file__, encoding='utf-8').read().lower()
+    for zapret in ('insert into', 'update ', 'delete from', 'drop table', 'commit;'):
+        assert zapret not in src
+    assert 'begin read only' in src      # чтение карточки и фото — только так
+
+
+# ───────────── реестр: к1 не затирает боевую Hunyuan ─────────────
+def test_ingest_registry_chitaet_sklad_k1_so_svoim_pipeline(tmp_path):
+    from tools.scout.salad import ingest_registry as IR
+    r, papka, pas, data, sha = _reshit(tmp_path, foto_url=ADRES_ORIGINAL)
+    sklad = str(tmp_path / 'sklad')
+    M.na_sklad(sklad, r['zapis'], os.path.join(papka, 'glb.glb'))
+    gens, no_model, neob = IR.scan(sklad, {})
+    assert len(gens) == 1 and not no_model and not neob
+    g = gens[0]
+    assert g['pipeline'] == 'k1v1' and g['origin'] == 'konveyer-k1' and g['status'] == 'accepted'
+    assert g['revision_key'] == f'{NOMER}|{SHA_FOTO[:16]}|k1v1'
+    assert g['generation_key'] == f'{NOMER}|{SHA_FOTO[:16]}|k1v1|42|{sha[:8]}'
+    assert g['glb_sha'] == sha[:16]
+    sql = IR.build_sql(gens, [])
+    assert "'k1v1'" in sql and "'konveyer-k1'" in sql and "'accepted'" in sql
+    assert "'v1'" not in sql                                       # ни поколение, ни ревизия не получают ключ боевой Hunyuan
+
+
+def test_ingest_registry_hunyuan_ne_izmenilsya(tmp_path):
+    from tools.scout.salad import ingest_registry as IR
+    d = tmp_path / '112923_1' / 'abc'
+    d.mkdir(parents=True)
+    (d / 'model.glb').write_bytes(_glb())
+    (d / 'manifest.json').write_text(json.dumps({'sku': '112923:1', 'job_id': 'abc', 'pipeline_version': 'v2', 'seed': 0, 'input': {'input_hash': 'f' * 16}}), encoding='utf-8')
+    g = IR.scan(str(tmp_path), {})[0][0]
+    assert g['pipeline'] == 'v1' and g['origin'] == 'salad-pilot' and g['status'] == 'generated'     # `pipeline_version: v2` в манифесте Hunyuan — не ключ реестра
+    sql = IR.build_sql([g], [])
+    assert "'salad-pilot'" in sql and "'generated'" in sql and 'k1v1' not in sql
+
+
+def test_ingest_registry_dopolnitelnyj_sklad_po_umolchaniyu_vyklyuchen():
+    from tools.scout.salad import ingest_registry as IR
+    assert IR.dop_sklady({}) == []
+    assert IR.dop_sklady({'INGEST_SRC_EXTRA': ''}) == []
+    assert IR.dop_sklady({'INGEST_SRC_EXTRA': '/a/b:/c'}) == ['/a/b', '/c']
+
+
+# ───────────── привязка: кто главнее на одно и то же фото ─────────────
+def _rev(pipeline, status='generated', key=None):
+    return {'revision_key': key or f'x|ph|{pipeline}', 'sha16': 'ph', 'pipeline': pipeline, 'status': status,
+            'origin': 'konveyer-k1' if pipeline.startswith(('k', 'z')) else 'salad-pilot'}
+
+
+def test_pick_revision_ne_po_alfavitu():
+    from tools.scout import room_bindings as RB
+    for revs in ([_rev('v1'), _rev('z9', 'accepted')], [_rev('z9', 'accepted'), _rev('v1')]):
+        assert RB.pick_revision(revs, lambda r: True)[0]['pipeline'] == 'v1'     # `z9` > `v1` по алфавиту, но конвейер к1 младше боевой Hunyuan
+
+
+def test_gallery_src_po_umolchaniyu_tolko_hunyuan_i_kavychki():
+    from tools.scout import mesh_publish as MP
+    h = MP.gallery_src({})
+    assert h.endswith('hunyuan21/v2') and MP.gallery_src({'INGEST_SRC_EXTRA': ''}) == h
+    assert MP.gallery_src({'INGEST_SRC_EXTRA': '/a b/k1:rel'}) == h + "':/a b/k1'"
+
+
+def test_pick_revision_boevaya_hunyuan_glavnee_k1():
+    from tools.scout import room_bindings as RB
+    for revs in ([_rev('v1'), _rev('k1v1', 'accepted')], [_rev('k1v1', 'accepted'), _rev('v1')]):
+        rev, had = RB.pick_revision(revs, lambda r: True)
+        assert rev['pipeline'] == 'v1' and had                     # порядок списка на выбор не влияет, и не «по алфавиту»
+
+
+def test_pick_revision_k1_beret_kogda_hunyuan_net_ili_ne_to_foto():
+    from tools.scout import room_bindings as RB
+    rev, _ = RB.pick_revision([_rev('k1v1', 'accepted')], lambda r: True)
+    assert rev['pipeline'] == 'k1v1'
+    rev, _ = RB.pick_revision([_rev('v1'), _rev('k1v1', 'accepted')], lambda r: r['pipeline'] == 'k1v1')   # фото Hunyuan устарело
+    assert rev['pipeline'] == 'k1v1'
+
+
+def test_pick_revision_ne_menyaet_vybor_sredi_boevyh():
+    from tools.scout import room_bindings as RB
+    rev, _ = RB.pick_revision([_rev('v1'), _rev('v2')], lambda r: True)
+    assert rev['pipeline'] == 'v2'                                 # как и было: старшая версия конвейера
+    rev, _ = RB.pick_revision([_rev('v2', 'owner_reject'), _rev('v1')], lambda r: True)
+    assert rev['pipeline'] == 'v1'                                 # годный статус главнее версии

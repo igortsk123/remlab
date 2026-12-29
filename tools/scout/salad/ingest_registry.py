@@ -33,7 +33,16 @@ import sys
 SRC = os.environ.get('INGEST_SRC', os.path.expanduser('~/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2'))
 PIPELINE_VERSION = os.environ.get('PIPELINE_VERSION', 'v1')   # как в revision_key (scout), не salad
 ORIGIN = 'salad-pilot'
+GEN_STATUS = 'generated'
 HUMAN_STATUSES = ('owner_reject', 'replace_needed')
+
+
+def dop_sklady(env=None) -> list[str]:
+    """Дополнительные склады поколений — `INGEST_SRC_EXTRA=путь:путь`. По умолчанию пусто (ВЫКЛ): реестр читает только склад Hunyuan.
+    Мост конвейера к1 (`konveyer/most_reestr.py`, Z203) кладёт принятые человеком файлы на свой склад; манифест такого склада несёт `registry_pipeline` /
+    `registry_origin` / `registry_status` — без них поколение получает прежние `PIPELINE_VERSION` / `ORIGIN` / `generated` (`pipeline_version` манифеста Hunyuan ключом не служит)."""
+    env = os.environ if env is None else env
+    return [p for p in (env.get('INGEST_SRC_EXTRA') or '').split(':') if p]
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab',
         '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
@@ -128,8 +137,11 @@ def scan(src: str, known: dict[str, dict]) -> tuple[list[dict], list[dict], list
             except Exception:  # noqa: BLE001 — вердикт приёмки необязателен
                 verdict = None
         seed = int(man.get('seed') or 0)
-        gens.append({'generation_key': generation_key(sku, sha16, seed, glb_sha),
-                     'revision_key': revision_key(sku, sha16),
+        pipeline = man.get('registry_pipeline') or PIPELINE_VERSION    # у к1 свой (`k1v1`): тот же ключ, что у Hunyuan, затёр бы её ревизию
+        gens.append({'generation_key': generation_key(sku, sha16, seed, glb_sha, pipeline),
+                     'revision_key': revision_key(sku, sha16, pipeline),
+                     'pipeline': pipeline, 'origin': man.get('registry_origin') or ORIGIN,
+                     'status': man.get('registry_status') or GEN_STATUS,
                      'sku': sku, 'sha16': sha16, 'seed': seed, 'glb_sha': glb_sha,
                      'job_id': man.get('job_id') or os.path.basename(d), 'path': d,
                      'glb_bytes': st.st_size, 'glb_mtime': st.st_mtime,
@@ -148,7 +160,7 @@ def build_sql(gens: list[dict], no_model: list[dict]) -> str:
         lines.append(
             "insert into mesh_generations (generation_key, sku, source_sha, pipeline_version, seed, "
             "glb_sha, job_id, path, glb_bytes, glb_mtime, generated_at, machine_verdict) values ("
-            f"{q(g['generation_key'])}, {q(g['sku'])}, {q(g['sha16'])}, {q(PIPELINE_VERSION)}, "
+            f"{q(g['generation_key'])}, {q(g['sku'])}, {q(g['sha16'])}, {q(g.get('pipeline') or PIPELINE_VERSION)}, "
             f"{g['seed']}, {q(g['glb_sha'])}, {q(g['job_id'])}, {q(g['path'])}, {g['glb_bytes']}, "
             f"{g['glb_mtime']!r}, to_timestamp({g['generated_at']!r}), {q(g['machine_verdict'])}) "
             "on conflict (generation_key) do update set path=excluded.path, "
@@ -160,8 +172,8 @@ def build_sql(gens: list[dict], no_model: list[dict]) -> str:
         by_rev.setdefault(g['revision_key'], []).append(g)
     for rk, lst in by_rev.items():
         cur = pick_current(lst)
-        lines.append(_revision_upsert(rk, cur['sku'], cur['sha16'], cur['glb_sha'], 'generated',
-                                      cur['manifest'], str(cur['seed']), cur['generation_key']))
+        lines.append(_revision_upsert(rk, cur['sku'], cur['sha16'], cur['glb_sha'], cur.get('status') or GEN_STATUS,
+                                      cur['manifest'], str(cur['seed']), cur['generation_key'], cur.get('origin') or ORIGIN))
     for r in no_model:
         rk = revision_key(r['sku'], r['sha16'])
         if rk in by_rev:
@@ -172,11 +184,11 @@ def build_sql(gens: list[dict], no_model: list[dict]) -> str:
     return '\n'.join(lines)
 
 
-def _revision_upsert(rk, sku, sha16, glb_sha, status, manifest, variant, current) -> str:
+def _revision_upsert(rk, sku, sha16, glb_sha, status, manifest, variant, current, origin=ORIGIN) -> str:
     return (
         "insert into asset_revisions (revision_key, sku, glb_sha, status, origin, manifest, "
         "source_sha, generation_variant, current_generation_key) values ("
-        f"{q(rk)}, {q(sku)}, {q(glb_sha)}, {q(status)}, {q(ORIGIN)}, "
+        f"{q(rk)}, {q(sku)}, {q(glb_sha)}, {q(status)}, {q(origin)}, "
         f"{q(json.dumps(manifest, ensure_ascii=False))}::jsonb, {q(sha16)}, {q(variant)}, {q(current)}) "
         "on conflict (revision_key) do update set glb_sha=excluded.glb_sha, "
         "manifest=excluded.manifest, source_sha=excluded.source_sha, "
@@ -193,7 +205,12 @@ def main() -> None:
     known = {r[1]: {'glb_bytes': r[2], 'glb_mtime': r[3], 'glb_sha': r[4]}
              for r in db("select generation_key, path, glb_bytes, glb_mtime, glb_sha from mesh_generations")
              if len(r) == 5}
-    gens, no_model, unexplained = scan(SRC, known)
+    gens, no_model, unexplained = [], [], []
+    for src in [SRC, *dop_sklady()]:
+        g, n, u = scan(src, known)
+        gens += g
+        no_model += n
+        unexplained += u
     hashed = sum(1 for g in gens if g['path'] not in known)
     if gens or no_model:
         db(build_sql(gens, no_model))
@@ -243,7 +260,15 @@ def _selftest() -> int:
                                       'glb_bytes': 1, 'glb_mtime': 1.0, 'machine_verdict': None,
                                       'manifest': {}}], []).split('on conflict (generation_key)')[1].split(';')[0]:
         bad += 1; print('  FAIL build_sql: upsert поколения трогает owner_verdict')
-    print(f'ingest_registry selftest: случаев {len(cases) + 5}, ошибок {bad}')
+    if dop_sklady({}) != [] or dop_sklady({'INGEST_SRC_EXTRA': '/a:/b'}) != ['/a', '/b']:
+        bad += 1; print('  FAIL dop_sklady: по умолчанию пусто, иначе список через «:»')
+    k1 = {**a, 'revision_key': revision_key('x', 's', 'k1v1'), 'sku': 'x', 'sha16': 's', 'seed': 0,
+          'glb_sha': 'aaaaaaaaaaaaaaaa', 'job_id': 'j', 'path': '/p', 'glb_bytes': 1, 'glb_mtime': 1.0, 'machine_verdict': None, 'manifest': {},
+          'pipeline': 'k1v1', 'origin': 'konveyer-k1', 'status': 'accepted'}
+    sql = build_sql([k1], [])
+    if "'k1v1'" not in sql or "'konveyer-k1'" not in sql or "'accepted'" not in sql or "'v1'" in sql:
+        bad += 1; print('  FAIL build_sql: к1 с собственным pipeline/origin/status')
+    print(f'ingest_registry selftest: случаев {len(cases) + 7}, ошибок {bad}')
     return 1 if bad else 0
 
 

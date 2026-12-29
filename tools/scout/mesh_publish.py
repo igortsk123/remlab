@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -55,6 +56,15 @@ PROD_IDX = 'https://remont-lab.online/test/mesh-pilot10/mesh-index.json'
 # Ниже этого порога на проде не публикуем: забитый диск роняет и сайт, и приёмник мешей.
 MIN_FREE_GB = float(os.environ.get('MESH_PUBLISH_MIN_FREE_GB', '5'))
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab', '-tAc']
+
+
+def gallery_src(env=None) -> str:
+    """`GALLERY_SRC` для сборки галереи: склад Hunyuan и, если задан `INGEST_SRC_EXTRA` (тот же выключатель, что у реестра `salad/ingest_registry.py`, по умолчанию пусто),
+    дополнительные склады — принятые человеком модели конвейера к1 (мост Z203). Пути в кавычках оболочки; относительный путь пропускается."""
+    env = os.environ if env is None else env
+    extra = [os.path.expanduser(p) for p in (env.get('INGEST_SRC_EXTRA') or '').split(':') if p]
+    extra = [p for p in extra if os.path.isabs(p)]
+    return '$HOME/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2' + (shlex.quote(':' + ':'.join(extra)) if extra else '')
 
 
 def sh(cmd: str, timeout: int = 1800) -> tuple[int, str]:
@@ -228,7 +238,7 @@ def main() -> int:
             with open(blst, 'w', encoding='utf-8') as f:
                 f.write('\n'.join(sorted(bound)))
             env += f'GALLERY_FROM_BINDING=1 GALLERY_BIND_ONLY={blst} '
-        code, out = sh(f'{env}GALLERY_SRC=$HOME/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2 '
+        code, out = sh(f'{env}GALLERY_SRC={gallery_src()} '
                        f'{PY} {SALAD}/gallery_build.py', 3600)
         print(f'[публикация] галерея: код {code}; {out.splitlines()[-1][:160] if out else ""}', flush=True)
         if code:
@@ -456,6 +466,10 @@ def _selftest() -> int:
     rp = [{'room': 'living', 'meshes': {'1:own': {}, '1:rep': {}, '9:x': {}}}, {'room': 'bedroom', 'meshes': {'1:solo': {}}}]
     ok('по привязке — только модели плана гостиной, попавшие в отбор', living_bound(rp, {'1_own', '1_rep', '1_solo'}) == {'1_own', '1_rep'})
     ok('без плана гостиной — по привязке ничего (как прежде)', living_bound([], {'1_own'}) == set())
+    h = '$HOME/scout-scenes/meshes-hunyuan/meshes/hunyuan21/v2'
+    ok('галерея: по умолчанию только склад Hunyuan (мост к1 выключен)', gallery_src({}) == h and gallery_src({'INGEST_SRC_EXTRA': ''}) == h)
+    ok('галерея: дополнительный склад к1 — через «:», в кавычках; относительный путь пропускается',
+       gallery_src({'INGEST_SRC_EXTRA': '/a b/k1:rel'}) == h + "':/a b/k1'")
     print(f'mesh_publish selftest: ошибок {bad}')
     return 1 if bad else 0
 
