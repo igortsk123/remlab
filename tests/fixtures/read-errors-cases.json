@@ -1,0 +1,19 @@
+{
+  "_why": "Z195-Э2: одни и те же случаи для TS (lib/trial/read-errors.ts) и Python (tools/floorplan/read_errors.py); таблица кодов — tools/floorplan/rules/read-errors.json. Вид ошибки определяет HTTP-код и вид сбоя, слова текста — только запасной путь (подписка, у которой кода нет).",
+  "cases": [
+    {"name": "402 шлюза — нет денег", "in": {"via": "api", "status": 402, "text": "API Vercel: нет денег на счёте (quota), HTTP 402"}, "code": "api_no_money", "action": "wait", "alarm": "dengi", "sub_limit": false},
+    {"name": "429 шлюза — лимит шлюза, НЕ лимит подписки", "in": {"via": "api", "status": 429, "text": "API Vercel: rate limit, HTTP 429"}, "code": "api_rate_limit", "action": "wait", "alarm": null, "sub_limit": false},
+    {"name": "500 шлюза", "in": {"via": "api", "status": 500, "text": "API Vercel: HTTP 500"}, "code": "api_server", "action": "retry", "alarm": null, "sub_limit": false},
+    {"name": "503 шлюза", "in": {"via": "api", "status": 503, "text": "API Vercel: HTTP 503"}, "code": "api_server", "action": "retry", "alarm": null, "sub_limit": false},
+    {"name": "сеть: обрыв соединения", "in": {"via": "api", "kind": "network", "text": "API Vercel: сеть — ConnectionResetError"}, "code": "api_network", "action": "retry", "alarm": null, "sub_limit": false},
+    {"name": "срок ответа вышел (запрос был)", "in": {"via": "api", "kind": "timeout", "text": "API Vercel: срок ответа вышел"}, "code": "api_timeout", "action": "retry", "alarm": null, "sub_limit": false},
+    {"name": "не успеваем: запроса не было", "in": {"via": "api", "kind": "no_time", "text": "API Vercel: не успеваем — до срока вызова осталось 70 с"}, "code": "api_no_time", "action": "wait", "alarm": null, "sub_limit": false, "request_sent": false},
+    {"name": "нет ключа", "in": {"via": "api", "kind": "no_key", "text": "API Vercel: нет ключа VERCEL_AI_GATEWAY_KEY"}, "code": "api_no_key", "action": "final", "alarm": "klyuch", "sub_limit": false, "request_sent": false},
+    {"name": "потолок переходов", "in": {"via": "api", "kind": "cap", "text": "API Vercel: потолок"}, "code": "api_cap", "action": "final", "alarm": null, "sub_limit": false, "request_sent": false},
+    {"name": "подписка: лимит окна, без кода", "in": {"via": "subscription", "text": "You have hit your limit · resets 5pm"}, "code": "sub_limit", "action": "wait", "alarm": null, "sub_limit": true},
+    {"name": "подписка: лимит недели по-русски", "in": {"via": "subscription", "text": "неделя: лимит учётки исчерпан"}, "code": "sub_limit", "action": "wait", "alarm": null, "sub_limit": true},
+    {"name": "подписка: нет учётки", "in": {"via": "subscription", "kind": "no_account", "text": "нет свободной учётки"}, "code": "sub_no_account", "action": "wait", "alarm": null, "sub_limit": false},
+    {"name": "учёт вызовов на сервере недоступен — платный вызов не идёт", "in": {"via": "api", "kind": "ledger", "text": "учёт недоступен"}, "code": "api_ledger", "action": "wait", "alarm": "uchet", "sub_limit": false, "request_sent": false},
+    {"name": "слова «rate limit» в тексте API без кода НЕ делают лимит подписки", "in": {"via": "api", "text": "API Vercel: rate limit"}, "code": "api_unknown", "action": "retry", "alarm": null, "sub_limit": false}
+  ]
+}
