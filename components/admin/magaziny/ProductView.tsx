@@ -65,7 +65,7 @@ export function PathPanel({ t }: { t: TovarKarta }) {
           <div className="flex min-w-0 flex-col gap-1.5">
             <span className="text-sm font-semibold text-primary">{name}</span>
             {s.tekst && <span className="text-xs text-tertiary">{s.tekst}</span>}
-            {(s.status === "zhdet" || s.status === "net") && <span className="text-xs text-tertiary">{`в этапе: ${t.vozrast_v_etape_dnej == null ? "нет данных" : `${t.vozrast_v_etape_dnej} дн.`}`}</span>}
+            {(s.status === "zhdet" || s.status === "net") && <span className="text-xs text-tertiary">{`в этапе: ${t.vozrast_v_etape_dnej == null ? "нет данных" : `${t.vozrast_v_etape_dnej} дн. · по последней проверке`}`}</span>}
             {name === "Модель" && t.prichiny.length > 0 && (
               <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color={t.sostoyanie === "model_est" ? "gray" : "error"}>{p.fraza}</Pill>)}</span>
             )}
@@ -84,7 +84,7 @@ export function StylesPanel({ t }: { t: TovarKarta }) {
   return (
     <Panel>
       <div className="flex items-center justify-between px-5 pt-4 text-xs text-tertiary">
-        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)}` : t.stili ? "" : "оценок пока нет"}</span><span>порог {String(porog).replace(".", ",")}</span>
+        <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)} · сырой балл` : t.stili ? "сырой балл" : "оценок пока нет"}</span><span>порог {String(porog).replace(".", ",")}</span>
       </div>
       <ul className="flex flex-col gap-1 px-5 pb-4 pt-2">
         {ocenki.map((o) => (

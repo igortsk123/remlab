@@ -163,8 +163,8 @@ export function ShopLink({ href, children }: { href: string; children: ReactNode
 }
 
 /** Статус магазина тегом; «Пусто» — вторым тегом, когда активных нет, а статус другой (h-f-l.ru: «Давно не обновлялся» + «Пусто», макет v5, c3 §5). */
-export function StatusPills({ m }: { m: Pick<Magazin, "status" | "aktivnyh" | "tovarov"> }) {
-  const pusto = m.status !== "Пусто" && m.aktivnyh === 0;
+export function StatusPills({ m }: { m: Pick<Magazin, "status" | "pusto"> }) {
+  const pusto = m.status !== "Пусто" && m.pusto;
   return (
     <span className="flex flex-wrap gap-1">
       <Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill>

@@ -81,6 +81,8 @@ export function FeedPage({ mid, domain, feed, index, total, svezhest, now, nalic
       {line && <p role="status" className="note">{line}</p>}
       <div className="overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs">
         <Row label="Адрес">{feed.url ?? `${domain}/…`}</Row>
+        <Row label="Следующий запуск">{feed.sleduyushchij_start ? fmtDateTime(feed.sleduyushchij_start) : "нет данных"}</Row>
+        <Row label="Файл фида">{feed.fajl ? `${feed.fajl.offerov === 0 ? "пусто" : `${num(feed.fajl.offerov)} предложений`}${feed.fajl.data_fajla ? ` · ${fmtDateTime(feed.fajl.data_fajla)}` : ""}` : "нет данных"}</Row>
         <Row label="Последний запуск">{feed.zagruzhen ? fmtDateTime(feed.zagruzhen) : "Не запускался"}</Row>
         <Row label="Последний успешный">{feed.poslednij_uspeshnyj.kogda ? fmtDateTime(feed.poslednij_uspeshnyj.kogda) : "—"}{was !== null ? ` · ${num(was)}` : ""}</Row>
         <Row label="Наличие в фиде">{numOrNone(nalichie ?? null)}</Row>

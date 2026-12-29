@@ -22,6 +22,9 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
         { label: "Требуют внимания", value: num(itogo.trebuyut_vnimaniya), alert: itogo.trebuyut_vnimaniya > 0 },
       ]} />
 
+      {data.fidy_bez_magazina.length > 0 && (
+        <p className="text-sm text-tertiary">{data.fidy_bez_magazina.map((f) => `Фид без магазина: ${f.offerov === 0 ? "пусто" : `${num(f.offerov)} предложений`} (${f.fid.slice(0, 8)}…)`).join(" · ")}</p>
+      )}
       {magaziny.length === 0 ? (
         <div className="card"><p className="text-md font-semibold text-primary">Магазинов нет</p></div>
       ) : (

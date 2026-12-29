@@ -348,9 +348,24 @@ describe("карточка фида", () => {
     expect(h).toContain("скоро");
   });
   it("расписание, которого конвейер не отдаёт, — «нет данных»; последний запуск виден", () => {
-    expect(h).toContain("расписание: нет данных");
+    expect(h).toContain("каждый день в 10:40 по Лондону");
     expect(h).toContain("Последний запуск");
-    expect(h).not.toContain("каждый день");
+    expect(h).toContain("Следующий запуск");
+    expect(h).toContain("Файл фида");
+    const none = html(createElement(FeedPage, { mid: HOFF, domain: "hoff.ru", feed: { ...feed, raspisanie: null, sleduyushchij_start: null, fajl: null }, index: 0, total: 1 }));
+    expect(none).toContain("расписание: нет данных");
+    expect(none).toMatch(/Следующий запуск[^]{0,200}нет данных/);
+  });
+  it("«Пусто» вторым тегом — по полю pusto; «Фид без магазина: пусто» над списком", () => {
+    const hfl = shops.magaziny.find((m) => m.id === 106)!;
+    expect(hfl.pusto).toBe(true);
+    const l = html(createElement(ShopsList, { data: shops }));
+    expect(l).toContain("Давно не обновлялся");
+    expect(l).toContain("Фид без магазина: пусто");
+  });
+  it("баллы стилей подписаны «сырой балл»", () => {
+    const m = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items[0]!.id)!;
+    expect(html(createElement(StylesPanel, { t: m }))).toContain("сырой балл");
   });
   it("метка «Данные на …» в карточке фида", () => {
     const g = html(createElement(FeedPage, { mid: HOFF, domain: "hoff.ru", feed, index: 0, total: 1, svezhest: shops.svezhest, now: new Date("2026-12-29T09:10:00Z") }));

@@ -11,7 +11,7 @@ const iso = (hoursAgo: number): string => new Date(NOW.getTime() - hoursAgo * 3_
 const svezhest = { fidy: iso(0.3), tovary: iso(3), fidy_stale_after_h: 3, tovary_stale_after_h: 26, ustarel: false };
 
 // Числа — из сверки c3 (раздел 2, снимок 16:07): 10 магазинов, 50 253 товара, «Модель есть» 2 663. v_nalichii = null — фид наличие не отдаёт.
-const RAW_SHOPS: Omit<Magazin, "sostoyaniya">[] = [
+const RAW_SHOPS: Omit<Magazin, "sostoyaniya" | "pusto">[] = [
   { id: 101, domain: "hoff.ru", tovarov: 23009, aktivnyh: 16774, v_nalichii: null, model_est: 0, ne_godny: 7356, obnovlen: iso(3), status: "Карантин", fidov: 1, ssylka_sait: "https://hoff.ru" },
   { id: 102, domain: "tvoydom.ru", tovarov: 11750, aktivnyh: 11727, v_nalichii: 6852, model_est: 740, ne_godny: 4010, obnovlen: iso(3), status: "Успех", fidov: 1, ssylka_sait: "https://tvoydom.ru" },
   { id: 103, domain: "divan.ru", tovarov: 9975, aktivnyh: 6629, v_nalichii: 6583, model_est: 1805, ne_godny: 6346, obnovlen: iso(2.5), status: "Успех", fidov: 2, ssylka_sait: "https://divan.ru" },
@@ -23,7 +23,7 @@ const RAW_SHOPS: Omit<Magazin, "sostoyaniya">[] = [
   { id: 110, domain: "gipfel.ru", tovarov: 96, aktivnyh: 69, v_nalichii: 69, model_est: 0, ne_godny: 88, obnovlen: iso(2.4), status: "Успех", fidov: 1, ssylka_sait: "https://gipfel.ru" },
   { id: 106, domain: "h-f-l.ru", tovarov: 3, aktivnyh: 0, v_nalichii: 0, model_est: 0, ne_godny: 3, obnovlen: iso(24 * 56), status: "Давно не обновлялся", fidov: 1, ssylka_sait: null },
 ];
-export const SHOPS: Magazin[] = RAW_SHOPS.map((m) => ({ ...m, sostoyaniya: { model_est: m.model_est, goden: Math.max(0, m.tovarov - m.model_est - m.ne_godny), ne_goden: m.ne_godny, ne_nuzhna: 0 } }));
+export const SHOPS: Magazin[] = RAW_SHOPS.map((m) => ({ ...m, pusto: m.aktivnyh === 0, sostoyaniya: { model_est: m.model_est, goden: Math.max(0, m.tovarov - m.model_est - m.ne_godny), ne_goden: m.ne_godny, ne_nuzhna: 0 } }));
 
 type Tpl = { name: string; art: string; price: number; nal: Tovar["nalichie"]; st: StadiyaStatus[]; sost: Sostoyanie; why: string | null; note?: string; color: string };
 // Строки макета: модель есть · очередь · поворот · нет габаритов · ковёр · нет в наличии · нет фото; восьмая — «Модель есть» с замечанием (сверка c3, п. 3).
@@ -47,7 +47,7 @@ function product(mid: number, i: number, feedCount: number, pool: Tpl[]): Tovar 
   return {
     vozrast_v_etape_dnej: null, id: `${mid}_${ext}`, nazvanie: i < pool.length ? t.name : `${t.name} № ${i}`, artikul: i < pool.length ? t.art : ext, cena: t.price + (i < pool.length ? 0 : (i % 40) * 10),
     preview: t.st[1] === "net" ? null : pic(t.color), fid: `${mid}-${(i % feedCount) + 1}`, nalichie: t.nal,
-    put3d: STADII.map((stadiya, k) => ({ stadiya, status: t.st[k] ?? "ne_doshel", tekst: null, dnej: null })), sostoyanie: t.sost, prichina: t.why, zamechanie: t.note ?? null, ssylka_sait: `https://example.test/p/${ext}`,
+    put3d: STADII.map((stadiya, k) => ({ stadiya, status: t.st[k] ?? "ne_doshel", tekst: null, kogda: null })), sostoyanie: t.sost, prichina: t.why, zamechanie: t.note ?? null, ssylka_sait: `https://example.test/p/${ext}`,
   };
 }
 
@@ -72,7 +72,7 @@ export function fidy(mid: number): Fid[] {
     const prinyato = quarantine ? 11131 : base;
     return {
       id: `${mid}-${i + 1}`, url: null, zagruzhen: shop.obnovlen, poslednij_uspeshnyj: { kogda: iso(27), prinyato: quarantine ? 16774 : base },
-      raspisanie: null, prinuditelno: false, prinyat_dostupno: false, bylo: quarantine ? 16774 : base, itog: shop.status === "Карантин" ? "shrunk" : shop.status === "Давно не обновлялся" ? "stale" : "ok", karantin: quarantine, magazin: mid, vzyato: base, prinyato,
+      raspisanie: "каждый день в 10:40 по Лондону; загрузка: через ≈1 ч после старта", sleduyushchij_start: new Date(NOW.getTime() + 25_700_000).toISOString(), fajl: { data_fajla: "2026-12-29T13:12:00Z", offerov: base, sostoyanie: "fresh" }, prinuditelno: false, prinyat_dostupno: false, bylo: quarantine ? 16774 : base, itog: shop.status === "Карантин" ? "shrunk" : shop.status === "Давно не обновлялся" ? "stale" : "ok", karantin: quarantine, magazin: mid, vzyato: base, prinyato,
       dolya_pct: quarantine ? 66 : 100, porog_pct: 70, tovarov: base,
       istoriya: Array.from({ length: 30 }, (_, d) => ({
         data: new Date(NOW.getTime() - (29 - d) * 86_400_000).toISOString().slice(0, 10), prinyato: d === 29 ? prinyato : 16774 - (d % 3) * 120,
@@ -111,7 +111,7 @@ export function queryTovary(mid: number, q: ListQuery) {
 
 export const zaglushkiApi: Api = {
   magaziny: async () => ({
-    svezhest, itogo: { tovarov: 50253, model_est: 2663, trebuyut_vnimaniya: SHOPS.filter((s) => s.status === "Карантин" || s.status === "Давно не обновлялся").length }, magaziny: SHOPS,
+    svezhest, itogo: { tovarov: 50253, model_est: 2663, trebuyut_vnimaniya: SHOPS.filter((s) => s.status === "Карантин" || s.status === "Давно не обновлялся").length }, magaziny: SHOPS, fidy_bez_magazina: [{ fid: "e2fccbea46", offerov: 0, data_fajla: null }],
   }),
   tovary: async (mid, q) => queryTovary(mid, q),
   fidy: async (mid) => ({ svezhest, fidy: fidy(mid) }),
