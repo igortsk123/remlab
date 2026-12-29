@@ -125,6 +125,16 @@ def test_smena_razmera_posredi_dnya_ne_obnulyaet_chasy():
     assert sn2['mash_nakopl']['stavka_chas'] == 1.472
 
 
+def test_zasev_nakoplennogo_posredi_dnya_i_dalshe_kopitsya():
+    """Бота ставят в 17:00 после смены размера: заседом записали 12,5 долл.; обход в 18:00 прибавляет час по ставке, а не пересчитывает от нового старта."""
+    t_prev = datetime(2026, 12, 28, 17, 0, tzinfo=timezone.utc)
+    prev = SN.zasev(None, 12.5, 1.472, t_prev)
+    assert prev['v'] == SN.VERSIYA and prev['mash_nakopl']['usd'] == 12.5
+    vm32 = dict(VM, razmer='Standard_D32as_v5', start='2026-12-28T16:50:00Z')
+    sn = SN.sobrat(prev, SCHET, [vm32], GPT, T0)
+    assert abs(sn['servisy']['Virtual Machines']['dni']['2026-12-28']['usd'] - (12.5 + 1.472)) < 0.01
+
+
 def test_mashina_bez_ceny_ne_vydumyvaem():
     sn = SN.sobrat(None, SCHET, [VM_NOCENY], GPT, T0)
     assert sn['mashiny_bez_ceny'] == ['gpu-x']

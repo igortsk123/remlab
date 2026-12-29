@@ -315,8 +315,22 @@ def zapisat(put: str, sn: dict) -> None:
         raise
 
 
+def zasev(prev: dict | None, usd: float, stavka_chas: float, now: datetime) -> dict:
+    """Разовая запись накопленного расхода машин за сегодня (когда бот ставят посреди дня и машина меняла размер: журнал не отдаёт время перезапуска).
+    `usd` — сколько машины потратили с 00:00 UTC до `now` (часы × цена по каждому размеру), `stavka_chas` — цена часа сейчас."""
+    sn = dict(prev or {'v': VERSIYA, 'sobrano': None, 'servisy': {}, 'rabotaet': [], 'dni': [], 'dni_raschet': {}})
+    sn['mash_nakopl'] = {'den': now.astimezone(timezone.utc).strftime('%Y-%m-%d'), 'ts': utc_stroka(now), 'usd': round(float(usd), 4), 'stavka_chas': round(float(stavka_chas), 4)}
+    return sn
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if '--zasev' in argv:                 # --zasev <долл. за сегодня> <цена часа сейчас>: только запись в файл снимка, в Azure не ходит
+        i = argv.index('--zasev')
+        sn = zasev(chitat(SNIMOK_FAJL), float(argv[i + 1].replace(',', '.')), float(argv[i + 2].replace(',', '.')), datetime.now(timezone.utc))
+        zapisat(SNIMOK_FAJL, sn)
+        print('zasev: mash_nakopl=%s' % sn['mash_nakopl'])
+        return 0
     if '--once' not in argv:
         print(__doc__)
         return 0
