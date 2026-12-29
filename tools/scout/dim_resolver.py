@@ -34,6 +34,7 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bath_dims  # noqa: E402 — размеры сантехники (T-20261208-20)
+import dim_shop_rules as DSR  # noqa: E402 — правила размеров по магазинам, данные rules/razmery-pravila-magazinov.json (Z236; все выключены)
 PRIORS_PATH = os.environ.get('SCOUT_PRIORS_PATH') or os.path.join(HERE, 'unit-priors.json')  # env — для селфтестов в CI без данных вне git
 LEARN_MM_SHARE = 0.30   # доля значений >400 в группе, после которой группа считается мм-группой
 LEARN_MIN_N = 8         # меньше наблюдений — приор не строим (шум)
@@ -594,13 +595,56 @@ def role_max(role: str | None, dim: str) -> float:
     return ROLE_MAX_CM.get(role or '', 400.0)
 
 
-def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | None = None, passport: dict | None = None):
+_SPLIT_TABLE = re.compile(r'(?<![\d.,])(\d{2,3}(?:[.,]\d)?)\s*\+\s*(\d{2,3}(?:[.,]\d)?)\s*[xхXХ×*]\s*(\d{2,3}(?:[.,]\d)?)\s*[xхXХ×*]\s*(\d{2,3}(?:[.,]\d)?)')
+
+
+def shop_rule_dims(mid: int, role: str | None, name: str, params: dict, force=None):
+    """Правила размеров по магазинам (`rules/razmery-pravila-magazinov.json`, Z236) → ({ось: (см, evidence)}, id правила) или None — правило молчит.
+    Включённых правил нет (всё выключено по умолчанию) — всегда None. Правило применяется только когда ВСЕ нужные поля есть и числа правдоподобны для роли.
+    Значения — из полей карточки магазина (`source` param), поэтому форма и приёмка считают их измеренными, а не выведенными (не `shape_rule:*`)."""
+    for rid, r in DSR.active(force).items():
+        if r['tip'] == 'ne_brat_trojku' or not DSR.applies_to(r, mid, role) or not DSR.model_ok(r, params):
+            continue
+
+        def sane(ax, v):
+            return v is not None and role_min(role, ax) <= v <= role_max(role, ax) * 1.15
+        out: dict[str, tuple[float, dict]] = {}
+        if r['tip'] == 'osi_iz_poley':
+            for ax, key in r['osi'].items():
+                v = _param_cm(params, key)
+                if not sane(ax, v):
+                    out = {}
+                    break
+                out[ax] = (v, {'raw': v, 'unit': 'cm', 'source': 'param', 'unit_source': 'param', 'param_key': key, 'value_source': 'param', 'shop_rule': rid})
+        elif r['tip'] == 'razdvizhnoj_a_plus_b':
+            m = _SPLIT_TABLE.search(name or '')
+            if not m:
+                continue
+            a, b, c, d = (float(g.replace(',', '.')) for g in m.groups())
+            f = r['polya']
+            tol = float(r.get('dopusk_cm', 1.0))
+            length, width, height = (_param_cm(params, f[k]) for k in ('dlina', 'shirina', 'vysota'))
+            if None in (length, width, height) or abs(length - (a + b)) > tol or abs(width - c) > tol or abs(height - d) > tol:
+                continue                                  # карточка не повторяет название (A+B = Длина, C = Ширина, D = Высота) — кому верить, неясно: молчим
+            if sane('w', a) and sane('d', width) and sane('h', height):
+                eyes = {'needs_eyes': True} if r.get('glazami') else {}
+                out = {'w': (a, {'raw': a, 'unit': 'cm', 'source': 'title', 'unit_source': 'title', 'shop_rule': rid, 'from': 'A+B×C×D: A — сложенный стол, B — вставка', **eyes}),
+                       'd': (width, {'raw': width, 'unit': 'cm', 'source': 'param', 'unit_source': 'param', 'param_key': f['shirina'], 'value_source': 'param', 'shop_rule': rid, **eyes}),
+                       'h': (height, {'raw': height, 'unit': 'cm', 'source': 'param', 'unit_source': 'param', 'param_key': f['vysota'], 'value_source': 'param', 'shop_rule': rid, **eyes})}
+        if out:
+            return out, rid
+    return None
+
+
+def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | None = None, passport: dict | None = None, shop_rules=None):
     """→ (dims {w,d,h,len,dia → см|None}, evidence {dim: {raw,unit,source}}, source_summary).
     `passport` — необязательно: {ось: см} паспорта модели; значение оси из ПРАВИЛА парсера (Z308), отличающееся от паспорта
-    больше `dopusk_pasport` правила, не принимается (ось остаётся пустой, evidence `rule-rejected-passport`). Без паспорта — как есть."""
+    больше `dopusk_pasport` правила, не принимается (ось остаётся пустой, evidence `rule-rejected-passport`). Без паспорта — как есть.
+    `shop_rules` — только для сухого прогона/тестов (`None` — как в файле правил, где всё выключено; 'all' — все правила; {id,…} — названные)."""
     if role in bath_dims.BATH_ROLES:
         return bath_dims.parse(name, desc, role)     # сантехника: размер только в названии и описании
-    tnums = title_numbers(name)
+    skip_t = DSR.skip_title(mid, role, name, shop_rules)   # R1 (tvoydom «разобранный»): тройка названия — упаковка, не берём
+    tnums = set() if skip_t else title_numbers(name)
     priors = _priors()
     dims: dict[str, float | None] = {}
     evidence: dict[str, dict] = {}
@@ -614,11 +658,11 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
     keys_by_dim = dim_keys_for(mid, role, params)
     has_params = any(params.get(k) and not ambiguous_value(params.get(k))
                      for ks in keys_by_dim.values() for k in ks)
-    tdims = title_dims(role, name) if not has_params else {}
+    tdims = title_dims(role, name) if not has_params and not skip_t else {}
     # ТРОЙКА «Ш×Г×В» В НАЗВАНИИ — АВТОРИТЕТ ПО ОСЯМ (03.09): параметры магазинов называют оси
     # непоследовательно (у tvoydom «Длина» — то фасад, то глубина), а порядок чисел в названии RU-карточек
     # стабилен. Значения из названия — см (title_numbers); единица параметров при этом не трогается.
-    ttriple = title_dims(role, name) if _title_triple.search(name or '') and len([g for g in _title_triple.search(name or '').groups() if g]) == 3 else {}
+    ttriple = title_dims(role, name) if not skip_t and _title_triple.search(name or '') and len([g for g in _title_triple.search(name or '').groups() if g]) == 3 else {}
     for dim, keys in keys_by_dim.items():
         raw, key_used, val_str = None, None, ''
         if dim in ttriple and dim in ('w', 'd', 'h'):
@@ -799,6 +843,12 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         dims['h'] = sph[0]
         evidence['h'] = {'raw': sph[0], 'unit': 'cm', 'source': 'shape_rule:sphere', 'from': sph[1]}
         counts['shape-sphere'] = counts.get('shape-sphere', 0) + 1
+    sr = shop_rule_dims(mid, role, name, params, shop_rules)
+    if sr:
+        for ax, (v, ev) in sr[0].items():
+            dims[ax] = v
+            evidence[ax] = ev
+        counts['shop-rule'] = counts.get('shop-rule', 0) + 1
     summary = ' '.join(f'{k}:{v}' for k, v in sorted(counts.items())) or None
     return dims, evidence, summary
 
@@ -884,7 +934,7 @@ def rules_fingerprint() -> str:
         return x if isinstance(x, (str, int, float, bool)) or x is None else str(x)
     # Пороги правдоподобия тоже меняют `geometry_hash` (Н2б/Н2в/Н4, 23.10: высота у 259 плоских светильников) — в отпечатке
     on = parser_rules()          # выключенные правила отпечаток не меняют (рубильник выкл = прежняя геометрия); включил — отпечаток меняется
-    blob = json.dumps(norm({**({'parser_rules': on} if on else {}), 'dim': DIM_KEYS, 'shop': SHOP_DIM_KEYS, 'comp': COMPOSITE_KEYS,
+    fp = ({**({'parser_rules': on} if on else {}), 'dim': DIM_KEYS, 'shop': SHOP_DIM_KEYS, 'comp': COMPOSITE_KEYS,
                             'max': ROLE_MAX_CM, 'max_h': ROLE_MAX_H_CM, 'min': MIN_CM, 'min_h': ROLE_MIN_H_CM,
                             'pendant': PENDANT_MAX_CM, 'sphere': [sorted(SPHERE_ROLES), SPHERE_RX.pattern, SPHERE_WD_TOL],
                             'drop': [DROP_RANGE.pattern, DROP_CHAIN_KEY, DROP_ADJ_KEY], 'transformer': [SLEEP_IN_FEED, SLEEP_MIN_LEN, FORWARD_MECH, NOT_TRANSFORMER.pattern, TRANSFORMER_COEF,
@@ -893,8 +943,11 @@ def rules_fingerprint() -> str:
                             'title': _title_triple.pattern, 'min_d': ROLE_MIN_D_CM, 'format': FORMAT_WH,
                             'flat': [FLAT_FACE_SHOPS, FLAT_WALL_ROLES, FLAT_THIN_TRIPLE.pattern, FLAT_TITLE_NUMS.pattern, FLAT_FACE_MIN,
                                      FLAT_MATCH_CM],
-                            'one_hz': [ONE_HZ_SHOPS, ONE_HZ_ROLES], 'prior_by_key_home': PRIOR_BY_KEY_HOME}),
-                      sort_keys=True, ensure_ascii=False)
+                            'one_hz': [ONE_HZ_SHOPS, ONE_HZ_ROLES], 'prior_by_key_home': PRIOR_BY_KEY_HOME})
+    sig = DSR.signature()      # Z236: ВКЛЮЧЁННЫЕ правила размеров по магазинам; нет включённых — ключа нет, отпечаток прежний
+    if sig:
+        fp['shop_rules'] = sig
+    blob = json.dumps(norm(fp), sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
