@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Хук UserPromptSubmit для сессии директора на router (Z180-n13г, владелец 29.12 06:40 «все 7 тем, ведущие отвечают сами»).
+
+Слово владельца из темы группы приходит в сессию директора тегом <channel source="telegram" chat_id=… message_id=… user=… message_thread_id=…>слова</channel>.
+Хук находит такие теги и ОДНОЙ командой napr-vhod передаёт слово ведущему направления (текст и фото — само; голос — только напоминание: файл
+скачивает инструмент download_attachment, хук токен не читает). В контекст директора кладёт строку, что передано и кому, — отвечать самому не надо.
+
+Тема General (нет message_thread_id) и личный чат — не трогает. Тема не включена / чужой чат — napr-vhod ответит кодом 3, хук молчит (слово директора).
+Повтор того же сообщения napr-vhod не удваивает (запись входа по чату и сообщению). Сбой хука не останавливает приём промпта (всегда exit 0).
+
+Установка (директор, settings.json сессии на router):
+  "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 -I /home/pakar/igor/remlab/tools/direktor/napravleniya/napr-vhod-hook"}]}]}
+Отключить — убрать эту запись. Журнал вызовов (видно, срабатывает ли хук на сообщения канала): ~/.local/state/remlab/napr-vhod-hook.log.
+Окружение для проб: NAPR_VHOD_PUT (путь napr-vhod), NAPR_VHOD_HOOK_LOG, NAPR_ACK_WAIT (по умолчанию тут 15 с, не 180).
+"""
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+TEG = re.compile(r'<channel\s+([^>]*)>(.*?)</channel>', re.S)
+ATR = re.compile(r'([A-Za-z_][\w]*)="([^"]*)"')
+PUSTYE = {'', '(photo)', '(фото)'}          # подпись, которую плагин ставит сам, когда у фото нет текста
+TAJM = 90
+
+
+def zhurnal(stroka):
+    put = os.path.expanduser(os.environ.get('NAPR_VHOD_HOOK_LOG') or '~/.local/state/remlab/napr-vhod-hook.log')
+    try:
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        with open(put, 'a', encoding='utf-8') as f:
+            f.write(f'{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}\t{stroka}\n')
+    except OSError:
+        pass
+
+
+def teg_atributy(s):
+    return {k: html.unescape(v) for k, v in ATR.findall(s)}
+
+
+def peredat(a, tekst):
+    """→ (код, строка для директора). Один вызов napr-vhod."""
+    put = os.environ.get('NAPR_VHOD_PUT') or os.path.join(os.path.dirname(os.path.realpath(__file__)), 'napr-vhod')
+    cmd = [sys.executable, '-I', put] if not os.environ.get('NAPR_VHOD_PUT') else [os.environ['NAPR_VHOD_PUT']]
+    cmd += ['--thread', a['message_thread_id'], '--msg', a['message_id'], '--ot', a.get('user') or 'владелец', '--queue']
+    if a.get('chat_id'):
+        cmd += ['--chat', a['chat_id']]
+    if tekst:
+        cmd += ['--tekst', tekst]
+    if a.get('image_path'):
+        cmd += ['--foto', a['image_path']]
+    env = dict(os.environ)
+    env.setdefault('NAPR_ACK_WAIT', '15')
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=TAJM, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 99, f'не передано: {e}'
+    vyvod = ' '.join((p.stdout + ' ' + p.stderr).split())
+    return p.returncode, vyvod[-300:]
+
+
+def main():
+    try:
+        d = json.load(sys.stdin)
+    except Exception:  # noqa: BLE001
+        return 0
+    prompt = d.get('prompt') or ''
+    stroki, vyzovov = [], 0
+    for m in TEG.finditer(prompt):
+        a = teg_atributy(m.group(1))
+        tekst = html.unescape(m.group(2)).strip()
+        if not a.get('message_thread_id') or not a.get('message_id', '').lstrip('-').isdigit():
+            continue                                                       # General, личный чат, не сообщение владельца
+        if a.get('attachment_kind') and not a.get('image_path'):
+            golos = a['attachment_kind'] in ('voice', 'audio', 'video_note')
+            stroki.append(f'{"ГОЛОС" if golos else "ВЛОЖЕНИЕ (" + a["attachment_kind"] + ")"} из темы (поток {a["message_thread_id"]}, сообщение {a["message_id"]}): хук такое не передаёт — скачай '
+                          f'download_attachment(file_id={a.get("attachment_file_id", "?")}) и вызови napr-vhod --thread {a["message_thread_id"]} --msg {a["message_id"]} --queue '
+                          f'{"--golos" if golos else "--foto"} ФАЙЛ{" (и --tekst подпись, если есть)" if tekst else ""}. Если тема не включена (napr-vhod код 3) — слово твоё.')
+            zhurnal(f'vlozhenie\tkind={a["attachment_kind"]}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}')
+            continue
+        if tekst in PUSTYE and not a.get('image_path'):
+            continue
+        vyzovov += 1
+        rc, vyvod = peredat(a, '' if tekst in PUSTYE else tekst)
+        zhurnal(f'rc={rc}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}')
+        if rc == 3:
+            continue                                                       # не направление — слово директора
+        if rc in (0, 17):
+            stroki.append(f'ПЕРЕДАНО ВЕДУЩЕМУ (napr-vhod, хук): тема {a["message_thread_id"]}, сообщение {a["message_id"]} — {vyvod}. Сам владельцу НЕ отвечай: ведущий ответит в эту же тему.'
+                          + (' (код 17 — приём не подтверждён в срок; слово в окне, повторять не надо)' if rc == 17 else ''))
+        else:
+            stroki.append(f'НЕ ПЕРЕДАНО ведущему (napr-vhod код {rc}): тема {a["message_thread_id"]}, сообщение {a["message_id"]} — {vyvod}. Передай вручную командой napr-vhod или ответь сам.')
+    if not vyzovov and not stroki:
+        zhurnal(f'net-slov\ttegov={len(TEG.findall(prompt))}')
+    if stroki:
+        print('=== napr-vhod-hook (слово владельца из темы группы) ===')
+        for s in stroki:
+            print(s)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001  — хук не должен ронять приём промпта
+        print(f'napr-vhod-hook: сбой {type(e).__name__}', file=sys.stderr)
+    sys.exit(0)
