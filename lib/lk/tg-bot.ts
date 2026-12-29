@@ -5,7 +5,8 @@
 
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { TG_CODE_MINUTES, bindTgContact, issueTgCode, tgPhoneOfChat, type Sender } from "@/lib/lk/login-code";
+import { adminPhones, issueAdminCode } from "@/lib/admin/login";
+import { TG_CODE_MINUTES, bindTgContact, issueTgCode, tgPhoneOfChat, type IssueOutcome, type Sender } from "@/lib/lk/login-code";
 import { LK_BOT_NAME } from "@/lib/lk/bot-name";
 import { normalizePhone } from "@/lib/lk/phone";
 
@@ -74,6 +75,19 @@ const BOT_IP = "tg-bot";
 
 const codeText = (head: string) => (code: string) =>
   `${head} Ваш код для входа: ${code}\nВведите его на сайте — он действует ${TG_CODE_MINUTES} минут.\nОкно входа закрыли? Откройте сайт и нажмите ${SITE_BUTTON}.`;
+const adminCodeText = (head: string) => (code: string) =>
+  `${head} Ваш код для входа в «Админ»: ${code}\nВведите его на сайте — он действует ${TG_CODE_MINUTES} минут.\nОкно входа закрыли? Откройте сайт и нажмите ${SITE_BUTTON}.`;
+
+/**
+ * Выпустить код по номеру человека: номер в `ADMIN_PHONES` — код входа в «Админ» (`issueAdminCode`, тот же путь, что у кнопки на сайте); иначе — сотруднику кабинета (`issueTgCode`).
+ * Номер и администратор, и сотрудник — ОДИН код, админский (как в `/api/lk/login/verify`, где админский вход приоритетнее). Исход «не ушёл» для бота один и тот же при любой причине.
+ */
+function issueCodeFor(phone: string, send: Sender, head: string): Promise<IssueOutcome> {
+  return adminPhones().has(phone)
+    ? issueAdminCode(phone, send, BOT_IP, adminCodeText(head), HIDE)
+    : issueTgCode(phone, send, BOT_IP, codeText(head), HIDE);
+}
+
 /** Код не ушёл: нет сотрудника с доступом, вход закрыт, бот без ключа или код только что слали. Одно и то же для всех причин — по тексту не видно, какая. */
 const noCodeText = (head: string) =>
   `${head}\nКод придёт сюда, когда вы нажмёте ${SITE_BUTTON} на сайте. Если код уже приходил — он выше в этом чате.`;
@@ -96,14 +110,14 @@ export async function handleLkUpdate(raw: unknown, send: Sender): Promise<void> 
       return;
     }
     await bindTgContact(phone, chat.id);
-    const out = await issueTgCode(phone, send, BOT_IP, codeText("Готово."), HIDE);
+    const out = await issueCodeFor(phone, send, "Готово.");
     if (out !== "issued") await send(chat.id, noCodeText("Готово. Номер запомнили."), HIDE);
     return;
   }
   if (typeof m.text === "string" && m.text.startsWith("/start")) {
     const phone = await tgPhoneOfChat(chat.id);
     if (phone) {
-      const out = await issueTgCode(phone, send, BOT_IP, codeText("Вы подключены."), HIDE);
+      const out = await issueCodeFor(phone, send, "Вы подключены.");
       if (out !== "issued") await send(chat.id, noCodeText("Вы подключены."), HIDE);
       return;
     }

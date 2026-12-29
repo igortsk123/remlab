@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { CODE_RE, TG_CODE_MINUTES, TG_LIVE_CODES, TG_RESEND_SEC, tgChatOf, type CodeRequest, type Sender } from "@/lib/lk/login-code";
+import { CODE_RE, TG_CODE_MINUTES, TG_LIVE_CODES, TG_RESEND_SEC, tgChatOf, type CodeRequest, type IssueOutcome, type Sender } from "@/lib/lk/login-code";
 import { maskPhone, normalizePhone } from "@/lib/lk/phone";
 import { DAY_FAILS_MAX, DAY_LOCK_MINUTES, clearPair, ipKey, isLocked, newCode, recordDay, recordFail, tag, type LoginKind } from "@/lib/login/engine";
 import { safeEqual } from "@/lib/safe-equal";
@@ -96,20 +96,62 @@ export async function verifyAdminCode(
   const who = whoOf(isAdmin, phone);
   const ipk = ipKey(ip);
   if (await isLocked(who, ipk, kind)) return { ok: false, reason: "locked" };
-  let ok = false;
+  let matched: LoginKind | null = null;   // какой код подошёл на самом деле — только во внутренний журнал, ответ сайта этого не говорит
   if (isAdmin) {
     // Одно поле кода (Z177-n53): сперва заявленный вид, потом другой — без записи ошибки; ошибка пишется один раз, ниже, по заявленному виду.
-    ok = (await adminCodeMatches(kind, phone, code, who, env)) || (await adminCodeMatches(kind === "perm" ? "tg" : "perm", phone, code, who, env));
+    const other: LoginKind = kind === "perm" ? "tg" : "perm";
+    matched = (await adminCodeMatches(kind, phone, code, who, env)) ? kind : (await adminCodeMatches(other, phone, code, who, env)) ? other : null;
   }
-  if (ok) {
+  if (matched) {
     await clearPair(who, ipk, kind);
-    await audit("admin.login", { phone: maskPhone(phone), kind }, maskPhone(phone));
+    await audit("admin.login", { phone: maskPhone(phone), kind: matched, declared: kind }, maskPhone(phone));
     return { ok: true, phone };
   }
   const pairLocked = await recordFail(who, ipk, kind);
   // Суточный потолок — для любого телефона (иначе после 50 ошибок настоящий номер отвечает 429, чужой 401, и номер админа различим); в журнал — только для настоящего админа.
   const dayLocked = await recordDay(who, isAdmin ? () => audit("admin.login.flood", { phone: maskPhone(phone), fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES }, maskPhone(phone)) : async () => undefined);
   return { ok: false, reason: pairLocked || dayLocked ? "locked" : "bad" };
+}
+
+/** Итог выпуска кода администратору; тот же набор, что у кабинета (`IssueOutcome`). Снаружи, в ответе сайта, по нему ничего не видно. */
+export type AdminIssueOutcome = IssueOutcome;
+
+/**
+ * Выпуск кода входа в «Админ» — ОДИН путь и для кнопки на сайте (`requestAdminCode`), и для бота (свой контакт, /start подключённого чата; Z177-n53).
+ * Телефон в `ADMIN_PHONES` → вход не закрыт → бот подключён → не чаще раза в `TG_RESEND_SEC` → не больше `TG_LIVE_CODES` живых → код уходит в чат.
+ * Проверка «недавно» и вставка — под замком на человека (сайт и бот в один миг не выпустят два кода). `text(code)` — текст; `markup` — клавиатура бота.
+ */
+export async function issueAdminCode(
+  phoneRaw: unknown,
+  send: Sender,
+  ip: string,
+  text: (code: string) => string,
+  markup?: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<AdminIssueOutcome> {
+  const phone = normalizePhone(phoneRaw);
+  if (!phone || !adminPhones(env).has(phone)) return "no_staff";
+  const who = whoOf(true, phone);
+  if (await isLocked(who, ipKey(ip), "tg")) return "locked";
+  const chat = await tgChatOf(phone);
+  if (chat === null) return "no_chat";
+  const code = newCode();
+  const h = sign("tg", phone, code, env);
+  if (!h) return "no_key";
+  const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
+  const made = await db().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(2026122902, hashtext(${who}))`);
+    const recent = await tx.execute(sql`
+      select 1 from admin_login_codes where who = ${who} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC}) limit 1`);
+    if ((recent as unknown as unknown[]).length > 0) return false;
+    await tx.execute(sql`update admin_login_codes set used_at = now() where who = ${who} and used_at is null
+      and id not in (select id from admin_login_codes where who = ${who} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
+    await tx.execute(sql`insert into admin_login_codes (who, code_hash, expires_at) values (${who}, ${h}, ${expires})`);
+    return true;
+  });
+  if (!made) return "recent";
+  await send(chat, text(code), markup).catch(() => false);
+  return "issued";
 }
 
 /**
@@ -123,24 +165,6 @@ export async function requestAdminCode(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CodeRequest> {
   if (!send) return "no_bot";
-  const phone = normalizePhone(phoneRaw);
-  if (!phone || !adminPhones(env).has(phone)) return "sent";
-  const who = whoOf(true, phone);
-  if (await isLocked(who, ipKey(ip), "tg")) return "sent";
-  const chat = await tgChatOf(phone);
-  if (chat === null) return "sent";
-  const [recent] = await rows<{ n: number }>(sql`
-    select count(*)::int as n from admin_login_codes where who = ${who} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC})`);
-  if ((recent?.n ?? 0) > 0) return "sent";
-  const code = newCode();
-  const h = sign("tg", phone, code, env);
-  if (!h) return "sent";
-  const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
-  await db().transaction(async (tx) => {
-    await tx.execute(sql`update admin_login_codes set used_at = now() where who = ${who} and used_at is null
-      and id not in (select id from admin_login_codes where who = ${who} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
-    await tx.execute(sql`insert into admin_login_codes (who, code_hash, expires_at) values (${who}, ${h}, ${expires})`);
-  });
-  await send(chat, `Код для входа в «Админ» RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`).catch(() => false);
+  await issueAdminCode(phoneRaw, send, ip, (code) => `Код для входа в «Админ» RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`, undefined, env);
   return "sent";
 }

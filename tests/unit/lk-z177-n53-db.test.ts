@@ -478,4 +478,149 @@ describe.skipIf(!URL)("Z177-n53: вход через бота и одно пол
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ ok: true, next: "/admin/partners" });
   });
+
+  // ---------- 5. администратор: код входа в «Админ» сразу после контакта и /start (приёмка c2) ----------
+  const ADMIN_MSG = /Ваш код для входа в «Админ»: (\d{6})\n/;
+  const adminCodeMsgs = (chat: number) => sent.filter((x) => x.chat_id === chat && ADMIN_MSG.test(x.text));
+  const adminCodeOf = (chat: number): string => ADMIN_MSG.exec(adminCodeMsgs(chat).at(-1)?.text ?? "")![1]!;
+  const adminCodes = async () => Number((await pg`select count(*)::int as n from admin_login_codes where who like 'a:%'`)[0]!.n);
+  const staffCodes = async () => Number((await pg`select count(*)::int as n from lk_login_codes`)[0]!.n);
+  const ageAdmin = () => pg`update admin_login_codes set created_at = now() - interval '61 seconds' where who like 'a:%'`;
+  const NEUTRAL = /^Готово\. Номер запомнили\./;
+
+  it("админ: свой контакт → ровно ОДИН код входа в «Админ», текст по заданию, кнопка убрана; код входит; сотруднику кабинета кода нет", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    await share(phone, chat);
+    expect(await adminCodes()).toBe(1);
+    expect(await staffCodes()).toBe(0);
+    expect(botTo(chat)).toHaveLength(1);
+    const m = adminCodeMsgs(chat)[0]!;
+    expect(m.text).toMatch(/^Готово\. Ваш код для входа в «Админ»: \d{6}\n/);
+    expect(m.text).toContain("10 минут");
+    expect(m.text).toContain("«Получить код в Телеграме»");
+    expect(m.reply_markup).toEqual({ remove_keyboard: true });
+    const [row] = await pg`select code_hash, who, extract(epoch from expires_at - created_at)::float as ttl from admin_login_codes where who like 'a:%'`;
+    expect(row!.code_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Math.round(row!.ttl)).toBe(600);
+    const code = adminCodeOf(chat);
+    expect((await adminEnter(phone, code, "tg")).status).toBe(200);
+    expect((await adminEnter(phone, code, "tg")).status).toBe(401);   // разовый
+  });
+
+  it("админ: повтор контакта в TG_RESEND_SEC — нового кода нет, ответ нейтральный и тот же, что у неизвестного номера; через минуту — новый", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    await share(phone, chat);
+    await share(phone, chat);
+    await share(phone, chat);
+    expect(await adminCodes()).toBe(1);
+    const repl = botTo(chat).slice(1);
+    expect(repl).toHaveLength(2);
+    const ghostChat = newChat();
+    await share(newPhone(), ghostChat);   // не админ и не сотрудник
+    for (const r of repl) {
+      expect(r.text).toMatch(NEUTRAL);
+      expect(r.text).not.toMatch(/\d{6}/);
+      expect(r).toEqual({ ...botTo(ghostChat)[0]!, chat_id: chat });   // по тексту не видно, администратор ли номер
+    }
+    await ageAdmin();
+    await share(phone, chat);
+    expect(await adminCodes()).toBe(2);
+    expect(adminCodeMsgs(chat)).toHaveLength(2);
+  });
+
+  it("админ: /start подключённого чата — без запроса номера, код входа в «Админ»; повторный /start сразу — «Вы подключены» без кода", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    await pg`insert into lk_tg_contacts (phone, chat_id) values (${phone}, ${chat})`;
+    await start(chat);
+    const first = botTo(chat);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.text).toMatch(/^Вы подключены\. Ваш код для входа в «Админ»: \d{6}\n/);
+    expect(JSON.stringify(first[0]!.reply_markup ?? {})).not.toContain("request_contact");
+    expect(await adminCodes()).toBe(1);
+    await start(chat);
+    const second = botTo(chat)[1]!;
+    expect(second.text).toMatch(/^Вы подключены\.\nКод придёт сюда/);
+    expect(second.text).not.toMatch(/\d{6}/);
+    expect(await adminCodes()).toBe(1);
+    const ghostChat = newChat();
+    await share(newPhone(), ghostChat);
+    await start(ghostChat);
+    expect(second).toEqual({ ...botTo(ghostChat).at(-1)!, chat_id: chat });   // «Вы подключены» — тот же текст у обычного подключённого
+    expect((await adminEnter(phone, adminCodeOf(chat), "tg")).status).toBe(200);
+  });
+
+  it("админ: чужой контакт (user_id не совпал) — ничего: номер не запомнен, кода нет", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    await share(phone, chat, chat + 1);
+    expect(await adminCodes()).toBe(0);
+    expect(await pg`select 1 from lk_tg_contacts where phone = ${phone}`).toHaveLength(0);
+    expect(botTo(chat)[0]!.text).toContain("Поделитесь своим номером");
+  });
+
+  it("админ закрыт (суточный потолок) или бот без ключа — нейтральный ответ, кода нет", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    const who = `a:${(await import("@/lib/login/engine")).tag("admin-phone", phone)}`;
+    await pg`insert into lk_login_fails (who, ip_hash, kind, fails, locked_until) values (${who}, '*', 'day', 0, now() + interval '1 hour')`;
+    await share(phone, chat);
+    expect(await adminCodes()).toBe(0);
+    expect(botTo(chat)).toHaveLength(1);
+    expect(botTo(chat)[0]!.text).toMatch(NEUTRAL);
+  });
+
+  it("номер и админ, и сотрудник партнёра: ОДИН код — админский (как в /api/lk/login/verify, где админский вход приоритетнее); кнопка на сайте и бот делят счёт", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = phone;
+    await partner(P + "z", phone);
+    await share(phone, chat);
+    expect(await adminCodes()).toBe(1);
+    expect(await staffCodes()).toBe(0);
+    expect(botTo(chat)).toHaveLength(1);
+    const code = adminCodeOf(chat);
+    const r = await enter(phone, code, "tg");   // вход партнёра по номеру администратора → «Админ»
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true, next: "/admin/partners" });
+    // сайт «Админ» и бот в один миг — один код
+    const p2 = newPhone();
+    const c2 = newChat();
+    process.env.ADMIN_PHONES = p2;
+    await pg`insert into lk_tg_contacts (phone, chat_id) values (${p2}, ${c2})`;
+    await Promise.all([adminAsk(p2), share(p2, c2), start(c2), adminAsk(p2)]);
+    expect(await adminCodes()).toBe(2);   // первый (phone) + один у p2
+    expect(sent.filter((x) => x.chat_id === c2 && /: \d{6}\n/.test(x.text))).toHaveLength(1);
+  });
+
+  it("не-админ — как раньше: сотрудник получает код кабинета (не «Админ»), живых кодов администратора нет; сайт «Админ» отвечает «sent» всем", async () => {
+    const phone = newPhone();
+    const chat = newChat();
+    process.env.ADMIN_PHONES = newPhone();   // админ — другой человек
+    await partner(P + "y", phone);
+    await share(phone, chat);
+    expect(await staffCodes()).toBe(1);
+    expect(await adminCodes()).toBe(0);
+    expect(codeMsgs(chat)).toHaveLength(1);
+    expect(botTo(chat)[0]!.text).not.toContain("«Админ»");
+    expect(await (await adminAsk(phone)).json()).toEqual({ state: "sent" });
+  });
+
+  it("журнал «Админ»: у admin.login пишется фактический вид (какой код подошёл) и заявленный; ответ сайта одинаков", async () => {
+    const phone = newPhone();
+    process.env.ADMIN_PHONES = phone;
+    process.env.ADMIN_CODES = `${phone}:123456`;
+    const a = await adminEnter(phone, "123456", "tg");   // постоянный в поле «из бота»
+    expect(a.status).toBe(200);
+    const [log] = await pg`select detail from admin_audit_log where action = 'admin.login' order by id desc limit 1`;
+    expect(log!.detail).toMatchObject({ kind: "perm", declared: "tg" });
+    expect(JSON.stringify(log!.detail)).not.toContain(phone);
+  });
 });
