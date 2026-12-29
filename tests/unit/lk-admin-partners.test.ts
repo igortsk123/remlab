@@ -36,7 +36,7 @@ describe("«хватит на»", () => {
 
   it("нет остатка или нет заданий за 14 дней — прочерк; очень долго — «больше 2 лет»", () => {
     expect(leftLabel(0, 20)).toBe("—");
-    expect(leftLabel(50, 0)).toBe("—");
+    expect(leftLabel(50, 0)).toBe("нет данных");
     expect(leftLabel(10_000, 14)).toBe("больше 2 лет");
   });
 });

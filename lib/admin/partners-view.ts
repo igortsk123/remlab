@@ -18,9 +18,10 @@ export function statusOf(stopped: boolean, remaining: number, lastTopup: number,
   return "active";
 }
 
-/** «Хватит на»: остаток при темпе последних 14 дней. Нет темпа или нет остатка — прочерк, не выдумываем срок. */
+/** «Хватит на»: остаток при темпе последних 14 дней. Нет остатка — прочерк; нет темпа (14 дней без расхода) — «нет данных»: срок не выдумываем. */
 export function leftLabel(remaining: number, used14: number): string {
-  if (remaining <= 0 || used14 <= 0) return "—";
+  if (remaining <= 0) return "—";
+  if (used14 <= 0) return "нет данных";
   const days = remaining / (used14 / 14);
   if (days < 60) return `≈ ${Math.max(1, Math.round(days))} дн.`;
   const months = Math.round(days / 30);

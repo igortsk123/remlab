@@ -124,7 +124,7 @@ export type Summary = {
   name: string; stopped: boolean; stopReason: string; mode: "test" | "live";
   /** «Остановлен 29.12: причина …» / «Возвращён 30.12 (был остановлен 29.12: причина …)» — из журнала `partner.stop`/`partner.resume` (Z177-n49); null — не останавливали. */
   accessNote: string | null;
-  remaining: number; bought: number; boughtRub: number; waiting: number; waitingQty: number;
+  remaining: number; bought: number; /** Начислено всего (пакеты и ручные «+») — знаменатель «Остаток N из M». */ credited: number; /** Оплаченных по счетам планировок (без бесплатных тестов и компенсаций). */ paidQty: number; boughtRub: number; waiting: number; waitingQty: number;
   /** Счета, которые ещё можно зачесть (открытые и заменённые), новые сверху — для окна «Оплата пришла». */
   invoices: { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string }[];
 };
@@ -144,8 +144,10 @@ export function accessNote(stopped: boolean, stopReason: string | null, log: { a
 export async function summaryOf(partnerId: string): Promise<Summary | null> {
   const [p] = await rows<{ name: string; stopped: boolean; stop_reason: string | null; mode: "test" | "live" }>(sql`select name, stopped, stop_reason, mode from partners where id = ${partnerId}`);
   if (!p) return null;
-  const [t] = await rows<{ remaining: number; bought: number; rub: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
+  const [t] = await rows<{ remaining: number; bought: number; credited: number; paid: number; rub: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
       coalesce(sum(qty) filter (where kind in ('test', 'paid', 'comp')), 0)::int as bought,
+      coalesce(sum(qty) filter (where kind in ('test', 'paid', 'comp') or (kind = 'adjust' and qty > 0)), 0)::int as credited,
+      coalesce(sum(qty) filter (where kind = 'paid'), 0)::int as paid,
       coalesce(sum(qty * price_rub) filter (where kind = 'paid'), 0)::float8 as rub from partner_limit_ledger where partner_id = ${partnerId}`);
   const inv = await rows<{ id: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: "open" | "cancelled"; at: string }>(sql`
     select id, invoice_no, qty, unit_rub, sum_rub, status, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as at
@@ -155,7 +157,7 @@ export async function summaryOf(partnerId: string): Promise<Summary | null> {
   const open = inv.filter((i) => i.status === "open");
   return {
     name: p.name, stopped: p.stopped, stopReason: p.stop_reason ?? "", mode: p.mode, accessNote: accessNote(p.stopped, p.stop_reason, acc),
-    remaining: t?.remaining ?? 0, bought: t?.bought ?? 0, boughtRub: Math.round(t?.rub ?? 0),
+    remaining: t?.remaining ?? 0, bought: t?.bought ?? 0, credited: t?.credited ?? 0, paidQty: t?.paid ?? 0, boughtRub: Math.round(t?.rub ?? 0),
     waiting: open.length, waitingQty: open.reduce((s, i) => s + i.qty, 0),
     invoices: inv.map((i) => ({ id: Number(i.id), nomer: i.invoice_no, qty: i.qty, unit: i.unit_rub, sum: i.sum_rub, status: i.status, at: i.at })),
   };

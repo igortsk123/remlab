@@ -45,12 +45,12 @@ function RequestBadge({ p }: { p: PartnerItem }) {
 }
 
 function Left({ p }: { p: PartnerItem }) {
-  const share = p.size > 0 ? Math.min(100, Math.round((p.remaining / p.size) * 100)) : 0;
+  const share = p.credited > 0 ? Math.min(100, Math.round((p.remaining / p.credited) * 100)) : 0;
   return (
     <div className="flex items-center justify-end gap-2">
       <ProgressBarBase value={share} className="h-1.5 w-10 shrink-0" progressClassName="bg-brand-solid" />
       <span className="whitespace-nowrap tabular-nums text-primary">
-        {num(p.remaining)} из {num(p.size)}
+        {num(p.remaining)} из {num(p.credited)}
       </span>
     </div>
   );

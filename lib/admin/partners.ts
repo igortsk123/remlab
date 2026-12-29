@@ -13,6 +13,8 @@ export type PartnerItem = {
   mode: "test" | "live";
   stopped: boolean;
   size: number;
+  /** Сколько всего начислено партнёру: пакеты (тест, оплата, компенсация) и ручные начисления «+»; знаменатель в «осталось N из M» — остаток не бывает больше (Z177-n54ж, находка d1: «73 из 70»). */
+  credited: number;
   remaining: number;
   status: PartnerStatus;
   left: string;
@@ -35,7 +37,7 @@ export type InvoiceItem = { id: number; nomer: string; qty: number; unit: number
 
 type Raw = {
   id: string; name: string; mode: "test" | "live"; stopped: boolean; low_mail: boolean;
-  remaining: number; total: number; last_topup: number | null; used14: number; mail_sent_at: string | null;
+  remaining: number; total: number; credited: number; last_topup: number | null; used14: number; mail_sent_at: string | null;
   rq_qty: number | null; rq_sum: number | null; rq_at: string | null; rq_no: string | null;
   phone: string | null; has_code: boolean; tg_bound: boolean; contract_no: string | null; contract_date: string | null;
 };
@@ -47,6 +49,7 @@ export async function listPartners(): Promise<PartnerItem[]> {
       (p.phone is not null and exists (select 1 from lk_tg_contacts c where c.phone = p.phone)) as tg_bound,
       coalesce(sum(l.qty), 0)::int as remaining,
       coalesce(sum(l.qty) filter (where l.kind in ${TOPUP_KINDS}), 0)::int as total,
+      coalesce(sum(l.qty) filter (where l.kind in ${TOPUP_KINDS} or (l.kind = 'adjust' and l.qty > 0)), 0)::int as credited,
       (select t.qty from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as last_topup,
       coalesce(-sum(l.qty) filter (where l.kind in ('reserve', 'refund', 'extend') and l.created_at > now() - interval '14 days'), 0)::int as used14,
       (select to_char(max(o.created_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from partner_webhook_outbox o
@@ -73,6 +76,7 @@ export async function listPartners(): Promise<PartnerItem[]> {
     mode: x.mode,
     stopped: x.stopped,
     size: x.total,
+    credited: x.credited,
     remaining: x.remaining,
     status: statusOf(x.stopped, x.remaining, x.last_topup ?? 0),
     left: leftLabel(x.remaining, x.used14),
