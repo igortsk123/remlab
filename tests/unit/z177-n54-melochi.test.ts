@@ -31,3 +31,11 @@ describe("ЛК → Задания: «Изменить / Продлить / Сн�
     }
   });
 });
+
+describe("«Админ»: надпись в шапке и меню", () => {
+  it("в области admin написано «RemLab Админ», а не «RemLab ЛК» (находка a6 К-10)", () => {
+    const code = src("components/lk/Shell.tsx");
+    expect(code).toContain(`area === "admin" ? "RemLab Админ" : "RemLab ЛК"`);
+    expect(code.match(/<Brand area=\{area\} \/>/g)?.length).toBe(3);
+  });
+});

@@ -25,11 +25,11 @@ type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; 
 const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean, apiProverka: boolean): MenuSection[] =>
   area === "admin" ? [{ title: "Админ", items: adminItemsFor({ apiProverka }) }] : [{ items: lkItemsFor(perms ?? [], readOnly, { apiProverka }) }];
 
-function Brand() {
+function Brand({ area }: { area: Props["area"] }) {
   return (
     <div className="flex items-center gap-3">
       <BrandMark />
-      <span className="text-lg font-semibold text-primary">RemLab ЛК</span>
+      <span className="text-lg font-semibold text-primary">{area === "admin" ? "RemLab Админ" : "RemLab ЛК"}</span>
     </div>
   );
 }
@@ -110,7 +110,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
       <aside className="hidden w-70 shrink-0 border-r border-secondary bg-primary md:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-4 py-6">
           <div className="px-3">
-            <Brand />
+            <Brand area={area} />
           </div>
           <Menu sections={sections} pathname={pathname} />
           <Account account={account} exitAction={exitAction} />
@@ -122,7 +122,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
         <div className="flex items-center justify-between border-b border-secondary bg-primary px-4 py-2">
           <div className="flex items-center gap-2">
             <Button size="md" color="tertiary" iconLeading={Menu02} aria-label="Открыть меню" className="size-11" onPress={() => setOpen(true)} />
-            <Brand />
+            <Brand area={area} />
           </div>
           <ExitForm action={exitAction} className="text-fg-brand-secondary" />
         </div>
@@ -151,7 +151,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
           <div aria-hidden="true" onClick={() => setOpen(false)} className="absolute inset-0 cursor-pointer bg-black/40" />
           <div className="absolute inset-y-0 left-0 flex w-75 flex-col gap-6 bg-primary px-4 py-6 shadow-xl">
             <div className="flex items-center justify-between">
-              <Brand />
+              <Brand area={area} />
               <CloseButton size="md" label="Закрыть меню" slot={null} onPress={() => setOpen(false)} />
             </div>
             <Menu sections={sections} pathname={pathname} onNavigate={() => setOpen(false)} />
