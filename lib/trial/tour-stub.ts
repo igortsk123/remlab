@@ -5,9 +5,10 @@
 import { noZoomHead } from "@/lib/page/no-zoom";
 import { textOf, type TrialLang } from "@/lib/trial/i18n";
 
-/** wait — тур ещё готовится (задание идёт / страница не закрепилась); failed — задание закрыто без тура; missing / expired;
+/** wait — тур ещё готовится (задание идёт / страница не закрепилась); failed — задание закрыто без тура; expired — срок тура /try вышел;
+ *  gone — тура по ссылке нет: такого задания нет, кривой номер или тур партнёра снят / срок вышел (Z177-n40) — ОДНА страница, не выдаёт, было ли задание;
  *  inactive — ссылка покупателя до «Подтвердить планировку» агента (`buyer-gate.ts`): одна фраза владельца, без кнопок. */
-export type StubKind = "wait" | "failed" | "missing" | "expired" | "inactive";
+export type StubKind = "wait" | "failed" | "gone" | "expired" | "inactive";
 export type StubOpts = { lang: TrialLang; k?: string | null };
 
 const ENT: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -40,7 +41,7 @@ export function stubHtml(kind: StubKind, id: string, self: string, o: StubOpts):
     : kind === "wait" ?[t.tour.waitTitle, t.tour.waitText, [[self, t.tour.refresh, "p"], [statusHref(id, o), t.tour.progress, "s"]]]
       : kind === "failed" ? [t.msg.failedTitle, t.tour.failText, [[upload, t.msg.upload, "p"], [statusHref(id, o), t.tour.status, "s"]]]
         : kind === "expired" ? [t.msg.expiredTitle, t.msg.expiredText, [[upload, t.msg.upload, "p"]]]
-          : [t.msg.missingTitle, t.msg.missingText, [[upload, t.msg.upload, "p"]]];
+          : [t.tour.goneTitle, t.tour.goneText, [["/", t.tour.home, "p"]]];
   const a = links.map(([href, label, c]) => `<a class="${c}" href="${esc(href)}">${esc(label)}</a>`).join("");
   return `<!doctype html><html lang="${o.lang}"><head><meta charset="utf-8">${noZoomHead()}`
     + `<meta name="robots" content="noindex,nofollow"><title>${esc(title)}</title><style>${CSS}</style></head>`

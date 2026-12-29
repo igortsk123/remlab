@@ -373,14 +373,14 @@ describe("тур пробы: ответы и закреплённая верси
     expect(html).not.toContain("&lt;x&gt;");
   });
 
-  it("нет задания / срок вышел / кривой id — страница «не найден» / «срок истёк» с кодом 404 / 410", async () => {
+  it("нет задания / срок вышел / кривой id — страница «ссылка больше не действует» (Z177-n40) / «срок истёк» с кодом 404 / 410", async () => {
     const miss = await tourResponse(ID, [], { view: async () => undefined, dir, stub: { lang: "ru" } });
     expect(miss.status).toBe(404);
-    expect(await miss.text()).toContain("Тур не найден");
+    expect(await miss.text()).toContain("Эта ссылка больше не действует");
     const exp = await tourResponse(ID, [], { view: async () => "expired", dir, stub: { lang: "en" } });
     expect(exp.status).toBe(410);
     expect(await exp.text()).toContain("This tour has expired");
-    expect(await (await tourResponse("../../etc", [], { view, dir })).text()).toContain('data-stub="missing"');
+    expect(await (await tourResponse("../../etc", [], { view, dir })).text()).toContain('data-stub="gone"');
     expect(await (await tourResponse(ID, ["version.json"], { view: async () => "expired", dir })).text()).toBe("expired");
   });
 

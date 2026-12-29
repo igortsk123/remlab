@@ -292,8 +292,14 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     const key = await partner("p-one");
     const { id } = (await (await post(key, "tour-1")).json()) as { id: string };
     const ctx = (i: string) => ({ params: Promise.resolve({ id: i }) });
-    // «shut» — отказ ворот маршрута (404 с телом not_found); «open» — страница дошла до выдачи тура (у теста нет опубликованных данных, поэтому её ответ может быть 404 «ещё не готово»)
-    const tour = async (): Promise<"shut" | "open"> => { const r = await L.tour.GET(new Request(`http://app/try/${id}/tour?quiz=1`), { params: Promise.resolve({ id, path: [] }) }); const t = await r.text(); return r.status === 404 && /"error":\s*"not_found"/.test(t) ? "shut" : t.includes("Ссылка не активирована") ? "shut" : "open"; };
+    // «shut» — отказ ворот маршрута: страница «Эта ссылка больше не действует» (Z177-n40; раньше — сырой JSON not_found), ОДНА и та же, что у несуществующего номера;
+    // «open» — страница дошла до выдачи тура (у теста нет опубликованных данных, поэтому её ответ может быть 404 «ещё не готово»)
+    const page = async (i: string) => { const r = await L.tour.GET(new Request(`http://app/try/${i}/tour?quiz=1`), { params: Promise.resolve({ id: i, path: [] }) }); return { status: r.status, type: r.headers.get("content-type"), text: await r.text() }; };
+    const gone = await page("NoSuchTourNoSuchTour00");
+    expect(gone).toMatchObject({ status: 404, type: "text/html; charset=utf-8" });
+    expect(gone.text).toContain("Эта ссылка больше не действует");
+    const tour = async (): Promise<"shut" | "open"> => { const t = await page(id); if (t.text.includes("Ссылка не активирована")) return "shut";
+      if (t.text.includes('data-stub="gone"')) { expect(t).toEqual(gone); return "shut"; } return "open"; };
     const view = async () => (await (await get(key, id)).json()) as { status: string; tourUrl: string | null };
     expect(await view()).toMatchObject({ status: "queued", tourUrl: null });                // принято, но не готово
     expect(await tour()).toBe("shut");

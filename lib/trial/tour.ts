@@ -176,17 +176,17 @@ async function releaseOf(dir: string, id: string, view: TrialJobView, pin: TourD
 }
 
 /** Ответ на запрос тура. id — только формат `TOKEN_RE`; нет задания или бандла — 404; результат снят по сроку — 410 (как `/try/<id>`).
- *  Сама страница в этих случаях — заглушка для человека (T-20261110-07): «готовится» / «не получилось» / «не найден» / «срок истёк». */
+ *  Сама страница в этих случаях — заглушка для человека (T-20261110-07): «готовится» / «не получилось» / «ссылка больше не действует» (нет такого, Z177-n40) / «срок истёк». */
 export async function tourResponse(id: string, parts: readonly string[], deps: TourDeps): Promise<Response> {
   const page = parts.length === 0;
-  if (!validId(id)) return notOpen(page, 404, "not found", "missing", id, deps);
+  if (!validId(id)) return notOpen(page, 404, "not found", "gone", id, deps);
   const target = tourTarget(parts);
   if (!target) return text(404, "not found");
   // общие плитки витрины — переход без запроса к базе (T-20261111-23: 0,2–0,35 с на каждую; новая страница тура берёт их с `/demo/img/`
   // сама, `index.html:trImgAbs`, — переход остаётся для страниц, закреплённых раньше); личного в них нет, задание не нужно
   if (target.kind === "shared") return new Response(null, { status: 302, headers: headers({ Location: target.url }) });
   const view = await deps.view(id);
-  if (view === undefined) return notOpen(page, 404, "not found", "missing", id, deps);
+  if (view === undefined) return notOpen(page, 404, "not found", "gone", id, deps);
   if (view === "expired") return notOpen(page, 410, "expired", "expired", id, deps);
   if (target.kind === "source" || target.kind === "sourceFile") {
     return sourceResponse(id, target.kind, { gate: deps.gate, source: deps.source, dir: deps.dir });

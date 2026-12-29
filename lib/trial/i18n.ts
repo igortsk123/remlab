@@ -88,6 +88,10 @@ const en = {
     progress: "See progress", failText: "Please upload the plan again.", status: "Upload page",
     // ссылка покупателя до «Подтвердить планировку» агента (T-20261112-40, текст владельца TG 1780)
     inactive: "This link isn’t active yet — please contact your agent",
+    // Z177-n40: тура по ссылке нет — снят, срок вышел или такого не было; одна страница на все три случая (не выдаёт, было ли задание)
+    goneTitle: "This link is no longer active",
+    goneText: "The tour was withdrawn or its storage period has ended. If it was sent to you by mistake, please contact the person who sent it.",
+    home: "Go to the home page",
   },
   done: {
     title: "Your 3D is ready", opening: "Opening the tour…", open: "View floor plan", history: "How it went", staff: "Staff mode",
@@ -205,6 +209,9 @@ const ru: TrialText = {
     waitTitle: "Тур ещё готовится", waitText: "Обновите страницу через минуту.", refresh: "Обновить",
     progress: "Ход работы", failText: "Загрузите план ещё раз.", status: "Страница загрузки",
     inactive: "Ссылка не активирована, обратитесь к вашему менеджеру",
+    goneTitle: "Эта ссылка больше не действует",
+    goneText: "Тур снят или срок его хранения вышел. Если вам прислали его по ошибке — свяжитесь с тем, кто прислал.",
+    home: "На главную",
   },
   done: {
     title: "3D готово", opening: "Открываем тур…", open: "Посмотреть планировку", history: "Как шла работа", staff: "Служебный режим",

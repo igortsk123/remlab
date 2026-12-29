@@ -323,7 +323,7 @@ test("задание закрыто без версии данных → «не 
   await page.waitForURL(new RegExp(`/try/${id}\\?k=${k}&lang=en$`));       // ключ агента едет обратно на страницу задания
   const miss = await request.get(`${TRIAL_BASE}/try/${"Z".repeat(22)}/tour/?lang=ru`);
   expect(miss.status()).toBe(404);
-  expect(await miss.text()).toContain("Тур не найден");
+  expect(await miss.text()).toContain("Эта ссылка больше не действует");   // Z177-n40: та же страница, что у снятого тура партнёра
 });
 
 test("машина не на связи → «busy right now», задание ждёт", async ({ page }) => {
