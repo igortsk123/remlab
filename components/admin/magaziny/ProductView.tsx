@@ -38,7 +38,7 @@ export function Characteristics({ t }: { t: TovarKarta }) {
   return (
     <Panel>
       <Line label="Тип">{dash(t.tip)}</Line>
-      <Line label="Габариты, см">{t.gabarity ? `${t.gabarity.w} × ${t.gabarity.d} × ${t.gabarity.h}` : "—"}</Line>
+      <Line label="Габариты, см">{t.gabarity ? `${t.gabarity.w} × ${t.gabarity.d} × ${t.gabarity.h}` : "нет данных"}</Line>
       <Line label="Главный стиль">{t.stil ? (STIL_LABEL[t.stil] ?? t.stil) : "не оценён"}</Line>
       <Line label="Фид">{t.fid_domain}</Line>
       <Line label="В каталоге"><Pill color={c.color}>{c.label}</Pill></Line>
@@ -127,7 +127,6 @@ export function Gallery({ t }: { t: TovarKarta }) {
           <ButtonGroupItem id="foto" className="min-h-11 px-4 md:min-h-0">Фото</ButtonGroupItem>
           <ButtonGroupItem id="3d" isDisabled={!model} className="min-h-11 px-4 md:min-h-0">3D</ButtonGroupItem>
         </ButtonGroup>
-        {!model && <span className="absolute bottom-3 left-3 z-1 text-xs text-tertiary">3D: модели нет</span>}
         {mode === "3d" && model ? (
           <>
             <Script src="/vendor/model-viewer.min.js" type="module" strategy="afterInteractive" />
@@ -137,6 +136,7 @@ export function Gallery({ t }: { t: TovarKarta }) {
           <Thumb src={t.preview} alt={t.nazvanie} size="fill" className="rounded-none bg-transparent" />
         )}
       </div>
+      {!model && <p className="text-xs text-tertiary" data-testid="net-modeli">3D: модели нет</p>}
     </div>
   );
 }

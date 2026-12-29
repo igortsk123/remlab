@@ -428,6 +428,11 @@ describe("карточка товара", () => {
     expect(hBad).toContain("3D: модели нет");
     expect(hBad).not.toContain("3D-модель");
   });
+  it("подпись «3D: модели нет» — под фото, не поверх него; габариты без данных — «нет данных», не тире", () => {
+    expect(hBad).toContain('data-testid="net-modeli"');
+    expect(hBad).not.toContain("absolute bottom-3 left-3");
+    expect(html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: { ...bad, gabarity: null } }))).toMatch(/Габариты, см[\s\S]{0,300}нет данных/);
+  });
   it("не годен: причина тегом (+1) в шапке", () => {
     expect(hBad).toContain("Не годен");
     expect(hBad).toContain("ждёт поворота +1");
