@@ -82,6 +82,21 @@ TOP_K_PER_BUCKET = int(os.environ.get('MESH_TOPK', '5'))
 RESERVE_PER_ROLE = int(os.environ.get('MESH_RESERVE', '30'))
 INGEST_MAX = int(os.environ.get('MESH_INGEST_MAX', '200'))   # скачиваний фото за прогон
 PIPELINE_VERSION = os.environ.get('PIPELINE_VERSION', 'v1')
+# Z203 ч.10 (Z212 п.2, ❓Z212-1): принятая человеком ревизия к1 ТЕКУЩЕГО фото гасит спрос на Hunyuan (новое задание не ставится, queued не выдаётся).
+# По умолчанию ВЫКЛ. (как до ч.10: «Hunyuan главнее, пока к1 не принят владельцем» — принятие = статус accepted у ревизии с origin `konveyer-*`).
+K1_HOLD = 'k1_prinyat'
+
+
+def k1_blocks_hunyuan() -> bool:
+    return os.environ.get('MESH_K1_BLOCKS_HUNYUAN', '') == '1'
+
+
+def k1_accepted_sql(skus_sql: str) -> str:
+    """SELECT sku: у товара есть ПРИНЯТАЯ ревизия конвейера к1 (origin `konveyer-%`, status accepted) ТЕКУЩЕГО фото — хеш фото в ключе ревизии
+    (16 знаков) — префикс текущего `product_photo_current.source_sha`. Только чтение."""
+    return ("select distinct r.sku from asset_revisions r join product_photo_current c on c.sku = r.sku "
+            f"where r.sku in ({skus_sql}) and r.status = 'accepted' and r.origin like 'konveyer-%' "
+            "and coalesce(c.source_sha,'') <> '' and c.source_sha like split_part(r.revision_key,'|',2) || '%'")
 # Версия цепочки вырезки — держим рядом, чтобы спрос не читал чужие вердикты (критика Codex 29.08)
 try:
     sys.path.insert(0, os.path.join(HERE, 'salad'))
@@ -500,6 +515,10 @@ def photo_hold(items: dict, chunk: int = 400) -> dict:
             why = PG.photo_hold_reason(key, r[1] if r else '', bool(r and r[2] == '1'), r[3] if r else '', (r[4], r[5]) if r else None, min_frame)
             if why:
                 held[s] = why
+        if k1_blocks_hunyuan():       # Z203 ч.10: сбой запроса — исключение (как у ворот фото): деньги важнее простоя
+            for r in db(k1_accepted_sql(lst)):
+                if r and r[0] in part and r[0] not in held:
+                    held[r[0]] = K1_HOLD
     return held
 
 
