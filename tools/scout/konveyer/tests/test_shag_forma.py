@@ -649,3 +649,21 @@ def test_visyachaya_nozhka_stoit_na_ostalnyh_po_postanovke_ne_brak():
             assert r.prichina.startswith('глазом: опоры:') and 'стоит на остальных' in r.prichina and r.chisla['opory']['polosa'] == 'glazom' and list(r.vyhod) == ['glb_postavlen'], r.prichina
         else:
             assert 'опоры' in r.prichina and r.chisla['polosa'] == 'brak'
+
+
+# ---------- Z322: в карточке нет Ш или В — прежний путь с формулой ----------
+
+def test_formula_net_osi_prezhnij_put_cheloveku(monkeypatch):
+    """Формула включена, у вазы в карточке нет ширины (число «с модели») → «проверить человеком: нет размера по оси», не «прошла»; полная карточка — прошла, ключа нет."""
+    from tools.scout.konveyer import razmer_osi as RO
+    v, f = stol()
+    for card, ozhid in (([None, 74.0, 60.0], 'ne_provereno'), (CARD, 'proshla')):            # «глазом» прежнего шага — ne_provereno с причиной «глазом: …»
+        t, k = mk_tovar(v, f, role='ваза')
+        k.dop['forma']['razmery_osi'] = {**RO.pravila(), 'vkl': True}
+        monkeypatch.setattr(SF, 'kartochka', lambda *a, _c=card: {'role': 'ваза', 'name': 'В', 'params': None, 'card_cm': _c, 'istochnik': 'тест', 'dims_source': 'scrape'})
+        r = s_zaglushkoj(fake_forma_check(), lambda: SF.run(t, k)).proverit()
+        assert r.status == ozhid, (card, r.status, r.prichina)
+        if ozhid != 'proshla':
+            assert r.chisla['net_osi'] == ['ширина'] and 'нет размера по оси «ширина»' in r.prichina, r.prichina
+        else:
+            assert 'net_osi' not in r.chisla

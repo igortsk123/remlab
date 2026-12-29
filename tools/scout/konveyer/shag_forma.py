@@ -427,6 +427,8 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
     import mesh_rovno_razmer as RR
     chisla: dict = {'karta_sm': kar['card_cm'], 'istochnik_karty': kar['istochnik'], 'rol': kar['role']}
     card = kar['card_cm']
+    ro_n = RO.iz_nastroek(R)
+    net_osi0 = RO.net_osi(card, kar.get('role'), ro_n) if RO.vkl(ro_n) else []         # Z322: нет Ш или В в карточке — до подстановки «с модели»
     with tempfile.TemporaryDirectory(prefix='forma-', dir=os.path.dirname(dst)) as td:
         try:
             gab = lambda v: (v.max(0) - v.min(0)) * 100  # noqa: E731
@@ -505,6 +507,9 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
             if p_f:
                 glazom.append(t_f)
             pct = None
+        if formula is not None and net_osi0:                                                      # Z322: ось без числа в карточке не судилась — только «проверить человеком»
+            chisla['net_osi'] = net_osi0
+            glazom.append(RO.tekst_net_osi(net_osi0))
         if pct is not None and pct > 100 * R['rastyazhka_glazom']:
             tekst = (f'растяжка по оси {pct:g} % > {100 * R["rastyazhka_glazom"]:g} % (брак от {100 * R["rastyazhka_peredelka"]:g} %), сырая без прежней растяжки '
                      f'{chisla["syroj_bez_masshtaba_sm"]} см, ровная {chisla["ravnyj_sm"]} см, карточка {card} см')

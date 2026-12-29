@@ -82,7 +82,7 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
             if RO.vkl(ro):                                   # формула Z267: судим Ш и В, глубину подгоняем (≤ 40 %) или оставляем своей; приговор — в `proverka_razmerov`
                 s_f, formula = RO.masshtaby(s, ro, dims_source)
                 staroe = {'zhel_pct': list(zhel), 'ostanovka': bool(ostanovka_po_razmeru(h))}      # что судило бы прежнее правило: формула брак в «годна» не переводит (a5 29.12)
-                if card_sm and len(card_sm) == 3 and float(s[2]) > 0:                # Z292-2б: круглая карточка → форма в плане круглая; q = (Г/Ш модели) / (Г/Ш карточки) = s_Ш / s_Г до подгонки
+                if card_sm and len(card_sm) == 3 and card_sm[0] and card_sm[2] and float(s[2]) > 0:                # Z292-2б: круглая карточка → форма в плане круглая; q = (Г/Ш модели) / (Г/Ш карточки) = s_Ш / s_Г до подгонки
                     krug = {'karta_sh': float(card_sm[0]), 'karta_g': float(card_sm[2]), 'q': round(float(s[0]) / float(s[2]), 3)}
                 zhel = formula['otkloneniya']['ot_srednego_pct']
                 if ostanovka_po_razmeru(h):
@@ -240,6 +240,8 @@ def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why:
         t_kr = RO.krugloe_vytyanuto(kar.get('role'), kr.get('karta_sh'), kr.get('karta_g'), kr.get('q'), ro) if kr else ''
         if t_kr:
             p, tekst = 'glazom', (tekst + ' · ' if tekst else '') + t_kr
+        if chisla.get('net_osi'):                                                   # Z322: ось без числа в карточке не судилась — «годна» формула не ставит
+            p, tekst = 'glazom', (tekst + ' · ' if tekst else '') + RO.tekst_net_osi(chisla['net_osi'])
         st = chisla.get('staroe_pravilo') or {}                                     # прежнее правило поставило бы размерный брак → формула «годна» не ставит, минимум «проверить человеком»
         brak_pct = 100 * float((R or {}).get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
         zh = [float(x) for x in (st.get('zhel_pct') or [])]
@@ -283,6 +285,8 @@ def run(tovar, kontekst):
         return K.ne_primenyaetsya(f'{kar["role"]}: плоскость с фото, не меш — делается кодом', vremya_s=round(time.time() - t0, 2))
     src, rgba = tovar.fayl('glb_syroy'), tovar.fayl('rgba')
     card = kar.get('card_cm')
+    ro_n = RO.iz_nastroek(R)
+    net_osi0 = RO.net_osi(card, kar.get('role'), ro_n) if RO.vkl(ro_n) else []     # Z322: нет Ш или В в карточке — считаем до «подушки-лица» и подстановки средних
     params_fake = not kar.get('params')
     kar['params'] = kar.get('params') or (F._fake_params(card) if card and all(card) else {})
     lico = None
@@ -303,6 +307,8 @@ def run(tovar, kontekst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     chisla = {'polosa': polosa, 'karta_sm': card, 'rol': kar['role'], 'prichiny_kody': sorted({p['kod'] for p in h.get('prichiny') or []}),
               'zametki': h.get('zametki') or [], 'shagi_postanovki': h.get('shagi') or {}}
+    if net_osi0:
+        chisla['net_osi'] = net_osi0
     try:
         card = h.get('karta_sm') or card                              # числа карточки, расставленные постановкой по осям модели (3а), — их и ставим; Z167-n9
         if card != kar.get('card_cm'):                                # и проверки формы (пропорции против карточки) читают те же числа, не исходные

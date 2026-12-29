@@ -139,6 +139,36 @@ def staroe_brak_minimum(p: str, t: str, staroe_brak: bool, t_staroe: str = '') -
     return 'glazom', f'{HUMAN}: {t_staroe or "прежнее правило ставило брак по размеру"} — размер сам «годна» не ставит, решают другие проверки формы/цвета/текстуры или человек (ADR-0578)'
 
 
+def net_osi(card_sm, rol, RO: dict) -> list[str]:
+    """Z322 (a5 29.12, итог Z310): в карточке нет числа по судимой оси (Ш или В) — формула эту ось НЕ судила (число подставили: среднее остальных или размер с самой модели), «размерной проблемы не видно» ≠ «годна».
+    → имена осей без числа ('' нет); пусто и когда ключ `net_osi.minimum` не «chelovek», и когда карточки нет вовсе (шаг и так «не проверено: нет размеров карточки»).
+    Исключение — высота у текстиля без высоты по природе (подушка, плед, шторы; слово владельца TG 5048, `dimless.bez_vysoty_po_prirode`): `net_osi.tekstil_bez_vysoty = propustit` (по умолчанию)."""
+    nastr = RO.get('net_osi') or {}
+    if nastr.get('minimum', 'chelovek') != 'chelovek' or not card_sm or len(card_sm) != 3:
+        return []
+    try:
+        import dimless as DL
+    except ImportError:                                          # pragma: no cover — как пакет
+        from tools.scout import dimless as DL
+    net = []
+    for i in indeksy(RO):
+        try:
+            est = float(card_sm[i]) > 0
+        except (TypeError, ValueError):
+            est = False
+        if est:
+            continue
+        if IMENA[i] == 'высота' and nastr.get('tekstil_bez_vysoty', 'propustit') == 'propustit' and DL.bez_vysoty_po_prirode(rol):
+            continue
+        net.append(IMENA[i])
+    return net
+
+
+def tekst_net_osi(osi: list[str]) -> str:
+    return (f'{HUMAN}: в карточке нет размера по оси «{"», «".join(osi)}» — по ней модель не сверялась (число подставлено: среднее остальных осей или размер с самой модели), '
+            f'размер сам «годна» не ставит, решает человек (ADR-0578)')
+
+
 def krugloe_vytyanuto(rol, karta_sh, karta_g, q, RO: dict) -> str:
     """Z292-2б: круглая карточка (Ш = Г: кашпо, ваза, лампа, торшер) → модель в плане тоже круглая. q = (Г/Ш модели) / (Г/Ш карточки), должно быть ≈ 1.
     Глубину круглого берём как достоверную (она равна диаметру), поэтому слепое место формулы «глубина из типа не судится» здесь закрыто: кашпо «два горшка» q = 3,04, остальные 81 из 82 — в пределах ±40 % (замер Z292-2а).

@@ -368,3 +368,51 @@ def test_istochnik_iz_vhoda_dohodit_do_podgonki_glubiny():
     assert RO.glubina_iz_tipa(dop['kartochki']['112923:1']['dims_source'], ro) is False
     assert RO.glubina_iz_tipa(dop['kartochki']['112923:2']['dims_source'], ro) is True
     assert RO.glubina_iz_tipa(None, ro) is True                                          # без вписанного источника — как раньше: не подгоняем
+
+
+# ── Z322: в карточке нет Ш или В — «годна» формула не ставит (a5 29.12, итог Z310) ───────────────────────────────
+@pytest.mark.parametrize('rol, card, ozhid', [
+    ('ваза', [None, 30.0, 22.0], ['ширина']),
+    ('ваза', [22.0, None, 22.0], ['высота']),
+    ('диван', [200.0, 0, 90.0], ['высота']),
+    ('диван', [None, None, 90.0], ['ширина', 'высота']),
+    ('диван', [200.0, 90.0, None], []),                    # глубину не судим — её нет, не беда
+    ('диван', [200.0, 90.0, 95.0], []),                    # все оси есть — как раньше
+    ('подушка', [50.0, None, 50.0], []),                   # текстиль без высоты по природе (слово владельца TG 5048)
+    ('подушка', [None, 8.0, 50.0], ['ширина']),            # а ширины нет и у подушки
+    ('диван', None, []),                                   # карточки нет вовсе — шаг и так «не проверено»
+])
+def test_net_osi_tablica(rol, card, ozhid):
+    assert RO.net_osi(card, rol, vkl()) == ozhid
+
+
+def test_net_osi_pravila_klyuchi():
+    assert RO.net_osi([50.0, None, 50.0], 'подушка', vkl(net_osi={'minimum': 'chelovek', 'tekstil_bez_vysoty': 'chelovek'})) == ['высота']
+    assert RO.net_osi([None, 30.0, 22.0], 'ваза', vkl(net_osi={'minimum': 'net'})) == []              # minimum != chelovek — проверка не действует
+    n = RO.pravila()['net_osi']
+    assert n['minimum'] == 'chelovek' and n['tekstil_bez_vysoty'] == 'propustit'
+    assert 'брак' not in RO.tekst_net_osi(['высота']).replace('«брак»', '') and RO.HUMAN in RO.tekst_net_osi(['высота'])
+
+
+def test_postavka_net_osi_cheloveku(tmp_path, stend):
+    """Сквозь шаг: у вазы в карточке нет ширины → формула «годна» не ставит, минимум «проверить человеком»; с полной карточкой — годна, ключа net_osi в числах нет."""
+    stend('ваза', [None, 30.0, 22.0])
+    rez = _run(_tovar(tmp_path, (0.22, 0.30, 0.22)), tmp_path, vkl())
+    assert rez.chisla['net_osi'] == ['ширина'] and rez.chisla['razmery_polosa'] == 'glazom' and 'нет размера по оси «ширина»' in rez.prichina, rez.prichina
+    assert rez.status == 'ne_proshla' and 'брак' not in rez.prichina.lower().replace('прежнее правило', '')
+    stend('ваза', [22.0, 30.0, 22.0])
+    ok = _run(_tovar(tmp_path, (0.22, 0.30, 0.22)), tmp_path, vkl())
+    assert 'net_osi' not in ok.chisla and ok.chisla['razmery_polosa'] == 'godna', ok.prichina
+
+
+def test_net_osi_vyklyucheno_formuloj(tmp_path, stend):
+    """Формула выключена (файл правил) — карточка без ширины ничего не меняет: ни ключа, ни приговора."""
+    stend('ваза', [None, 30.0, 22.0])
+    rez = _run(_tovar(tmp_path, (0.22, 0.30, 0.22)), tmp_path)
+    assert 'net_osi' not in rez.chisla and 'нет размера по оси' not in (rez.prichina or '')
+
+
+def test_s_proverkami_ne_provereno_ne_godna():
+    """Камин (Z291 B13): forma_check «не проверено: в карточке нет высоты габаритной» — шаг такую пометку «годна» не оставляет (в живой линии камин идёт «глазом»)."""
+    p, t = FP.s_proverkami('godna', '', {'itog': 'ne_provereno', 'prichiny': [], 'ne_provereno': ['пропорции: в карточке нет высоты габаритной — не тянуть']})
+    assert p == 'glazom' and 'нет высоты габаритной' in t
