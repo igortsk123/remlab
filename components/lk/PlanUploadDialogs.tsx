@@ -10,6 +10,7 @@ import { UploadCloud02 } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { num } from "@/lib/admin/partners-view";
+import { FILE_DAMAGED } from "@/lib/trial/steps";
 
 export const MAX_MB = 15;
 // Фото с iPhone (HEIC/HEIF) сервер принимает и сам переводит в JPEG (Z106, Z134): без них в `accept` окно выбора файла серит такие снимки.
@@ -22,7 +23,7 @@ const UPLOAD_ERRORS: Record<string, string> = {
   too_large: `Файл больше ${MAX_MB} МБ. Сожмите его или пришлите другой.`,
   unsupported_type: `Подойдёт ${FORMATS_TEXT}.`,
   heic_unreadable: "Файл HEIC не читается: сохраните его как JPEG или PNG.",
-  file_damaged: "Файл повреждён или устроен непривычно — пересохраните его и загрузите снова.",
+  file_damaged: FILE_DAMAGED.ru,   // та же фраза, что в форме /try (одно место — `lib/trial/steps.ts`); кабинет — по-русски
   no_file: "Выберите файл.",
   one_file_only: "Один файл на планировку.",
   too_many_uploads: "Уже идут две загрузки — дождитесь их конца.",

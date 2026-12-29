@@ -10,7 +10,7 @@
 import { okOwnerKey } from "@/lib/trial/owner-check";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
-import { agentUploadError, newClientRef } from "@/components/trial/agent-text";
+import { newClientRef, signedInUploadError } from "@/components/trial/agent-text";
 import l from "@/components/trial/landing.module.css";
 import { rememberFileName } from "@/components/trial/useTrialJob";
 import { listingText, parseArea } from "@/lib/trial/area-field";
@@ -94,7 +94,7 @@ export function UploadForm({ lang, signedIn = false }: { lang: TrialLang; signed
         return;
       }
       clientRef.current = "";                                                   // отказ — следующая попытка получит новый номер
-      setError((signedIn ? agentUploadError(r.body.error, lang) : null) ?? uploadErrorText(r.body.error, lang, r.retryAfterSec));
+      setError(signedIn ? signedInUploadError(r.body.error, lang, r.retryAfterSec) : uploadErrorText(r.body.error, lang, r.retryAfterSec));
     } catch {
       setError(uploadErrorText(undefined, lang));
     }

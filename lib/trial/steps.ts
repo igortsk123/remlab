@@ -244,7 +244,8 @@ const HEIC_BAD = {
 };
 // файл не прошёл срез свойств при приёме (`lib/partner-api/prinyat.ts`, 415 `file_damaged`: битый или непривычно устроенный PDF/JPG) — /try за входом
 // в кабинет (Z177-n41, находка a6): раньше форма не знала кода и писала «проверьте связь»; API партнёра отвечает своей фразой из `PARTNER_API_ERRORS`
-const FILE_DAMAGED = {
+// одна фраза на два места: форма /try (здесь) и окно «Загрузить планировку» кабинета (`components/lk/PlanUploadDialogs.tsx`, Z177-n44)
+export const FILE_DAMAGED = {
   en: "This file is damaged or built in an unusual way. Please re-save it as PDF or JPG and upload it again.",
   ru: "Файл повреждён или устроен непривычно. Пересохраните его в PDF или JPG и загрузите снова.",
 };
@@ -323,6 +324,12 @@ const UPLOAD_ERRORS: Record<string, Record<TrialLang, string>> = {
   heic_unreadable: HEIC_BAD,
   file_damaged: FILE_DAMAGED,
   no_file: { en: "Please choose a floor plan file first.", ru: "Сначала выберите файл с планом." },
+  one_file_only: { en: "Please upload one plan file.", ru: "Загрузите один файл с планом." },
+  // ниже — коды ручки, которых форма раньше не знала и писала «проверьте связь» (Z177-n44): страница устарела, вкладка с другого адреса, сбой у нас
+  forbidden: { en: "Please reload the page and try again.", ru: "Обновите страницу и попробуйте ещё раз." },
+  multipart_required: { en: "We couldn't send the file. Please reload the page and try again.", ru: "Не удалось отправить файл. Обновите страницу и попробуйте ещё раз." },
+  consent_required: { en: "We couldn't send the form. Please reload the page and try again.", ru: "Не удалось отправить форму. Обновите страницу и попробуйте ещё раз." },
+  internal: INTERNAL,
   // текст к плану обязателен (TG 2725; правило — lib/trial/listing-rule.ts): тот же текст под полем формы и при отказе ручки
   [LISTING_REQUIRED]: {
     en: 'Write at least the total flat area, e.g. "45 m²"',
