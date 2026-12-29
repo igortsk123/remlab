@@ -209,24 +209,35 @@ def test_povtor_vhoda_ne_dublit_v_okno(mir):
 # ───────────── реакция «принято» ─────────────
 def test_reakciya_posle_prinyatiya_odin_raz(mir):
     zapusti(mir, 'napr-prinyal', '4', '1')
-    assert vhod(mir, '--tekst', 'проверка').returncode == 0
+    assert vhod(mir, '--tekst', 'проверка', NAPR_REAKCIYA='1').returncode == 0
     assert bot_log(mir).strip() == f'--reakciya {CHAT} 601' and zapis(mir)['reakciya'] == 'ok'
-    vhod(mir, '--tekst', 'проверка')                                                                       # повтор — реакцию заново не ставим
+    vhod(mir, '--tekst', 'проверка', NAPR_REAKCIYA='1')                                                    # повтор — реакцию заново не ставим
     assert bot_log(mir).count('--reakciya') == 1
 
 
 def test_reakciya_ne_stavitsya_bez_prinyatiya_i_vyklyuchaetsya(mir):
-    r = vhod(mir, '--tekst', 'проверка')                                                                   # отметки нет → 17
+    r = vhod(mir, '--tekst', 'проверка', NAPR_REAKCIYA='1')                                                # отметки нет → 17
     assert r.returncode == 17 and bot_log(mir) == ''
     zapusti(mir, 'napr-prinyal', '4', '2')
     vhod(mir, '--tekst', 'проверка', msg='602', NAPR_REAKCIYA='0')
     assert bot_log(mir) == ''
 
 
+def test_reakciya_po_umolchaniyu_vyklyuchena(mir):
+    # владелец 29.12 (TG 393): «перестань мне лайки ставить» — без NAPR_REAKCIYA=1 реакцию не ставим вообще, слово при этом принято
+    zapusti(mir, 'napr-prinyal', '4', '1')
+    r = vhod(mir, '--tekst', 'проверка')
+    assert r.returncode == 0 and zapis(mir)['status'] == 'prinyato'
+    assert bot_log(mir) == '' and 'reakciya' not in zapis(mir)
+    zapusti(mir, 'napr-prinyal', '4', '2')
+    vhod(mir, '--tekst', 'проверка', msg='603', NAPR_REAKCIYA='да')                                        # не «1» — тоже не ставим
+    assert bot_log(mir) == ''
+
+
 def test_sboj_reakcii_ne_menyaet_itog_dostavki(mir):
     sozdat(mir['tmp'] / 'bot', '#!/usr/bin/env python3\nimport sys\nsys.exit(3)\n')
     zapusti(mir, 'napr-prinyal', '4', '1')
-    r = vhod(mir, '--tekst', 'проверка')
+    r = vhod(mir, '--tekst', 'проверка', NAPR_REAKCIYA='1')
     assert r.returncode == 0 and zapis(mir)['status'] == 'prinyato' and zapis(mir)['reakciya'] == 'kod-3'
 
 

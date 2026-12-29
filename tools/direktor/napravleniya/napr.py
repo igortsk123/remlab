@@ -845,8 +845,8 @@ def vhod_zapisat(put, z):
 
 
 def reakciya_prinyato(z):
-    """Реакция 👀 на слово владельца = «ведущий принял» (Telegram setMessageReaction через router). Не получилось — не беда: слово доставлено, пишем итог в запись."""
-    if okr('NAPR_REAKCIYA', '1') == '0' or not str(z.get('msg', '')).isdigit():
+    """Реакция 👀 на слово владельца — ТОЛЬКО при NAPR_REAKCIYA=1 (по умолчанию выключена: владелец 29.12, TG 393 «перестань мне лайки ставить»); приём виден в записи и в выводе хука. Не получилось — не беда: слово доставлено, пишем итог в запись."""
+    if okr('NAPR_REAKCIYA', '0') != '1' or not str(z.get('msg', '')).isdigit():
         return
     komanda = f'python3 {okr("NAPR_BOT_PUT", BOT_PUT)} --reakciya {shlex.quote(str(z["chat"]))} {shlex.quote(str(z["msg"]))}'
     rc, _, _ = zapusk('router', komanda, '', taimaut=60)
