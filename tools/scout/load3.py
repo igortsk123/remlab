@@ -33,6 +33,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
@@ -58,6 +59,7 @@ from reflink import direct  # noqa: E402 — прямая ссылка стро�
 from page_alive import url_key  # noqa: E402 — хеш текущей карточки: негатив проверки действует только по ней (Н1)
 import category_map  # noqa: E402 — is_kids, а после П3.5 — MIXED/role_by_name
 from unfit import unfit  # noqa: E402 — карантин обеденного стола по размерам (T-20261020-23)
+import karantin  # noqa: E402 — Z231: частичный файл / повреждённый магазин / запрет автоснятия (рубильники в rules/karantin-pravila.json, все выключены по умолчанию)
 
 
 def sql(q, inp=None):
@@ -468,6 +470,55 @@ create table if not exists catalog_import_runs (
 
 
 # --- прогон --------------------------------------------------------------------------------------
+def _sostav_vchera(mid: int) -> 'karantin.Sostav':
+    """Вчерашний (последний принятый) состав магазина из БД — только чтение (SELECT). Наличие load3 не пишет — в состав не входит."""
+    rows = sql_rows(
+        "select external_id, coalesce(category_path,''), coalesce(article,''), coalesce(price_rub::text,''), coalesce(image_url,''), coalesce(category_id::text,'') "
+        f"from products where shop_mid = {int(mid)} and status = 'active'")
+    s = karantin.Sostav()
+    ids = set()
+    for r in rows:
+        if len(r) != 6:
+            continue
+        i = r[0]
+        ids.add(i)
+        s.razdel[i] = karantin.razdel_of(r[1])
+        s.artikul[i] = r[2] or None
+        s.cena_znach[i] = karantin.chislo(r[3])
+        s.cena[i] = s.cena_znach[i] is not None
+        s.foto[i] = bool(r[4])
+        s.kat[i] = r[5]
+    s.ids = frozenset(ids)
+    return s
+
+
+def _sostav_segodnya(offers: list) -> 'karantin.Sostav':
+    s = karantin.Sostav()
+    ids = set()
+    for o in offers:
+        i = o['eid']
+        ids.add(i)
+        s.razdel[i] = karantin.razdel_of(o.get('cat_path'))
+        s.artikul[i] = o.get('article') or None
+        s.cena_znach[i] = karantin.chislo(o.get('price'))
+        s.cena[i] = s.cena_znach[i] is not None
+        s.foto[i] = bool(o.get('pic'))
+        s.kat[i] = str(o.get('cid') or '')
+    s.ids = frozenset(ids)
+    return s
+
+
+def _rezhim_magazina(mid: int, offers_mid: list, raw_n: int, acc: int, prev: int, PR: dict):
+    """Z231: режим магазина (полный / частичный / повреждённый) по составу вчера и сегодня. Только чтение базы. → (режим, проверки, план частичного)."""
+    vchera, segodnya = _sostav_vchera(mid), _sostav_segodnya(offers_mid)
+    pary = [(int(r[0]), int(r[1])) for r in sql_rows(
+        f"select raw_count, accepted_count from catalog_import_runs where mid = {int(mid)} and verdict = 'ok' order by created_at desc limit 30")
+        if len(r) == 2 and r[0] not in ('', None) and r[1] not in ('', None)]
+    otsev = karantin.mediana_otseva(pary)
+    rezhim, rez = karantin.opredelit_rezhim(acc, raw_n, prev, otsev, vchera, segodnya, PR)
+    return rezhim, rez, karantin.plan_chastichnogo(vchera, segodnya)
+
+
 def main() -> int:
     if DRAWING_OVERLAY:                         # ДО любой записи в БД: битый/пустой кэш не должен дать baseline HASH 9 без d
         import drawing_dims
@@ -592,14 +643,41 @@ def main() -> int:
     force_env = os.environ.get('FORCE_SHRINK', '')
     forced_all = force_env == 'all'
     forced_mids = {int(x) for x in re.findall(r'\d+', force_env)} if not forced_all else set()
-    shrunk, ledger = set(), []
+    PR = karantin.load_rules()                       # Z231: рубильники (все выключены по умолчанию — тогда ниже всё как раньше)
+    PART, SNYAT = karantin.chastichnyj_vklyuchen(PR), karantin.ne_snimat_vklyucheno(PR)
+    shrunk, ledger, chastich = set(), [], set()
+    karantin_itog, chastich_itog = [], []
     for mid in sorted(mids):
         acc = acc_by_mid.get(mid, 0)
         prev = baseline.get(mid, db_prev.get(mid, 0))
         forced = forced_all or mid in forced_mids
-        if prev and acc < SHRINK_RATIO * prev and not forced:
+        rezhim = karantin.POLNYJ
+        if PART and prev and not forced:
+            # Z231 (владелец TG 870/872): читаемое берём всегда; повреждённый файл — магазин пропускаем; «частичный» = целый файл, но принято < 70 % основы
+            rezhim, rez, plan = _rezhim_magazina(mid, [o for o in accepted if o['mid'] == mid], raw_by_mid.get(mid, 0), acc, prev, PR)
+            for x in rez:
+                print(f'KARANTIN mid={mid} {x.kod} {x.status}: {x.tekst}', flush=True)
+        if rezhim == karantin.POVREZHDENNYJ:
+            shrunk.add(mid)
+            verdict = 'povrezhden'
+            prichiny = karantin.provaly(rez)
+            karantin_itog.append({'mid': mid, 'acc': acc, 'prev': prev, 'dolya': round(acc / prev, 4), 'rezhim': rezhim, 'prichiny': prichiny})
+            print(f'WARN:povrezhden: mid={mid} файл повреждён (принято {acc} из {raw_by_mid.get(mid, 0)} в файле, основа {prev}) — магазин пропущен, '
+                  f'остаётся вчерашний состав; причины: {" | ".join(prichiny)[:600]}', flush=True)
+        elif rezhim == karantin.CHASTICHNYJ:
+            chastich.add(mid)
+            verdict = 'partial'
+            chastich_itog.append(dict(plan, mid=mid, acc=acc, prev=prev, dolya=round(acc / prev, 4)))
+            print(f'WARN:partial: mid={mid} частичный файл: принято {acc} из основы {prev} ({acc / prev:.0%}); обновляется {plan["obnovitsya"]} товаров каталога, '
+                  f'новых {plan["novyh"]}, НЕ вошли в файл {plan["net_v_fayle"]} — не снимаются, цена/наличие/статус прежние (данные могут устареть)', flush=True)
+            hist = [r_[0] for r_ in sql_rows(f"select verdict from catalog_import_runs where mid = {int(mid)} order by created_at desc limit 30") if r_]
+            dn = karantin.podryad_chastichnyh(hist) + 1
+            if dn >= PR['chastichnyj_fajl']['predupredit_posle_dnej_podryad']:
+                print(f'WARN:chastichnyj_dolgo: mid={mid} частичный файл {dn} дней подряд — только предупреждение; основа не снижается, проверьте магазин', flush=True)
+        elif prev and acc < SHRINK_RATIO * prev and not forced:
             shrunk.add(mid)
             verdict = 'shrunk'
+            karantin_itog.append({'mid': mid, 'acc': acc, 'prev': prev, 'dolya': round(acc / prev, 4), 'rezhim': 'shrunk'})
             print(f'WARN:shrink: mid={mid} офферов сегодня {acc} < {int(SHRINK_RATIO*100)}% от последнего успешного {prev} — '
                   f'магазин пропущен, статусы не трогаю (осознанно — FORCE_SHRINK={mid})', flush=True)
         else:
@@ -612,6 +690,31 @@ def main() -> int:
         print('СТОП: после предохранителя не осталось магазинов для загрузки', flush=True)
         return 2
     mlist = ','.join(map(str, sorted(mids)))
+    # Z231: «не появлялись > N суток» — только предупреждение (автоснятия по отсутствию при включённом запрете нет); считаем до записи, без вернувшихся сегодня
+    otsutstvuyut = []
+    if SNYAT:
+        nd = int(PR['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej'])
+        segodnya_ids = {(o['mid'], o['eid']) for o in accepted}
+        cnt: dict = {}
+        for r_ in sql_rows(f"select shop_mid, external_id from product_enrichment where shop_mid in ({mlist}) and status <> 'archived' "
+                           f"and last_seen < current_date - {nd}"):
+            if len(r_) == 2 and (int(r_[0]), r_[1]) not in segodnya_ids:
+                cnt[int(r_[0])] = cnt.get(int(r_[0]), 0) + 1
+        for m_, n_ in sorted(cnt.items()):
+            otsutstvuyut.append({'mid': m_, 'n': n_, 'dnej': nd})
+            print(f'WARN:otsutstvie_7d: mid={m_} {n_} товаров не появлялись в фиде больше {nd} суток — только предупреждение: не снимаем и не архивируем, '
+                  f'нужна повторная проверка магазина', flush=True)
+    # Z231: итог для гейта цепочки (наблюдение; пишется всегда, поведение меняет только включённый рубильник). Сбой записи — строка, не падение.
+    try:
+        _itog = karantin.sobrat_itog(time.strftime('%Y-%m-%d'), karantin_itog,
+                                     [{'mid': u['mid'], 'cid': u['cid'], 'offers': u['offers'], 'cat_path': u.get('cat_path')} for u in unknown],
+                                     sum(db_prev.values()), sum(db_prev.get(q['mid'], 0) for q in karantin_itog),
+                                     chastichnye=chastich_itog, otsutstvuyut=otsutstvuyut)
+        if not karantin.zapisat_itog(_itog):
+            print('итог load3 (load3-itog.json) не записан', flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f'итог load3 не записан ({type(e).__name__}: {str(e)[:80]})', flush=True)
+    clist = ','.join(map(str, sorted(chastich))) or '-1'      # магазины с частичным файлом: отсутствующих в файле не трогаем
 
     # --- эффективное описание: пустое в фиде не затирает известное, и отпечаток считаем от него ----
     old_desc = {(int(r[0]), r[1]): r[2] for r in sql_rows(
@@ -622,6 +725,24 @@ def main() -> int:
     ledger_vals = ','.join(
         "(" + ','.join(['NULL' if fh is None else f"'{fh}'", str(mid), str(rawn), str(acc), str(dd), 'NULL' if prev is None else str(prev), f"'{v}'",
                         'true' if f else 'false']) + ")" for fh, mid, rawn, acc, dd, prev, v, f in ledger)
+
+    # --- снятие «пропавших из фида»: как раньше, кроме (Z231, оба — по рубильникам, выключены по умолчанию) ---
+    #   • магазин с ЧАСТИЧНЫМ файлом (`clist`): отсутствующих в файле не трогаем вовсе (статус, цена, наличие прежние; `last_seen` — дата последнего появления);
+    #   • запрет автоснятия по отсутствию (`SNYAT`): не помечаем и не архивируем никого и нигде, только предупреждение `otsutstvie_7d`.
+    if SNYAT:
+        missing_sql = '-- Z231: автоснятие по отсутствию в фиде запрещено (ne_snimat_po_otsutstviyu) — пропавшие не помечаются и не архивируются'
+    else:
+        missing_sql = f"""-- пропал из свежего фида своего магазина: помечаем; три пропуска подряд → архив. Считаем ДНИ, а не
+-- прогоны: второй прогон за день (--force, @reboot) раньше добавлял второй пропуск (03.09: 97 товаров
+-- ушли в архив на день раньше срока). Магазины с частичным файлом (Z231) сюда не входят.
+update product_enrichment e set missing_runs=e.missing_runs+1,
+       missing_since=coalesce(e.missing_since,current_date),
+       status=case when e.missing_runs+1>=3 then 'archived' else 'missing' end,
+       updated_at=now()
+ where e.shop_mid in ({mlist}) and e.shop_mid not in ({clist})
+   and e.status <> 'archived'
+   and (e.status <> 'missing' or e.updated_at::date < current_date)
+   and not exists (select 1 from enrich_new n where n.shop_mid=e.shop_mid and n.external_id=e.external_id);"""
 
     # --- одна транзакция: товары + отпечатки/статусы + журнал ------------------------------------
     script = f"""
@@ -714,17 +835,7 @@ on conflict (shop_mid,external_id) do update set
         or e.attrs_hash is distinct from excluded.attrs_hash then 'stale'
       else coalesce(e.enrichment_status,'current') end,
   last_seen=current_date, updated_at=now();
--- пропал из свежего фида своего магазина: помечаем; три пропуска подряд → архив. Считаем ДНИ, а не
--- прогоны: второй прогон за день (--force, @reboot) раньше добавлял второй пропуск (03.09: 97 товаров
--- ушли в архив на день раньше срока)
-update product_enrichment e set missing_runs=e.missing_runs+1,
-       missing_since=coalesce(e.missing_since,current_date),
-       status=case when e.missing_runs+1>=3 then 'archived' else 'missing' end,
-       updated_at=now()
- where e.shop_mid in ({mlist})
-   and e.status <> 'archived'
-   and (e.status <> 'missing' or e.updated_at::date < current_date)
-   and not exists (select 1 from enrich_new n where n.shop_mid=e.shop_mid and n.external_id=e.external_id);
+{missing_sql}
 update products p set status=e.status
   from product_enrichment e
  where p.shop_mid=e.shop_mid and p.external_id=e.external_id and p.shop_mid in ({mlist})

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import zipfile
 import mesh_photo as MP  # noqa: E402
+import karantin as KAR  # noqa: E402 — Z231: запрет автоснятия/скрытия по отсутствию в фиде (rules/karantin-pravila.json, выключен по умолчанию)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -398,7 +399,7 @@ def run() -> int:
                  'h_cm=excluded.h_cm, sleep_w_cm=excluded.sleep_w_cm, sleep_l_cm=excluded.sleep_l_cm, '
                  'footprint_ok=excluded.footprint_ok, dims_note=excluded.dims_note, params=excluded.params, '
                  'last_seen=excluded.last_seen, missing_runs=0, updated_at=now()' + (', kids=excluded.kids' if kc else '') + ';')
-    if done:   # пропавшие из СВЕЖЕГО фида своего магазина — не показываем, строку не удаляем
+    if done and not KAR.ne_snimat_vklyucheno():   # пропавшие из СВЕЖЕГО фида своего магазина — не показываем, строку не удаляем (Z231: при запрете автоснятия — не трогаем)
         q.append(f"update room_catalog set missing_runs = missing_runs + 1 where room='{ROOM}' and "
                  f"shop_mid in ({','.join(str(m) for m in done)}) and updated_at < '{t0}';")
     for m in seen_mids:

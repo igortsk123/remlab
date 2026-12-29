@@ -165,7 +165,7 @@ def run(dry: bool = False) -> int:
                  'h_cm=excluded.h_cm, sleep_w_cm=excluded.sleep_w_cm, sleep_l_cm=excluded.sleep_l_cm, '
                  'footprint_ok=excluded.footprint_ok, dims_note=excluded.dims_note, params=excluded.params, '
                  'last_seen=excluded.last_seen, missing_runs=0, updated_at=now();')
-    if done:
+    if done and not C.KAR.ne_snimat_vklyucheno():   # Z231: при запрете автоснятия по отсутствию пропавшие не скрываются
         q.append(f"update room_catalog set missing_runs = missing_runs + 1 where room='{ROOM}' and "
                  f"shop_mid in ({','.join(str(m) for m in done)}) and updated_at < '{t0}';")
     for m in seen_mids:

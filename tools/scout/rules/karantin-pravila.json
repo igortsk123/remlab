@@ -1,0 +1,34 @@
+{
+ "_about": "Z231 (владелец TG 870/872, Astra 29.12): неполный фид не останавливает каталог и цепочку. Читает tools/scout/karantin.py. ВСЕ рубильники ВЫКЛЮЧЕНЫ по умолчанию: load3/refresh_daily как раньше (любой WARN → стоп), load3 только пишет load3-itog.json. Включает директор. Кнопки «принять всё равно» нет и не будет (Z218/FORCE_SHRINK не развиваем).",
+ "vklyucheno": false,
+ "cepochka": {
+  "dopustimye_warn": ["shrink", "unknown_category"],
+  "max_magazinov_v_karantine": 2,
+  "max_dolya_aktivnyh_v_karantine": 0.5
+ },
+ "kategorii": {
+  "max_novyh_id": 20,
+  "max_offerov": 100,
+  "max_id_na_magazin": 20
+ },
+ "chastichnyj_fajl": {
+  "_about": "Читаемое берём и парсим; не вошедшее в файл не снимаем и не обнуляем. Повреждённый файл — магазин пропускаем. Пороги из журнала catalog_import_runs (1097 ok-прогонов, 10 магазинов): p95 отклонения доли читаемых 0,0086; цена/артикулы/категории — предварительные, откалибровать по первым дням.",
+  "vklyucheno": false,
+  "shrink_ratio": 0.7,
+  "max_otklonenie_dolya_otseva": 0.05,
+  "min_dolya_ot_osnovy": 0.2,
+  "min_dolya_obshchih_ot_prinyatogo": 0.5,
+  "max_smena_artikula": 0.05,
+  "min_dolya_s_artikulom": 0.5,
+  "max_dolya_izmenivshih_cenu": 0.2,
+  "poroga_izmeneniya_ceny": 0.5,
+  "max_smena_kategorii": 0.1,
+  "max_padenie_ceny_foto": 0.1,
+  "predupredit_posle_dnej_podryad": 7
+ },
+ "ne_snimat_po_otsutstviyu": {
+  "_about": "Автоснятие/архив/скрытие по отсутствию в фиде запрещено (load3, room_catalog, hall_catalog); через N суток — только предупреждение и повторная проверка магазина.",
+  "vklyucheno": false,
+  "predupredit_posle_dnej": 7
+ }
+}

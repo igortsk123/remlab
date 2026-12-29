@@ -906,6 +906,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_refresh_digest.py   # утренняя сводка ночного прогона не уходит пустой: порванная буква WARN, сломанный вход — громко (T-20261104-11)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_karantin.py   # карантин магазина ≠ остановка цепочки: 3 исхода гейта, защиты П1–П7 «принять всё равно», разрешение на feed_hash, рубильник выключен по умолчанию (Z231)
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_alert_retry.py   # alert.sh повторяет отправку в TG (обрывы связи), 4xx без повтора, длинное — частями, токен не в журналах (урок 551, T-20261105-31)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_alert_routes.py   # служебный бот — владельцу, внутреннее (CI, диск pakardev, туры, правила, окна и пульс мешей) — строкой в журнал директора, не в Telegram; журнал не пишется — идёт в Telegram (Z102)
