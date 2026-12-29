@@ -17,7 +17,9 @@ export type KeyItem = { id: string; label: string | null; hint: string | null; c
   /** Действующий ключ выдан как тестовый, а партнёр уже в боевом режиме: ключ работает как боевой (Z130 №8). Только пометка — ключ не отзываем. */
   testInLive: boolean;
   /** Z177: личный ключ агента — его номер и имя; ключ компании — null. */
-  staffId: number | null; staffName: string | null };
+  staffId: number | null; staffName: string | null;
+  /** Служебный ключ страницы «Проверка API» (право `proverka`, Z177-n43): на сайте не стоит — окно отзыва говорит про него иначе (Z177-n47 ч.3). */
+  service?: boolean };
 export type KeysData = {
   keys: KeyItem[];
   /** Сколько действующих ключей можно держать (предел партнёра, по умолчанию 10; меняет админ). */
@@ -35,15 +37,15 @@ export async function lkKeys(partnerId: string): Promise<KeysData | null> {
       case when webhook_secret_prev_until > now() then ${iso(sql`webhook_secret_prev_until`)} end as prev_until
     from partners where id = ${partnerId}`);
   if (!p) return null;
-  const ks = await rows<{ key_hash: string; label: string | null; hint: string | null; active: boolean; created_at: string; staff_id: string | null; staff_name: string | null }>(sql`
-    select k.key_hash, k.label, k.hint, k.active, ${iso(sql`k.created_at`)} as created_at, k.staff_id, s.name as staff_name
+  const ks = await rows<{ key_hash: string; label: string | null; hint: string | null; active: boolean; created_at: string; staff_id: string | null; staff_name: string | null; service: boolean }>(sql`
+    select k.key_hash, k.label, k.hint, k.active, 'proverka' = any(k.scopes) as service, ${iso(sql`k.created_at`)} as created_at, k.staff_id, s.name as staff_name
     from partner_keys k left join partner_staff s on s.id = k.staff_id
     where k.partner_id = ${partnerId} and ${API_SCOPE} = any(k.scopes) order by k.active desc, k.created_at desc, k.key_hash limit 50`);
   return {
     keysMax: predelyOf(p).keys,
     keys: ks.map((k) => ({ id: keyId(k.key_hash), label: k.label && k.label !== KEY_DEFAULT_LABEL ? k.label : null, hint: k.hint, createdAt: k.created_at, active: k.active,
       testInLive: k.active && p.mode === "live" && isTestKeyHint(k.hint),
-      staffId: k.staff_id === null ? null : Number(k.staff_id), staffName: k.staff_id === null ? null : k.staff_name })),
+      staffId: k.staff_id === null ? null : Number(k.staff_id), staffName: k.staff_id === null ? null : k.staff_name, service: k.service === true })),
     webhook: { url: p.url, hasSecret: p.has_secret, secretHint: p.has_secret ? p.hint : null, secretAt: p.has_secret ? p.at : null, prevUntil: p.prev_until },
   };
 }

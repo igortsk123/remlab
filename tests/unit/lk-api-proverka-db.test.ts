@@ -169,6 +169,8 @@ describe.skipIf(!URL)("Z177-n43: «Проверка API» кабинета (real
     const own = await L.keys.createKey(a.id, "Сайт", null, null);                  // служебный ключ в пределе не считается
     expect(own.ok).toBe(true);
     expect((await L.keys.createKey(a.id, "Сайт 2", null, null)).ok).toBe(false);
+    const list = (await L.keys.lkKeys(a.id))!.keys;                               // Z177-n47 ч.3: служебный — по праву proverka (окно отзыва говорит иначе)
+    expect(list.filter((k) => k.active).map((k) => [k.label, k.service])).toEqual(expect.arrayContaining([[L.pv.PROVERKA_KEY_LABEL, true], ["Сайт", false]]));
     await pg`update partner_keys set active = false where partner_id = ${a.id} and 'proverka' = any(scopes)`;   // отозвали руками в «Ключи и секрет»
     expect((await limit(a.admin)).status).toBe(200);                                // выпущен новый, запрос прошёл
     expect((await svc(a.id)).live).toBe(1);

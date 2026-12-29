@@ -147,7 +147,7 @@ function NewKeyForm({ onClose, onCreated, staff }: { onClose: () => void; onCrea
   );
 }
 
-export function RevokeKeyDialog({ target, onClose, onDone }: { target: { id: string; label: string } | null; onClose: () => void; onDone: () => void }) {
+export function RevokeKeyDialog({ target, onClose, onDone }: { target: { id: string; label: string; service?: boolean } | null; onClose: () => void; onDone: () => void }) {
   return (
     <ModalOverlay isOpen={target !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[480px]">
@@ -157,7 +157,10 @@ export function RevokeKeyDialog({ target, onClose, onDone }: { target: { id: str
   );
 }
 
-function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: string }; onClose: () => void; onDone: () => void }) {
+/** Служебный ключ «Проверка API» (Z177-n47 ч.3) — не про сайт: одна фраза вместо «сайт не сможет…» и «поставить на сайт». */
+export const SERVICE_KEY_REVOKE = "Это служебный ключ страницы «Проверка API». Он не стоит ни на каком сайте; при отзыве страница сама выпустит новый.";
+
+export function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: string; service?: boolean }; onClose: () => void; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function go() {
@@ -177,8 +180,14 @@ function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: 
         <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Отозвать ключ «{target.label}»?</div>
         <Close onClick={onClose} />
       </div>
-      <p className="text-sm font-semibold text-primary">С этой минуты сайт с этим ключом не сможет отправлять планировки.</p>
-      <p className="text-sm text-tertiary">Вернуть ключ нельзя — понадобится создать новый и поставить его на сайт. Уже отправленные задания не пропадут.</p>
+      {target.service ? (
+        <p className="text-sm font-semibold text-primary" data-testid="otozvat-sluzhebnyj">{SERVICE_KEY_REVOKE}</p>
+      ) : (
+        <>
+          <p className="text-sm font-semibold text-primary">С этой минуты сайт с этим ключом не сможет отправлять планировки.</p>
+          <p className="text-sm text-tertiary">Вернуть ключ нельзя — понадобится создать новый и поставить его на сайт. Уже отправленные задания не пропадут.</p>
+        </>
+      )}
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button type="button" size="md" color="secondary" onPress={onClose} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>

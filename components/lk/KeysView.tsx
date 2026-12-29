@@ -25,7 +25,7 @@ export function KeysView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [creating, setCreating] = useState(false);
-  const [revoke, setRevoke] = useState<{ id: string; label: string } | null>(null);
+  const [revoke, setRevoke] = useState<{ id: string; label: string; service?: boolean } | null>(null);
   const [rotateUntil, setRotateUntil] = useState<string | null>(null);   // «25.12, 19:32» — до какого часа ещё подписывает прежний секрет; не null = окно подтверждения открыто
 
   const load = useCallback(async (keepUrl = false) => {
@@ -160,7 +160,7 @@ export function KeysView() {
                   <div className="flex items-center justify-between gap-4 sm:justify-end">
                     <span className="sm:w-28"><Pill color={k.active ? "success" : "gray"}>{k.active ? "Действует" : "Отозван"}</Pill></span>
                     <span className="flex min-h-11 w-24 items-center justify-end">
-                      {k.active && <Button size="md" color="link-destructive" onPress={() => setRevoke({ id: k.id, label: name })} aria-label={`Отозвать ключ ${name}`}>Отозвать</Button>}
+                      {k.active && <Button size="md" color="link-destructive" onPress={() => setRevoke({ id: k.id, label: name, service: k.service === true })} aria-label={`Отозвать ключ ${name}`}>Отозвать</Button>}
                     </span>
                   </div>
                 </li>

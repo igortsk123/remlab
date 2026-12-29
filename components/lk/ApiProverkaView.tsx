@@ -11,6 +11,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { limitText } from "@/lib/lk/api-proverka-text";
+import { FILE_DAMAGED } from "@/lib/trial/steps";
 
 type Company = { id: string; name: string; stopped?: boolean };
 type Raw = { status: number; body: unknown };
@@ -25,6 +26,12 @@ const FAIL_RU: Record<string, string> = {
   too_large: "картинка слишком большая (больше 40 мегапикселей)", timeout: "не успели прочитать", read_timeout: "не успели прочитать",
   internal: "сбой на нашей стороне",
 };
+// Z177-n47 ч.3: отказы API, которые на этой странице говорим своими словами (поле здесь — «Номер», а не externalRef; без «EXIF»).
+// Фразы контракта (`PARTNER_API_ERRORS`, README) для партнёров не меняются; сырой ответ под «Показать сырой ответ» — как есть.
+export const PAGE_RU: Record<string, string> = {
+  ref_conflict: "Этот номер уже занят другой планировкой. Впишите другой номер или оставьте поле пустым.",
+  file_damaged: FILE_DAMAGED.ru,                                                         // та же фраза, что в /try
+};
 // отказы самой страницы (не API): вход, роль, частота
 const OWN_RU: Record<string, string> = {
   unauthorized: "Вход истёк — войдите в кабинет снова.", forbidden_role: "Проверять API может только администратор кабинета.",
@@ -35,8 +42,9 @@ const OWN_RU: Record<string, string> = {
 const ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,image/heic,image/heif,.heic,.heif";
 const stamp = () => { const d = new Date(); const z = (n: number) => String(n).padStart(2, "0"); return `proverka-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; };
 const obj = (b: unknown): Record<string, unknown> => (b && typeof b === "object" ? (b as Record<string, unknown>) : {});
-const message = (raw: Raw): string => {
+export const message = (raw: Raw): string => {
   const b = obj(raw.body);
+  if (typeof b.error === "string" && PAGE_RU[b.error]) return PAGE_RU[b.error]!;
   if (typeof b.message === "string" && b.message) return b.message;                     // фраза API (`PARTNER_API_ERRORS`)
   if (typeof b.error === "string" && OWN_RU[b.error]) return OWN_RU[b.error]!;
   return `Не получилось (код ${raw.status}).`;
@@ -126,7 +134,7 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
   const ready = Boolean(chosen);
 
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
+    <div className="flex max-w-3xl flex-col gap-6">
       <div>
         <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Проверка API</div>
         <p className="mt-2 text-md text-tertiary">Только на тест-сайте. Кнопки идут через настоящий API — как запросы с сайта партнёра, но без ключей и терминала.</p>
@@ -135,9 +143,14 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
       {companies && (
         <NativeSelect label="Проверять от имени компании" size="md" data-testid="proverka-company" value={pick} selectClassName="w-full min-w-0 truncate pr-9"
           onChange={(e) => { setPick(e.target.value); setLimit(null); setUpload(null); setStatus(null); setRecent([]); setCurrent(""); setTourUrl(null); }}
-          options={[{ label: "— выберите —", value: "" }, ...companies.map((c) => ({ label: `${c.name}${c.stopped ? " (остановлена)" : ""} · ${c.id}`, value: c.id }))]} />
+          options={[{ label: "— выберите —", value: "" }, ...companies.map((c) => ({ label: companyLabel(c, companies), value: c.id }))]} />
       )}
-      {chosen && <p className="text-md text-secondary" data-testid="proverka-kto">Проверяем от имени: <b className="text-primary">{chosen.name}</b></p>}
+      {chosen && (
+        <div data-testid="proverka-kto">
+          <p className="break-words text-md text-secondary">Проверяем от имени: <b className="text-primary">{chosen.name}</b></p>
+          {companies && <p className="break-all text-sm text-tertiary" data-testid="proverka-id">{chosen.id}</p>}
+        </div>
+      )}
 
       <Block title="1. Остаток">
         <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null} isLoading={busy === "limit"} onPress={() => void onLimit()}>Остаток</Button>
@@ -171,6 +184,13 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
       </Block>
     </div>
   );
+}
+
+/** Строка выбора компании (Z177-n47 ч.3): название целиком, без id — на телефоне «название · id» обрезалось по краю. Номер (id) — серым под выбором;
+ *  в списке id дописываем, только если название повторяется (чтобы различить). */
+export function companyLabel(c: Company, all: Company[]): string {
+  const twin = all.filter((x) => x.name === c.name).length > 1;
+  return `${c.name}${c.stopped ? " (остановлена)" : ""}${twin ? ` · ${c.id}` : ""}`;
 }
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
