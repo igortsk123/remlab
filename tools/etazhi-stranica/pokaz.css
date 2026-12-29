@@ -240,7 +240,7 @@ h3 a.tovar:hover{text-decoration:underline}
  .scroll>*{flex:none}
  .room{order:1;padding:0 14px 8px}
  .flat{order:2;border-bottom:0;border-top:1px solid var(--line);padding:14px 14px 4px}
- .yaz{order:3}
+ .yaz{order:3;padding-left:14px;padding-right:14px}   /* Д1-мелочь: ряд RU/EN · «Правка плана» · «Ссылка покупателю» в шторке упирался в края экрана; поля те же 14px, что у .room и .flat */
  .room h2,.sub,.total{display:none}
  .grow{display:flex;align-items:center;gap:10px;width:100%;margin:4px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:#f3f1ed;text-align:left}
  .grow b{font-size:17px;white-space:nowrap}
