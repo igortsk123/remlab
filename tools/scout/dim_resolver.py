@@ -132,20 +132,64 @@ COMPOSITE_KEYS = {
     '*': [('Габариты (Д*Ш*В)', ('len', 'w', 'h')), ('Габариты (Д×Ш×В)', ('len', 'w', 'h')),
           ('Габариты (ДхШхВ)', ('len', 'w', 'h')), ('Размер, см', ('w', 'd', 'h'))],
 }
-def dim_keys_for(mid: int | None, role: str | None) -> dict[str, list[str]]:
-    """Имена параметров по осям для (магазин, роль): глобальные DIM_KEYS + переопределения магазина."""
+# ПРАВИЛА ПАРСЕРА ПОД РУБИЛЬНИКОМ (Z308, a5, 29.12): `tools/scout/rules/dim-parser.json`, каждое правило — `vklyucheno` (по умолчанию false).
+# Правило — условие на ПАРАМЕТРЫ карточки (магазин × роль × «есть ключ» × «нет ключа»), не артикулы: при выполнении ключ `klyuch`
+# ложится в ось `os` (и уходит из других осей). Включение меняет геометрию товаров → отпечаток правил (`rules_fingerprint`) меняется
+# ТОЛЬКО когда включено хоть одно правило — выключенное отпечаток не трогает (HASH_VERSION не поднимать, пока рубильник выкл).
+PARSER_RULES_PATH = os.environ.get('SCOUT_DIM_PARSER_RULES') or os.path.join(HERE, 'rules', 'dim-parser.json')
+_PARSER_RULES: dict | None = None
+
+
+def parser_rules(enabled_only: bool = True) -> dict[str, dict]:
+    """Правила парсера из файла (имя → описание); по умолчанию только включённые. Файла нет/битый — пусто (прежний разбор)."""
+    global _PARSER_RULES
+    if _PARSER_RULES is None:
+        try:
+            with open(PARSER_RULES_PATH, encoding='utf-8') as f:
+                raw = json.load(f)
+        except (OSError, ValueError):
+            raw = {}
+        _PARSER_RULES = {k: v for k, v in raw.items() if not k.startswith('_') and isinstance(v, dict)}
+    return {k: v for k, v in _PARSER_RULES.items() if v.get('vklyucheno') is True or not enabled_only}
+
+
+def applied_parser_rules(mid: int | None, role: str | None, params: dict | None) -> list[tuple[str, dict]]:
+    """Включённые правила, условия которых выполнены на этих параметрах (значение ключа «есть» — читаемое число)."""
+    if not params:
+        return []
+    out = []
+    for name, r in parser_rules().items():
+        if mid not in (r.get('magaziny') or ()) or role not in (r.get('roli') or ()):
+            continue
+        if not all(params.get(k) and _numval(params[k]) is not None for k in r.get('est_klyuch') or ()):
+            continue
+        if any(params.get(k) for k in r.get('net_klyucha') or ()):
+            continue
+        if not (params.get(r.get('klyuch')) and _numval(params[r['klyuch']]) is not None):
+            continue
+        out.append((name, r))
+    return out
+
+
+def dim_keys_for(mid: int | None, role: str | None, params: dict | None = None) -> dict[str, list[str]]:
+    """Имена параметров по осям для (магазин, роль): глобальные DIM_KEYS + переопределения магазина.
+    С `params` — ещё и включённые правила парсера (Z308): ключ правила переходит в его ось."""
     groups = SHOP_DIM_KEYS.get(mid or 0) or []
     rule = next((g for g in groups if role in g[0]), None)
     if not rule:
-        return DIM_KEYS
-    keys = {k: list(v) for k, v in DIM_KEYS.items()}
-    for dim, names in rule[1].items():
-        keys[dim] = list(names)
-    # ключ, отданный другой оси, из прежней оси убираем — иначе значение ляжет в обе
-    moved = {n for names in rule[1].values() for n in names}
-    for dim in keys:
-        if dim not in rule[1]:
-            keys[dim] = [n for n in keys[dim] if n not in moved]
+        keys = DIM_KEYS
+    else:
+        keys = {k: list(v) for k, v in DIM_KEYS.items()}
+        for dim, names in rule[1].items():
+            keys[dim] = list(names)
+        # ключ, отданный другой оси, из прежней оси убираем — иначе значение ляжет в обе
+        moved = {n for names in rule[1].values() for n in names}
+        for dim in keys:
+            if dim not in rule[1]:
+                keys[dim] = [n for n in keys[dim] if n not in moved]
+    for _name, r in applied_parser_rules(mid, role, params):
+        keys = {k: [n for n in v if n != r['klyuch']] for k, v in keys.items()}
+        keys[r['os']] = keys[r['os']] + [r['klyuch']]
     return keys
 
 
@@ -512,8 +556,10 @@ def role_max(role: str | None, dim: str) -> float:
     return ROLE_MAX_CM.get(role or '', 400.0)
 
 
-def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | None = None):
-    """→ (dims {w,d,h,len,dia → см|None}, evidence {dim: {raw,unit,source}}, source_summary)."""
+def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | None = None, passport: dict | None = None):
+    """→ (dims {w,d,h,len,dia → см|None}, evidence {dim: {raw,unit,source}}, source_summary).
+    `passport` — необязательно: {ось: см} паспорта модели; значение оси из ПРАВИЛА парсера (Z308), отличающееся от паспорта
+    больше `dopusk_pasport` правила, не принимается (ось остаётся пустой, evidence `rule-rejected-passport`). Без паспорта — как есть."""
     if role in bath_dims.BATH_ROLES:
         return bath_dims.parse(name, desc, role)     # сантехника: размер только в названии и описании
     tnums = title_numbers(name)
@@ -526,14 +572,15 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
     h_str = ''
     # РАЗБИРАЕМЫЕ, а не просто присутствующие: товар, у которого размерные поля ТОЛЬКО
     # многозначные, иначе терял бы и фолбэк из названия (находка `verify` 11.10).
+    keys_by_dim = dim_keys_for(mid, role, params)
     has_params = any(params.get(k) and not ambiguous_value(params.get(k))
-                     for ks in dim_keys_for(mid, role).values() for k in ks)
+                     for ks in keys_by_dim.values() for k in ks)
     tdims = title_dims(role, name) if not has_params else {}
     # ТРОЙКА «Ш×Г×В» В НАЗВАНИИ — АВТОРИТЕТ ПО ОСЯМ (03.09): параметры магазинов называют оси
     # непоследовательно (у tvoydom «Длина» — то фасад, то глубина), а порядок чисел в названии RU-карточек
     # стабилен. Значения из названия — см (title_numbers); единица параметров при этом не трогается.
     ttriple = title_dims(role, name) if _title_triple.search(name or '') and len([g for g in _title_triple.search(name or '').groups() if g]) == 3 else {}
-    for dim, keys in dim_keys_for(mid, role).items():
+    for dim, keys in keys_by_dim.items():
         raw, key_used, val_str = None, None, ''
         if dim in ttriple and dim in ('w', 'd', 'h'):
             val = ttriple[dim]
@@ -630,6 +677,18 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         tag = source if unit == 'cm' else f'{source}-mm'
         counts[tag] = counts.get(tag, 0) + 1
 
+    for rname, r in applied_parser_rules(mid, role, params):
+        ev = evidence.get(r['os'])
+        if not ev or ev.get('param_key') != r['klyuch'] or dims.get(r['os']) is None:
+            continue
+        pv = (passport or {}).get(r['os'])
+        if pv and abs(dims[r['os']] - pv) / pv > float(r.get('dopusk_pasport', 0.06)):
+            evidence[r['os']] = {**ev, 'source': 'rule-rejected-passport', 'parser_rule': rname, 'passport': pv, 'rejected_cm': dims[r['os']]}
+            dims[r['os']] = None
+            counts['rule-rejected'] = counts.get('rule-rejected', 0) + 1
+            continue
+        ev['parser_rule'] = rname
+        counts['rule:' + rname] = counts.get('rule:' + rname, 0) + 1
     drop = pendant_drop(role, params, dims, evidence.get('h'), h_str)
     if drop:
         evidence['h'].update(drop)          # в сводку источников (`dims_source`) не пишем: высота та же, поля — рядом
@@ -645,7 +704,7 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
             dims[ax] = v
             evidence[ax] = {'raw': v, 'unit': 'cm', 'source': 'shape_rule:flat_face', 'from': ff[1]}
         counts['shape-flat-face'] = counts.get('shape-flat-face', 0) + 1
-    oh = one_horizontal(mid, role, params, dims, dim_keys_for(mid, role))
+    oh = one_horizontal(mid, role, params, dims, keys_by_dim)
     if oh:
         dims[oh[0]] = oh[1]
         evidence[oh[0]] = {'raw': oh[1], 'unit': 'cm', 'source': 'shape_rule:one_horizontal', 'from': oh[2], 'estimated': True}
@@ -739,7 +798,8 @@ def rules_fingerprint() -> str:
             return [norm(v) for v in x]
         return x if isinstance(x, (str, int, float, bool)) or x is None else str(x)
     # Пороги правдоподобия тоже меняют `geometry_hash` (Н2б/Н2в/Н4, 23.10: высота у 259 плоских светильников) — в отпечатке
-    blob = json.dumps(norm({'dim': DIM_KEYS, 'shop': SHOP_DIM_KEYS, 'comp': COMPOSITE_KEYS,
+    on = parser_rules()          # выключенные правила отпечаток не меняют (рубильник выкл = прежняя геометрия); включил — отпечаток меняется
+    blob = json.dumps(norm({**({'parser_rules': on} if on else {}), 'dim': DIM_KEYS, 'shop': SHOP_DIM_KEYS, 'comp': COMPOSITE_KEYS,
                             'max': ROLE_MAX_CM, 'max_h': ROLE_MAX_H_CM, 'min': MIN_CM, 'min_h': ROLE_MIN_H_CM,
                             'pendant': PENDANT_MAX_CM, 'sphere': [sorted(SPHERE_ROLES), SPHERE_RX.pattern, SPHERE_WD_TOL],
                             'drop': [DROP_RANGE.pattern, DROP_CHAIN_KEY, DROP_ADJ_KEY], 'transformer': [SLEEP_IN_FEED, SLEEP_MIN_LEN, FORWARD_MECH, NOT_TRANSFORMER.pattern, TRANSFORMER_COEF,

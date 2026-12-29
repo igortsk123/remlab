@@ -4,6 +4,7 @@
   "tools/scout/rules/konveyer-zerkalo.json",
   "tools/scout/rules/karantin-pravila.json",
   "tools/scout/rules/salad-shag.json",
+  "tools/scout/rules/dim-parser.json",
   "tools/scout/rules/paint-*.json",
   "tools/scout/rules/part-*.json",
   "tools/scout/rules/tex-*.json",

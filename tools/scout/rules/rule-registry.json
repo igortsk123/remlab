@@ -1552,6 +1552,31 @@
       "group": "GN",
       "enable_if": "порог max_volna_mm 2,0 мм (совет 325: 1,0 мерил шум сетки) — гипотеза: на 20 корпусных глазом «волна видна» ≥ 80 % среди помеченных, иначе поднять порог",
       "note": "Мерка — volnistost.izmerit_vershiny, порог — forma-check.json:volnistost.max_volna_mm. Пока только пометка (не брак): проба 13.12 — тумба Дигарса 0,97 мм (ровно), прикроватная 1,04, комод 15473120 3,9 мм."
+    },
+    {
+      "rule_id": "R-DIM-STUL-SHIRINA",
+      "title": "Парсер размеров: у стула divan.ru без «Длина габаритная», но с «Глубина габаритная», Ш = «Размеры: Ширина габаритная» (сейчас она уходит только в глубину, Ш пуст — привязка blocked catalog_dims_missing). Выключено до решения директора",
+      "state": "proposed",
+      "source": [
+        "Z296 (blocked-57.md, группа A: 30 из 30 совпали с шириной модели в паспорте, допуск 6 %)",
+        "Z308 (a5, 29.12): код за рубильником"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "a5w1 (Z308, ветка a5w1/z308)",
+      "consumer": "tools/scout/dim_resolver.py:applied_parser_rules",
+      "runtime": "off",
+      "test": "tools/scout/tests/test_dim_parser_rules.py",
+      "test_positive": "tools/scout/tests/test_dim_parser_rules.py::test_est_klyuch_shiriny_w_iz_shiriny_gabaritnoj",
+      "test_negative": "tools/scout/tests/test_dim_parser_rules.py::test_net_klyucha_ostayotsya_blocked",
+      "run_id": null,
+      "flag": "tools/scout/rules/dim-parser.json#stul_shirina_gabaritnaya.vklyucheno",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие на параметры (магазин 112923 × роль стул × есть Глубина габаритная × нет Длина габаритная), не на артикулы. Значение из правила, отличающееся от ширины модели в паспорте больше чем на 6 %, не принимается (resolve(passport=)). Включение меняет геометрию товаров: подними load3.HASH_VERSION и запиши новый RULES_FINGERPRINT (селфтест dim_resolver красный до этого), перестрой привязку (запись в базу — отдельный шаг с откатом)."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",

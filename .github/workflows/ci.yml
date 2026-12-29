@@ -1526,6 +1526,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_dims_glubina_odin_raz.py   # Z167-n25: card_dims/card_dims_flat не берут глубину дважды (Ш 60, Г 177 → 60/177, не 177/177)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_dim_parser_rules.py   # Z308: правило парсера «стул divan.ru: Ш = Ширина габаритная» за рубильником (выкл по умолчанию), сверка с паспортом ≤6 %, отпечаток правил
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_z195_klassifikaciya.py   # Z195: классификация по фидам — слово типа в названии/«Тип», вердикты, примеры (только чтение, фиктивные названия)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_drawing_dims.py   # глубина с чертежа: строгий разбор ответа модели, выбор d кодом и гейты, сухо без вызовов (conv-15)
