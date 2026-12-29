@@ -1499,3 +1499,12 @@ def test_d9_proza_s_esc_to_cancel_bez_vvoda_nizhe_ne_dialog_dlya_bash(fake_tmux)
     kom = O.komanda_pinka('work:remlab-a8', 'x')
     assert vypolnit(fake_tmux, kom, pane='● Цитирую: Esc to cancel · Tab to amend\nконец') == 0
     assert vypolnit(fake_tmux, kom, pane='  ⎿  Esc to cancel · Tab to amend\nконец') == 0
+
+
+def test_n1_dialog_na_korotkoj_paneli_pustye_stroki_ne_schitayutsya(fake_tmux):
+    pusto = [''] * 20
+    trust = ['Do you trust this folder?', ' ❯ 1. Yes, proceed', '   2. No, exit', ' Enter to confirm · Esc to cancel']
+    assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'x'), pane='\n'.join(trust + pusto)) == 3
+    assert vypolnit(fake_tmux, O.komanda_enter('work:remlab-a8'), pane='\n'.join(trust + pusto)) == 3
+    spinner = ['✻ Thinking… (3m 4s · esc to interrupt)', '❯ ']
+    assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'x'), pane='\n'.join(spinner + pusto)) == 5      # занято видно и под пустыми строками

@@ -550,7 +550,7 @@ def tekst_pinka(s, adr):
     return (f'[обход рабочих] окно {kto}' + (f' ({s["z"]})' if s['z'] else '') + f' стоит {s["minuty"]} мин без хода — дай рабочему задачу из плана или погаси окно (владелец TG 792).')
 
 
-DIALOG_AWK = ('{l[NR]=$0} END{s=NR-15; if(s<1)s=1; for(i=s;i<=NR;i++){'
+DIALOG_AWK = ('{if($0 !~ /^[[:space:]]*$/) l[++n]=$0} END{s=n-11; if(s<1)s=1; for(i=s;i<=n;i++){'
               'if(l[i] ~ /Enter to confirm|Esc to cancel/ && l[i] !~ /^[[:space:]]*(●|⎿)/){d=1} '
               'else if(d && l[i] ~ /^[[:space:]│]*❯[[:space:]]*([^0-9[:space:]]|$)/){d=0}} exit !d}')      # диалог внизу экрана (r14 Д9): цитата или старый диалог выше строки ввода — не диалог
 BASH_RABOTA = r'(^[[:space:]]*|[·(] *)esc to interrupt *([)·]|$)|Compacting|… \([0-9]+(m [0-9]+)?s|Running.{0,60}(…|\.\.\.) *(\(|·) *([0-9]+m )?[0-9]+s'      # то же, что rabotaet()+SZHATIE, для bash (код 5)
@@ -561,10 +561,10 @@ def komanda_pinka(okno, tekst):
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l -- {shlex.quote(tekst.rstrip() + " " if tekst.rstrip().endswith(";") else tekst)} && tmux send-keys -t "$p" Enter || exit 1; sleep 2; '
-            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi; exit 0')
+            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi; exit 0')
 
 
 VVOD_BASH = ('tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"')
@@ -575,10 +575,10 @@ def komanda_enter(okno):
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'if tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if ! {VVOD_BASH}; then exit 7; fi; '
             f'tmux send-keys -t "$p" Enter; sleep 2; '
-            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi')
+            f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi')
 
 
 def neotpravlennyj_vvod(stroki, zapusk, sost, teper):
@@ -610,7 +610,7 @@ def komanda_esc(okno):
     """Esc окну с зависшим хуком: нет окна — 4; хук уже не висит ≥ 3 мин (в строке спиннера) — 5 (Esc не шлём: он прервал бы ход, а не хук); иначе Escape."""
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-            f'if ! tmux capture-pane -p -t "$p" | tail -14 | grep -qE {shlex.quote(HOOK_BASH)}; then exit 5; fi; '
+            f'if ! tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -qE {shlex.quote(HOOK_BASH)}; then exit 5; fi; '
             f'if {VVOD_BASH}; then exit 6; fi; '
             f'tmux send-keys -t "$p" Escape')
 
