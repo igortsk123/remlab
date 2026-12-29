@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""napr-z-proverka — у каждой Z есть направление ДО выдачи (Z180-n19; слово владельца 29→30.12 «работу не останавливать», вариант А Astra).
+
+Единственный источник — 9-е поле реестра задач (~/.local/share/remlab/zadachi.tsv); запасной — таблица деления
+tools/direktor/astra/delenie-astra-1228.tsv (поле 3: «Z76, Z104, Z143–Z145»). По машине не назначаем, по файлам — только подсказка (поле 4 таблицы).
+
+  napr-z-proverka [--vse] [--reestr ПУТЬ] [--delenie ПУТЬ]
+      Z без направления (ни в 9-м поле, ни в таблице) → строка «Z… без направления: …»; код 1, если такие есть, 0 — нет.
+      По умолчанию — только незакрытые Z (процент в 4-м поле не 100); --vse — вообще все.
+  napr-z-proverka --brif «[рабочий d1 algor] Z177-n60 · фаза»
+      Z — из брифа; печатает номер направления (код 0) или «нет направления — не выдавать» (код 2: у Z нет направления / в брифе нет Z).
+
+Коды: 0 · 1 есть Z без направления · 2 бриф без направления · 3 реестр не читается (проверка списка) · 64 неверный вызов.
+Окружение: NAPR_ZADACHI (реестр), NAPR_DELENIE (таблица) — как и ключи --reestr / --delenie, ключ главнее.
+"""
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ZADACHI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab/zadachi.tsv')      # как в obhod_rabochie.ZADACHI
+DELENIE = os.path.join(HERE, '..', 'astra', 'delenie-astra-1228.tsv')
+RX_Z = re.compile(r'^Z\d+$')
+RX_DIAPAZON = re.compile(r'Z(\d+)\s*[–—-]\s*Z?(\d+)')
+RX_Z_V_BRIFE = re.compile(r'\bZ(\d+)')
+MAKS_DIAPAZON = 500                                                       # защита от опечатки «Z1–Z99999999»
+
+
+def stroki(put):
+    """Строки файла без комментариев и пустых → [список полей]. Нет файла → None."""
+    try:
+        with open(put, encoding='utf-8') as f:
+            return [ln.rstrip('\n').split('\t') for ln in f if ln.strip() and not ln.lstrip().startswith('#')]
+    except OSError:
+        return None
+
+
+def reestr_chitat(put=None):
+    """→ [dict(z, opisanie, gotovo, napravlenie)] в порядке файла; нет файла → None. Без явного пути — первый читаемый из ZADACHI."""
+    kandidaty = [put] if put else [os.path.expanduser(p) for p in ZADACHI]
+    for k in kandidaty:
+        rows = stroki(k)
+        if rows is None:
+            continue
+        out = []
+        for p in rows:
+            if RX_Z.match(p[0].strip()):
+                out.append(dict(z=p[0].strip(), opisanie=(p[2].strip() if len(p) > 2 else ''), gotovo=(p[3].strip() if len(p) > 3 else ''),
+                                napravlenie=(p[8].strip() if len(p) > 8 and p[8].strip().isdigit() else None)))
+        return out
+    return None
+
+
+def delenie_chitat(put=None):
+    """Таблица деления → {'Z177': '3'}; нет файла — пусто (запасной источник не обязателен)."""
+    res = {}
+    for p in stroki(put or DELENIE) or []:
+        if len(p) < 3 or not p[0].strip().isdigit():
+            continue
+        spisok = p[2]
+        for m in RX_DIAPAZON.finditer(spisok):
+            a, b = int(m.group(1)), int(m.group(2))
+            if a <= b and b - a < MAKS_DIAPAZON:
+                for k in range(a, b + 1):
+                    res.setdefault(f'Z{k}', p[0].strip())
+        for m in RX_Z_V_BRIFE.finditer(RX_DIAPAZON.sub(' ', spisok)):
+            res.setdefault(f'Z{int(m.group(1))}', p[0].strip())
+    return res
+
+
+def napravlenie(z, reestr, tablica):
+    """9-е поле реестра главнее; нет — таблица; нет — None."""
+    for r in reestr or []:
+        if r['z'] == z and r['napravlenie']:
+            return r['napravlenie']
+    return tablica.get(z)
+
+
+def main(argv):
+    reestr_put = os.environ.get('NAPR_ZADACHI') or None
+    delenie_put = os.environ.get('NAPR_DELENIE') or None
+    vse, brif = False, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--vse':
+            vse = True
+            i += 1
+        elif a in ('--reestr', '--delenie', '--brif') and i + 1 < len(argv):
+            if a == '--reestr':
+                reestr_put = argv[i + 1]
+            elif a == '--delenie':
+                delenie_put = argv[i + 1]
+            else:
+                brif = argv[i + 1]
+            i += 2
+        else:
+            print('использование: napr-z-proverka [--vse] [--reestr ПУТЬ] [--delenie ПУТЬ] | --brif «строка брифа»', file=sys.stderr)
+            return 64
+    reestr = reestr_chitat(reestr_put)
+    tablica = delenie_chitat(delenie_put)
+    if brif is not None:
+        m = RX_Z_V_BRIFE.search(brif.strip().splitlines()[0] if brif.strip() else '')
+        if not m:
+            print('нет направления — не выдавать: в первой строке брифа нет номера Z', file=sys.stderr)
+            return 2
+        z = f'Z{int(m.group(1))}'
+        n = napravlenie(z, reestr, tablica)
+        if not n:
+            print(f'нет направления — не выдавать: у {z} нет направления (9-е поле реестра пусто и в таблице деления её нет)', file=sys.stderr)
+            return 2
+        print(n)
+        return 0
+    if reestr is None:
+        print('реестр задач не читается', file=sys.stderr)
+        return 3
+    bez, videli = 0, set()
+    for r in reestr:
+        if r['z'] in videli or (not vse and r['gotovo'] in ('100', '100%')):
+            continue
+        videli.add(r['z'])
+        if not napravlenie(r['z'], reestr, tablica):
+            bez += 1
+            print(f'{r["z"]} без направления: {" ".join(r["opisanie"].split())[:80]}')
+    if not bez:
+        print('у всех Z есть направление')
+    return 1 if bez else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
