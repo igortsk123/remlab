@@ -248,6 +248,15 @@
   "app/api/lk/me": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки"
   },
+  "app/api/lk/api-proverka/limit": {
+   "GET": "closed: кабинет партнёра (cookie входа), только тест-сайт: не для рамки"
+  },
+  "app/api/lk/api-proverka/plans": {
+   "POST": "closed: кабинет партнёра (cookie входа), только тест-сайт: не для рамки"
+  },
+  "app/api/lk/api-proverka/status": {
+   "GET": "closed: кабинет партнёра (cookie входа), только тест-сайт: не для рамки"
+  },
   "app/api/lk/keys": {
    "GET": "closed: кабинет партнёра (cookie входа): не для рамки",
    "POST": "closed: кабинет партнёра (cookie входа): не для рамки"

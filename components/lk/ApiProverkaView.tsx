@@ -6,7 +6,10 @@
 // Под каждым ответом — свёрнутый «Показать сырой ответ» (код и JSON ответа API). Владелец сперва выбирает компанию («проверять от имени …»).
 
 import { useRef, useState, type ReactNode } from "react";
+import { FileTrigger } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { NativeSelect } from "@/components/base/select/select-native";
 import { limitText } from "@/lib/lk/api-proverka-text";
 
 type Company = { id: string; name: string; stopped?: boolean };
@@ -50,7 +53,6 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
   const [recent, setRecent] = useState<Recent[]>([]);
   const [current, setCurrent] = useState<string>("");
   const [tourUrl, setTourUrl] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const autoRef = useRef("");                                                             // номер по умолчанию — один на выбранный файл: повтор не создаёт второго
 
   const chosen = company ?? companies?.find((c) => c.id === pick);
@@ -130,14 +132,9 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
       </div>
 
       {companies && (
-        <label className="flex flex-col gap-2 text-md text-secondary">
-          Проверять от имени компании
-          <select data-testid="proverka-company" value={pick} onChange={(e) => { setPick(e.target.value); setLimit(null); setUpload(null); setStatus(null); setRecent([]); setCurrent(""); setTourUrl(null); }}
-            className="min-h-12 rounded-lg border border-primary bg-primary px-3 text-md text-primary">
-            <option value="">— выберите —</option>
-            {companies.map((c) => <option key={c.id} value={c.id}>{c.name}{c.stopped ? " (остановлена)" : ""} · {c.id}</option>)}
-          </select>
-        </label>
+        <NativeSelect label="Проверять от имени компании" size="md" data-testid="proverka-company" value={pick}
+          onChange={(e) => { setPick(e.target.value); setLimit(null); setUpload(null); setStatus(null); setRecent([]); setCurrent(""); setTourUrl(null); }}
+          options={[{ label: "— выберите —", value: "" }, ...companies.map((c) => ({ label: `${c.name}${c.stopped ? " (остановлена)" : ""} · ${c.id}`, value: c.id }))]} />
       )}
       {chosen && <p className="text-md text-secondary" data-testid="proverka-kto">Проверяем от имени: <b className="text-primary">{chosen.name}</b></p>}
 
@@ -147,27 +144,20 @@ export function ApiProverkaView({ appUrl, company, companies }: { appUrl: string
       </Block>
 
       <Block title="2. Загрузить планировку">
-        <input ref={fileInput} type="file" accept={ACCEPT} className="sr-only" data-testid="proverka-file" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
-        <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null} onPress={() => fileInput.current?.click()}>Выбрать файл или снять</Button>
+        <FileTrigger acceptedFileTypes={ACCEPT.split(",")} onSelect={(list) => onFile(list?.[0] ?? null)}>
+          <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null}>Выбрать файл или снять</Button>
+        </FileTrigger>
         <p className="text-sm text-tertiary">{file ? `Файл: ${file.name}` : "JPEG, PNG, WebP, PDF или HEIC (фото с iPhone)"}</p>
-        <label className="flex flex-col gap-2 text-md text-secondary">
-          Номер (необязательно)
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder={autoRef.current || "proverka-<время>"} maxLength={120}
-            className="min-h-12 rounded-lg border border-primary bg-primary px-3 text-md text-primary" data-testid="proverka-ref" />
-        </label>
+        <Input label="Номер (необязательно)" size="md" value={ref} onChange={(v) => setRef(v)} placeholder={autoRef.current || "proverka-<время>"} maxLength={120} />
         <Button size="xl" color="primary" className="w-full sm:w-auto" isDisabled={!ready || !file || busy !== null} isLoading={busy === "upload"} onPress={() => void onUpload()}>Загрузить планировку</Button>
         <Result a={upload} />
       </Block>
 
       <Block title="3. Статус">
         {recent.length > 0 ? (
-          <label className="flex flex-col gap-2 text-md text-secondary">
-            Планировка
-            <select value={current} onChange={(e) => { setCurrent(e.target.value); setStatus(null); setTourUrl(null); }} data-testid="proverka-recent"
-              className="min-h-12 rounded-lg border border-primary bg-primary px-3 text-md text-primary">
-              {recent.map((r) => <option key={r.id} value={r.id}>{r.ref}</option>)}
-            </select>
-          </label>
+          <NativeSelect label="Планировка" size="md" data-testid="proverka-recent" value={current}
+            onChange={(e) => { setCurrent(e.target.value); setStatus(null); setTourUrl(null); }}
+            options={recent.map((r) => ({ label: r.ref, value: r.id }))} />
         ) : <p className="text-sm text-tertiary">Сначала загрузите планировку.</p>}
         <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!current || busy !== null} isLoading={busy === "status"} onPress={() => void onStatus()}>Статус</Button>
         <Result a={status} />
