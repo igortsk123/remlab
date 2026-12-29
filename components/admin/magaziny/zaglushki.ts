@@ -12,7 +12,7 @@ const iso = (hoursAgo: number): string => new Date(NOW.getTime() - hoursAgo * 3_
 const svezhest = { fidy: iso(0.3), tovary: iso(3), fidy_stale_after_h: 3, tovary_stale_after_h: 26, ustarel: false };
 
 // Числа — из сверки c3 (раздел 2, снимок 16:07): 10 магазинов, 50 253 товара, «Модель есть» 2 663. v_nalichii = null — фид наличие не отдаёт.
-const RAW_SHOPS: Omit<Magazin, "sostoyaniya" | "pusto">[] = [
+const RAW_SHOPS: Omit<Magazin, "sostoyaniya" | "pusto" | "model_prinyato">[] = [
   { id: 101, domain: "hoff.ru", tovarov: 23009, aktivnyh: 16774, v_nalichii: null, model_est: 0, ne_godny: 7356, obnovlen: iso(3), status: "Карантин", fidov: 1, ssylka_sait: "https://hoff.ru" },
   { id: 102, domain: "tvoydom.ru", tovarov: 11750, aktivnyh: 11727, v_nalichii: 6852, model_est: 740, ne_godny: 4010, obnovlen: iso(3), status: "Успех", fidov: 1, ssylka_sait: "https://tvoydom.ru" },
   { id: 103, domain: "divan.ru", tovarov: 9975, aktivnyh: 6629, v_nalichii: 6583, model_est: 1805, ne_godny: 6346, obnovlen: iso(2.5), status: "Успех", fidov: 2, ssylka_sait: "https://divan.ru" },
@@ -24,7 +24,7 @@ const RAW_SHOPS: Omit<Magazin, "sostoyaniya" | "pusto">[] = [
   { id: 110, domain: "gipfel.ru", tovarov: 96, aktivnyh: 69, v_nalichii: 69, model_est: 0, ne_godny: 88, obnovlen: iso(2.4), status: "Успех", fidov: 1, ssylka_sait: "https://gipfel.ru" },
   { id: 106, domain: "h-f-l.ru", tovarov: 3, aktivnyh: 0, v_nalichii: 0, model_est: 0, ne_godny: 3, obnovlen: iso(24 * 56), status: "Давно не обновлялся", fidov: 1, ssylka_sait: null },
 ];
-export const SHOPS: Magazin[] = RAW_SHOPS.map((m) => ({ ...m, pusto: m.aktivnyh === 0, sostoyaniya: { model_est: m.model_est, goden: Math.max(0, m.tovarov - m.model_est - m.ne_godny), ne_goden: m.ne_godny, ne_nuzhna: 0 } }));
+export const SHOPS: Magazin[] = RAW_SHOPS.map((m) => ({ ...m, model_prinyato: null, pusto: m.aktivnyh === 0, sostoyaniya: { model_est: m.model_est, goden: Math.max(0, m.tovarov - m.model_est - m.ne_godny), ne_goden: m.ne_godny, ne_nuzhna: 0 } }));
 
 type Tpl = { name: string; art: string; price: number; nal: Tovar["nalichie"]; st: StadiyaStatus[]; sost: Sostoyanie; why: string | null; note?: string; color: string };
 // Строки макета: модель есть · очередь · поворот · нет габаритов · ковёр · нет в наличии · нет фото; восьмая — «Модель есть» с замечанием (сверка c3, п. 3).
@@ -46,7 +46,7 @@ function product(mid: number, i: number, feedCount: number, pool: Tpl[]): Tovar 
   const t = pool[i % pool.length] as Tpl;
   const ext = String(80_000_000 + i);
   return {
-    vozrast_v_etape_dnej: null, id: `${mid}_${ext}`, nazvanie: i < pool.length ? t.name : `${t.name} № ${i}`, artikul: i < pool.length ? t.art : ext, cena: t.price + (i < pool.length ? 0 : (i % 40) * 10),
+    vozrast_v_etape_dnej: null, status_proverki: null, id: `${mid}_${ext}`, nazvanie: i < pool.length ? t.name : `${t.name} № ${i}`, artikul: i < pool.length ? t.art : ext, cena: t.price + (i < pool.length ? 0 : (i % 40) * 10),
     preview: t.st[1] === "net" ? null : pic(t.color), fid: `${mid}-${(i % feedCount) + 1}`, nalichie: t.nal,
     put3d: STADII.map((stadiya, k) => ({ stadiya, status: t.st[k] ?? "ne_doshel", tekst: null, kogda: null })), sostoyanie: t.sost, prichina: t.why, zamechanie: t.note ?? null, ssylka_sait: `https://example.test/p/${ext}`,
   };
@@ -55,8 +55,7 @@ function product(mid: number, i: number, feedCount: number, pool: Tpl[]): Tovar 
 const cache = new Map<number, Tovar[]>();
 // Статус проверки (ручка a14 его пока не отдаёт): у «Модель есть» — по чётности номера, отметки владельца хранятся в памяти заглушки; у остальных статуса нет.
 const otmetki = new Map<string, StatusProverki>();
-const pered = new Map<string, StatusProverki>();
-const statusZ = (t: Tovar): StatusProverki | null => (t.sostoyanie !== "model_est" ? null : (otmetki.get(t.id) ?? (Number(t.id.split("_")[1]) % 2 === 0 ? "zhdet_proverki" : "proveren")));
+const statusZ = (t: Tovar): StatusProverki | null => (t.sostoyanie !== "model_est" ? null : (otmetki.get(t.id) ?? (Number(t.id.split("_")[1]) % 2 === 0 ? "ozhidaet_proverki" : "proveren")));
 const withStatus = <T extends Tovar>(t: T): T => ({ ...t, status_proverki: statusZ(t) });
 
 const all = (mid: number): Tovar[] => {
@@ -94,7 +93,7 @@ export function karta(mid: number, id: string): TovarKarta | null {
   if (!t) return null;
   const bad = t.sostoyanie === "ne_goden";
   return {
-    ...withStatus(t), put3d: t.put3d.map((s, k) => ({ ...s, tekst: s.status === "ok" ? (TEXT[k] ?? null) : k === 4 ? t.prichina : null })),
+    ...withStatus(t), proverka: otmetki.has(t.id) ? { kto: "+7 ••• 12-34", kogda: iso(0.5) } : null, put3d: t.put3d.map((s, k) => ({ ...s, tekst: s.status === "ok" ? (TEXT[k] ?? null) : k === 4 ? t.prichina : null })),
     tip: "диван", gabarity: { w: 280, d: 175, h: 86 }, zamechaniya: t.sostoyanie === "model_est" && t.zamechanie ? [t.zamechanie] : [], etap: bad ? 4 : null, kod: bad ? "orientation_review_pending" : null,
     stil: t.sostoyanie === "ne_nuzhna" ? null : "sovremennyj",
     // Баллы — как в макете, только у «годен»/«модель есть» с «нет данных» у остальных: конвейер баллов пока не отдаёт (честная пометка)
@@ -119,7 +118,7 @@ export function queryTovary(mid: number, q: ListQuery) {
 
 export const zaglushkiApi: Api = {
   magaziny: async () => ({
-    svezhest, itogo: { tovarov: 50253, model_est: 2663, trebuyut_vnimaniya: SHOPS.filter((s) => s.status === "Карантин" || s.status === "Давно не обновлялся").length }, magaziny: SHOPS, fidy_bez_magazina: [{ fid: "e2fccbea46", offerov: 0, data_fajla: null }],
+    svezhest, itogo: { tovarov: 50253, model_est: 2663, model_prinyato: null, trebuyut_vnimaniya: SHOPS.filter((s) => s.status === "Карантин" || s.status === "Давно не обновлялся").length }, magaziny: SHOPS, fidy_bez_magazina: [{ fid: "e2fccbea46", offerov: 0, data_fajla: null }],
   }),
   tovary: async (mid, q) => queryTovary(mid, q),
   fidy: async (mid) => ({ svezhest, fidy: fidy(mid) }),
@@ -127,8 +126,9 @@ export const zaglushkiApi: Api = {
     const t = Object.values(Object.fromEntries(SHOPS.flatMap((m) => all(m.id).map((x) => [x.id, x] as const)))).find((x) => x.id === id);
     if (!t || t.sostoyanie !== "model_est") throw new ApiError(404);
     const now = statusZ(t);
-    if (d === "otkat") { const back = pered.get(id); if (back) { otmetki.set(id, back); pered.delete(id); } } else if (now) { pered.set(id, now); otmetki.set(id, POSLE[d]); }
-    return { status_proverki: statusZ(t) };
+    // как настоящая ручка: «Не брак» у не-брака ничего не меняет; «Не брак» у брака — снова ждёт проверки
+    if (d !== "ne_brak" || now === "ozhidaet_peredelki") otmetki.set(id, POSLE[d]);
+    return { ok: true as const, id, status_proverki: statusZ(t) ?? POSLE[d], kto: "+7 ••• 12-34", kogda: "2026-12-29T20:00:00.000Z" };
   },
   tovar: async (mid, id) => {
     const k = karta(mid, id);

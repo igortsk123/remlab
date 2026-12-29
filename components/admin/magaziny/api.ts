@@ -1,8 +1,8 @@
 // Обращения экрана «Магазины» к ручкам a14 (`/api/admin/magaziny/**`, ответы — типы `contracts/magaziny.ts`). Экраны получают `Api` пропом:
 // в тестах и при сборке кадров подставляется заглушка по макету (`zaglushki.ts`), на сайте — `realApi`.
 
-import type { FidyOtvet, MagaziniOtvet, TovarKartaOtvet, TovaryOtvet } from "@/contracts/magaziny";
-import type { Deystvie, StatusProverki } from "@/components/admin/magaziny/proverka";
+import type { FidyOtvet, MagaziniOtvet, OtmetkaOtvet, TovarKartaOtvet, TovaryOtvet } from "@/contracts/magaziny";
+import type { Deystvie } from "@/components/admin/magaziny/proverka";
 import { tovaryParams, type ListQuery, toZapros } from "@/components/admin/magaziny/model";
 
 export type Api = {
@@ -10,8 +10,8 @@ export type Api = {
   tovary: (mid: number, q: ListQuery) => Promise<TovaryOtvet>;
   fidy: (mid: number) => Promise<FidyOtvet>;
   tovar: (mid: number, id: string) => Promise<TovarKartaOtvet>;
-  /** Отметка владельца (ручка a14 , пока не готова): ответ — новый статус проверки. */
-  otmetka: (mid: number, id: string, deystvie: Deystvie) => Promise<{ status_proverki: StatusProverki | null }>;
+  /** Отметка владельца (ручка a14/a11: POST …/tovary/<id>/otmetka {action}): ответ — новый статус проверки. 503 — запись ещё не подключена. */
+  otmetka: (mid: number, id: string, action: Deystvie) => Promise<OtmetkaOtvet>;
 };
 
 /** Ручка ответила не 2xx; `status` — код (404 = «нет такого магазина/товара», не поломка). */
@@ -35,11 +35,12 @@ export const realApi: Api = {
   tovary: (mid, q) => get<TovaryOtvet>(`/api/admin/magaziny/${mid}/tovary?${tovaryParams(toZapros(q))}`),
   fidy: (mid) => get<FidyOtvet>(`/api/admin/magaziny/${mid}/fidy`),
   tovar: (mid, id) => get<TovarKartaOtvet>(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}`),
-  otmetka: async (mid, id, deystvie) => {
-    const r = await fetch(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}/otmetka`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ deystvie }) });
+  otmetka: async (mid, id, action) => {
+    const r = await fetch(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}/otmetka`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
     if (!r.ok) throw new ApiError(r.status);
-    return (await r.json()) as { status_proverki: StatusProverki | null };
+    return (await r.json()) as OtmetkaOtvet;
   },
+
 };
 
 /** Ссылка «Скачать CSV» (ручка a14): те же фильтры, все найденные. */

@@ -94,22 +94,22 @@ export function snapshotState(iso: string | null, staleAfterH: number, now: Date
 }
 
 /** Страница списка товаров → строка запроса ручки (пустые фильтры не шлём). */
-export function tovaryParams(q: Partial<TovaryZapros> & { page?: number; status_proverki?: StatusProverki }): string {
+export function tovaryParams(q: Partial<TovaryZapros> & { page?: number }): string {
   const p = new URLSearchParams();
   if (q.q?.trim()) p.set("q", q.q.trim());
   if (q.fid && q.fid !== "all") p.set("fid", q.fid);
   if (q.nalichie) p.set("nalichie", q.nalichie);
   if (q.sostoyanie) p.set("sostoyanie", q.sostoyanie);
-  if (q.status_proverki) p.set("status_proverki", q.status_proverki);
+  if (q.status) p.set("status", q.status);
   p.set("page", String(q.page ?? 1));
   return p.toString();
 }
 
 export type ListQuery = { q: string; fid: string; nalichie: "all" | Nalichie; sostoyanie: "all" | Sostoyanie; proverka: "all" | StatusProverki; page: number };
 export const DEFAULT_QUERY: ListQuery = { q: "", fid: "all", nalichie: "all", sostoyanie: "all", proverka: "all", page: 1 };
-export const toZapros = (q: ListQuery): Partial<TovaryZapros> & { status_proverki?: StatusProverki } => ({
+export const toZapros = (q: ListQuery): Partial<TovaryZapros> => ({
   q: q.q, fid: q.fid, nalichie: q.nalichie === "all" ? undefined : q.nalichie, sostoyanie: q.sostoyanie === "all" ? undefined : q.sostoyanie, page: q.page,
-  ...(q.proverka === "all" ? {} : { status_proverki: q.proverka }),   // фильтра по статусу проверки в контракте ещё нет: параметр уйдёт, когда a14 его примет
+  ...(q.proverka === "all" ? {} : { status: q.proverka }),
 });
 /** Есть что сбрасывать («Ничего не найдено» + «Сбросить фильтры» вместо «Товаров нет»). */
 export const isFiltered = (q: ListQuery): boolean => q.q.trim() !== "" || q.fid !== "all" || q.nalichie !== "all" || q.sostoyanie !== "all" || q.proverka !== "all";
