@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { sql, type SQL } from "drizzle-orm";
 
-// Z177-n59з/и/n99: адаптер отметок Каталога → приёмка мешей (`pressMark`) на НАСТОЯЩЕМ Postgres (схема db/init, вкл. 104). В обычном прогоне пропускается:
+// Z177-n59з/и/n99: адаптер отметок Каталога → приёмка мешей (`pressMark`) на НАСТОЯЩЕМ Postgres (схема db/init, вкл. 105). В обычном прогоне пропускается:
 //   TEST_DATABASE_URL=postgres://… pnpm vitest run tests/unit/z177-n59z-otmetka-mesh-db.test.ts
 // Проверено: «Проверен» = ok, «Брак» = bad (переделка; ok → bad одним нажатием), «Не брак» = ok после bad, повтор клика, откат, снятие брака в очереди (release_requested → ACK cancelled),
 // повторный «Брак» в окне ожидания (ACK cancelled заводит НОВОЕ решение, а не оставляет bad без переделки), «замена» после двух переделок, защита «модель обновилась» (gk), лимит, магазины.

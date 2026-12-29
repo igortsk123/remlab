@@ -228,7 +228,7 @@ export const meshAuditItems = pgTable(
     mark: text("mark"), // ok | bad | null
     markAt: timestamp("mark_at", { withTimezone: true }),
     markBy: text("mark_by"),
-    markWasBad: boolean("mark_was_bad").notNull().default(false), // «ок» поставлен поверх «брака» → «Не брак» (104-mesh-audit-review.sql)
+    markWasBad: boolean("mark_was_bad").notNull().default(false), // «ок» поставлен поверх «брака» → «Не брак» (105-mesh-audit-review.sql)
     note: text("note"), // последняя версия комментария
     noteSeq: bigint("note_seq", { mode: "number" }), // её client_seq: поздняя старая версия не затирает новую
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
