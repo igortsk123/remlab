@@ -1,0 +1,275 @@
+"""Z180-n17 (владелец TG 792 «пинать каждого, особенно algor»): обход ВСЕХ окон рабочих и ведущих remlab на четырёх машинах одной таблицей.
+
+Раньше obhod-rabochie-remlab (скрипт algor 10.12) на router видел только common: «router 0 · algor 0», хотя на algor 19 окон work:remlab-* — 14 стояли.
+Теперь: каждая машина (router, algor, common, pakardev) опрашивается одной командой по цепочке ssh из napr.zapusk (как доставка ведущим); не ответила — ❗ строка,
+а не молчаливый ноль. Окно remlab — по правилу ad2/okna_imena.okno_rabochego (+ окна remlab-a5w1: допуск имени). Состояние окна — по последним строкам панели:
+«esc to interrupt»/таймер «… (3m 4s» — занят; «done ЧЧ:ММ AM|PM» — простаивает с этого времени (по часам той же машины).
+Простой ≥ 10 мин → строка ведущему направления этого рабочего в его окно (направление: брифовая строка «[рабочий … ] Zn» из панели → 9-е поле zadachi.tsv → sessii.tsv),
+повтор по одному окну — не чаще раза в 20 мин; директору — сводка «окно → ведущий → простой мин» (вывод скрипта, его читает хук obhod-napominanie).
+Окно ведущего простаивает — строка ему самому. Рабочий без найденной Z — строка только в сводке («ведущий не определён»)."""
+import datetime
+import json
+import os
+import re
+import shlex
+import sys
+
+PROEKT = os.environ.get('OBHOD_PROEKT') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # корень репозитория (рядом с tools/)
+MASHINY = ('router', 'algor', 'common', 'pakardev')
+PORIG_MIN = 10
+POVTOR_MIN = 20
+STATE = '~/.local/state/remlab/obhod-rabochie-pinki.json'
+ZADACHI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab/zadachi.tsv')
+
+SNIPPET = r'''echo "@@@NOW $(date +%H:%M)"
+tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_current_path}' 2>/dev/null | while IFS='|' read -r s n i p; do
+  echo "@@@W|$s|$n|$i|$p"
+  tmux capture-pane -p -t "$i" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -16
+  echo "@@@Z"
+  tmux capture-pane -p -S -2000 -t "$i" 2>/dev/null | grep -o '\[рабочий [^]]*\] Z[0-9]*' | tail -1
+done
+'''
+
+DONE = re.compile(r'done (\d{1,2}):(\d{2}) ([AP]M)')
+TIMER = re.compile(r'… \((?:\d+m )?\d+s')
+VSTAVKA = re.compile(r'❯ \[Pasted text #\d+')
+DIALOG = ('Enter to confirm', 'Esc to cancel', 'Do you want to', 'trust this folder')
+OBOLOCHKA = re.compile(r'@\S+:\S*\$\s*$')
+IMYA_REMLAB = re.compile(r'remlab-[a-z]\d+\w*')
+BRIF = re.compile(r'\[рабочий (\S+) (\S+)\] (Z\d+)')
+
+
+def _okna_imena():
+    p = PROEKT + '/tools/direktor/ad2'
+    if p not in sys.path:
+        sys.path.insert(0, p)
+    import okna_imena
+    return okna_imena
+
+
+def okno_remlab(sessiya, okno, cwd):
+    """Окно рабочего/ведущего remlab? Правило AD2 (okna_imena.okno_rabochego) + имена вида remlab-a5w1."""
+    try:
+        OI = _okna_imena()
+        if OI.okno_rabochego(sessiya, okno, cwd):
+            return True
+        return bool(IMYA_REMLAB.fullmatch(okno or '')) and OI.papka_remlab(cwd) is not False and not any(x in okno for x in OI.SOVETNIK)
+    except Exception:  # noqa: BLE001 — модуль правила недоступен: по имени
+        return bool(IMYA_REMLAB.fullmatch(okno or '')) or sessiya in ('рабочие', 'rabochie') and 'sovetnik' not in (okno or '')
+
+
+def razbor(vyvod):
+    """Вывод SNIPPET → (время машины 'ЧЧ:ММ' или None, [окна]). Окно: sessiya, okno, id, cwd, tail (строки), z (строка брифа или '')."""
+    seichas, okna, tek, rezhim = None, [], None, 'tail'
+    for ln in vyvod.splitlines():
+        if ln.startswith('@@@NOW '):
+            seichas = ln[7:].strip()
+        elif ln.startswith('@@@W|'):
+            p = ln.split('|', 4)
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='')
+            okna.append(tek)
+            rezhim = 'tail'
+        elif ln.startswith('@@@Z'):
+            rezhim = 'z'
+        elif tek is not None:
+            if rezhim == 'tail':
+                tek['tail'].append(ln)
+            elif ln.strip():
+                tek['z'] = ln.strip()
+    return seichas, okna
+
+
+def sostoyanie(tail, seichas_hm):
+    """→ (vid, minuty|None, posledniy ход). vid: zanyat | prostoj | vstavka | dialog | zakryt | zhdet. minuty — только у prostoj (по «done ЧЧ:ММ AM|PM» и часам машины)."""
+    stroki = [x for x in tail if x.strip()]
+    t = '\n'.join(stroki[-12:])
+    last = next((x.strip() for x in reversed(stroki) if x.startswith('● ')), '')[:110]
+    if VSTAVKA.search(t):
+        return 'vstavka', None, last
+    if any(x in t for x in DIALOG):
+        return 'dialog', None, last
+    if 'esc to interrupt' in t or TIMER.search(t):
+        return 'zanyat', None, last
+    m = None
+    for m in DONE.finditer(t):
+        pass
+    if m and seichas_hm and re.fullmatch(r'\d{1,2}:\d{2}', seichas_hm):
+        h = int(m.group(1)) % 12 + (12 if m.group(3) == 'PM' else 0)
+        nh, nm = (int(x) for x in seichas_hm.split(':'))
+        mins = (nh * 60 + nm) - (h * 60 + int(m.group(2)))
+        return 'prostoj', mins + 1440 if mins < 0 else mins, last
+    if stroki and OBOLOCHKA.search(stroki[-1]):
+        return 'zakryt', None, last
+    return 'zhdet', None, last
+
+
+def napravlenie_zadachi(z):
+    """Z177 → '3' по 9-му полю zadachi.tsv; не нашли — None."""
+    for put in ZADACHI:
+        try:
+            with open(os.path.expanduser(put), encoding='utf-8') as f:
+                for ln in f:
+                    p = ln.rstrip('\n').split('\t')
+                    if p and p[0] == z:
+                        return p[8].strip() if len(p) > 8 and p[8].strip().isdigit() else None
+        except OSError:
+            continue
+    return None
+
+
+def vedushchie(put=None):
+    """sessii.tsv → {N: (машина, 'сессия:окно')} только у строк с живым окном «сессия:окно»."""
+    put = put or PROEKT + '/tools/direktor/napravleniya/sessii.tsv'
+    res = {}
+    try:
+        for ln in open(put, encoding='utf-8'):
+            p = ln.rstrip('\n').split('\t')
+            if len(p) >= 3 and p[0].isdigit() and ':' in p[2]:
+                res[p[0]] = (p[1], p[2])
+    except OSError:
+        pass
+    return res
+
+
+def sobrat(mashina, vyvod):
+    """Строки таблицы одной машины: dict(mashina, okno 'сессия:окно', vid, minuty, last, z, napravlenie)."""
+    seichas, okna = razbor(vyvod)
+    stroki = []
+    for o in okna:
+        if not okno_remlab(o['sessiya'], o['okno'], o['cwd']):
+            continue
+        vid, mins, last = sostoyanie(o['tail'], seichas)
+        mz = BRIF.search(o['z'])
+        z = mz.group(3) if mz else ''
+        stroki.append(dict(mashina=mashina, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=napravlenie_zadachi(z) if z else None))
+    return stroki
+
+
+def prostoi(stroki, porog=PORIG_MIN):
+    return [s for s in stroki if (s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] >= porog)]
+
+
+def adresat(s, ved):
+    """Кому строка про простой окна s: ведущий её направления; окно само ведущее — оно же. → (N, машина, 'сессия:окно') или None."""
+    for n, (m, ok) in ved.items():
+        if m == s['mashina'] and ok == s['okno']:
+            return n, m, ok
+    n = s.get('napravlenie')
+    if n and n in ved:
+        return (n, *ved[n])
+    return None
+
+
+def tekst_pinka(s, adr):
+    kto = f'{s["mashina"]} {s["okno"]}'
+    if adr and adr[1] == s['mashina'] and adr[2] == s['okno']:
+        return f'[обход рабочих] твоё окно ({kto}) стоит {s["minuty"]} мин без хода — следующая задача по плану или подтверди, что ждёшь.'
+    return (f'[обход рабочих] окно {kto}' + (f' ({s["z"]})' if s['z'] else '') + f' стоит {s["minuty"]} мин без хода — дай рабочему задачу из плана или погаси окно (владелец TG 792).')
+
+
+def komanda_pinka(okno, tekst):
+    """Строка в окно: нет окна — код 4; диалог выбора — 3 (клавиши выбрали бы пункт); иначе текст + Enter."""
+    win = shlex.quote(okno)
+    return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
+            f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
+            f'tmux send-keys -t "$p" -l {shlex.quote(tekst)} && tmux send-keys -t "$p" Enter')
+
+
+def sostoyanie_pinkov():
+    try:
+        return json.load(open(os.path.expanduser(STATE), encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def zapisat_pinki(d):
+    put = os.path.expanduser(STATE)
+    try:
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        json.dump(d, open(put, 'w', encoding='utf-8'), ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def razoslat(spisok, ved, zapusk, teper, povtor_min=POVTOR_MIN, sost=None):
+    """Строки ведущим по списку простоев. zapusk(машина, команда, вход) → код. Не чаще раза в povtor_min мин на окно. → [(строка простоя, адресат, итог)]."""
+    sost = sostoyanie_pinkov() if sost is None else sost
+    itogi = []
+    for s in spisok:
+        adr = adresat(s, ved)
+        if not adr:
+            itogi.append((s, None, 'ведущий не определён'))
+            continue
+        kluch = f'{s["mashina"]} {s["okno"]}'
+        if teper - sost.get(kluch, 0) < povtor_min * 60:
+            itogi.append((s, adr, 'недавно пинали'))
+            continue
+        rc = zapusk(adr[1], komanda_pinka(adr[2], tekst_pinka(s, adr)), '')
+        if rc == 0:
+            sost[kluch] = teper
+        itogi.append((s, adr, 'отправлено' if rc == 0 else f'не дошло (код {rc})'))
+    zapisat_pinki(sost)
+    return itogi
+
+
+def opros(zapusk_vyvod):
+    """Все машины: zapusk_vyvod(машина, команда, вход) → (код, вывод). → (строки, [❗ про машины без ответа])."""
+    stroki, oshibki = [], []
+    for m in MASHINY:
+        rc, out = zapusk_vyvod(m, 'bash -s', SNIPPET)
+        if rc != 0 or '@@@NOW' not in out:
+            oshibki.append(f'{m}: не опрошена (код {rc}) — окон этой машины в таблице НЕТ')
+            continue
+        stroki += sobrat(m, out)
+    return stroki, oshibki
+
+
+def podpis(s):
+    vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин', 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
+           'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
+    return vid
+
+
+def pechat(stroki, oshibki, itogi, pech=print):
+    def cnt(m):
+        return sum(1 for s in stroki if s['mashina'] == m)
+    pech(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Окон remlab {len(stroki)}: ' + ' · '.join(f'{m} {cnt(m)}' for m in MASHINY))
+    for o in oshibki:
+        pech(f'❗ {o}')
+    pech('=== ПРОСТОЙ ≥ 10 МИН (окно → ведущий → простой мин → строка ведущему) ===')
+    if not itogi:
+        pech('нет окон, простаивающих ≥ 10 мин')
+    for s, adr, itog in sorted(itogi, key=lambda x: -(x[0]['minuty'] or 0)):
+        ved = f'№{adr[0]} {adr[2]}' if adr else 'ведущий не определён'
+        pech(f'❗ {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' → {ved} → {s["minuty"]} мин → {itog}')
+    pech('=== ВСЕ окна remlab ===')
+    for s in sorted(stroki, key=lambda x: (x['mashina'], x['okno'])):
+        flag = '❗' if s['vid'] in ('vstavka', 'dialog', 'zhdet') or (s['vid'] == 'prostoj' and s['minuty'] >= PORIG_MIN) else ' '
+        pech(f'{flag} {s["mashina"]} {s["okno"]} — {podpis(s)}' + (f' — {s["last"]}' if s['last'] else ''))
+    if not stroki:
+        pech('❗ ни одного окна рабочих не найдено')
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    bez_pinkov = '--bez-pinkov' in argv
+    sys.path.insert(0, PROEKT + '/tools/direktor/napravleniya')
+    import napr
+
+    def zapusk_vyvod(m, kom, vhod):
+        rc, out, _ = napr.zapusk(m, kom, vhod, taimaut=90)
+        return rc, out
+
+    stroki, oshibki = opros(zapusk_vyvod)
+    itogi = []
+    spisok = prostoi(stroki)
+    if bez_pinkov:
+        itogi = [(s, adresat(s, vedushchie()), 'не пинали (--bez-pinkov)') for s in spisok]
+    else:
+        itogi = razoslat(spisok, vedushchie(), lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], datetime.datetime.now().timestamp())
+    pechat(stroki, oshibki, itogi)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
