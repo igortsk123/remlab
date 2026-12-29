@@ -219,6 +219,7 @@
    "POST": "closed: служебная: страницы владельца и рабочих"
   },
   "app/api/lab/mesh-audit/marks": {
+   "GET": "closed: служебная: конвейер DEV забирает отметки курсором (machine-токен)",
    "POST": "closed: служебная: страницы владельца и рабочих"
   },
   "app/api/lab/mesh-audit/notes": {
