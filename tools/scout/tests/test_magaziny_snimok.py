@@ -87,6 +87,28 @@ def test_blocked_reasons_first_by_table_plus_n():
     assert t['sostoyanie'] == 'ne_goden' and t['stadii']['model']['znak'] == 'fail' and t['prichina'] == 'забракована +2'
 
 
+def test_model_est_zamechanie_vmesto_prichiny():
+    """c2 29.12 п.1: у «Модель есть» причины нет, а «сейчас нет в наличии / пропало фото» — замечание; у остальных `zamechanie` пустое."""
+    r = _r(mesh_status='ready', binding_status='ready', published_3d='true', in_stock=False)
+    t = MS.sobrat_tovar(r, _e())
+    assert t['sostoyanie'] == 'model_est' and t['prichina'] == '' and t['zamechanie'] == 'нет в наличии'
+    t = MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='true'), _e())
+    assert t['prichina'] == '' and t['zamechanie'] == ''
+    t = MS.sobrat_tovar(_r(in_stock=False), _e())
+    assert t['sostoyanie'] == 'ne_goden' and t['prichina'] == 'нет в наличии' and t['zamechanie'] == ''
+
+
+def test_razmery_ne_soshlis_i_cvet_ne_izmeren():
+    """c2 29.12 п.2: коды расхождения размеров модели и паспорта и «цвет меша не измерен» получают русские фразы (не «причина: код»)."""
+    for kod in ('family_passport_mismatch:w', 'passport_mismatch:d', 'family_passport_mismatch:h'):
+        assert MS.fraza_koda(kod) == 'размеры не сошлись'
+    assert MS.fraza_koda('mesh_color_mismatch:unmeasured') == 'цвет не измерен'
+    assert MS.fraza_koda('passport_dim_missing:d') == 'нет размера в паспорте'                     # прежнее не сломано
+    r = _r(mesh_status='ready', binding_status='blocked', binding_reason='["family_passport_mismatch:w"]')
+    t = MS.sobrat_tovar(r, _e())
+    assert t['sostoyanie'] == 'ne_goden' and t['prichina'] == 'размеры не сошлись' and t['zamechanie'] == ''
+
+
 def test_unknown_code_is_shown_not_hidden():
     assert MS.fraza_koda('zzz_new_code') == 'причина: zzz_new_code'
     assert MS.fraza('site_blocked:x', '["zzz_new_code"]') == 'причина: zzz_new_code'

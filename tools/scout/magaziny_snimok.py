@@ -15,7 +15,7 @@
 
 Пять стадий пути в 3D (`stadii`, порядок владельца): 1 выбор · 2 загрузка (фото) · 3 габариты · 4 стили · 5 модель.
   знак: ok ✅ прошёл · fail ❌ не прошёл · wip ⏳ в работе · wait ○ не дошёл или ещё не начато · na — не нужна. Стадия идёт следом, только если предыдущая ok.
-Четыре состояния (`sostoyanie`): model_est «модель есть» · goden_net_modeli «годен, модели ещё нет» · ne_goden «не годен» (причина в `prichina`) · ne_nuzhna «модель не нужна».
+Поле `zamechanie` (с 29.12): у «модель есть» сюда уходит то, что у остальных `prichina` (она у «модель есть» пустая). Четыре состояния (`sostoyanie`): model_est «модель есть» · goden_net_modeli «годен, модели ещё нет» · ne_goden «не годен» (причина в `prichina`) · ne_nuzhna «модель не нужна».
   «Годен» = товар дошёл до стадии 5 (выбор, фото, габариты, стили пройдены), модель ещё не сделана/не в очереди — условие (2) ждёт слова №2.
 
   ~/venvs/scout/bin/python tools/scout/magaziny_snimok.py --papka ПАПКА [--tolko-magaziny] [--obrazec 50]
@@ -60,7 +60,10 @@ FRAZY_KODY = (
     ('orientation_review_pending', 'ждёт поворота'), ('rep:orientation_review_pending', 'ждёт поворота'),
     ('passport_dim_missing', 'нет размера в паспорте'), ('family_passport_dim_missing', 'нет размера в паспорте'),
     ('catalog_dims_missing', 'нет габаритов'), ('family_colour_mismatch', 'цвет не совпал'),
-    ('appearance_unverified', 'вид не проверен'), ('mesh_quarantine:cut', 'вырезка не прошла'),
+    ('family_passport_mismatch', 'размеры не сошлись'), ('passport_mismatch', 'размеры не сошлись'),     # модель и паспорт типа расходятся по ширине/глубине/высоте
+    ('rep:family_passport_mismatch', 'размеры не сошлись'), ('rep:passport_mismatch', 'размеры не сошлись'),
+    ('mesh_color_mismatch', 'цвет не измерен'),
+    ('appearance_unverified', 'вид не проверен'), ('mesh_quarantine:cut', 'вырезка не прошла'), ('rep:mesh_quarantine:cut', 'вырезка не прошла'),
 )
 
 
@@ -212,13 +215,15 @@ def sobrat_tovar(r: dict, e: dict) -> dict:
     ved = VD.classify(r)
     st = stadii(r, ved, e)
     sost = sostoyanie(ved, st)
+    pr = fraza('mesh_not_required') if sost == 'ne_nuzhna' else prichina(st)
     return {
         'mid': e['mid'], 'eid': e['eid'], 'sku': r['sku'], 'model_id': f"{e['mid']}_{e['eid']}", 'magazin': e['shop'],
         'article': e['article'], 'name': e['name'], 'rol': r.get('cat_role'), 'price': e.get('price'),
         'status': r.get('status'), 'nalichie': e.get('availability_state'), 'proverka': e.get('stock_probe_at'), 'videli': e.get('last_seen'),
         'foto': e.get('foto'), 'ssylka': e.get('ssylka'), 'stil': e.get('top_style'),
         'stadii': {k: st[k] for k in STADII}, 'dostig': sum(1 for k in STADII if st[k]['znak'] in ('ok', 'na')),
-        'sostoyanie': sost, 'prichina': fraza('mesh_not_required') if sost == 'ne_nuzhna' else prichina(st),
+        'sostoyanie': sost, 'prichina': '' if sost == 'model_est' else pr,
+        'zamechanie': pr if sost == 'model_est' else '',       # «Модель есть, но сейчас нет в наличии / пропало фото» — не причина, а пометка (c2, 29.12)
         'vedomost': {'etap': ved['stage'], 'itog': ved['state'], 'kod': ved['reason'], 'ogrehi': VD.flags(r)},
         'v_3d': ved['state'] == 'done',
     }
