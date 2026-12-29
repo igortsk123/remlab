@@ -30,7 +30,7 @@ PODPISKA = 'неделя 61 % ≥ 60 % (сброс 03.12)'
     ('HTTP 402', 'dengi'),
     (PODPISKA, 'podpiska'),
     ('лимит подписки: 5-hour limit reached', 'podpiska'),
-    ('API Vercel: rate limit, HTTP 429', 'podpiska'),                             # 429 пройдёт сам
+    ('API Vercel: rate limit, HTTP 429', 'api_limit'),                            # 429 шлюза — не лимит подписки (Z195-Э1/Э2, test_z195_vyzyvalshchik:231); пройдёт сам
     ('quota', 'podpiska'),
     ('', 'podpiska'),
 ])
