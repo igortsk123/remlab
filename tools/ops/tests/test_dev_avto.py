@@ -81,7 +81,7 @@ def test_mesta_hvataet_molchit():
 
 def test_proba_nichego_ne_menyaet_i_govorit_vsegda():
     L = FakeL([cand('a', 5)])
-    d = Disk(18, 20)
+    d = Disk(12, 10)
     arhiv_calls = []
     res, logs = run(L, d, apply=False, arhiv=lambda n, k: arhiv_calls.append(n) or True)
     assert res['deistvie'] and arhiv_calls == [] and L.pruned == [] and d.moves == 0
@@ -92,7 +92,7 @@ def test_proba_nichego_ne_menyaet_i_govorit_vsegda():
 
 def test_malo_na_kornevom_hdd_est_mesto_tolko_perenos():
     L = FakeL([cand('a', 5)])
-    d = Disk(18, 80)
+    d = Disk(12, 80)
 
     def perenos():
         d.moves += 1
@@ -106,7 +106,7 @@ def test_malo_na_kornevom_hdd_est_mesto_tolko_perenos():
 def test_hdd_polon_snachala_arhiv_potom_udalenie_v_poryadke_starshih():
     cs = [cand('novaya', 4, age=15), cand('staraya', 6, age=90), cand('srednyaya', 3, age=40)]
     L = FakeL(cs)
-    d = Disk(30, 22, cs)
+    d = Disk(30, 12, cs)
     order = []
     res, logs = run(L, d, arhiv=lambda n, k: order.append(('arhiv', n)) or True)
     assert res['arhiv'][0] == 'staraya' and L.pruned[0] == 'staraya'
@@ -157,11 +157,11 @@ def test_predely_papok_i_gigabaytov():
 
 
 def test_stop_kogda_cel_dostignuta():
-    cs = [cand('a', 20, 90), cand('b', 5, 80), cand('c', 5, 70)]
+    cs = [cand("a", 30, 90), cand("b", 5, 80), cand("c", 5, 70)]
     L = FakeL(cs)
-    d = Disk(30, 25, cs)
-    res, logs = run(L, d)
-    assert res['udaleno'] == ['a'] and any('цель достигнута' in x for x in logs)     # 25 + 20 = 45 ≥ 40
+    d = Disk(30, 14, cs)
+    res, logs = run(L, d, maks_gb=100)
+    assert res['udaleno'] == ['a'] and any('цель достигнута' in x for x in logs)     # 14 + 30 = 44 ≥ 40
 
 
 def test_trevoga_kogda_posle_vsego_men_15():
@@ -177,7 +177,7 @@ def test_trevoga_kogda_posle_vsego_men_15():
 def test_posle_osvobozhdeniya_hdd_perenos_eshche_raz():
     cs = [cand('a', 25, 90)]
     L = FakeL(cs)
-    d = Disk(18, 10, cs)
+    d = Disk(12, 10, cs)
 
     def perenos():
         d.moves += 1

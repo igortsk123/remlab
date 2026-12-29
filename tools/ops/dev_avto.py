@@ -5,7 +5,7 @@
 отказ тяжёлого прогона при < 15 ГБ (`disk_guard.py`). Чего не хватало: HDD (492 ГБ) почти полон (92 %) — перенос с `/` туда перестаёт помещаться, а удаление с HDD
 (`logs_archive.py --prune-hdd`) само не включено и не требует архива. Здесь — «сперва архив, потом удаление»:
 
-  1. раз в 10 мин замер `/` и HDD; всё в порядке (на `/` ≥ 20 ГБ и на HDD ≥ 30 ГБ) — молчит;
+  1. раз в 10 мин замер `/` и HDD; всё в порядке (на `/` ≥ 15 ГБ и на HDD ≥ 15 ГБ — порог владельца 29.12, TG 287) — молчит;
   2. `/` мало → почасовой перенос на HDD прямо сейчас (`logs_archive.py --apply --if-low`), если на HDD есть место;
   3. HDD мало (или после переноса `/` всё ещё мало) → кандидаты `logs_archive.hdd_candidates` (на HDD ≥ N сут, нет ссылок из кода, не живой прогон, не план, не Hunyuan/«хранить всегда»)
      по одной, от старых: архив в Azure (`dev-arhiv`, Cool, размер + md5 + sha256 обратно) → ТОЛЬКО при статусе ok — `logs_archive.prune_one` (все его проверки перед rmtree);
@@ -22,8 +22,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT_LOW_GB, ROOT_TARGET_GB, ROOT_ALERT_GB = 20.0, 25.0, 15.0
-HDD_LOW_GB, HDD_TARGET_GB = 30.0, 40.0
+ROOT_LOW_GB, ROOT_TARGET_GB, ROOT_ALERT_GB = 15.0, 25.0, 15.0
+HDD_LOW_GB, HDD_TARGET_GB = 15.0, 40.0
 MAKS_PAPOK, MAKS_GB = 5, 20.0
 MIN_PAPKA_GB = 0.2
 GB = 1 << 30
