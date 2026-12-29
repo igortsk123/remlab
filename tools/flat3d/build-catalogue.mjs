@@ -5,12 +5,14 @@
 // живое фото, честные габариты из паспорта, стиль) — тот самый набор, который владелец смотрит
 // на /demo/. Ничего не выдумываем: цена, габариты, картинка и модель берутся как есть.
 //
-// Запуск:  node tools/flat3d/build-catalogue.mjs [--demo <demo-data.json>] [--out data/flat3d/furniture.json]
+// Запуск:  node tools/flat3d/build-catalogue.mjs [--demo <demo-data.json>] [--out data/flat3d/furniture.json] [--rejected data/flat3d/mesh-rejected.json]
+// Перед запуском — свежий список забракованных: ~/venvs/scout/bin/python tools/scout/mesh_rejected_export.py (иначе сборка стоп, Z232).
 // Идемпотентно: один и тот же вход даёт один и тот же выход (сортировка и отбор детерминированы).
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { sealText } from "../ops/conveyor-seal.mjs";
+import { candidates, loadRejected } from "./catalogue-select.mjs"; // отбор + список забракованных (Z232)
 
 const RUB_PER_GBP = 112; // курс демо (план demo-en-gbp)
 const MESH_BASE = "https://remont-lab.online/test/mesh-pilot10/";
@@ -25,6 +27,9 @@ const argOf = (name, def) => {
 const DEMO = argOf("--demo", "/home/pakar/scout-scenes/flat215-demo/demo-data.json");
 const FRONT_OVERRIDES = new URL("../../data/flat3d/front-overrides.json", import.meta.url).pathname;
 const OUT = resolve(argOf("--out", "data/flat3d/furniture.json"));
+// Забракованные модели (Z232): индекс прода их не снимает. Файл пишет tools/scout/mesh_rejected_export.py; нет файла или он старше
+// суток — сборка стоп (loadRejected бросает понятную ошибку).
+const REJECTED = argOf("--rejected", new URL("../../data/flat3d/mesh-rejected.json", import.meta.url).pathname);
 
 /** Роль ленты → слот конфигуратора. Порядок вариантов внутри роли задаёт цена. */
 const ROLE_PLAN = [
@@ -66,23 +71,6 @@ function gbp(priceRub) {
   return Math.max(0, Math.round(priceRub / RUB_PER_GBP));
 }
 
-/** Из ленты берём только то, у чего есть модель на проде и честные габариты. */
-function candidates(feed, meshIndex, plan) {
-  const seen = new Set();
-  return feed
-    .filter((p) => {
-      const mid = p.msid || p.sid;
-      if (!mid || !meshIndex[mid]) return false;
-      if (!(p.w > 0 && p.d > 0 && p.h > 0)) return false;
-      if (p.w < plan.wRange[0] || p.w > plan.wRange[1]) return false;
-      if (!p.price || p.price < 1000) return false;
-      if (seen.has(mid)) return false;
-      seen.add(mid);
-      return true;
-    })
-    .sort((a, b) => a.price - b.price || String(a.sid).localeCompare(String(b.sid)));
-}
-
 /**
  * Отбор «база + 3»: берём равномерно по цене (дешёвый → дорогой), но не два подряд из одного
  * магазина и одного стиля, если есть выбор. Последний — самый дорогой (premium).
@@ -108,6 +96,7 @@ function pickSpread(list, take) {
 }
 
 async function main() {
+  const rejected = loadRejected(REJECTED); // первым: без свежего списка сеть и демо даже не трогаем
   const demo = JSON.parse(readFileSync(DEMO, "utf8"));
   const feeds = demo.feeds || {};
   const meshIndex = await fetchJson(`${MESH_BASE}mesh-index.json`);
@@ -131,7 +120,7 @@ async function main() {
   const report = [];
   for (const plan of ROLE_PLAN) {
     const feed = feeds[plan.role] || [];
-    const list = candidates(feed, meshIndex, plan);
+    const list = candidates(feed, meshIndex, plan, rejected);
     const picked = pickSpread(list, plan.take);
     picked.forEach((p, i) => {
       const meshId = p.msid || p.sid;

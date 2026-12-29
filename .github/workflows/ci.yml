@@ -75,6 +75,7 @@ jobs:
           node --test tests/nightly-verify-fetch.test.mjs   # ночная сверка памяти: нет сети на git fetch — повторы и код 75, а не падение с первой попытки (T-20261220-nochnye-sluzhby)
           node --test tests/session-reminder-role.test.mjs   # Stop-хук: у рабочего (REMLAB_ROLE=рабочий) не требует /memory-check (P-037, T-20261123-23)
           node --test tests/stop-gate-own.test.mjs   # Stop-хук: гейт судит только свои правки сессии (--own-edits), строка стража — только у директора и только по его правкам файлов правил (--strazh); чужие сессии — 0 ложных блокировок (T-20261127-175/5)
+          node --test tests/catalogue-rejected.test.mjs   # Z232: каталог конфигуратора отсеивает забракованные модели; нет списка или он старше суток — сборка стоп
           node --test tests/rules-lint.test.mjs   # линтер реестра правил P-NNN: дубль id, active без approval_ref, цикл замен, истёкший trial, P вне индекса, бюджет слоя (T-20261120-148/3)
           node tools/hooks/guard-bash.test.mjs   # сторож Bash: pkill/pgrep -f и heredoc/herestring вне кавычек — отказ, кавычки/арифметика/комментарий — пропуск, fail-open (T-20261126-guard-heredoc)
           node tools/rules-lint.mjs --check .   # реестр правил: ошибка блокирует всегда (не зависит от gate-mode); бюджет слоя — по режиму в rules/lint-config.json
@@ -650,7 +651,7 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
       - if: matrix.part == 1
-        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_magaziny_snimok.py tools/scout/tests/test_deficit_style.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_mesh_card_dims.py tools/scout/tests/test_foto_proverka.py tools/scout/tests/test_z203_ch8.py tools/scout/tests/test_mesh_audit_sync_k1.py tools/scout/tests/test_z203_ch10.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
+        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_magaziny_snimok.py tools/scout/tests/test_deficit_style.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_mesh_card_dims.py tools/scout/tests/test_foto_proverka.py tools/scout/tests/test_z203_ch8.py tools/scout/tests/test_mesh_audit_sync_k1.py tools/scout/tests/test_z203_ch10.py tools/scout/tests/test_z232_klass1.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
           PYTEST_POTOKI: -n auto
       - if: matrix.part == 1

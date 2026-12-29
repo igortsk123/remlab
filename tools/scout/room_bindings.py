@@ -887,8 +887,9 @@ def usable(a: dict, msid: str | None, idx, mode: str = 'orient') -> tuple[str, s
 
 
 def prod_index(fallback=lambda: set(), quarantine=None) -> set:
-    """SKU (через `_`), у которых меш реально ЛЕЖИТ НА СЕРВЕРЕ: свежий индекс прода (`?v=` — мимо кэша) минус карантин
-    (`mesh_quarantine` cut/reject: кривая по осям — для сцены её «нет»). Прод не ответил — fallback() (у демо — модели
+    """SKU (через `_`), у которых меш реально ЛЕЖИТ НА СЕРВЕРЕ: свежий индекс прода (`?v=` — мимо кэша) минус `rejected_sql()`:
+    брак человека (`products.mesh_status=rejected`), действующий `owner_reject` последней ревизии и жёсткий карантин
+    (`mesh_quarantine` cut/reject) — для сцены такой модели «нет» (Z232: индекс прода накопительный и брак сам не снимает). Прод не ответил — fallback() (у демо — модели
     вчерашнего демо) и WARN. Тело — прежнее `flat215_demo._mesh_index` (перенесено, T-70), печать та же."""
     idx = set()
     try:
@@ -900,15 +901,13 @@ def prod_index(fallback=lambda: set(), quarantine=None) -> set:
         print(f'WARN:mesh_index: каталог мешей прода недоступен ({repr(e)[:80]}) — беру модели вчерашнего демо: {len(idx)}')
     try:
         if quarantine is None:
-            from mesh_queue import db as _db
-            quarantine = lambda: {r[0].replace(':', '_', 1) for r in _db(  # noqa: E731
-                f"select sku from mesh_quarantine where {hard_sql()}") if r and r[0]}
+            quarantine = rejected_ids   # Z232: брак человека + отказ владельца + жёсткий карантин — один список (`rejected_sql`)
         quar = quarantine()
         if quar & idx:
-            print(f'карантин: моделей убрано из демо {len(quar & idx)}')
+            print(f'карантин/брак: моделей убрано из демо {len(quar & idx)}')
         idx -= quar
     except Exception as e:  # noqa: BLE001 — нет таблицы: карантина нет
-        print('карантин не прочитан:', e)
+        print('WARN:карантин/брак не прочитан — забракованные модели из индекса НЕ вычтены:', e)
         quar = set()
     soft = set()
     if soft_sql() != 'false':
@@ -1102,6 +1101,32 @@ def soft_sql() -> str:
 def hard_sql() -> str:
     """SQL-условие «строка карантина ЖЁСТКАЯ» (вычитается из индекса, блокирует привязку): cut/reject без мягких."""
     return f"coalesce(decision,'cut') in ('cut','reject') and not {soft_sql()}"
+
+
+def rejected_sql() -> str:
+    """ЕДИНЫЙ список «эту модель на сайт не пускать» (Z232, по Z224 §3 В/Б, слово владельца 840): SKU (через `:`), у которых
+    1) `products.mesh_status='rejected'` — человек забраковал модель;
+    2) ПОСЛЕДНЯЯ ревизия SKU (`asset_revisions`, по `created`) — `owner_reject`: действующий отказ; отмену вердикта
+       (`mesh_audit_sync`) возвращает ревизию в `generated`, а новое поколение даёт более свежую ревизию — отказ перестаёт действовать.
+       Так вычтен и стеллаж Кейн: `products.mesh_status=ready` (пошёл по меш представителя семьи), а ревизия модели — отказ владельца;
+    3) `mesh_quarantine` — жёсткая строка (cut/reject, `hard_sql`).
+    Один запрос для обоих мест: `prod_index` (демо, комнаты) и выгрузка `mesh_rejected_export.py` → `data/flat3d/mesh-rejected.json`
+    (каталог конфигуратора). Новое место читает ТОТ ЖЕ запрос, свою копию условия не заводить."""
+    return ("select sku from ("
+            "select shop_mid||':'||external_id as sku from products where mesh_status='rejected' "
+            "union select sku from (select distinct on (sku) sku, status from asset_revisions order by sku, created desc) last_rev "
+            "where status='owner_reject' "
+            f"union select sku from mesh_quarantine where {hard_sql()}"
+            ") u where sku is not null")
+
+
+def rejected_ids(db=None) -> set:
+    """mesh_id (через `_`) всех забракованных моделей — `rejected_sql()`. Ошибка базы НЕ глотается: решает вызывающий
+    (`prod_index` пишет WARN и идёт дальше, выгрузка для каталога — останавливается). db(query) → строки; по умолчанию `mesh_queue.db`."""
+    if db is None:
+        from mesh_queue import db as _db
+        db = lambda q: _db(q, quiet=True)  # noqa: E731
+    return {r[0].replace(':', '_', 1) for r in db(rejected_sql()) if r and r[0]}
 
 
 _COLOUR_CLOSE: dict | None = None

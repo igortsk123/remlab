@@ -170,3 +170,6 @@ tools/scout/**/*.pyc
 # Z118 (приёмка 23.12): закрытая папка проекта по умолчанию (tools/floorplan/private_dir.py) — промпты и пр. «как мы делаем»; только от корня,
 # чтобы не задеть заглушки tests/fixtures/private-stub/ и вложенные папки private/ у других
 /private/
+
+# Z232: выгрузка «забракованные модели» для каталога конфигуратора — выход сборки (tools/scout/mesh_rejected_export.py), живёт сутки
+data/flat3d/mesh-rejected.json
