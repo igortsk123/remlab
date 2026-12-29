@@ -18,7 +18,7 @@ import { Pill, type Color } from "@/components/lk/upload-bits";
 import { num } from "@/lib/admin/partners-view";
 import type { Perm } from "@/lib/access/roles";
 import type { PlanItem as PlanItemBase, PlansResult as PlansResultBase } from "@/lib/lk/plans";
-import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
+import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, wrapLong, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
 
 type PlanItem = PlanItemBase & PlanWho;
 type PlansResult = Omit<PlansResultBase, "items"> & { items: PlanItem[] };
@@ -231,7 +231,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
         </div>
 
         {/* ПК: таблица */}
-        <div className="mt-4 hidden md:block">
+        <div className="mt-4 hidden min-[1400px]:block">
           <TableCard.Root size="sm">
             {none ? (
               empty
@@ -254,8 +254,8 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                       return (
                       <Table.Row id={p.id}>
                         <Table.Cell className="whitespace-nowrap font-semibold text-primary">{p.short}</Table.Cell>
-                        <Table.Cell className="max-w-[11rem] px-3 text-secondary [overflow-wrap:anywhere]" data-testid="plan-your-number">{p.yourNumber || "—"}</Table.Cell>
-                        {who && <Table.Cell className="max-w-[11rem] px-3 text-secondary [overflow-wrap:anywhere]">{authorText(p) ?? "—"}</Table.Cell>}
+                        <Table.Cell className={`max-w-[11rem] px-3 text-secondary ${wrapLong(p.yourNumber)}`} data-testid="plan-your-number">{p.yourNumber || "—"}</Table.Cell>
+                        {who && <Table.Cell className={`max-w-[11rem] px-3 text-secondary ${wrapLong(authorText(p))}`}>{authorText(p) ?? "—"}</Table.Cell>}
                         {who && <Table.Cell className="whitespace-nowrap px-3 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
                         <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
@@ -296,7 +296,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
         </div>
 
         {/* Телефон: карточки */}
-        <div className="mt-4 flex flex-col gap-4 md:hidden">
+        <div className="mt-4 flex flex-col gap-4 min-[1400px]:hidden">
           {none && <div className="rounded-xl bg-primary ring-1 ring-inset ring-primary">{empty}</div>}
           {data.items.map((p) => {
             const a = rowActions(perms, p, data.readOnly);

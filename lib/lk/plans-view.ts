@@ -50,6 +50,9 @@ export const isFiltered = (q: PlansQuery): boolean => q.filter !== "all" || q.q 
 /** «Номер задания» на экране — первые 6 знаков нашего номера (как в админке «Все загрузки»); партнёр называет его нам в поддержку. */
 export const shortId = (id: string): string => id.slice(0, 6);
 
+/** Класс переноса по знакам — только когда в тексте есть слитное слово длиннее 18 знаков (`try-1-<ключ>`, имя без пробелов): обычные слова и телефоны не рвутся. */
+export const wrapLong = (s: string | null | undefined): string => (/\S{19,}/.test(s ?? "") ? "[overflow-wrap:anywhere]" : "");
+
 /** «Ваш номер»: своё слово партнёра, пусто — не задано. Один пробел-разделитель, без управляющих знаков и переносов; длиннее 64 — отказ (null). */
 export function cleanLabel(v: unknown): string | null | undefined {
   if (v === null) return null;
