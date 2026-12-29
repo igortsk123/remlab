@@ -56,3 +56,12 @@ def iz_okruzheniya(env) -> Uchet | None:
     if not (url and lease):
         return None
     return Uchet(url, env.get('TRIAL_WORKER_TOKEN') or None, lease=lease)
+
+
+def telo_otkrytiya(env, cid: str, data: str, path: str, transition: bool = False) -> dict:
+    """Тело `open` — одно для API и подписки (один источник): кто вызвал, какое задание и попытка, отпечаток запроса (хеш входа), фаза, путь `api`/`subscription`. Текст листа и ключей в нём нет."""
+    import hashlib
+    return {
+        'id': cid, 'jobId': env.get('TRIAL_OPUS_ZADANIE') or '', 'workerId': (env.get('TRIAL_WORKER_ID') or '')[:64], 'attempt': int(env.get('TRIAL_UCHET_ATTEMPT') or 0),
+        'leaseToken': env.get('TRIAL_UCHET_LEASE') or '', 'key': hashlib.sha256(data.encode('utf-8')).hexdigest()[:32], 'phase': env.get('TRIAL_OPUS_FAZA') or '',
+        'path': path, 'reason': (env.get('TRIAL_OPUS_PRICHINA') or '')[:300], 'transition': bool(transition)}

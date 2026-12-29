@@ -393,13 +393,9 @@ def vyzov(argv: list, data: str, env=os.environ, opener=urllib.request.urlopen, 
     if uchet is None:
         uchet = VU.iz_okruzheniya(env)
     if uchet is not None:                                                                  # общий учёт: сервер решает, можно ли платить (потолок, аренда, один запрос)
-        import hashlib
-        zad = env.get('TRIAL_OPUS_ZADANIE') or ''
         otvet = None
         try:
-            otvet = uchet.open({'id': cid, 'jobId': zad, 'workerId': (env.get('TRIAL_WORKER_ID') or '')[:64], 'attempt': int(env.get('TRIAL_UCHET_ATTEMPT') or 0),
-                                'leaseToken': env.get('TRIAL_UCHET_LEASE') or '', 'key': hashlib.sha256(data.encode('utf-8')).hexdigest()[:32], 'phase': env.get('TRIAL_OPUS_FAZA') or '',
-                                'path': 'api', 'reason': (env.get('TRIAL_OPUS_PRICHINA') or '')[:300], 'transition': bool(perehod or str(env.get('TRIAL_OPUS_AVTO') or '') == '1')})
+            otvet = uchet.open(VU.telo_otkrytiya(env, cid, data, 'api', bool(perehod or str(env.get('TRIAL_OPUS_AVTO') or '') == '1')))   # тело — общее с подпиской (vyzovy_uchet)
         except VU.UchetNedostupen as e:
             return _otkaz(model, 'API Vercel: [api_ledger] учёт вызовов недоступен, платный вызов не идёт — %s' % e)
         if not otvet.get('ok'):

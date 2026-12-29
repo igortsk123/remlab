@@ -249,6 +249,25 @@ describe.skipIf(!URL)("Z195-Э4: рубильник, тревоги, расхо�
     expect(typeof s.at).toBe("number");
   });
 
+  it("чтение по подписке тоже в учёте: запись path=subscription с токенами без денег; отказ без учётки — void; тот же запрос потом идёт на API; в расходах видно «подписка / API»", async () => {
+    const j = await leased();
+    expect(await L.calls.openCall(open(j, "sub-a", { path: "subscription", key: "kk" }))).toEqual({ ok: true, again: false });
+    expect(await L.calls.closeCall("sub-a", { ok: true, tokensIn: 1200, tokensOut: 340 })).toMatchObject({ state: "settled" });
+    expect(await L.calls.openCall(open(j, "sub-b", { path: "subscription", key: "kk2" }))).toEqual({ ok: true, again: false });
+    expect(await L.calls.closeCall("sub-b", { ok: false, errorCode: "sub_no_account", requestSent: false })).toMatchObject({ state: "void" });
+    expect(await L.calls.openCall(open(j, "sub-c", { path: "subscription", key: "kk3" }))).toEqual({ ok: true, again: false });
+    expect(await L.calls.closeCall("sub-c", { ok: false, errorCode: "sub_limit" })).toMatchObject({ state: "failed" });
+    expect(await L.calls.openCall(open(j, "api-c", { path: "api", key: "kk3", transition: true }))).toEqual({ ok: true, again: false });   // подписка отказала — тот же запрос на API
+    expect(await L.calls.closeCall("api-c", { ok: true, usd: 0.3, tokensIn: 900, tokensOut: 100 })).toMatchObject({ state: "settled" });
+    const s = await L.spend.readSpend();
+    expect(s.bySource.subscription).toMatchObject({ calls: 2, usd: 0 });                                       // void не считается
+    expect(s.bySource.api.calls).toBe(1);
+    expect(s.usd).toBeCloseTo(0.3, 4);
+    expect(s.errors).toEqual({ sub_limit: 1, sub_no_account: 1 });                                              // коды видны и у void: «нет учёток» — тоже сигнал
+    const [r] = await pg`select path, tokens_in, tokens_out, usd from read_calls where id = 'sub-a'`;
+    expect([r!.path, r!.tokens_in, r!.tokens_out, r!.usd]).toEqual(["subscription", 1200, 340, null]);
+  });
+
   it("внутренняя ручка расходов: без токена 403, с токеном — тот же итог", async () => {
     const j = await leased();
     await call(j.id, "a1", "settled", { usd: 0.4 });

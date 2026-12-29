@@ -801,6 +801,68 @@ def perehod_na_api(argv: list[str], data: str, why: str) -> int:
     return api_opus.otdat(*api_opus.vyzov(argv, data, perehod=True))
 
 
+def _itog_podpiski(rc: int, out: str) -> dict:
+    """Итог вызова по подписке для общего учёта: {ok, errorCode, requestSent, tokensIn, tokensOut}. Денег по подписке нет — usd не шлём."""
+    import read_errors
+    res = None
+    for ln in out.splitlines():
+        try:
+            j = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and j.get('type') == 'result':
+            res = j
+    if otvet_net_uchetki(out):                          # ни одна учётка не взята: запроса к модели не было
+        return {'ok': False, 'errorCode': 'sub_no_account', 'requestSent': False}
+    otkaz = vse_otkazali(out)
+    if otkaz:                                           # перебор был и никто не ответил: код — по тексту причин (лимит окна/недели → sub_limit)
+        return {'ok': False, 'errorCode': read_errors.classify({'via': 'subscription', 'text': otkaz})['code'], 'requestSent': True}
+    ok = rc == 0 and isinstance(res, dict) and not res.get('is_error')
+    if ok:
+        u = res.get('usage') or {}
+        return {'ok': True, 'tokensIn': int(u.get('input_tokens') or 0), 'tokensOut': int(u.get('output_tokens') or 0), 'requestSent': True}
+    return {'ok': False, 'errorCode': read_errors.classify({'via': 'subscription', 'text': str((res or {}).get('result') or '')[:300]})['code'], 'requestSent': True}
+
+
+def vyzov_s_uchetom(argv: list[str], data: str, env=None, uchet=None) -> tuple[int, str, str]:
+    """`run_claude` + запись вызова по ПОДПИСКЕ в общий учёт сервера (`read_calls`, path=subscription): расход чтений виден «подписка или API» (Z195-Э4, итоги ЭТАЖИ-ТЕСТ1).
+    Учёт не настроен (экзамены, мерки) — как раньше. Сервер учёта недоступен или не принял запись — чтение ИДЁТ (подписка бесплатна, останавливать нечем), без записи; в отличие от API.
+    Номер записи этого вызова — `VYZOV_ID` (тот же `read_calls.id`: журнал выбора учёток может ссылаться на него одним полем)."""
+    global VYZOV_ID
+    import uuid
+    import api_opus
+    import read_errors
+    import vyzovy_uchet as VU
+    env = os.environ if env is None else env
+    uchet = VU.iz_okruzheniya(env) if uchet is None else uchet
+    cid = None
+    if uchet is not None and api_opus.KONTROL not in data:     # контрольный вызов (preflight) — не чтение листа, не пишем
+        c = uuid.uuid4().hex
+        try:
+            if uchet.open(VU.telo_otkrytiya(env, c, data, 'subscription')).get('ok'):
+                cid = c
+            else:
+                sys.stderr.write('uchetki: сервер учёта не принял запись вызова подписки, чтение идёт без записи\n')
+        except VU.UchetNedostupen as e:
+            sys.stderr.write('uchetki: учёт вызовов недоступен (open), чтение идёт без записи: %s\n' % e)
+    if cid is None:
+        return run_claude(argv, data)
+    VYZOV_ID = cid
+    api_opus._uchet_op(uchet, 'event', cid, 'request_sent')
+    try:
+        rc, out, err = run_claude(argv, data)
+    except BaseException as e:                         # вызов не вернулся (нет учётки, обрыв): запись закрываем, ошибку отдаём дальше
+        net = isinstance(e, NoAccount)
+        api_opus._uchet_op(uchet, 'close', cid, ok=False, requestSent=not net,
+                           errorCode='sub_no_account' if net else read_errors.classify({'via': 'subscription', 'text': type(e).__name__})['code'])
+        raise
+    api_opus._uchet_op(uchet, 'close', cid, **_itog_podpiski(rc, out))
+    return rc, out, err
+
+
+VYZOV_ID: str | None = None                            # номер последней записи вызова подписки в общем учёте (`read_calls.id`)
+
+
 def main_claude(argv: list[str]) -> int:
     """`uchetki_claude.py <ключи claude>` — вместо claude. Вход (JSON сообщения) — со stdin, ответ — в stdout (+ строка `uchetka`).
     Задание /try, у которого учётки нет (не ответила ни одна / нет запаса), идёт по API Vercel само (`api_opus.mozhno_bez_uchetok`)."""
@@ -811,7 +873,7 @@ def main_claude(argv: list[str]) -> int:
     try:
         if '-p' in argv:
             data = sys.stdin.buffer.read().decode('utf-8')
-            rc, out, err = run_claude(argv, data)
+            rc, out, err = vyzov_s_uchetom(argv, data)      # Z195-Э4: тот же вызов + запись в общий учёт (path=subscription)
             why = otvet_net_uchetki(out) or vse_otkazali(out)       # rc не смотрим: пустой ответ с rc=0 — тоже отказ учётки
             if why and api_opus.mozhno_bez_uchetok(argv):
                 return perehod_na_api(argv, data, why)
