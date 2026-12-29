@@ -115,6 +115,18 @@ def test_hdd_polon_snachala_arhiv_potom_udalenie_v_poryadke_starshih():
     assert order[0] == ('arhiv', 'staraya')
 
 
+def test_melochi_ne_arhiviruem_i_bolshie_pervymi():
+    cs = [cand('kroshka', 0.01, 99), cand('srednyaya', 3, 20), cand('bolshaya', 9, 15)]
+    L = FakeL(cs)
+    d = Disk(30, 10, cs)
+    order = []
+    res, logs = run(L, d, arhiv=lambda n, k: order.append(n) or True)
+    assert 'kroshka' not in order and order[0] == 'bolshaya'
+    L2 = FakeL([cand('kroshka', 0.01, 99)])
+    res2, logs2 = run(L2, Disk(30, 10, L2.cands))
+    assert res2['arhiv'] == [] and any('освобождать нечего' in x for x in logs2)
+
+
 def test_arhiv_ne_ok_nichego_ne_udalyaetsya():
     cs = [cand('a', 5, 60), cand('b', 5, 50)]
     L = FakeL(cs)

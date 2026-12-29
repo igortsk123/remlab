@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT_LOW_GB, ROOT_TARGET_GB, ROOT_ALERT_GB = 20.0, 25.0, 15.0
 HDD_LOW_GB, HDD_TARGET_GB = 30.0, 40.0
 MAKS_PAPOK, MAKS_GB = 5, 20.0
+MIN_PAPKA_GB = 0.2
 GB = 1 << 30
 STATE = os.path.expanduser('~/.local/state/dev-avto')
 ARHIV_TOOL = os.environ.get('DEV_AVTO_ARHIV') or os.path.expanduser('~/remlab-logs/T-20261228-z172/azure_arhiv_dev.py')
@@ -84,9 +85,12 @@ def prohod(L, apply: bool, log, root='/', arhiv=arhiv_v_azure, perenos=perenos_n
             log(f'  после: / {f_root:.1f} ГБ, HDD {f_hdd:.1f} ГБ')
     if nuzhno(f_root, f_hdd):
         todo, skipped = L.hdd_candidates(r, repo)
-        todo.sort(key=lambda c: -c.get('age_d', 0))
-        log(f'шаг 3: кандидатов на архив+удаление с HDD {len(todo)}, оставляю {len(skipped)}'
+        malo = [c for c in todo if c['total'] < MIN_PAPKA_GB * GB]      # крошки (< 0,2 ГБ) место не освободят — в Azure не гоним
+        todo = sorted((c for c in todo if c['total'] >= MIN_PAPKA_GB * GB), key=lambda c: (-c['total'], -c.get('age_d', 0)))   # сперва самые большие
+        log(f'шаг 3: кандидатов на архив+удаление с HDD {len(todo)} на {sum(c["total"] for c in todo) / GB:.1f} ГБ (мелочь < {MIN_PAPKA_GB:g} ГБ: {len(malo)}), оставляю {len(skipped)}'
             + ''.join(f'\n    {c["name"]} {c["total"] / GB:.1f} ГБ, на HDD {c.get("age_d", "?")} сут' for c in todo[:12]))
+        if not todo:
+            log('  освобождать нечего: на HDD нет папок, которые можно снять по защитам — нужна помощь владельца/директора (список «оставляю» — logs_archive --hdd-prune проба)')
         vzyato, gb = 0, 0.0
         for c in todo:
             if vzyato >= maks_papok or gb + c['total'] / GB > maks_gb:
