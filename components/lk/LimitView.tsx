@@ -130,7 +130,7 @@ function Prices({ onPick, disabled }: { onPick: (qty: number) => void; disabled:
     <div className="card flex flex-col gap-4">
       <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка</div>
       <p className="text-sm text-tertiary">
-        Цена за планировку зависит от объёма пакета, который вы покупаете: чем больше пакет — тем дешевле каждая планировка. Цена фиксируется на весь пакет.
+        Цена за планировку зависит от объёма пакета, который вы покупаете: чем больше пакет — тем дешевле каждая планировка. Цена фиксируется на весь пакет.{" "}
         {disabled ? NO_CONTRACT_TEXT.ru : "Выберите объём — выставим счёт."}
       </p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
