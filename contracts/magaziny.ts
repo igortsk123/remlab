@@ -251,7 +251,8 @@ export type TovarKartaOtvet = z.infer<typeof tovarKartaOtvet>;
 
 /** POST …/tovary/<id>/otmetka (Z177-n59л): отметка владельца. proveren — принял; brak — в переделку; ne_brak — снять брак.
  *  `gk` — ключ модели, который экран получил вместе с карточкой (`tovar.gk`): модель за это время пересобрали → 409 `stale` «модель обновилась, обновите страницу», запись не делается (Z177-n99, a8). */
-export const otmetkaZapros = z.object({ action: z.enum(["proveren", "brak", "ne_brak"]), gk: z.string().min(1).max(200) });
+/** `comment` — «Что не так», только к «Брак»; необязательный: сервер уберёт разметку и обрежет до 300 знаков, при других действиях игнорирует. */
+export const otmetkaZapros = z.object({ action: z.enum(["proveren", "brak", "ne_brak"]), gk: z.string().min(1).max(200), comment: z.string().max(5000).optional() });
 export type OtmetkaZapros = z.infer<typeof otmetkaZapros>;
 export const otmetkaOtvet = z.object({
   ok: z.literal(true),

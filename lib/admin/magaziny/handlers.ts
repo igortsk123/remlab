@@ -7,7 +7,7 @@ import { adminActorOfRequest, isAdminRequest } from "@/lib/admin/session";
 import { foreignOrigin } from "@/lib/http/origin";
 import { otmetkaDopusk, type OtmetkaDopuskDeps } from "@/lib/admin/magaziny/otmetka";
 import { meshStore } from "@/lib/admin/magaziny/proverka-store-mesh";
-import { HranilisheNePodklyucheno, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
+import { HranilisheNePodklyucheno, ochistitKomment, type ProverkaStore, type ProverkaZapis } from "@/lib/admin/magaziny/proverka";
 import { NO_STORE, notFound, serverError } from "@/lib/admin/http";
 import { readMagaziny, readTovary, snapshotDir } from "@/lib/admin/magaziny/snimok";
 import { CSV_MAX, buildFid, buildMagaziny, filtrTovarov, mapKarta, mapTovar, svezhestOf, toCsv } from "@/lib/admin/magaziny/view";
@@ -178,7 +178,7 @@ export async function handleOtmetka(req: Request, midStr: string, id: string, d:
     const store = d.store ?? meshStore;
     const kto = (d.kto ?? ((r: Request) => adminActorOfRequest(r)))(req);
     const { action, gk } = z.data;
-    const r = action === "proveren" ? await store.proveren(f.m.mid, t.eid, kto, gk) : action === "brak" ? await store.brak(f.m.mid, t.eid, kto, gk) : await store.neBrak(f.m.mid, t.eid, kto, gk);
+    const r = action === "proveren" ? await store.proveren(f.m.mid, t.eid, kto, gk) : action === "brak" ? await store.brak(f.m.mid, t.eid, kto, gk, ochistitKomment(z.data.comment)) : await store.neBrak(f.m.mid, t.eid, kto, gk);
     if (!r.ok) return json({ error: r.code, detail: r.error }, r.http);
     const body: OtmetkaOtvet = {
       ok: true,

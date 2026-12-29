@@ -18,6 +18,8 @@ export interface PressIn {
   expected: Mark | null;
   reviewer: string;
   idemKey: string;
+  /** «Что не так» из Каталога (Z177-n59т): при «Брак» идёт в решение вместо начала заметки карточки; уже очищен и обрезан вызывающим. */
+  comment?: string | null;
 }
 
 export type PressResult =
@@ -54,7 +56,7 @@ export async function pressMark(p: PressIn): Promise<PressResult> {
       else reason = r.code; // решение уже не отменить — отметку всё равно снимаем, вкладка покажет состояние переделки
     }
     if (plan.decide) {
-      const comment = decisionComment(cur.note);
+      const comment = p.comment ? p.comment.slice(0, COMMENT_MAX) : decisionComment(cur.note);
       const r = await decideTx(tx, cur, { generationKey: p.generationKey, verdict: plan.decide, idemKey: `mark:${p.idemKey}`, comment, reviewer: p.reviewer });
       if (!r.ok) {
         await tx.insert(meshAuditMarks).values({ ...row, mark: p.press, applied: false, reason: r.code });

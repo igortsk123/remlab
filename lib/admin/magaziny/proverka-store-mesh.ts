@@ -30,7 +30,7 @@ const kogdaOf = (i: Item): string => (i.markAt ?? i.updatedAt).toISOString();
 const povtor = (i: Item): OtmetkaIskhod => ({ ok: true, kogda: kogdaOf(i), itog: itogOf(i), gk: i.generationKey, povtor: true });
 
 /** Одно нажатие приёмки. Ключ модели — тот, что видел экран (`gk`); ключ повтора — состояние карточки на момент клика: сетевой повтор того же клика не даёт второй записи. */
-async function nazhat(item: Item, press: Press, kto: string, gk: string): Promise<OtmetkaIskhod> {
+async function nazhat(item: Item, press: Press, kto: string, gk: string, comment?: string): Promise<OtmetkaIskhod> {
   const expected = item.mark === "ok" || item.mark === "bad" ? item.mark : null;
   const r = await pressMark({
     itemId: item.id,
@@ -38,6 +38,7 @@ async function nazhat(item: Item, press: Press, kto: string, gk: string): Promis
     press,
     expected,
     reviewer: kto.slice(0, REVIEWER_MAX) || "owner",
+    ...(comment ? { comment } : {}),
     idemKey: `katalog:${item.sku}:${gk}:${press}:${expected ?? "-"}:${item.markAt?.getTime() ?? 0}`,
   });
   if (r.http !== 200) return { ok: false, http: r.http, code: r.body.code, error: r.body.error };
@@ -68,14 +69,14 @@ export const meshStore: ProverkaStore = {
     return nazhat(item, "ok", kto, gk);
   },
 
-  async brak(mid, eid, kto, gk) {
+  async brak(mid, eid, kto, gk, comment) {
     const item = await kartochka(mid, eid);
     if (!item) return bezKarty;
     if (item.generationKey !== gk) return staleOtvet;
     const s = itogOf(item);
     // «замена» и «брак» с отметкой bad — повтор; «брак» при отметке ok (снятие ждёт конвейера) — владелец передумал: ставим bad снова
     if (s === "zamena" || (s === "brak" && item.mark === "bad")) return povtor(item);
-    return nazhat(item, "bad", kto, gk);   // «ок» поверх не снимаем отдельным нажатием: планировщик допускает ok → bad одним шагом
+    return nazhat(item, "bad", kto, gk, comment);   // «ок» поверх не снимаем отдельным нажатием: планировщик допускает ok → bad одним шагом
   },
 
   async neBrak(mid, eid, kto, gk) {

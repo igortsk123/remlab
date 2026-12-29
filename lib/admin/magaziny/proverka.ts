@@ -21,7 +21,7 @@ export type ProverkaStore = {
   /** «Проверен». Брак стоит — 409 `brak_stoit`; уже проверен — 200 `povtor`. */
   proveren(mid: number, eid: string, kto: string, gk: string): Promise<OtmetkaIskhod>;
   /** «Брак»: переделка (третий раз — замена). Уже брак — 200 `povtor`. */
-  brak(mid: number, eid: string, kto: string, gk: string): Promise<OtmetkaIskhod>;
+  brak(mid: number, eid: string, kto: string, gk: string, comment?: string): Promise<OtmetkaIskhod>;
   /** «Не брак»: снять брак. Брака нет — 200 `povtor` без изменений. */
   neBrak(mid: number, eid: string, kto: string, gk: string): Promise<OtmetkaIskhod>;
 };
@@ -53,4 +53,12 @@ export function itogProverki(sostoyanie: Sostoyanie, zapisi: Map<string, Proverk
   const z = zapisi.get(modelId);
   if (!z) return "ozhidaet";
   return z.itog ?? (z.status === "ozhidaet" ? "ozhidaet" : z.status === "proveren" ? "proveren" : "brak");
+}
+
+/** «Что не так» к браку: без разметки и служебных знаков, пробелы сжаты, не длиннее KOMMENT_MAX (лишнее обрезается, а не отказ). Пусто → undefined. */
+export const KOMMENT_MAX = 300;
+export function ochistitKomment(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const t = raw.replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, KOMMENT_MAX).trim();
+  return t === "" ? undefined : t;
 }
