@@ -11,7 +11,7 @@ import { foreignOrigin } from "@/lib/http/origin";
 import { requestAdminCode, verifyAdminCode } from "@/lib/admin/login";
 import { adminSetCookie, signAdminToken } from "@/lib/admin/session";
 import { normalizePhone } from "@/lib/lk/phone";
-import { lkTgSender } from "@/lib/lk/tg-bot";
+import { codeFormat, lkTgSender } from "@/lib/lk/tg-bot";
 import { checkLimits } from "@/lib/ratelimit";
 import { clientIp } from "@/lib/ratelimit/http";
 
@@ -53,7 +53,7 @@ export async function POST(req: Request): Promise<Response> {
       ],
     });
     if (!lim.ok) return rate(lim.retryAfterSec);
-    return NextResponse.json({ state: await requestAdminCode(phone, lkTgSender(), ip) }, { headers: H });
+    return NextResponse.json({ state: await requestAdminCode(phone, lkTgSender(), ip, process.env, codeFormat(true)) }, { headers: H });
   }
 
   if (body.action === "verify") {

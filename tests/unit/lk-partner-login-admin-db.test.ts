@@ -46,13 +46,13 @@ const cookieOf = (r: Response): { name: string; value: string } | null => {
 };
 const codeSentTo = (chat: number, re: RegExp): string => {
   const m = [...sent].reverse().find((x) => x.chat_id === chat && re.test(x.text));
-  const c = m && /: (\d{6})\n/.exec(m.text)?.[1];
+  const c = m && /<code>(\d{6})<\/code>/.exec(m.text)?.[1];
   if (!c) throw new Error("нет кода для чата " + chat);
   return c;
 };
 let chatSeq = 900_000;
 const newChat = () => ++chatSeq;
-const connect = (phone: string, chat: number) => pg`insert into lk_tg_contacts (phone, chat_id) values (${phone}, ${chat}) on conflict (phone) do update set chat_id = excluded.chat_id`;
+const connect = (phone: string, chat: number) => pg`insert into lk_tg_contacts (phone, chat_id) values (${phone}, ${chat}) on conflict (phone, chat_id) do update set created_at = now()`;
 const admins = (phones: string[], codes: Record<string, string> = {}) => {
   process.env.ADMIN_PHONES = phones.join(",");
   process.env.ADMIN_CODES = Object.entries(codes).map(([p, c]) => `${p}:${c}`).join(",");

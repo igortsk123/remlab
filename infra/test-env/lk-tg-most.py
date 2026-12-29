@@ -96,6 +96,8 @@ class Most:
                 params = {'chat_id': msg['chat_id'], 'text': msg['text']}
                 if msg.get('reply_markup'):
                     params['reply_markup'] = msg['reply_markup']
+                if msg.get('parse_mode') == 'HTML':      # код в <code> (Z177-n76): без вида текста человек увидел бы теги
+                    params['parse_mode'] = 'HTML'
             except (ValueError, KeyError, TypeError):
                 log('битая строка в файле исходящих — пропущена')
                 continue

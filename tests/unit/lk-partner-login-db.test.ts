@@ -54,7 +54,7 @@ const cookieOf = (r: Response): string | null => {
 /** Код из последнего сообщения бота в этот чат. */
 const codeSentTo = (chat: number): string => {
   const m = [...sent].reverse().find((x) => x.chat_id === chat && /од для входа/.test(x.text));
-  const c = m && /: (\d{6})\n/.exec(m.text)?.[1];
+  const c = m && /<code>(\d{6})<\/code>/.exec(m.text)?.[1];
   if (!c) throw new Error("нет кода для чата " + chat);
   return c;
 };

@@ -34,7 +34,7 @@ export function mainOrigin(req: Request): string {
 const PROD_HOST = /(^|\.)(rem-lab|remont-lab)\.online$/i;
 
 /** Разбор адреса сайта из окружения: только `http(s)://хост[:порт]` без пути; иначе null (как «не задано»). */
-function parseBase(v: string | undefined): string | null {
+export function parseBase(v: string | undefined): string | null {
   if (!v) return null;
   try {
     const u = new URL(v.trim());

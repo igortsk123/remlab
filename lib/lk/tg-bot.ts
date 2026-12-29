@@ -2,13 +2,16 @@
 // `LK_TG_TOKEN` (токен от BotFather), `LK_TG_BOT` (имя бота без «@»; нет — Remlabenter_bot), `LK_TG_WEBHOOK_SECRET` (секрет заголовка вебхука).
 // Нет токена — бот выключен, вход работает по постоянному коду. Telegram не даёт боту писать первым: человек открывает бота, жмёт Start
 // и делится СВОИМ номером кнопкой — так бот узнаёт чат для этого номера (чужой контакт не принимаем) и сразу присылает код входа (Z177-n53).
+// Z177-n76 (владелец, TG 680/681/682): знакомому чату номер больше НЕ просим; сообщение — код в `<code>` (копируется по касанию) и кнопка-ссылка «Войти в кабинет» / «Войти в Админ»
+// на одноразовую ссылку входа (`lib/lk/login-link.ts`); ссылки нет там, где нет адреса сайта (закрытый стенд без `APP_URL` — прод-адрес не подставляем).
 
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { adminPhones, issueAdminCode } from "@/lib/admin/login";
-import { TG_CODE_MINUTES, bindTgContact, issueTgCode, tgPhoneOfChat, type IssueOutcome, type Sender } from "@/lib/lk/login-code";
+import { TG_CODE_MINUTES, bindTgContact, issueTgCode, tgPhonesOfChat, type CodeFormat, type IssueOpts, type IssueOutcome, type Sender } from "@/lib/lk/login-code";
 import { LK_BOT_NAME } from "@/lib/lk/bot-name";
 import { normalizePhone } from "@/lib/lk/phone";
+import { SITE_ORIGIN, parseBase } from "@/lib/http/origin";
 
 const API = "https://api.telegram.org";
 
@@ -23,14 +26,22 @@ export const lkTgOutbox = (): string => (process.env.LK_TG_OUTBOX ?? "").trim();
 /** Ссылка «открыть бота» для экрана входа; null — бот не настроен. */
 export const lkTgLink = (): string | null => (lkTgToken() || lkTgOutbox() ? `https://t.me/${lkTgBotName()}?start=lk` : null);
 
+/** Адрес сайта для кнопки-ссылки входа: `LK_LINK_BASE`, иначе `APP_URL` (стенд ставит свой, Z177-n24); ни того ни другого — на закрытом стенде (есть `LK_TG_OUTBOX`) кнопки нет,
+ *  чтобы человек не ушёл на боевой сайт; на проде — основное имя сайта. */
+export function lkLinkBase(env: NodeJS.ProcessEnv = process.env): string | null {
+  const own = parseBase(env.LK_LINK_BASE) ?? parseBase(env.APP_URL);
+  if (own) return own;
+  return (env.LK_TG_OUTBOX ?? "").trim() ? null : SITE_ORIGIN;
+}
+
 /** Отправка сообщения ботом; null — бот не настроен. */
 export function lkTgSender(): Sender | null {
   const outbox = lkTgOutbox();
   if (outbox) {
-    return async (chatId, text, markup) => {
+    return async (chatId, text, markup, opts) => {
       try {
         await mkdir(dirname(outbox), { recursive: true });
-        await appendFile(outbox, `${JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}) })}\n`, { mode: 0o600 });
+        await appendFile(outbox, `${JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}), ...(opts?.html ? { parse_mode: "HTML" } : {}) })}\n`, { mode: 0o600 });
         return true;
       } catch {
         return false;
@@ -39,12 +50,12 @@ export function lkTgSender(): Sender | null {
   }
   const token = lkTgToken();
   if (!token) return null;
-  return async (chatId, text, markup) => {
+  return async (chatId, text, markup, opts) => {
     try {
       const res = await fetch(`${API}/bot${token}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}) }),
+        body: JSON.stringify({ chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}), ...(opts?.html ? { parse_mode: "HTML" } : {}) }),
         signal: AbortSignal.timeout(10_000),
       });
       const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
@@ -67,37 +78,55 @@ type Update = {
   };
 };
 
-
 /** Названия кнопок сайта (`components/lk/LoginForm.tsx`) — в текстах бота ровно они: владелец искал кнопку без слов «в Телеграме», такой нет (Z177-n53, TG 399). */
 const SITE_BUTTON = "«Получить код в Телеграме»";
 /** Адрес клиента для бота: у вебхука его нет — пара «человек + адрес» не закрывается, но суточное закрытие сотрудника действует (`isLocked`). */
 const BOT_IP = "tg-bot";
+/** Человек сам нажал /start — минуту до нового кода ждать незачем; не чаще раза в 10 секунд (сайт по-прежнему раз в минуту, `TG_RESEND_SEC`). */
+export const TG_BOT_RESEND_SEC = 10;
 
-const codeText = (head: string) => (code: string) =>
-  `${head} Ваш код для входа: ${code}\nВведите его на сайте — он действует ${TG_CODE_MINUTES} минут.\nОкно входа закрыли? Откройте сайт и нажмите ${SITE_BUTTON}.`;
-const adminCodeText = (head: string) => (code: string) =>
-  `${head} Ваш код для входа в «Админ»: ${code}\nВведите его на сайте — он действует ${TG_CODE_MINUTES} минут.\nОкно входа закрыли? Откройте сайт и нажмите ${SITE_BUTTON}.`;
+/** Сообщение с кодом: код в `<code>` — касание копирует; срок и «никому» — одной строкой; кнопка-ссылка — на одноразовый вход. Ссылки нет — просим ввести код на сайте. */
+const codeText = (admin: boolean) => (code: string, token: string | null) =>
+  `${admin ? "Код для входа в «Админ»" : "Код для входа"}: <code>${code}</code>\nДействует ${TG_CODE_MINUTES} минут. Никому не сообщайте.${token && lkLinkBase() ? "" : "\nВведите его на сайте."}`;
+const linkMarkup = (admin: boolean) => (token: string | null) => {
+  const base = lkLinkBase();
+  return token && base ? { inline_keyboard: [[{ text: admin ? "Войти в Админ" : "Войти в кабинет", url: `${base}/lk/vhod/t/${token}` }]] } : undefined;
+};
+
+/** Вид сообщения с кодом для кнопки сайта «Получить код в Телеграме»: тот же, что у бота (код копируется, кнопка-ссылка); промежуток между кодами — прежний, раз в минуту. */
+export const codeFormat = (admin: boolean): CodeFormat => ({ text: codeText(admin), markup: linkMarkup(admin), opts: { link: lkLinkBase() !== null, html: true } });
 
 /**
  * Выпустить код по номеру человека: номер в `ADMIN_PHONES` — код входа в «Админ» (`issueAdminCode`, тот же путь, что у кнопки на сайте); иначе — сотруднику кабинета (`issueTgCode`).
  * Номер и администратор, и сотрудник — ОДИН код, админский (как в `/api/lk/login/verify`, где админский вход приоритетнее). Исход «не ушёл» для бота один и тот же при любой причине.
  */
-function issueCodeFor(phone: string, send: Sender, head: string): Promise<IssueOutcome> {
-  return adminPhones().has(phone)
-    ? issueAdminCode(phone, send, BOT_IP, adminCodeText(head), HIDE)
-    : issueTgCode(phone, send, BOT_IP, codeText(head), HIDE);
+function issueCodeFor(phone: string, send: Sender): Promise<IssueOutcome> {
+  const admin = adminPhones().has(phone);
+  const opts: IssueOpts = { resendSec: TG_BOT_RESEND_SEC, link: lkLinkBase() !== null, html: true };
+  return admin
+    ? issueAdminCode(phone, send, BOT_IP, codeText(true), linkMarkup(true), process.env, opts)
+    : issueTgCode(phone, send, BOT_IP, codeText(false), linkMarkup(false), opts);
 }
 
-/** Код не ушёл: нет сотрудника с доступом, вход закрыт, бот без ключа или код только что слали. Одно и то же для всех причин — по тексту не видно, какая. */
-const noCodeText = (head: string) =>
-  `${head}\nКод придёт сюда, когда вы нажмёте ${SITE_BUTTON} на сайте. Если код уже приходил — он выше в этом чате.`;
+/** Код не ушёл — одно и то же при любой причине (нет сотрудника с доступом, вход закрыт, нет ключа, код только что слали): по тексту не видно, есть ли такой сотрудник. */
+const noCodeText = (): string => `Код придёт сюда, когда вы нажмёте ${SITE_BUTTON} на сайте. Если код уже приходил — он выше в этом чате.`;
+
+/** Выпустить код чату по его номерам, самый свежий первым: первый номер, по которому код ушёл, — конец (человек с двумя номерами в одном чате получает код по тому, где есть доступ).
+ *  Каждый проверенный номер подтверждаем за этим чатом (`bindTgContact`): код, запрошенный на сайте, пойдёт в тот чат, где человек сейчас. → true, если код ушёл. */
+async function codeToChat(phones: string[], chatId: number, send: Sender): Promise<boolean> {
+  for (const phone of phones) {
+    await bindTgContact(phone, chatId);
+    if ((await issueCodeFor(phone, send)) === "issued") return true;
+  }
+  return false;
+}
 
 /**
  * Разобрать сообщение боту.
- * • Свой контакт (`user_id` совпал) → запомнить номер и СРАЗУ выпустить код тем же путём, что кнопка на сайте (`issueTgCode`: лимит раз в минуту, живых кодов не больше трёх);
- *   нет сотрудника с доступом — нейтральное «Номер запомнили» без кода и без слов «такого номера нет». Чужой контакт — отказ, ничего не запоминаем.
- * • /start из уже подключённого чата → номер не просим: то же, что выше, по запомненному номеру. Новый чат → просим поделиться номером.
- * • Остальное — подсказка.
+ * • Свой контакт (`user_id` совпал) → запомнить номер, «Номер подключён.» (кнопка «Поделиться» убирается) и СРАЗУ код тем же путём, что кнопка на сайте (`issueTgCode`: живых кодов не больше трёх);
+ *   нет сотрудника с доступом — нейтральное «код придёт, когда нажмёте кнопку на сайте» без слов «такого номера нет». Чужой контакт — отказ, ничего не запоминаем.
+ * • Любое другое сообщение из уже подключённого чата (в том числе /start с параметром глубокой ссылки) → номер НЕ просим: сразу код и кнопка-ссылка.
+ * • Из неизвестного чата → один раз просим поделиться номером.
  */
 export async function handleLkUpdate(raw: unknown, send: Sender): Promise<void> {
   const m = (raw as Update | null)?.message;
@@ -110,19 +139,14 @@ export async function handleLkUpdate(raw: unknown, send: Sender): Promise<void> 
       return;
     }
     await bindTgContact(phone, chat.id);
-    const out = await issueCodeFor(phone, send, "Готово.");
-    if (out !== "issued") await send(chat.id, noCodeText("Готово. Номер запомнили."), HIDE);
+    await send(chat.id, "Номер подключён.", HIDE);
+    if (!(await codeToChat([phone], chat.id, send))) await send(chat.id, noCodeText());
     return;
   }
-  if (typeof m.text === "string" && m.text.startsWith("/start")) {
-    const phone = await tgPhoneOfChat(chat.id);
-    if (phone) {
-      const out = await issueCodeFor(phone, send, "Вы подключены.");
-      if (out !== "issued") await send(chat.id, noCodeText("Вы подключены."), HIDE);
-      return;
-    }
-    await send(chat.id, "Это бот кабинета партнёра RemLab: он присылает коды для входа. Нажмите «Поделиться номером» внизу экрана — номер должен совпадать с тем, который вы дали нам при подключении.", SHARE);
+  const phones = await tgPhonesOfChat(chat.id);
+  if (phones.length === 0) {
+    await send(chat.id, "Чтобы получить код входа, нажмите «Поделиться номером» внизу экрана — номер тот же, что вы дали нам при подключении.", SHARE);
     return;
   }
-  await send(chat.id, `Коды для входа приходят сюда, когда вы нажимаете ${SITE_BUTTON} на сайте. Чтобы подключить номер, отправьте /start.`);
+  if (!(await codeToChat(phones, chat.id, send))) await send(chat.id, noCodeText());
 }

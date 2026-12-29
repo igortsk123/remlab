@@ -6,7 +6,7 @@
 // «Кто» — сотрудник (`s:<id>`) или, если такого телефона нет, хеш телефона (`p:…`): счёт и ответы одинаковые, по ним не видно, какой телефон настоящий.
 // Запрос кода в бота отвечает «sent» всем (и без бота у человека, и без такого телефона); новый запрос не гасит прежние живые коды (до трёх) и чаще раза в минуту код не шлёт.
 
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { normalizePhone } from "@/lib/lk/phone";
@@ -113,25 +113,52 @@ export async function verifyCode(phoneRaw: unknown, codeRaw: unknown, kind: Logi
   return { ok: false, reason: pairLocked || dayLocked ? "locked" : "bad" };
 }
 
-/** Подключён ли бот к телефону (человек нажал Start и поделился номером). */
+/** Чат, куда слать код этому телефону: самый свежий из подтверждённых (контакт или /start). У номера может быть несколько чатов (второй телефон человека, другой аккаунт) — они не стирают друг друга. null — бот не подключён. */
 export async function tgChatOf(phone: string): Promise<number | null> {
-  const [r] = await rows<{ chat_id: string }>(sql`select chat_id from lk_tg_contacts where phone = ${phone}`);
+  const [r] = await rows<{ chat_id: string }>(sql`select chat_id from lk_tg_contacts where phone = ${phone} order by created_at desc limit 1`);
   return r ? Number(r.chat_id) : null;
 }
 
-/** Номер, к которому привязан этот чат (бот уже знает человека: /start не просит номер снова); null — чат не подключён. Если номеров несколько — последний. */
-export async function tgPhoneOfChat(chatId: number): Promise<string | null> {
-  const [r] = await rows<{ phone: string }>(sql`select phone from lk_tg_contacts where chat_id = ${chatId} order by created_at desc limit 1`);
-  return r?.phone ?? null;
+/** Номера, привязанные к этому чату, самый свежий первым (бот знает человека: /start не просит номер снова); пусто — чат не подключён (Z177-n76). */
+export async function tgPhonesOfChat(chatId: number): Promise<string[]> {
+  const r = await rows<{ phone: string }>(sql`select phone from lk_tg_contacts where chat_id = ${chatId} order by created_at desc`);
+  return r.map((x) => x.phone);
 }
 
-/** Запомнить: этот номер — этот чат. Вызывает только бот, получивший собственный контакт человека. */
+/** Запомнить (или подтвердить): этот номер — этот чат. Вызывает только бот, получивший собственный контакт человека, и /start уже подключённого чата (тогда `created_at` обновляется — код с сайта пойдёт в этот чат).
+ *  Пара «номер + чат»: второй чат того же номера первый не стирает (раньше стирал — и первый снова просили поделиться номером; Z177-n76). */
 export async function bindTgContact(phone: string, chatId: number): Promise<void> {
   await rows(sql`insert into lk_tg_contacts (phone, chat_id) values (${phone}, ${chatId})
-    on conflict (phone) do update set chat_id = excluded.chat_id, created_at = now()`);
+    on conflict (phone, chat_id) do update set created_at = now()`);
 }
 
-export type Sender = (chatId: number, text: string, markup?: Record<string, unknown>) => Promise<boolean>;
+/** Сообщение боту: текст, клавиатура (`reply_markup`) и вид текста (`html` — `parse_mode=HTML`, код в `<code>` копируется по касанию). */
+export type Sender = (chatId: number, text: string, markup?: Record<string, unknown>, opts?: { html?: boolean }) => Promise<boolean>;
+/** Клавиатура сообщения; функция получает токен ссылки входа этого кода (null — ссылки нет: нет ключа кодов), чтобы собрать кнопку-ссылку. */
+export type Markup = Record<string, unknown> | ((token: string | null) => Record<string, unknown> | undefined);
+/** Вид сообщения с кодом: текст, клавиатура и настройки выпуска. Один у бота и у кнопки сайта ( в ): код копируется, кнопка-ссылка ведёт на одноразовый вход (Z177-n76). */
+export type CodeFormat = { text: (code: string, token: string | null) => string; markup?: Markup; opts?: IssueOpts };
+export type IssueOpts = {
+  /** Свой промежуток между кодами, секунд (бот: человек сам нажал /start — ждать минуту незачем; сайт — `TG_RESEND_SEC`). */
+  resendSec?: number;
+  /** Выпустить вместе с кодом одноразовую ссылку входа (токен отдаётся в `text` и `markup`). */
+  link?: boolean;
+  /** Текст — HTML. */
+  html?: boolean;
+};
+
+/** Ссылка входа из бота: случайные 192 бита (не код!), в базе — подпись (HMAC на ключе кодов), срок и погашение — общие с кодом той же строки. */
+export const LINK_RE = /^[A-Za-z0-9_-]{32}$/;
+export const newLinkToken = (): string => randomBytes(24).toString("base64url");
+export function linkHash(token: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const k = codeKey(env);
+  return k ? createHmac("sha256", k).update(`lk-link|${token}`).digest("hex") : null;
+}
+/** Токен ссылки с человеческим вводом: пробелы по краям — не часть токена; не 32 знака base64url — не токен. */
+export const cleanToken = (v: unknown): string | null => {
+  const t = typeof v === "string" ? v.trim() : "";
+  return LINK_RE.test(t) ? t : null;
+};
 /** `need_bot` сервер больше не отдаёт (выдавал настоящий телефон без бота); тип оставлен, чтобы прежний экран не сломался. */
 export type CodeRequest = "sent" | "need_bot" | "no_bot";
 
@@ -140,9 +167,9 @@ export type CodeRequest = "sent" | "need_bot" | "no_bot";
  * и код только что уже слали (по ответу не видно, кто подключён); «no_bot» — бота на сервере нет (нужен только постоянный код) — это про сервер, не про телефон.
  * Новый запрос не гасит прежние живые коды (держим до `TG_LIVE_CODES`) и чаще раза в `TG_RESEND_SEC` секунд на сотрудника код не шлёт.
  */
-export async function requestTgCode(phoneRaw: unknown, send: Sender | null, ip: string = "local"): Promise<CodeRequest> {
+export async function requestTgCode(phoneRaw: unknown, send: Sender | null, ip: string = "local", fmt?: CodeFormat): Promise<CodeRequest> {
   if (!send) return "no_bot";
-  await issueTgCode(phoneRaw, send, ip, (code) => `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`);
+  await issueTgCode(phoneRaw, send, ip, fmt?.text ?? ((code) => `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`), fmt?.markup, fmt?.opts);
   return "sent";
 }
 
@@ -159,8 +186,9 @@ export async function issueTgCode(
   phoneRaw: unknown,
   send: Sender,
   ip: string,
-  text: (code: string) => string,
-  markup?: Record<string, unknown>,
+  text: (code: string, token: string | null) => string,
+  markup?: Markup,
+  opts: IssueOpts = {},
 ): Promise<IssueOutcome> {
   const phone = normalizePhone(phoneRaw);
   if (!phone) return "no_staff";
@@ -172,18 +200,38 @@ export async function issueTgCode(
   const code = newCode();
   const h = codeHash(staff.id, code);
   if (!h) return "no_key";
+  const token = opts.link ? newLinkToken() : null;
+  const lh = token ? linkHash(token) : null;
   const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
+  const gap = opts.resendSec ?? TG_RESEND_SEC;
   const made = await db().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(2026122901, (${staff.id})::int)`);
     const recent = await tx.execute(sql`
-      select 1 from lk_login_codes where staff_id = ${staff.id} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC}) limit 1`);
+      select 1 from lk_login_codes where staff_id = ${staff.id} and created_at > now() - make_interval(secs => ${gap}) limit 1`);
     if ((recent as unknown as unknown[]).length > 0) return false;
     await tx.execute(sql`update lk_login_codes set used_at = now() where staff_id = ${staff.id} and used_at is null
       and id not in (select id from lk_login_codes where staff_id = ${staff.id} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
-    await tx.execute(sql`insert into lk_login_codes (staff_id, code_hash, expires_at) values (${staff.id}, ${h}, ${expires})`);
+    await tx.execute(sql`insert into lk_login_codes (staff_id, code_hash, link_hash, expires_at) values (${staff.id}, ${h}, ${lh}, ${expires})`);
     return true;
   });
   if (!made) return "recent";
-  await send(chat, text(code), markup).catch(() => false);
+  const t = lh ? token : null;   // нет ключа кодов — ссылки нет (подписать нечем)
+  await send(chat, text(code, t), typeof markup === "function" ? markup(t) : markup, { html: opts.html }).catch(() => false);
   return "issued";
+}
+
+/** Ссылка входа сотрудника: токен → строка кода той же записи; верный токен гасит запись (и код тоже). Строку находим только у действующего сотрудника, срок не вышел, не использована. null — не подошла. */
+export async function consumeStaffLink(token: string, ipk: string): Promise<number | null | "locked"> {
+  const h = linkHash(token);
+  if (!h) return null;
+  const [r] = await rows<{ id: string; staff_id: string }>(sql`
+    select c.id, c.staff_id from lk_login_codes c join partner_staff s on s.id = c.staff_id
+    where c.link_hash = ${h} and c.used_at is null and c.expires_at > now() and s.active`);
+  if (!r) return null;
+  const who = "s:" + r.staff_id;
+  if (await isLocked(who, ipk, "tg")) return "locked";
+  const [u] = await rows<{ staff_id: string }>(sql`update lk_login_codes set used_at = now() where id = ${r.id} and used_at is null returning staff_id`);
+  if (!u) return null;
+  await clearPair(who, ipk, "tg");
+  return Number(u.staff_id);
 }

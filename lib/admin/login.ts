@@ -9,7 +9,7 @@
 import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { CODE_RE, TG_CODE_MINUTES, TG_LIVE_CODES, TG_RESEND_SEC, tgChatOf, type CodeRequest, type IssueOutcome, type Sender } from "@/lib/lk/login-code";
+import { CODE_RE, TG_CODE_MINUTES, TG_LIVE_CODES, TG_RESEND_SEC, linkHash, newLinkToken, tgChatOf, type CodeFormat, type CodeRequest, type IssueOpts, type IssueOutcome, type Markup, type Sender } from "@/lib/lk/login-code";
 import { maskPhone, normalizePhone } from "@/lib/lk/phone";
 import { DAY_FAILS_MAX, DAY_LOCK_MINUTES, clearPair, ipKey, isLocked, newCode, recordDay, recordFail, tag, type LoginKind } from "@/lib/login/engine";
 import { safeEqual } from "@/lib/safe-equal";
@@ -125,9 +125,10 @@ export async function issueAdminCode(
   phoneRaw: unknown,
   send: Sender,
   ip: string,
-  text: (code: string) => string,
-  markup?: Record<string, unknown>,
+  text: (code: string, token: string | null) => string,
+  markup?: Markup,
   env: NodeJS.ProcessEnv = process.env,
+  opts: IssueOpts = {},
 ): Promise<AdminIssueOutcome> {
   const phone = normalizePhone(phoneRaw);
   if (!phone || !adminPhones(env).has(phone)) return "no_staff";
@@ -138,20 +139,42 @@ export async function issueAdminCode(
   const code = newCode();
   const h = sign("tg", phone, code, env);
   if (!h) return "no_key";
+  const token = opts.link ? newLinkToken() : null;
+  const lh = token ? linkHash(token, env) : null;
   const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
+  const gap = opts.resendSec ?? TG_RESEND_SEC;
   const made = await db().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(2026122902, hashtext(${who}))`);
     const recent = await tx.execute(sql`
-      select 1 from admin_login_codes where who = ${who} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC}) limit 1`);
+      select 1 from admin_login_codes where who = ${who} and created_at > now() - make_interval(secs => ${gap}) limit 1`);
     if ((recent as unknown as unknown[]).length > 0) return false;
     await tx.execute(sql`update admin_login_codes set used_at = now() where who = ${who} and used_at is null
       and id not in (select id from admin_login_codes where who = ${who} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
-    await tx.execute(sql`insert into admin_login_codes (who, code_hash, expires_at) values (${who}, ${h}, ${expires})`);
+    await tx.execute(sql`insert into admin_login_codes (who, code_hash, link_hash, expires_at) values (${who}, ${h}, ${lh}, ${expires})`);
     return true;
   });
   if (!made) return "recent";
-  await send(chat, text(code), markup).catch(() => false);
+  const t = lh ? token : null;
+  await send(chat, text(code, t), typeof markup === "function" ? markup(t) : markup, { html: opts.html }).catch(() => false);
   return "issued";
+}
+
+/** Ссылка входа администратора: токен → строка кода; телефон восстанавливается по `who` среди `ADMIN_PHONES` (в базе его нет); верный токен гасит строку (и код тоже),
+ *  в журнал «Админ» — `admin.login` с `kind: "link"` (как при вводе кода). null — не подошла (нет строки, вышел срок, использована, номер убран из списка); "locked" — вход закрыт. */
+export async function consumeAdminLink(token: string, ipk: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null | "locked"> {
+  const h = linkHash(token, env);
+  if (!h) return null;
+  const [r] = await rows<{ id: string; who: string }>(sql`
+    select id, who from admin_login_codes where link_hash = ${h} and used_at is null and expires_at > now()`);
+  if (!r) return null;
+  const phone = [...adminPhones(env)].find((p) => whoOf(true, p) === r.who);
+  if (!phone) return null;
+  if (await isLocked(r.who, ipk, "tg")) return "locked";
+  const [u] = await rows<{ id: string }>(sql`update admin_login_codes set used_at = now() where id = ${r.id} and used_at is null returning id`);
+  if (!u) return null;
+  await clearPair(r.who, ipk, "tg");
+  await audit("admin.login", { phone: maskPhone(phone), kind: "link", declared: "link" }, maskPhone(phone));
+  return phone;
 }
 
 /**
@@ -163,8 +186,9 @@ export async function requestAdminCode(
   send: Sender | null,
   ip: string = "local",
   env: NodeJS.ProcessEnv = process.env,
+  fmt?: CodeFormat,
 ): Promise<CodeRequest> {
   if (!send) return "no_bot";
-  await issueAdminCode(phoneRaw, send, ip, (code) => `Код для входа в «Админ» RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`, undefined, env);
+  await issueAdminCode(phoneRaw, send, ip, fmt?.text ?? ((code) => `Код для входа в «Админ» RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`), fmt?.markup, env, fmt?.opts);
   return "sent";
 }
