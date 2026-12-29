@@ -1095,3 +1095,41 @@ def test_snimok_sboj_ne_molchit_oshibka_v_stroke_direktoru_i_kod_1(tmp_path, mon
     monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st2.json'))
     sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, vyvod('18:05', okno('work', 'remlab-a8', BUSY)), '') if k == 'bash -s' else (0, '', ''))
     assert O.main(['--snimok']) == 1 and 'ОШИБКА записи: OSError: диск полон' in capsys.readouterr().out
+
+
+# ───────────── Z180-n33 3-й проход r14: цитата хука не хук ─────────────
+CITATA = ['  ⎿  [21:52] r13 №1 Z180-n33: зависший Stop-хук (✢ Flambéing… (running Stop hook · 34m 52s)) ...', '+# хук «running Stop hook · 34m 52s» в спиннере', '  grep running Stop hook · 40m 1s', '  ⎿  ✢ Flambéing… (running Stop hook · 34m 52s)']
+
+
+def test_citata_hooka_v_vyvode_instrumenta_ne_hook_ni_u_zhduschego_ni_u_rabotayuschego_okna():
+    assert O.sostoyanie(CITATA + ['❯ ', '  done 05:30 PM'], '06:00')[0] == 'prostoj'      # ждёт — цитата не делает его ни hook, ни занятым
+    assert O.sostoyanie(CITATA + ['✻ Cogitating… (3m 4s · esc to interrupt)', '❯ '], '06:00')[0] == 'zanyat'      # работает — не hook
+    assert O.rabotaet(CITATA) is False and O.hook_zavis(CITATA) is None
+
+
+def test_hook_chasy_defis_i_samyj_dolgij_iz_dvuh():
+    assert O.sostoyanie(['✢ Работаю… (running Stop hook · 1h 2m 3s)', '❯ '], '06:05')[:2] == ('hook', 62)
+    assert O.sostoyanie(['✢ Работаю… (running pre-commit hook · 5m 3s)', '❯ '], '06:05')[:2] == ('hook', 5)
+    assert O.hook_zavis(['✢ Раз… (running Stop hook · 4m 0s)', '✻ Два… (running Stop hook · 12m 9s)', '✢ Три… (running Stop hook · 5m 0s)']) == ('Stop', 12)
+
+
+def test_hook_do_3_min_togda_okno_rabotaet_a_v_proze_i_citate_net():
+    assert O.rabotaet(['✢ Работаю… (running Stop hook · 40s)']) is True
+    assert O.rabotaet(['  ⎿  running Stop hook · 40s']) is False
+
+
+def test_komanda_esc_ne_zhmet_na_citatu_v_rabotayuschem_okne(fake_tmux):
+    log = fake_tmux['tmp'] / 'tmux.log'
+    kom = O.komanda_esc('work:remlab-a8')
+    pane = '\n'.join(CITATA + ['✻ Cogitating… (3m 4s · esc to interrupt)', '❯ '])
+    assert vypolnit(fake_tmux, kom, pane=pane) == 5 and 'send-keys' not in log.read_text(encoding='utf-8')
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(CITATA + ['❯ '])) == 5
+    assert vypolnit(fake_tmux, kom, pane='✢ Работаю… (running Stop hook · 2m 59s)\n❯ ') == 5
+    assert vypolnit(fake_tmux, kom, pane='✢ Работаю… (running pre-commit hook · 1h 2m 3s)\n❯ ') == 0      # часы и дефис — висит
+    assert vypolnit(fake_tmux, kom, pane='  ⎿  ' + HOOK_34[1] + '\n❯ ') == 5
+
+
+def test_hook_v_mere_ustranimyj_prostoj_a_dir_stroka_bez_imeni_r13():
+    s = dict(_hook_s(), minuty=34)
+    r = O.zavisshie_hooki([s], lambda m, k, v: 0, lambda m, k, v: (0, ''), {}, 1e6)
+    assert 'r13' not in r[0]['dir'] and 'ХОД' in r[0]['dir']

@@ -2,7 +2,7 @@
 """Очередь задач рабочим (Z180-n33, фаза 2; владелец TG 873/890/903/904, Astra napr1 29.12 — T-20261229-astra-prostoj/otvet.md).
 
 Один файл SQLite на router ВНЕ репозитория (`~/.local/share/remlab/ochered-rabochih.sqlite`) на все семь направлений. Единственный писатель — эта программа
-(`ochered-rabochih`, запускается на router; с других машин — `ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …`): каждая запись — одна транзакция BEGIN IMMEDIATE,
+(`ochered-rabochih`, запускается на router; с других машин — `ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …`; аргументы с пробелами и кириллицей — в кавычки, прямого ssh на router с algor/common может не быть — проверить заранее): каждая запись — одна транзакция BEGIN IMMEDIATE,
 захват задачи неделимый — двое одновременно одну задачу не возьмут. Ведущий добавляет, рабочий берёт/сдаёт, сторож (obhod_rabochie) только читает.
 
 Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
@@ -16,7 +16,7 @@ import sqlite3
 import sys
 import time
 
-DB = '~/.local/share/remlab/ochered-rabochih.sqlite'
+DB = '/home/common/.local/share/remlab/ochered-rabochih.sqlite'      # абсолютный: у pakar/igortsk на router не должно быть своей пустой базы
 HOST = 'router'
 NAPR = range(1, 8)
 CELEVOJ_ZAPAS = 2
@@ -30,6 +30,13 @@ CREATE TABLE IF NOT EXISTS snimki (t INTEGER NOT NULL, mashina TEXT NOT NULL, ok
 CREATE INDEX IF NOT EXISTS i_snimki_t ON snimki (t);
 CREATE INDEX IF NOT EXISTS i_sobytiya_t ON sobytiya (t);
 '''
+
+
+def kto_norm(kto):
+    """«A3», «work:remlab-a3», «remlab-a3» → «a3»: иначе самоприёмка и «сначала сдай первую» обходятся другим написанием."""
+    k = str(kto or '').strip().lower()
+    k = k.rsplit(':', 1)[-1]
+    return k[7:] if k.startswith('remlab-') else k
 
 
 class OcheredError(Exception):
@@ -57,7 +64,11 @@ def otkryt(put=None):
         pass
     c.executescript(SCHEMA)
     if 'vozvrat' not in {r[1] for r in c.execute('PRAGMA table_info(zadachi)')}:      # база, созданная до причины возврата
-        c.execute('ALTER TABLE zadachi ADD COLUMN vozvrat TEXT')
+        try:
+            c.execute('ALTER TABLE zadachi ADD COLUMN vozvrat TEXT')
+        except sqlite3.OperationalError as e:
+            if 'duplicate column' not in str(e):      # второй процесс успел раньше — это нормально
+                raise
     return c
 
 
@@ -108,6 +119,7 @@ def vzyat(c, kto, napr=None, teper=None):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
     t = int(teper if teper is not None else time.time())
+    kto = kto_norm(kto)
     if not kto:
         raise OcheredError("укажи --kto (своё окно, например a8)")
     if not napr or not str(napr).isdigit() or int(napr) not in NAPR:
@@ -127,6 +139,7 @@ def vzyat(c, kto, napr=None, teper=None):
 
 
 def _svoya(c, z, kto, sost):
+    kto = kto_norm(kto)
     r = _zadacha(c, z)
     if r['sost'] != sost:
         raise OcheredError(f'{z}: сейчас «{r["sost"]}», а нужно «{sost}»')
@@ -156,10 +169,22 @@ def zhdet(c, z, kto, prichina, teper=None):
         _log(c, t, z, r['napr'], kto, 'zhdet', prichina)
 
 
+def _byvshij(c, z):
+    """Кого освободили последним (если задачу после этого никто не взял): из журнала «была у a5; …»."""
+    r = c.execute("SELECT dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+    if r and r['dejstvie'] == 'osvobozhdena' and (r['tekst'] or '').startswith('была у '):
+        return kto_norm((r['tekst'] or '')[7:].split(';')[0])
+    return None
+
+
 def sdat(c, z, kto, rezultat, teper=None):
-    """Рабочий сдаёт взятую задачу: «на приёмке». Принятой она не считается — это решает приёмщик."""
+    """Рабочий сдаёт взятую задачу: «на приёмке». Принятой она не считается — это решает приёмщик.
+    Если задачу освободили (osvobodit), а прежний исполнитель всё же доделал и задачу ещё никто не взял — его сдача принимается (результат не пропадает)."""
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
+        r0 = _zadacha(c, z)
+        if r0['sost'] == 'gotova' and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto):
+            c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=? WHERE id=?", (kto_norm(kto), r0['id']))
         r = _svoya(c, z, kto, 'vzyata')
         c.execute("UPDATE zadachi SET sost='na_priemke', rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL WHERE id=?", (rezultat, t, r['id']))
         _log(c, t, z, r['napr'], kto, 'sdana', rezultat)
@@ -185,6 +210,7 @@ def vernut(c, z, kto, prichina, teper=None):
 def osvobodit(c, z, kto, prichina='', teper=None):
     """Ведущий/директор освобождает ВЗЯТУЮ задачу (окно упало, закрыто, стоит): снова «готова», исполнитель снимается, прежний — в журнале."""
     t = int(teper if teper is not None else time.time())
+    kto = kto_norm(kto)
     if not kto:
         raise OcheredError("укажи --kto (кто освобождает)")
     with _Tx(c):
@@ -196,10 +222,10 @@ def osvobodit(c, z, kto, prichina='', teper=None):
 
 
 def zastoyalis(c, minut=60, teper=None):
-    """Взятые задачи без шага дольше minut мин и без пометки «жду» — кандидаты на osvobodit (окно упало или забыло). → [dict(z, napr, ispolnitel, shag, minut)]."""
+    """Взятые задачи без шага дольше minut мин — кандидаты на osvobodit (окно упало или забыло); задачи с пометкой «жду» тоже (упавшее окно на «жду: фон» иначе не показалось бы никогда) — поле zhdet. → [dict(z, napr, ispolnitel, shag, minut)]."""
     t = int(teper if teper is not None else time.time())
-    return [dict(z=r['z'], napr=r['napr'], ispolnitel=r['ispolnitel'], shag=r['shag'], minut=(t - (r['shag_t'] or r['sozd_t'])) // 60)
-            for r in c.execute("SELECT * FROM zadachi WHERE sost='vzyata' AND COALESCE(zhdet_prichina,'')='' ORDER BY shag_t")
+    return [dict(z=r['z'], napr=r['napr'], ispolnitel=r['ispolnitel'], shag=r['shag'], zhdet=r['zhdet_prichina'] or '', minut=(t - (r['shag_t'] or r['sozd_t'])) // 60)
+            for r in c.execute("SELECT * FROM zadachi WHERE sost='vzyata' ORDER BY shag_t")
             if (t - (r['shag_t'] or r['sozd_t'])) >= minut * 60]
 
 
@@ -255,7 +281,7 @@ def metriki(c, napr, chas=1, teper=None, rol='rabochij'):
     if len(momenty) > 1:
         shag_s = (momenty[-1] - momenty[0]) / (len(momenty) - 1)
     rabota = sum(1 for r in sn if r['vid'] in RABOTAET)
-    prostoj = [r for r in sn if r['vid'] == 'prostoj' and (r['minuty'] or 0) >= 6]
+    prostoj = [r for r in sn if r['vid'] in ('prostoj', 'hook') and (r['minuty'] or 0) >= 6]      # зависший хук — тоже устранимый простой
     sdano = c.execute("SELECT COUNT(*) FROM sobytiya WHERE napr=? AND t>? AND t<=? AND dejstvie='sdana'", (int(napr), ot, t)).fetchone()[0]
     prinyato = c.execute("SELECT COUNT(*) FROM sobytiya WHERE napr=? AND t>? AND t<=? AND dejstvie='prinyata'", (int(napr), ot, t)).fetchone()[0]
     return dict(napr=int(napr), rol=rol, snimkov=len(sn), dolya_raboty=round(100 * rabota / len(sn)) if sn else None,
@@ -330,7 +356,7 @@ def main(argv=None):
             print(f'{a[0]}: освобождена — снова готова')
         elif kom == 'zastoyalis':
             for r in zastoyalis(c, minut=float(_arg(a, '--min', '60'))):
-                print(f'{r["z"]}\tнапр {r["napr"]}\t{r["ispolnitel"]}\tбез шага {r["minut"]} мин\t{r["shag"] or ""}')
+                print(f'{r["z"]}\tнапр {r["napr"]}\t{r["ispolnitel"]}\tбез шага {r["minut"]} мин\t{r["shag"] or ""}' + (f'\tжду: {r["zhdet"]}' if r['zhdet'] else ''))
         elif kom == 'metriki-vse':
             print('\n'.join(metriki_stroki(c, chas=float(_arg(a, '--chas', '1')))))
         elif kom == 'metriki':
@@ -342,7 +368,7 @@ def main(argv=None):
     except OcheredError as e:
         print(f'❗ {e}')
         return 4
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError) as e:
         print(f'❗ база очереди недоступна: {e} ({put_db()}) — задачу не потеряли, повтори позже; директору — строкой')
         return 6
     except (IndexError, ValueError):

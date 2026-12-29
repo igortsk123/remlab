@@ -207,7 +207,7 @@ def test_ne_na_router_ne_pishem(monkeypatch, capsys):
 
 
 def test_fajl_ocheredi_vne_repozitoriya():
-    assert Q.DB.startswith('~/.local/share/remlab/') and 'remlab/ochered-rabochih.sqlite' in Q.DB and Q.HOST == 'router'
+    assert Q.DB.startswith('/home/common/.local/share/remlab/') and 'remlab/ochered-rabochih.sqlite' in Q.DB and Q.HOST == 'router'
 
 
 def test_metriki_vse_stroka_na_napravlenie_rabochie_i_vedushchij_otdelno(capsys):
@@ -294,7 +294,7 @@ def test_osvobodit_vzyatuyu_zadachu_upavshego_okna_i_spisok_zastryavshih():
     assert Q.vzyat(c, 'a9', napr=3, teper=t0 + 5 * 3600)['z'] == 'Z300'
     assert [x['z'] for x in Q.zastoyalis(c, minut=1, teper=t0 + 9 * 3600)] == ['Z300']
     Q.zhdet(c, 'Z300', 'a9', 'жду прогон', teper=t0 + 5 * 3600)
-    assert Q.zastoyalis(c, minut=1, teper=t0 + 9 * 3600) == []      # с пометкой «жду» — не застрявшая
+    assert [x['zhdet'] for x in Q.zastoyalis(c, minut=1, teper=t0 + 9 * 3600)] == ['жду прогон']      # с пометкой «жду» тоже видно (упавшее окно на «жду»)
 
 
 def test_cli_osvobodit_i_zastoyalis(capsys):
@@ -330,3 +330,78 @@ def test_okno_bez_vedushchego_ne_vypadaet_iz_mer_i_staraya_baza_poluchaet_pole_v
     s.close()
     c2 = Q.otkryt(p)
     assert 'vozvrat' in {r[1] for r in c2.execute('PRAGMA table_info(zadachi)')}
+
+
+# ───────────── 3-й проход r14: очередь ─────────────
+def test_zastoyalis_pokazyvaet_i_zadachu_s_pometkoj_zhdu_upavshee_okno_na_zhdu_fon(capsys):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3, teper=1000)
+    Q.vzyat(c, 'a8', napr=3, teper=1010)
+    Q.zhdet(c, 'Z300', 'a8', 'фон до 23:00', teper=1020)
+    z = Q.zastoyalis(c, minut=60, teper=1020 + 600 * 60)
+    assert z[0]['z'] == 'Z300' and z[0]['zhdet'] == 'фон до 23:00' and z[0]['minut'] == 600
+    assert Q.zastoyalis(c, minut=60, teper=1020 + 30 * 60) == []
+    assert Q.main(['zastoyalis', '--min', '0']) == 0 and 'жду: фон до 23:00' in capsys.readouterr().out
+
+
+def test_imya_okna_odnim_vidom_A3_work_remlab_a3(capsys):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.dobavit(c, 'Z301', 3)
+    assert Q.vzyat(c, 'A3', napr=3)['ispolnitel'] == 'a3'
+    with pytest.raises(Q.OcheredError):      # «сначала сдай первую» не обходится другим написанием
+        Q.vzyat(c, 'work:remlab-a3', napr=3)
+    Q.sdat(c, 'Z300', 'remlab-a3', 'готово')
+    with pytest.raises(Q.OcheredError):      # самоприёмка другим написанием
+        Q.prinyat(c, 'Z300', 'WORK:remlab-a3')
+    Q.prinyat(c, 'Z300', 'c1')
+    assert Q.kto_norm(' Work:Remlab-C2 ') == 'c2' and Q.kto_norm('a10') == 'a10' and Q.kto_norm(None) == ''
+
+
+def test_sdacha_byvshego_ispolnitelya_posle_osvobodit_ne_propadaet():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z300', 3)
+    Q.vzyat(c, 'a5', napr=3)
+    Q.osvobodit(c, 'Z300', 'c2', 'окно молчит')
+    Q.sdat(c, 'Z300', 'a5', 'ветка r5/z300 SHA abc')      # окно вернулось и доделало, задачу никто не взял
+    r = Q.spisok(c)[0]
+    assert r['sost'] == 'na_priemke' and r['ispolnitel'] == 'a5' and r['rezultat'] == 'ветка r5/z300 SHA abc'
+    Q.vernut(c, 'Z300', 'c1', 'доделай')
+    Q.vzyat(c, 'a6', napr=3)
+    Q.osvobodit(c, 'Z300', 'c2')
+    Q.vzyat(c, 'a7', napr=3)      # теперь взял другой — старый a6 сдать не может
+    with pytest.raises(Q.OcheredError):
+        Q.sdat(c, 'Z300', 'a6', 'поздно')
+    c2 = Q.otkryt()
+    Q.dobavit(c2, 'Z400', 3)
+    with pytest.raises(Q.OcheredError):      # чужой на свежей готовой задаче — нельзя
+        Q.sdat(c2, 'Z400', 'a9', 'не моя')
+
+
+def test_migraciya_dvumya_processami_duplicate_column_ne_oshibka(tmp_path, monkeypatch):
+    import sqlite3
+    p = str(tmp_path / 'b.sqlite')
+    Q.otkryt(p).close()      # столбец vozvrat уже есть: «другой процесс» успел добавить
+    real_connect = sqlite3.connect
+
+    class Gonka(sqlite3.Connection):
+        def execute(self, sql, *a):
+            if sql.startswith('PRAGMA table_info'):
+                return super().execute('SELECT 1 WHERE 0')      # наш процесс этого ещё не видит
+            return super().execute(sql, *a)
+
+    monkeypatch.setattr(Q.sqlite3, 'connect', lambda *a, **k: real_connect(*a, factory=Gonka, **k))
+    c = Q.otkryt(p)      # ALTER даст duplicate column — это не сбой
+    assert c is not None
+
+
+def test_oshibka_puti_bazy_oserror_tozhe_stroka_kod_6(monkeypatch, capsys):
+    monkeypatch.setattr(Q, 'otkryt', lambda put=None: (_ for _ in ()).throw(FileNotFoundError('нет каталога')))
+    assert Q.main(['spisok']) == 6 and 'база очереди недоступна' in capsys.readouterr().out
+
+
+def test_zavisshij_hook_schitaetsya_ustranimym_prostoem_v_merah():
+    c = Q.otkryt()
+    Q.zapisat_snimki(c, [dict(mashina='algor', okno='w:a10', vid='hook', minuty=34, napravlenie='4')], teper=1_000_000)
+    r = Q.metriki(c, 4, teper=1_000_100)
+    assert r['samyj_dlinnyj_prostoj'] == 34 and r['dolya_raboty'] == 0

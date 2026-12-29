@@ -130,27 +130,28 @@ def razbor(vyvod):
     return seichas, okna
 
 
-SPINNER = re.compile(r'… \((?:\d+m )?\d+s|running \w+ hook|\bRunning\b[^\n]{0,60}?(?:…|\.\.\.)\s*(?:\(|·)\s*(?:\d+m )?\d+s')      # «✻ Thinking… (3m 4s · …)», «Running… (12s)», «Running… · 12s»
+SPINNER = re.compile(r'… \((?:\d+m )?\d+s|\bRunning\b[^\n]{0,60}?(?:…|\.\.\.)\s*(?:\(|·)\s*(?:\d+m )?\d+s')      # «✻ Thinking… (3m 4s · …)», «Running… (12s)», «Running… · 12s»
 ESC_PRERVAT = re.compile(r'(?:^\s*|[·(]\s*)esc to interrupt\s*(?:[)·]|$)')      # подвал/спиннер: «· esc to interrupt», «(… · esc to interrupt)»; в тексте фразы — нет
 
 
-HOOK = re.compile(r'running (\w+) hook\s*·\s*(?:(\d+)m\s*)?(\d+)s')
+HOOK_GLIF = '✢✻✶✳✽✺✷✸✹·*'
+HOOK = re.compile(r'^\s*[' + HOOK_GLIF + r']\s+[^()⎿]{1,60}?… \(.*?running ([\w-]+) hook(?:\s*·\s*(?:(\d+)h\s*)?(?:(\d+)m\s*)?(\d+)s)?')      # строка СПИННЕРА (начинается глифом): цитата в ⎿/diff/ХОД — не хук
+HOOK_BASH = r'^[[:space:]]*(✢|✻|✶|✳|✽|✺|✷|✸|✹|·|\*)[[:space:]]+[^()]{1,60}… \(.*running [A-Za-z-]+ hook *· *(([1-9][0-9]*)h|([3-9]|[1-9][0-9]+)m)'      # то же для bash (без многобайтных классов)
 HOOK_MIN = 3        # хук (Stop и др.) в спиннере дольше 3 мин — завис (директор 21:4x: a10 «running Stop hook · 34m 52s»)
 HOOK_RAZ_MIN = 15   # Esc окну — не чаще раза в 15 мин
 
 
 def hook_zavis(stroki):
     """«✢ Flambéing… (running Stop hook · 34m 52s)» в строке спиннера (не в прозе «● …»): → (имя хука, минуты) если идёт ≥ HOOK_MIN мин, иначе None."""
-    mm = None
+    best = None
     for x in stroki:
-        if x.lstrip().startswith('● '):
+        m1 = HOOK.match(x)
+        if not m1 or m1.group(4) is None:
             continue
-        for m1 in HOOK.finditer(x):
-            mm = m1
-    if not mm:
-        return None
-    mins = int(mm.group(2) or 0) + int(mm.group(3)) // 60
-    return (mm.group(1), mins) if mins >= HOOK_MIN else None
+        mins = int(m1.group(2) or 0) * 60 + int(m1.group(3) or 0) + int(m1.group(4)) // 60
+        if best is None or mins > best[1]:
+            best = (m1.group(1), mins)      # при двух хуках — самый долгий
+    return best if best and best[1] >= HOOK_MIN else None
 
 
 def rabotaet(stroki):
@@ -159,7 +160,7 @@ def rabotaet(stroki):
     for x in stroki:
         if x.lstrip().startswith('● '):
             continue
-        if SPINNER.search(x) or ESC_PRERVAT.search(x):
+        if SPINNER.search(x) or ESC_PRERVAT.search(x) or HOOK.match(x):
             return True
     return False
 
@@ -432,7 +433,7 @@ def komanda_esc(okno):
     """Esc окну с зависшим хуком: нет окна — 4; хук уже не висит ≥ 3 мин (в строке спиннера) — 5 (Esc не шлём: он прервал бы ход, а не хук); иначе Escape."""
     win = shlex.quote(okno)
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
-            f'if ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -qE "running [A-Za-z]+ hook *· *([3-9]|[1-9][0-9]+)m"; then exit 5; fi; '
+            f'if ! tmux capture-pane -p -t "$p" | tail -14 | grep -qE {shlex.quote(HOOK_BASH)}; then exit 5; fi; '
             f'tmux send-keys -t "$p" Escape')
 
 
@@ -573,7 +574,7 @@ def zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper):
                 diag = ''
         z = f' ({s["z"]})' if s.get('z') else ''
         rows.append(dict(s=s, esc=esc, kl=f'dir hook {s["mashina"]} {s["okno"]}',
-                         dir=f'❗ окно {s["mashina"]} {s["okno"]}{z}: хук «{s.get("hook") or "Stop"}» висит {s["minuty"]} мин (спиннер идёт, хода нет) — {esc}; под окном: {diag or "ничего не нашёл"}; причину ищет r13'))
+                         dir=f'❗ окно {s["mashina"]} {s["okno"]}{z}: хук «{s.get("hook") or "Stop"}» висит {s["minuty"]} мин (спиннер идёт, хода нет) — {esc}; под окном: {diag or "ничего не нашёл"}; список процессов выше, подробности — ХОД'))
     return rows
 
 
@@ -751,7 +752,7 @@ def zapisat_snimok(stroki, ved, hod):
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
-            return 0
+            return 0      # обход запущен не на router: очередь только там (в --snimok это видно в выводе)
         veduschie = {f'{m} {ok}' for m, ok in ved.values()}
         sn = []
         for s in stroki:
@@ -800,6 +801,9 @@ def main(argv=None):
     if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
         hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
         n = zapisat_snimok(stroki, ved, hod)
+        import ochered_rabochih as _Q
+        if not n and not SNIMOK_OSHIBKA and not _Q.dostupna():
+            return (print('снимок: 0 окон — обход запущен не на router, очередь рабочих только там') or 1)
         print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
         return 1 if SNIMOK_OSHIBKA else 0
     if bez_pinkov:
