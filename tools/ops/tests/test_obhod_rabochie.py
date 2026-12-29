@@ -12,6 +12,12 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
 import obhod_rabochie as O  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def domashnyaya_papka_vremennaya(tmp_path, monkeypatch):
+    """Тесты не трогают живое ~/.local/state и ~/.local/share (находка r14: main(--json) писал настоящий zhdet-proverok.json)."""
+    monkeypatch.setenv('HOME', str(tmp_path / 'dom'))
+
+
 REMLAB = '/home/pakar/igor/remlab'
 BUSY = ['● Правлю тест', '✢ Manifesting… (3m 4s · ↓ 3.6k tokens)', '❯ ', '  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt']
 IDLE = ['● Готово, сдал', '✻ Cooked for 21s · done {t}', '❯ ', '  ⏵⏵ auto mode on (shift+tab to cycle)']
@@ -273,3 +279,8 @@ def test_pechat_pokazyvaet_zhdet_proverok_ot_30_min():
     O.pechat([a, b], [], [], out.append)
     txt = chr(10).join(out)
     assert 'ждёт проверок 45 мин' in txt and 'ждёт проверок 29 мин' not in txt
+
+
+def test_testy_ne_pishut_v_zhivoe_sostoyanie(tmp_path):
+    assert os.path.expanduser(O.WFILE).startswith(str(tmp_path)) and os.path.expanduser(O.STATE).startswith(str(tmp_path))
+    assert not os.path.exists(os.path.expanduser('~/.local/state/remlab/zhdet-proverok.json'))
