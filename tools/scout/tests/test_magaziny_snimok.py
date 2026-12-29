@@ -1,0 +1,156 @@
+"""Снимок «Каталог → Магазины» (Z177-n59): пять стадий, четыре состояния, фразы причин, статусы фидов. На заглушках — без базы и сети."""
+import datetime
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+
+import magaziny_snimok as MS  # noqa: E402
+import vedomost as VD  # noqa: E402
+
+UTC = datetime.timezone.utc
+
+
+def _r(**kw):
+    r = {'sku': '1:a', 'status': 'active', 'cat_role': 'диван', 'image_url': 'y', 'price_rub': 100, 'mesh_required': True, 'in_stock': True,
+         'w_cm': 1, 'd_cm': 1, 'h_cm': 1, 'len_cm': None, 'dia_cm': None, 'stock_evidence_at': '2026-12-01', 'enrichment_status': 'current',
+         'source_sha': 'abc', 'verdict': 'ok', 'mesh_status': 'none', 'demand_status': None, 'job_status': None,
+         'binding_status': None, 'published_3d': None, 'binding_reason': None}
+    r.update(kw)
+    return r
+
+
+def _e(**kw):
+    e = {'mid': 1, 'eid': 'a', 'shop': 'x.ru', 'article': 'A1', 'name': 'Диван', 'availability_state': 'in_stock', 'stock_probe_at': None,
+         'last_seen': None, 'photo_alive': True, 'foto': 'http://f', 'ssylka': 'http://s', 'price': 100, 'top_style': 'сканди',
+         'ima_stili': True, 'page_state': 'alive'}
+    e.update(kw)
+    return e
+
+
+def _znaki(t):
+    return tuple(t['stadii'][k]['znak'] for k in MS.STADII)
+
+
+def test_ready_model_on_site():
+    t = MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='true'), _e())
+    assert t['sostoyanie'] == 'model_est' and t['v_3d'] and _znaki(t) == ('ok',) * 5 and t['prichina'] == ''
+
+
+def test_goden_no_model_queued():
+    t = MS.sobrat_tovar(_r(job_status='queued'), _e())
+    assert t['sostoyanie'] == 'goden_net_modeli' and _znaki(t) == ('ok', 'ok', 'ok', 'ok', 'wip')
+    assert t['prichina'] == 'в очереди на модель'
+
+
+def test_goden_not_queued_has_reason_phrase():
+    t = MS.sobrat_tovar(_r(), _e())
+    assert t['sostoyanie'] == 'goden_net_modeli' and t['prichina'] == 'модели ещё нет'
+
+
+def test_not_required_is_ne_nuzhna():
+    t = MS.sobrat_tovar(_r(mesh_required=False), _e())
+    assert t['sostoyanie'] == 'ne_nuzhna' and t['stadii']['model']['znak'] == 'na' and t['prichina'] == 'модель не нужна'
+
+
+def test_stage_order_is_sequential():
+    t = MS.sobrat_tovar(_r(in_stock=False), _e())                 # не прошёл выбор → дальше «не дошёл»
+    assert _znaki(t)[:4] == ('fail', 'wait', 'wait', 'wait') and t['prichina'] == 'нет в наличии'
+    assert t['sostoyanie'] == 'ne_goden'
+
+
+def test_dims_fail_reason():
+    t = MS.sobrat_tovar(_r(w_cm=None), _e())
+    assert _znaki(t)[:3] == ('ok', 'ok', 'fail') and t['prichina'] == 'нет габаритов'
+
+
+def test_no_style_is_not_goden():
+    t = MS.sobrat_tovar(_r(), _e(ima_stili=False))
+    assert t['sostoyanie'] == 'ne_goden' and t['stadii']['stili']['znak'] == 'wip' and t['prichina'].startswith('ждёт стиль')
+
+
+def test_enrichment_waits_under_styles():
+    t = MS.sobrat_tovar(_r(enrichment_status='stale'), _e())
+    assert t['stadii']['stili']['znak'] == 'wip' and t['prichina'] == 'описание устарело' and t['sostoyanie'] == 'ne_goden'
+
+
+def test_photo_verdict_phrase_no_double_prefix():
+    t = MS.sobrat_tovar(_r(verdict='photo_too_small'), _e())
+    assert t['stadii']['zagruzka']['znak'] == 'fail' and t['prichina'] == 'фото мелкое'
+
+
+def test_blocked_reasons_first_by_table_plus_n():
+    r = _r(mesh_status='ready', binding_status='blocked', binding_reason='["family_colour_mismatch:a→b","product_mesh_rejected","catalog_dims_missing"]')
+    t = MS.sobrat_tovar(r, _e())
+    assert t['sostoyanie'] == 'ne_goden' and t['stadii']['model']['znak'] == 'fail' and t['prichina'] == 'забракована +2'
+
+
+def test_unknown_code_is_shown_not_hidden():
+    assert MS.fraza_koda('zzz_new_code') == 'причина: zzz_new_code'
+    assert MS.fraza('site_blocked:x', '["zzz_new_code"]') == 'причина: zzz_new_code'
+
+
+def test_truncated_reasons_do_not_crash():
+    assert MS.kody_modeli('["a","b') == ['a', 'b']
+    assert MS.kody_modeli('') == [] and MS.kody_modeli('null') == []
+
+
+def test_every_ledger_reason_has_a_phrase():
+    """Любая причина ведомости (`vedomost.classify`) получает русскую фразу, а не «причина: …» — иначе экран покажет код."""
+    prichiny = set()
+    base = _r()
+    for kw in ({'status': 'archived'}, {'status': 'missing'}, {'cat_role': ''}, {'image_url': None}, {'price_rub': 0}, {'mesh_required': False},
+               {'enrichment_status': 'stale'}, {'enrichment_status': 'pending'}, {'w_cm': None}, {'in_stock': False}, {'stock_evidence_at': None},
+               {'source_sha': None}, {'verdict': None}, {'verdict': 'photo_too_small'}, {'verdict': 'collage'}, {'verdict': 'tiny_object'},
+               {'verdict': 'bad_cutout'}, {'mesh_status': 'rejected'}, {'mesh_status': 'quarantine'}, {'mesh_status': 'stale'},
+               {'job_status': 'queued'}, {'demand_status': 'wanted'}, {},
+               {'mesh_status': 'ready', 'binding_status': 'ready'}, {'mesh_status': 'ready', 'binding_status': 'ready', 'published_3d': 'true'},
+               {'mesh_status': 'ready'}):
+        prichiny.add(VD.classify({**base, **kw})['reason'])
+    for p in prichiny:
+        assert not MS.fraza(p, '["catalog_dims_missing"]').startswith('причина:'), p
+
+
+def test_fraza_koda_table_covers_documented_codes():
+    for kod, ozhid in (('orientation_review_pending', 'ждёт поворота'), ('rep:orientation_review_pending', 'ждёт поворота'),
+                       ('passport_dim_missing:w', 'нет размера в паспорте'), ('family_passport_dim_missing:h', 'нет размера в паспорте'),
+                       ('catalog_dims_missing', 'нет габаритов'), ('family_colour_mismatch:a→b', 'цвет не совпал'),
+                       ('appearance_unverified', 'вид не проверен'), ('rep:owner_verdict:redo', 'забракована'), ('mesh_quarantine:cut', 'вырезка не прошла')):
+        assert MS.fraza_koda(kod) == ozhid, kod
+
+
+def _zap(itog, prinyato, vremya, bylo=100):
+    return {'data': vremya[:10], 'vremya': vremya, 'vzyato': prinyato, 'prinyato': prinyato, 'dubli': 0, 'bylo': bylo, 'procent': None,
+            'itog': itog, 'karantin': itog != 'ok', 'prinuditelno': False}
+
+
+def test_feed_status():
+    now = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
+    assert MS.status_fida([], now) == ('net_zapuskov', None)
+    assert MS.status_fida([_zap('ok', 90, '2026-12-29 11:00:00+00')], now)[0] == 'ok'
+    assert MS.status_fida([_zap('shrunk', 50, '2026-12-29 11:00:00+00'), _zap('ok', 90, '2026-12-28 11:00:00+00')], now) == ('karantin', '2026-12-28 11:00:00+00')
+    assert MS.status_fida([_zap('ok', 90, '2026-12-20 11:00:00+00')], now)[0] == 'ustarel'
+    assert MS.status_fida([_zap('ok', 0, '2026-11-03 11:00:00+00')], now) == ('ustarel', None)       # «принято 0» не считается успешным забором
+
+
+def test_runs_percent_and_quarantine():
+    runs = [{'mid': '5', 'run_date': '2026-12-29', 'created_at': '2026-12-29 10:00:00+00', 'raw': '120', 'accepted': '80', 'dubli': '0',
+             'bylo': '100', 'verdict': 'shrunk', 'forced': 'f', 'end': 'e'}]
+    z = MS.zapuski(runs)['5'][0]
+    assert z['procent'] == 80.0 and z['karantin'] is True and z['itog'] == 'shrunk'
+
+
+def test_shop_summary_counts():
+    ts = [MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='true'), _e()),
+          MS.sobrat_tovar(_r(job_status='queued'), _e()),
+          MS.sobrat_tovar(_r(mesh_required=False), _e())]
+    s = MS.svodka_magazinov(ts, {'1': [_zap('ok', 90, '2026-12-29 11:00:00+00')]}, datetime.datetime(2026, 12, 29, 12, 0, tzinfo=UTC))[0]
+    assert s['tovarov'] == 3 and s['v_3d'] == 1 and s['status'] == 'ok'
+    assert s['sostoyaniya'] == {'model_est': 1, 'goden_net_modeli': 1, 'ne_goden': 0, 'ne_nuzhna': 1}
+
+
+def test_json_is_serialisable():
+    t = MS.sobrat_tovar(_r(), _e())
+    assert json.loads(json.dumps(t, ensure_ascii=False))['sku'] == '1:a'
