@@ -35,6 +35,10 @@
 
     /* Сплошные кнопки/акценты: 500 (как в проде до миграции; UUI-дефолт 600 темнил кнопки —
        аудит владельца 2026-07-31), hover — 600. Белый на 500 = 4.2:1 (крупный semibold — ок). */
+    /* Наведение (Z177-n57, правила интерфейса Б): дефолты UUI neutral-50/100 холодные и почти равны крему bg-primary (контраст 1,01) —
+       наведение на кнопки secondary, выбранный фильтр и пункты меню было не видно. Тёплые: на ступень темнее крема. */
+    --color-bg-primary_hover: var(--color-bg-secondary);
+    --color-bg-secondary_hover: rgb(236 229 220);
     --color-bg-brand-solid: var(--color-brand-500);
     --color-bg-brand-solid_hover: var(--color-brand-600);
 
