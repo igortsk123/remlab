@@ -225,13 +225,13 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
           </p>
         )}
 
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-3 min-[1280px]:flex-row min-[1280px]:items-center min-[1280px]:justify-between">
           {chips}
           {search}
         </div>
 
         {/* ПК: таблица */}
-        <div className="mt-4 hidden min-[1400px]:block">
+        <div className="mt-4 hidden min-[1440px]:block">
           <TableCard.Root size="sm">
             {none ? (
               empty
@@ -240,13 +240,13 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                 <Table aria-label="Задания" size="sm">
                   <Table.Header>
                     <Table.Head id="short" isRowHeader label="Номер задания" />
-                    <Table.Head id="mine" label="Ваш номер" className="px-3" />
-                    {who && <Table.Head id="author" label="Автор" className="px-3" />}
-                    {who && <Table.Head id="channel" label="Канал" className="px-3" />}
-                    <Table.Head id="at" label="Создано" className="px-3" />
-                    <Table.Head id="status" label="Статус" className="px-3" />
-                    <Table.Head id="tour" label="Тур действует до" className="px-3" />
-                    <Table.Head id="act" label="" className="px-3" />
+                    <Table.Head id="mine" label="Ваш номер" className="px-2" />
+                    {who && <Table.Head id="author" label="Автор" className="px-2" />}
+                    {who && <Table.Head id="channel" label="Канал" className="px-2" />}
+                    <Table.Head id="at" label="Создано" className="px-2" />
+                    <Table.Head id="status" label="Статус" className="px-2" />
+                    <Table.Head id="tour" label="Тур действует до" className="px-2" />
+                    <Table.Head id="act" label="" className="px-2" />
                   </Table.Header>
                   <Table.Body items={data.items} dependencies={[copiedId, who, perms, data.readOnly]}>
                     {(p) => {
@@ -254,13 +254,13 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                       return (
                       <Table.Row id={p.id}>
                         <Table.Cell className="whitespace-nowrap font-semibold text-primary">{p.short}</Table.Cell>
-                        <Table.Cell className={`max-w-[11rem] px-3 text-secondary ${wrapLong(p.yourNumber)}`} data-testid="plan-your-number">{p.yourNumber || "—"}</Table.Cell>
-                        {who && <Table.Cell className={`max-w-[11rem] px-3 text-secondary ${wrapLong(authorText(p))}`}>{authorText(p) ?? "—"}</Table.Cell>}
-                        {who && <Table.Cell className="whitespace-nowrap px-3 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
-                        <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
-                        <Table.Cell className="px-3"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
-                        <Table.Cell className="px-3"><Tour p={p} wrap={who} left={who} /></Table.Cell>
-                        <Table.Cell className="min-w-[200px] px-3 pr-4 text-right">
+                        <Table.Cell className={`max-w-[11rem] px-2 text-secondary ${wrapLong(p.yourNumber)}`} data-testid="plan-your-number">{p.yourNumber || "—"}</Table.Cell>
+                        {who && <Table.Cell className={`max-w-[11rem] px-2 text-secondary ${wrapLong(authorText(p))}`}>{authorText(p) ?? "—"}</Table.Cell>}
+                        {who && <Table.Cell className="whitespace-nowrap px-2 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
+                        <Table.Cell className="whitespace-nowrap px-2 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
+                        <Table.Cell className="px-2"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
+                        <Table.Cell className="px-2"><Tour p={p} wrap={who} left={who} /></Table.Cell>
+                        <Table.Cell className="min-w-[200px] px-2 pr-4 text-right">
                           <span className="inline-flex flex-col items-end gap-1">
                             {p.buyerUrl && <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
                             {(p.canVector || a.editor) && (
@@ -296,7 +296,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
         </div>
 
         {/* Телефон: карточки */}
-        <div className="mt-4 flex flex-col gap-4 min-[1400px]:hidden">
+        <div className="mt-4 flex flex-col gap-4 min-[1440px]:hidden">
           {none && <div className="rounded-xl bg-primary ring-1 ring-inset ring-primary">{empty}</div>}
           {data.items.map((p) => {
             const a = rowActions(perms, p, data.readOnly);

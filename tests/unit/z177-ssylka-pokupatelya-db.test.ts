@@ -61,9 +61,9 @@ describe("«Задания»: кнопка на экране", () => {
     expect(wrapLong("try-1-iGMp2D8QKI10QGHXMjKLDO")).toBe("[overflow-wrap:anywhere]");
     expect(wrapLong("Агент1-Константинопольская-ДлинноеИмя")).toBe("[overflow-wrap:anywhere]");
     for (const s of ["Н24 try подтверждено", "Н26 переименовано админом", "79990002011", "", null, undefined]) expect(wrapLong(s)).toBe("");
-    // таблица — только от 1400 px (на 1280 и 1024 столбец действий не помещался), ниже — карточки
-    expect(src).toContain('hidden min-[1400px]:block');
-    expect(src).toContain('min-[1400px]:hidden');
+    // таблица — только от 1440 px (на 1280 и 1024 столбец действий не помещался), ниже — карточки
+    expect(src).toContain('hidden min-[1440px]:block');
+    expect(src).toContain('min-[1440px]:hidden');
   });
   it("не зависит от прав на деньги и ключи: кнопка не завёрнута в rowActions", () => {
     expect(src).not.toMatch(/a\.\w+ && <Button[^>]*Скопировать ссылку покупателя/);

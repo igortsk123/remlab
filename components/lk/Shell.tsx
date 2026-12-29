@@ -4,7 +4,7 @@
 // аккаунта, «Выйти»); на телефоне — шапка (меню, бренд, «Выйти») и ряд чипов-разделов, меню выезжает слева.
 // Пункты приходят снаружи (`menu.ts`): страница сама решает, какие разделы показать этому человеку.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu02 } from "@untitledui/icons";
@@ -93,6 +93,13 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
 export function LkShell({ area, account, exitAction, children, readOnly = false }: Props) {
   const sections = sectionsOf(area, account.perms, readOnly);
   const pathname = usePathname();
+  // Телефон: полоса разделов листается вбок — текущий раздел ставим в середину видимой части (иначе он за краем и не видно, что полоса листается)
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = strip.current;
+    const on = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && on) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);
+  }, [pathname]);
   const [open, setOpen] = useState(false);
   const flat = sections.flatMap((s) => s.items);
   return (
@@ -118,7 +125,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false 
           </div>
           <ExitForm action={exitAction} className="text-fg-brand-secondary" />
         </div>
-        <nav aria-label="Разделы" className="flex gap-2 overflow-x-auto border-b border-secondary bg-primary px-4 py-3">
+        <nav ref={strip} aria-label="Разделы" className="flex gap-2 overflow-x-auto border-b border-secondary bg-primary px-4 py-3">
           {flat.map((it) => {
             const on = isActive(pathname, it.href);
             return (

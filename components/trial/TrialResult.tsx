@@ -14,6 +14,7 @@ import l from "@/components/trial/landing.module.css";
 import s from "@/components/trial/trial.module.css";
 import { floorplanResult, type TrialJobView } from "@/contracts/trial";
 import { textOf, tourHref, type TrialLang } from "@/lib/trial/i18n";
+import { goToTour } from "@/lib/trial/tour-wait";
 import { checkHref, deviationLine, okOwnerKey } from "@/lib/trial/owner-check";
 import { editKeyOf } from "@/lib/trial/edit-key-browser";
 import { clock, timer } from "@/lib/trial/steps";
@@ -78,9 +79,10 @@ export function TrialResult({ id, job, lang, steps, workSec, refresh }: Props) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (ask) return;
-    const go = setTimeout(() => window.location.replace(href), waitSum ? OPEN_TOUR_DELAY_MS : 0);
+    let alive = true;
+    const go = setTimeout(() => void goToTour(href, () => alive, (h) => window.location.replace(h)), waitSum ? OPEN_TOUR_DELAY_MS : 0);
     const spare = setTimeout(() => setLate(true), OPEN_TOUR_DELAY_MS);
-    return () => { clearTimeout(go); clearTimeout(spare); };
+    return () => { alive = false; clearTimeout(go); clearTimeout(spare); };
   }, [href, ask, waitSum]);
   const opening = !ask && !late; // переход идёт: ни «3D готово», ни кнопок, ни «Открываем…»
   useEffect(() => { if (!opening) zhdiOff(); }, [opening]); // Z49: при переходе заглушка «Пожалуйста, подождите…» держится до тура; страница осталась — снимаем
