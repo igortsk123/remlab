@@ -336,6 +336,13 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     const again = await followLink(token);
     expect(again.status).toBe(303);
     expect(pathOf(again)).toBe("/lk/vhod/ustarela");
+    // текст страницы: один на все причины (по нему не видно, какая), но объясняет и «только что вошли» (вердикт d1 29.12 20:51)
+    const stale = await fs.readFile(path.join(process.cwd(), "app/lk/vhod/ustarela/page.tsx"), "utf8");
+    expect(stale).toContain("Эта ссылка уже использована или устарела");
+    expect(stale).toContain("Если вы уже вошли — кнопка откроет кабинет");
+    expect(stale).toContain("бот пришлёт новую ссылку");
+    expect(stale).not.toContain("новой вкладке");
+    expect(stale).toContain('href="/admin/vhod"');   // вторая кнопка: вход для администратора (страница есть: app/admin/vhod)
     expect(again.headers.get("set-cookie")).toBeNull();
     expect((await enter(phone, code)).status).toBe(401);   // код той же записи погашен вместе со ссылкой
   });

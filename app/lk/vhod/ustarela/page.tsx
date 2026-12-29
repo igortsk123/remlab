@@ -2,7 +2,8 @@ import { Button } from "@/components/base/buttons/button";
 import { BrandMark } from "@/components/lk/BrandMark";
 
 // Ссылка входа не сработала (Z177-n76): ОДНА страница на все причины — нет такой, чужая, просрочена, уже использована, вход закрыт. По ней не видно, какая из них.
-export const metadata = { title: "RemLab · Ссылка устарела", robots: { index: false, follow: false } };
+// Текст — вердикт d1 (ХОД 20:51). Вторая кнопка — для администратора: та же ссылка могла быть из бота «Админ», а основная кнопка ведёт в кабинет партнёра.
+export const metadata = { title: "RemLab · Ссылка использована или устарела", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
 export default function LinkStale() {
@@ -13,11 +14,16 @@ export default function LinkStale() {
         <span className="text-lg font-semibold text-primary">RemLab</span>
       </div>
       <div className="flex w-full max-w-[420px] flex-col gap-5 rounded-2xl border border-secondary bg-white p-6 shadow-xs sm:p-8">
-        <h1 className="text-xl font-semibold text-primary">Ссылка устарела</h1>
-        <p className="text-sm text-secondary">Откройте вход и нажмите «Получить код в Телеграме» ещё раз — бот пришлёт новый код и новую ссылку.</p>
-        <Button href="/lk/vhod" size="lg" color="primary" className="w-full">
-          Открыть вход
-        </Button>
+        <h1 className="text-xl font-semibold text-primary">Эта ссылка уже использована или устарела</h1>
+        <p className="text-sm text-secondary">Если вы уже вошли — кнопка откроет кабинет. Если нет — на странице входа нажмите «Получить код в Телеграме», бот пришлёт новую ссылку.</p>
+        <div className="flex flex-col gap-3">
+          <Button href="/lk/vhod" size="lg" color="primary" className="w-full">
+            Открыть вход
+          </Button>
+          <Button href="/admin/vhod" size="lg" color="secondary" className="w-full">
+            Вход для администратора
+          </Button>
+        </div>
       </div>
     </div>
   );
