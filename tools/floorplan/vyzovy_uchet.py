@@ -2,7 +2,7 @@
 """Клиент общего учёта вызовов чтения (Z195-Э2): ручка сервера `POST /api/trial/worker/call` (open → event → close). Решает сервер (`lib/trial/read-calls.ts`):
 можно ли звать API (своя аренда, потолок переходов на задание, один открытый запрос), воркер лишь спрашивает и пишет. Ключей и текста листа в запросах нет.
 
-Адрес и токен — те же, что у воркера (`TRIAL_API_URL`, `TRIAL_WORKER_TOKEN`); номер попытки и токен аренды ставит воркер (`TRIAL_UCHET_ATTEMPT`, `TRIAL_UCHET_LEASE`).
+Адрес и токен — те же, что у воркера (`TRIAL_API_URL`, `TRIAL_WORKER_TOKEN`); номер попытки и токен аренды ставит воркер (`TRIAL_UCHET_ATTEMPT`, `TRIAL_UCHET_LEASE`; токен воркера в очищенное окружение агента не попадает — там учёт ходит по токену аренды).
 Нет любого из них — учёта нет (`iz_okruzheniya` → None): старый путь, экзамены и мерки идут как до Э2. Настроен, но не отвечает → `UchetNedostupen`, платный вызов не идёт.
 Только стандартная библиотека."""
 from __future__ import annotations
@@ -17,15 +17,18 @@ class UchetNedostupen(Exception):
 
 
 class Uchet:
-    def __init__(self, url: str, token: str, opener=urllib.request.urlopen, timeout: float = 15.0):
+    def __init__(self, url: str, token: str | None = None, opener=urllib.request.urlopen, timeout: float = 15.0, lease: str | None = None):
         self.url = url.rstrip('/') + '/api/trial/worker/call'
         self.token = token
+        self.lease = lease                      # токен аренды задания: им ходит `claude`-обёртка в очищенном окружении агента (токена воркера там нет)
         self.opener = opener
         self.timeout = timeout
 
     def _post(self, body: dict) -> dict:
-        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method='POST',
-                                     headers={'Authorization': 'Bearer ' + self.token, 'Content-Type': 'application/json'})
+        if self.lease and body.get('op') in ('event', 'close'):
+            body = {**body, 'leaseToken': self.lease}     # ручка сверяет вызов с арендой, под которой он открыт
+        headers = {'Content-Type': 'application/json', **({'Authorization': 'Bearer ' + self.token} if self.token else {})}
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method='POST', headers=headers)
         try:
             with self.opener(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode('utf-8'))
@@ -47,8 +50,9 @@ class Uchet:
 
 
 def iz_okruzheniya(env) -> Uchet | None:
-    """Учёт настроен: адрес сервера, токен воркера и токен аренды задания в окружении. Иначе None — как до Э2."""
-    url, token, lease = env.get('TRIAL_API_URL'), env.get('TRIAL_WORKER_TOKEN'), env.get('TRIAL_UCHET_LEASE')
-    if not (url and token and lease):
+    """Учёт настроен: адрес сервера и токен аренды задания. Токен воркера — если есть (у самого воркера); в очищенном окружении агента его нет (`opus_agent.clean_env`),
+    там хватает токена аренды. Иначе None — как до Э2."""
+    url, lease = env.get('TRIAL_API_URL'), env.get('TRIAL_UCHET_LEASE')
+    if not (url and lease):
         return None
-    return Uchet(url, token)
+    return Uchet(url, env.get('TRIAL_WORKER_TOKEN') or None, lease=lease)

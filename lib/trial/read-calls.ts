@@ -57,9 +57,10 @@ export async function openCall(c: OpenIn, now: Date = new Date()): Promise<OpenO
   });
 }
 
-export async function callEvent(id: string, kind: "request_sent" | "answer_received", detail?: Record<string, unknown>, now: Date = new Date()): Promise<{ ok: boolean }> {
+/** `leaseToken` — обращение по токену аренды (агент в очищенном окружении, токена воркера нет): вызов должен быть открыт под этим же токеном, иначе его «нет». */
+export async function callEvent(id: string, kind: "request_sent" | "answer_received", detail?: Record<string, unknown>, now: Date = new Date(), leaseToken?: string): Promise<{ ok: boolean }> {
   return db().transaction(async (tx) => {
-    const [c] = await q<{ state: CallState }>(tx, sql`select state from read_calls where id = ${id} for update`);
+    const [c] = await q<{ state: CallState }>(tx, sql`select state from read_calls where id = ${id} ${leaseToken ? sql`and lease_token = ${leaseToken}` : sql``} for update`);
     if (!c) return { ok: false };
     const next = kind === "request_sent" ? sql`case when state = 'chosen' then 'sent' else state end` : sql`case when state in ('chosen', 'sent', 'lost') then 'answered' else state end`;
     await tx.execute(sql`update read_calls set state = ${next} where id = ${id} and state in ('chosen', 'sent', 'answered', 'lost')`);
@@ -69,10 +70,10 @@ export async function callEvent(id: string, kind: "request_sent" | "answer_recei
 }
 
 /** Итог вызова. Повтор закрытия (ответ потерялся) — тот же итог, расход не удваивается. */
-export async function closeCall(id: string, r: CloseIn, now: Date = new Date()): Promise<{ state: CallState | "unknown" }> {
+export async function closeCall(id: string, r: CloseIn, now: Date = new Date(), leaseToken?: string): Promise<{ state: CallState | "unknown" }> {
   return db().transaction(async (tx) => {
     const [c] = await q<{ state: CallState; opened_at: string; job_id: string; attempt: number; lease_token: string }>(tx,
-      sql`select state, opened_at, job_id, attempt, lease_token from read_calls where id = ${id} for update`);
+      sql`select state, opened_at, job_id, attempt, lease_token from read_calls where id = ${id} ${leaseToken ? sql`and lease_token = ${leaseToken}` : sql``} for update`);
     if (!c) return { state: "unknown" };
     if (c.state === "settled" || c.state === "failed" || c.state === "void") return { state: c.state };   // уже закрыт
     const state: CallState = r.ok ? "settled" : r.requestSent === false ? "void" : "failed";
