@@ -806,3 +806,31 @@ def test_brauzer_berjot_metriku_iz_vypuska():
     sp = (koren / "e2e" / "stend" / "stranicy.stend.ts").read_text()
     assert 'from "../../lib/metrika"' in sp and "dopustimyj(kuda, h)" in sp and "METRIKA_HOST = /^mc\\.yandex\\.(ru|com)$/" in sp
 
+
+
+# ── кабинет на стенде (Z144/Z148): имена входа «Админ» по телефону и бота кабинета — постоянные «только на стенде», не «на одну ночь» (29.12: красный Г1 из-за 5 имён) ──
+
+KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET"]
+
+
+def test_imena_kabineta_stenda_postoyannoe_isklyuchenie_bez_sroka():
+    test = ENV_TEST + "".join(f"{x}=\n" for x in KABINET)
+    for den in ("2026-12-29", "2027-06-01", "2030-01-01"):          # не временное: срока нет, красным не становится
+        ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(test), ISKL, now=_utc(den))
+        assert ok, (den, t)
+    assert "ВРЕМЕННО" not in t, "это постоянное исключение, а не временный допуск"
+    assert all(x in ISKL["tolko_test"] and x in ISKL["prichiny"] for x in KABINET)
+    assert not any(x in json.dumps(ISKL.get("vremennye", [])) for x in KABINET)
+
+
+def test_imena_kabineta_ne_otkryvayut_dver_drugim_imenam_stenda():
+    test = ENV_TEST + "".join(f"{x}=\n" for x in KABINET) + "ADMIN_DRUGOE=\nLK_TG_DRUGOE=\n"
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(test), ISKL, now=_utc("2026-12-29"))
+    assert not ok and "только на стенде: ADMIN_DRUGOE, LK_TG_DRUGOE" in t, t
+    assert not any(x in t for x in KABINET)
+
+
+def test_imena_kabineta_na_prode_tozhe_est_bez_krasnogo():
+    both = "".join(f"{x}=\n" for x in KABINET)               # когда кабинет выложат на прод — «только на стенде» не срабатывает
+    ok, t = G.sverit_env(G.imena(ENV_PROD + both), G.imena(ENV_TEST + both), ISKL, now=_utc("2026-12-29"))
+    assert ok, t
