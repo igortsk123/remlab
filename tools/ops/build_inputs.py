@@ -34,7 +34,10 @@ START = 'tools/scout/flat215_demo.py'
 # mesh_type_passports.py — реестр паспортов читают очередь/экспорт/планировщик (observe); витрина импортирует mesh_queue только ради db,
 # гейт не зовёт (T-20261120-151/6); страховка на ходу — build_stamp.watch_rules() даст WARN, если сборка реально откроет реестр.
 # photo_bg.py — настройки фильтра фото под меши читает только отбор `mesh_queue.run`; витрина берёт из mesh_queue лишь db (T-20261208-28)
-SKIP = ('tools/scout/build_stamp.py', 'tools/scout/bank_tiers.py', 'tools/scout/mesh_type_passports.py', 'tools/scout/photo_bg.py')
+# karantin.py — режимы магазина и запрет автоснятия по отсутствию в фиде (`rules/karantin-pravila.json`, Z231): правило читают ночные шаги
+# загрузки (`load3`, `room_catalog.run`, `hall_catalog.run`); витрина импортирует room_catalog только ради помощников (`enabled_sql`, `kids_where`)
+# и читает таблицу `room_catalog` из базы — сама правило не открывает и каталог не пишет (данные базы в метку не входят). Страховка на ходу — `watch_rules()`.
+SKIP = ('tools/scout/build_stamp.py', 'tools/scout/bank_tiers.py', 'tools/scout/mesh_type_passports.py', 'tools/scout/photo_bg.py', 'tools/scout/karantin.py')
 PY_DIRS = ('tools/scout', 'services/planner-solver', 'tools/assets', 'tools/flat3d', 'tools/ops')
 RUNNERS = {'run', 'Popen', 'check_output', 'check_call', 'call'}
 SCRIPT = re.compile(r'[\w./-]*?([\w-]+\.(?:py|mjs|cjs|js))(?![\w.])')
