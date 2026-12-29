@@ -42,6 +42,8 @@ describe("Z177-n49 ч.2: подпись «нерабочий день — счё
       expect(s).not.toMatch(/getUTCDay|getDay\(|kalendar\.json/);   // календарь — только в lib/subscription/calendar.ts
     }
     expect(src("lib/subscription/view.ts")).toMatch(/invoiceDate\(/);
+    // телефон 375: длинное название партнёра не раздвигает форму «Оформить подписку» (было 805 px при экране 375)
+    expect(admin).toMatch(/<NativeSelect label="Партнёр" selectClassName="w-full min-w-0 truncate pr-9"/);
   });
 });
 

@@ -42,7 +42,7 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
   return (
     <form noValidate className="card flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <div className="text-md font-semibold text-primary">Оформить подписку по письму клиента</div>
-      <NativeSelect label="Партнёр" value={f.partnerId} onChange={(e) => set("partnerId")(e.target.value)} options={[{ label: "— выберите —", value: "" }, ...d.partners.map((p) => ({ label: p.name, value: p.id }))]} />
+      <NativeSelect label="Партнёр" selectClassName="w-full min-w-0 truncate pr-9" value={f.partnerId} onChange={(e) => set("partnerId")(e.target.value)} options={[{ label: "— выберите —", value: "" }, ...d.partners.map((p) => ({ label: p.name, value: p.id }))]} />
       <Input label="Планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint={qty ? `${num(qty)} × ${subQuote(qty).unit} ₽ = ${num(subQuote(qty).sum)} ₽ в месяц` : undefined} />
       <Input label="Число месяца (1–28)" inputMode="numeric" value={f.day} onChange={set("day")} />
       <NativeSelect label="Месяц первого счёта" value={first} onChange={(e) => set("first")(e.target.value)} options={months.map((m) => ({ label: m.label, value: m.value }))} />
