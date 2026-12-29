@@ -24,6 +24,8 @@ describe("начислено всего — одно условие", () => {
       // внутри sql`…` комментарий «//» уходит в запрос и роняет его (было при первой правке lk/limit.ts)
       for (const line of s.split("\n").filter((l) => l.includes("${NACHISLENO}"))) expect(line, f).not.toContain("//");
     }
+    // API GET /limit: «total — сколько всего пополнено» (docs/partner-api-v1) — тоже с ручными «+», иначе remaining > total
+    expect(read("lib/partner-api/limit.ts")).toMatch(/and \$\{NACHISLENO\}\), 0\)::int as total,/);
     expect(read("lib/lk/limit.ts")).not.toMatch(/kind in \$\{TOPUP_KINDS\}\), 0\)::int as total/);
   });
 });

@@ -50,13 +50,13 @@ const LAST_TOPUP = (partnerId: string) => sql`select qty from partner_limit_ledg
 
 export type LimitView = { mode: "test" | "live"; remaining: number; total: number; reserved: number; nextExpiry: { at: string; qty: number } | null };
 
-/** Остаток, всего пополнено, в резерве (принятые и ещё не рассчитанные), ближайшее сгорание (срок пакета 12 месяцев, `srok.ts`). */
+/** Остаток, всего пополнено (с ручными «+» владельца — иначе остаток больше «всего», NACHISLENO), в резерве (принятые и ещё не рассчитанные), ближайшее сгорание (срок пакета 12 месяцев, `srok.ts`). */
 export async function limitView(partnerId: string): Promise<LimitView | null> {
   await burnExpiredFor(partnerId);   // срок пакета 12 мес: сгоревшее в остаток не входит (srok.ts)
   const [r] = await rows<{ mode: "test" | "live"; remaining: number; total: number; reserved: number }>(sql`
     select p.mode,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
-      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ${TOPUP_KINDS}), 0)::int as total,
+      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and ${NACHISLENO}), 0)::int as total,
       (select count(*) from partner_limit_ledger r where r.partner_id = p.id and r.kind = 'reserve'
         and not exists (select 1 from partner_limit_ledger s where s.job_id = r.job_id and s.kind in ('charge', 'refund')))::int as reserved
     from partners p where p.id = ${partnerId}`);
