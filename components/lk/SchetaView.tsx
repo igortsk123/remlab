@@ -1,6 +1,6 @@
 "use client";
 
-// «Админ → Счета» (макет r7 № 2, вариант Б): кто что заказал и что оплачено. «Оплачен» открывает окно «Оплата пришла» (дата и № платёжки);
+// «Админ → Счета» (макет r7 № 2, вариант Б): кто что заказал и что оплачено. кнопка «Оплата пришла» открывает одноимённое окно (дата и № платёжки);
 // планировки уходят в пакет партнёра сразу, строка — в его «Историю» и «Начисления». Счёт, заменённый новым, — серой меткой «заменён № N».
 
 import { FilterGroup } from "@/components/lk/FilterGroup";
@@ -97,7 +97,7 @@ export function SchetaView() {
     <FilterGroup label="Какие счета" items={TABS.map((t) => ({ id: t.id, label: `${t.label}${t.id === "open" ? ` · ${num(data.counts.open)}` : ""}` }))} value={filter} onChange={setFilter} />
   );
   const paidBtn = (i: InvoiceRow, wide = false) =>
-    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ACT_BTN} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплачен`}>Оплачен</Button> : null;
+    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ACT_BTN} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплата пришла`}>Оплата пришла</Button> : null;
   const updBtn = (i: InvoiceRow, wide = false) =>
     i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full" : ACT_BTN} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
   const paidTab = filter === "paid";

@@ -141,7 +141,7 @@ function Form({ onClose, onDone }: Omit<Props, "open">) {
           {close}
         </div>
         <p className="text-md font-semibold text-primary">{p?.name}: {plan(sent.qty)} × {sent.unit}&nbsp;₽ = {num(sent.sum)}&nbsp;₽</p>
-        <p className="text-sm text-tertiary">Счёт — в «Ждут оплаты». Когда оплата придёт, нажмите «Оплачен»: планировки уйдут в пакет партнёра.</p>
+        <p className="text-sm text-tertiary">Счёт — в «Ждут оплаты». Когда оплата придёт, нажмите «Оплата пришла»: планировки уйдут в пакет партнёра.</p>
         <div className={DLG_ACTIONS}>
           <Button size="md" color="secondary" onPress={() => onDone(sent)} className="w-full sm:w-auto">Закрыть</Button>
           <InvoiceLink id={sent.id} href={adminInvoiceUrl(sent.id)} primary />
