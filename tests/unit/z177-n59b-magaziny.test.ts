@@ -881,8 +881,24 @@ describe("статус проверки, кнопки владельца, «из
     const bad = Z.karta(TOV, Z.queryTovary(TOV, M.DEFAULT_QUERY).items.find((x) => x.sostoyanie === "ne_goden")!.id)!;
     expect(html(createElement(ProductPage, { shopMid: TOV, domain: "tvoydom.ru", t: bad, rol: "vladelec" }))).not.toContain('data-testid="proverka"');
   });
-  it("страница товара в админке передаёт роль владельца; панель без состояния рендерится", () => {
-    expect(src("app/admin/(kabinet)/magaziny/[shop]/tovar/[id]/page.tsx")).toContain('rol="vladelec"');
+  it("страница товара: роль по входу, не зашита — владельцу кнопки, сотруднику плашка без кнопок; панель без состояния рендерится", async () => {
+    const page = src("app/admin/(kabinet)/magaziny/[shop]/tovar/[id]/page.tsx");
+    expect(page).not.toContain('rol="vladelec"');
+    expect(page).toContain("rolOfCookie(");
+    expect(page).toContain("isOwnerRequest");
+    const { rolOfCookie } = await import("@/components/admin/magaziny/rol");
+    const seen: (string | null)[] = [];
+    const owner = (req: Request) => { seen.push(req.headers.get("cookie")); return req.headers.get("cookie") === "vladelec=1"; };
+    expect(rolOfCookie("vladelec=1", owner)).toBe("vladelec");
+    expect(rolOfCookie("sotrudnik=1", owner)).toBe("sotrudnik");
+    expect(rolOfCookie(null, owner)).toBe("sotrudnik");        // нет cookie — не владелец
+    expect(rolOfCookie("", () => false)).toBe("sotrudnik");
+    expect(seen).toEqual(["vladelec=1", "sotrudnik=1", null]);
+    // настоящий допуск без переменных окружения: владельца нет → сотрудник
+    const { isOwnerRequest } = await import("@/lib/admin/owner");
+    expect(rolOfCookie("remlab_admin=x", (r) => isOwnerRequest(r, Date.now(), {} as NodeJS.ProcessEnv))).toBe("sotrudnik");
+    const sotr = html(createElement(ProverkaView, { status: "ozhidaet_proverki", gk: "gk-1", rol: rolOfCookie(null, () => false), ask: null, msg: null, busy: false, onAsk: noop, onYes: noop, onNo: noop }));
+    expect(sotr).not.toContain("knopki-vladelca");
     expect(html(createElement(ProverkaPanel, { mid: TOV, id: "x", status: "ozhidaet_proverki", rol: "vladelec" }))).toContain("Ожидает проверки");
   });
 });
