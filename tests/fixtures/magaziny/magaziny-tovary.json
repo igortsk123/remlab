@@ -1,0 +1,72 @@
+{
+  "snyat": "2026-12-29T03:30:00Z",
+  "tovary": [
+    {
+      "shop_mid": 900001, "external_id": "80412311", "name": "Диван угловой «Монреаль»", "article": "80412311", "cat_role": "диван", "price_rub": 64990,
+      "status": "active", "availability_state": "in_stock", "stock_probe_at": "2026-12-28T15:56:00Z", "last_seen": "2026-12-29",
+      "photo_alive": true, "image_url_hd": "https://cdn.hoff.example/img/80412311.jpg", "image_url": "//imgng.example/80412311/big.jpg",
+      "direct_url": "https://hoff.ru/catalog/80412311/?erid=abc", "w_cm": 280, "d_cm": 175, "h_cm": 86,
+      "scores": { "современный": 8.2, "минимализм": 6.9, "неоклассика": 4.1, "сканди": 7.4, "джапанди": 6.0, "лофт": 6.6 }, "scored_at": "2026-12-21",
+      "published_3d": true,
+      "stadii": ["ok", "ok", "ok", "ok", "ok"],
+      "stadii_tekst": ["активен, в наличии", "фото живое", "280 × 175 × 86", "3 из 6", "допущена"],
+      "sostoyanie": "model_est", "model_reasons": []
+    },
+    {
+      "shop_mid": 900001, "external_id": "80455120", "name": "Шкаф-купе «Прайм» 180", "article": "80455120", "cat_role": "шкаф", "price_rub": 32490,
+      "status": "active", "availability_state": "in_stock", "stock_probe_at": null, "last_seen": "2026-12-29",
+      "photo_alive": true, "image_url_hd": null, "image_url": "//imgng.example/80455120/big.jpg",
+      "direct_url": "https://hoff.ru/catalog/80455120/", "w_cm": 180, "d_cm": 60, "h_cm": 220,
+      "scores": { "современный": 7.0 }, "scored_at": "2026-12-21", "published_3d": false,
+      "stadii": ["ok", "ok", "ok", "ok", "net"],
+      "stadii_tekst": [null, null, null, null, "модель не допущена"],
+      "sostoyanie": "ne_goden",
+      "model_reasons": ["family_colour_mismatch:дуб→белый", "rep:orientation_review_pending", "fresh_unknown_code"]
+    },
+    {
+      "shop_mid": 900001, "external_id": "70001", "name": "Ковёр «Лофт» 200×300", "article": "KOV-70001", "cat_role": "ковёр", "price_rub": 8990,
+      "status": "active", "availability_state": "in_stock", "last_seen": "2026-12-29", "photo_alive": true,
+      "image_url_hd": "https://cdn.hoff.example/img/70001.jpg", "direct_url": "https://hoff.ru/catalog/70001/",
+      "w_cm": 200, "d_cm": 300, "h_cm": 1, "scores": null,
+      "stadii": ["ok", "ok", "ok", "ne_nuzhno", "ne_nuzhno"], "stadii_tekst": [null, null, null, null, "ковёр — плоскостью"],
+      "sostoyanie": "ne_nuzhna"
+    },
+    {
+      "shop_mid": 900001, "external_id": "70002", "name": "=1+1 Стул «Хак»", "article": "ST-70002", "cat_role": "стул", "price_rub": 2490,
+      "status": "missing", "availability_state": "unknown", "last_seen": "2026-12-20", "photo_alive": false,
+      "image_url_hd": "https://cdn.hoff.example/img/70002.jpg", "direct_url": "https://hoff.ru/catalog/70002/",
+      "stadii": ["net", "ne_doshel", "ne_doshel", "ne_doshel", "ne_doshel"], "stadii_tekst": ["наличие не проверено", null, null, null, null],
+      "sostoyanie": "ne_goden"
+    },
+    {
+      "shop_mid": 900001, "external_id": "70003", "name": "Люстра «Орбита»", "article": "LU-70003", "cat_role": "люстра", "price_rub": 12990,
+      "status": "active", "availability_state": "out_of_stock", "stock_probe_at": "2026-12-28T10:00:00Z", "last_seen": "2026-12-29", "photo_alive": true,
+      "image_url_hd": "https://cdn.hoff.example/img/70003.jpg", "direct_url": "https://hoff.ru/catalog/70003/",
+      "w_cm": 60, "d_cm": 60, "h_cm": 40, "scores": { "sovremennyj": 8, "loft": 5 },
+      "stadii": ["net", "ne_doshel", "ne_doshel", "ne_doshel", "ne_doshel"], "stadii_tekst": ["нет в наличии", null, null, null, null],
+      "sostoyanie": "ne_goden"
+    },
+    {
+      "shop_mid": 900001, "external_id": "70004", "name": "Кресло «Уют»", "article": "KR-70004", "cat_role": "кресло", "price_rub": 15990,
+      "status": "active", "availability_state": "in_stock", "stock_probe_at": "2026-12-28T10:00:00Z", "last_seen": "2026-12-29", "photo_alive": true,
+      "image_url_hd": "https://cdn.hoff.example/img/70004.jpg", "direct_url": "https://hoff.ru/catalog/70004/",
+      "w_cm": 80, "d_cm": 85, "h_cm": 95, "scores": { "сканди": 7.5 }, "published_3d": false,
+      "stadii": ["ok", "ok", "ok", "ok", "zhdet"], "stadii_tekst": [null, null, null, null, "в очереди"],
+      "sostoyanie": "goden"
+    },
+    {
+      "shop_mid": 99272, "external_id": "5001", "name": "Диван «Ривьера»", "article": "RV-5001", "cat_role": "диван", "price_rub": 45990,
+      "status": "active", "availability_state": "in_stock", "stock_probe_at": "2026-12-28T15:56:00Z", "last_seen": "2026-12-29", "photo_alive": true,
+      "image_url_hd": "https://cdn.tvoydom.example/5001.jpg", "direct_url": "https://tvoydom.ru/p/5001",
+      "w_cm": 220, "d_cm": 95, "h_cm": 85, "scores": { "современный": 7.7 }, "published_3d": true,
+      "stadii": ["ok", "ok", "ok", "ok", "ok"], "stadii_tekst": [null, null, null, null, null], "sostoyanie": "model_est"
+    },
+    {
+      "shop_mid": 112923, "external_id": "9001", "name": "Диван «Ривьера» мини", "article": "RV-5001", "cat_role": "диван", "price_rub": 39990,
+      "status": "active", "availability_state": "in_stock", "last_seen": "2026-12-29", "photo_alive": true,
+      "image_url_hd": "https://cdn.divan.example/9001.jpg", "direct_url": "https://divan.ru/p/9001",
+      "stadii": ["ok", "ok", "net", "ne_doshel", "ne_doshel"], "stadii_tekst": [null, null, "нет габаритов", null, null], "sostoyanie": "ne_goden"
+    },
+    { "shop_mid": 900001, "external_id": "bad-row", "status": "active" }
+  ]
+}
