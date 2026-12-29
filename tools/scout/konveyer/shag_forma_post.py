@@ -72,6 +72,7 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
         otkaz = None
         formula = None
         staroe = None
+        krug = None
         if R is not None:
             ro = RO.iz_nastroek(R)
             sr0 = float(np.exp(np.log(s).mean()))
@@ -81,6 +82,8 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
             if RO.vkl(ro):                                   # формула Z267: судим Ш и В, глубину подгоняем (≤ 40 %) или оставляем своей; приговор — в `proverka_razmerov`
                 s_f, formula = RO.masshtaby(s, ro, dims_source)
                 staroe = {'zhel_pct': list(zhel), 'ostanovka': bool(ostanovka_po_razmeru(h))}      # что судило бы прежнее правило: формула брак в «годна» не переводит (a5 29.12)
+                if card_sm and len(card_sm) == 3 and float(s[2]) > 0:                # Z292-2б: круглая карточка → форма в плане круглая; q = (Г/Ш модели) / (Г/Ш карточки) = s_Ш / s_Г до подгонки
+                    krug = {'karta_sh': float(card_sm[0]), 'karta_g': float(card_sm[2]), 'q': round(float(s[0]) / float(s[2]), 3)}
                 zhel = formula['otkloneniya']['ot_srednego_pct']
                 if ostanovka_po_razmeru(h):
                     prich = 'постановка остановилась по размеру: карточка к модели не ложится'
@@ -111,6 +114,8 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
     if formula:
         out['formula_razmerov'] = formula                         # оба расчёта (от среднего и от карточки), судьба глубины: читает `proverka_razmerov`
         out['staroe_pravilo'] = staroe
+        if krug:
+            out['razmery_kruglogo'] = krug
     return out
 
 
@@ -231,7 +236,11 @@ def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why:
         chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
     if RO.vkl(ro):
         p, tekst = prigovor_po_formule(formula, frz, ro)
-        st = chisla.get('staroe_pravilo') or {}                                      # прежнее правило поставило бы размерный брак → формула «годна» не ставит, минимум «проверить человеком»
+        kr = chisla.get('razmery_kruglogo') or {}                                    # Z292-2б: круглое, а в плане вытянуто → «проверить человеком» (формула Б глубину из типа не видит)
+        t_kr = RO.krugloe_vytyanuto(kar.get('role'), kr.get('karta_sh'), kr.get('karta_g'), kr.get('q'), ro) if kr else ''
+        if t_kr:
+            p, tekst = 'glazom', (tekst + ' · ' if tekst else '') + t_kr
+        st = chisla.get('staroe_pravilo') or {}                                     # прежнее правило поставило бы размерный брак → формула «годна» не ставит, минимум «проверить человеком»
         brak_pct = 100 * float((R or {}).get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
         zh = [float(x) for x in (st.get('zhel_pct') or [])]
         if st.get('ostanovka'):

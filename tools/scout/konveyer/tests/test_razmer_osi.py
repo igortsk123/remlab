@@ -291,6 +291,42 @@ def test_plan_otdaet_prezhnyuyu_rastyazhku(tmp_path):
     assert not why and rep['прежняя_растяжка_макс_%'] > 20 and 'формула' in rep               # прежнее правило здесь ставило бы брак: вызывающий его не теряет
 
 
+# ── Z292-2б: круглая карточка → круглая модель в плане ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize('rol,sh,g,q,ozhid', [
+    ('кашпо', 39, 39, 3.04, True),        # «два горшка» (Z268 №53): Г/Ш модели ×3 против карточки
+    ('торшер', 29, 29, 0.50, True),
+    ('кашпо', 39, 39, 1.39, False),       # внутри допуска ±40 %
+    ('кашпо', 39, 39, 0.59, True),
+    ('кашпо', 39, 39, 1.40, False),       # граница включительно
+    ('диван', 90, 90, 3.0, False),        # не круглая роль
+    ('кашпо', 39, 60, 3.0, False),        # карточка не круглая (Ш ≠ Г)
+    ('кашпо', None, 39, 3.0, False),      # нет данных — молчим
+    ('кашпо', 39, 39, 0, False),
+])
+def test_krugloe_vytyanuto(rol, sh, g, q, ozhid):
+    t = RO.krugloe_vytyanuto(rol, sh, g, q, vkl())
+    assert bool(t) is ozhid
+    if ozhid:
+        assert t.startswith(RO.HUMAN) and 'брак' not in t.replace('«брак»', '')
+
+
+def test_krugloe_vyklyucheno_pravilom():
+    assert RO.krugloe_vytyanuto('кашпо', 39, 39, 3.0, vkl(krugloe={**RO.pravila()['krugloe'], 'porog': None})) == ''
+    assert RO.pravila()['krugloe']['porog'] == 0.40 and RO.pravila()['vkl'] is False
+
+
+def test_postavka_krugloe_vytyanuto_idet_cheloveku(tmp_path, stend):
+    """Сквозь шаг: кашпо Ш = Г = 40, высота 38; модель вытянута по глубине ×3 → Ш и В в допуске, но «проверить человеком: круглое…»; ровное круглое — годна."""
+    stend('кашпо', [40, 38, 40], dims_source='prior:1 title:3')
+    rez = _run(_tovar(tmp_path, (0.4, 0.38, 1.2)), tmp_path, vkl())
+    assert rez.chisla['razmery_polosa'] == 'glazom' and 'круглое' in rez.prichina and rez.chisla['razmery_kruglogo']['q'] > 2.9, rez.prichina
+    ok = _run(_tovar(tmp_path, (0.4, 0.38, 0.4)), tmp_path, vkl())
+    assert ok.chisla['razmery_polosa'] == 'godna' and 'круглое' not in (ok.prichina or ''), ok.prichina
+    stend('диван', [40, 38, 40])
+    d = _run(_tovar(tmp_path, (0.4, 0.38, 1.2)), tmp_path, vkl())
+    assert 'круглое' not in (d.prichina or '')                       # не круглая роль — проверка молчит
+
+
 # ── конфиги: формула нигде не включена ──────────────────────────────────────────────────────────────────────────
 def test_formula_nigde_ne_vklyuchena():
     assert RO.pravila()['vkl'] is False
