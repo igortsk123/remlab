@@ -70,7 +70,23 @@ const recordDay = (staffId: number): Promise<boolean> =>
     select 'login.flood', partner_id, ${JSON.stringify({ staff: staffId, fails: DAY_FAILS_MAX, lockMinutes: DAY_LOCK_MINUTES })}::jsonb, ${`кабинет: сотрудник ${staffId}`} from partner_staff where id = ${staffId}`);
   });
 
-/** Проверка кода: `kind` — постоянный (`perm`) или из бота (`tg`); `ip` — адрес клиента (счёт ошибок по паре с ним). Верный код из бота гасится сразу. */
+/** Подходит ли код сотрудника по ОДНОМУ виду: постоянный (`perm`, не гасится) или из бота (`tg`, подходящий гасится сразу). Ошибку не пишет. */
+async function codeMatches(staffId: number, h: string, kind: LoginKind): Promise<boolean> {
+  if (kind === "perm") {
+    const [r] = await rows<{ code_hash: string | null }>(sql`select code_hash from partner_staff where id = ${staffId}`);
+    return !!r?.code_hash && safeEqual(r.code_hash, h);
+  }
+  const [r] = await rows<{ id: string }>(sql`
+    update lk_login_codes set used_at = now()
+    where id = (select id from lk_login_codes where staff_id = ${staffId} and used_at is null and expires_at > now() and code_hash = ${h} order by id desc limit 1)
+      and used_at is null returning id`);
+  return !!r;
+}
+
+/**
+ * Проверка кода: поле принимает ЛЮБОЙ годный код — из бота или постоянный. `kind` — вид, заявленный формой: по нему идут закрытие и счёт ошибок
+ * (одна запись на попытку; пара «человек + адрес» не удваивается), другой вид проверяется без записи. `ip` — адрес клиента. Верный код из бота гасится сразу.
+ */
 export async function verifyCode(phoneRaw: unknown, codeRaw: unknown, kind: LoginKind, ip: string = "local"): Promise<CheckResult> {
   const phone = normalizePhone(phoneRaw);
   const code = typeof codeRaw === "string" ? codeRaw.trim() : "";
@@ -82,17 +98,11 @@ export async function verifyCode(phoneRaw: unknown, codeRaw: unknown, kind: Logi
   const h = staff ? codeHash(staff.id, code) : null;
   if (staff && !h) return { ok: false, reason: "bad" };
   let ok = false;
-  if (!staff || !h) {
-    ok = false;   // такого телефона нет: счёт и ответ те же, что у неверного кода
-  } else if (kind === "perm") {
-    const [r] = await rows<{ code_hash: string | null }>(sql`select code_hash from partner_staff where id = ${staff.id}`);
-    ok = !!r?.code_hash && safeEqual(r.code_hash, h);
-  } else {
-    const [r] = await rows<{ id: string }>(sql`
-      update lk_login_codes set used_at = now()
-      where id = (select id from lk_login_codes where staff_id = ${staff.id} and used_at is null and expires_at > now() and code_hash = ${h} order by id desc limit 1)
-        and used_at is null returning id`);
-    ok = !!r;
+  if (staff && h) {
+    // Одно поле кода (Z177-n53, владелец ввёл постоянный код в поле «из Телеграма»): сперва заявленный вид, потом другой — БЕЗ записи ошибки.
+    // Ошибка пишется один раз, ниже, по заявленному виду; ответ не говорит, какой вид подошёл. Постоянный код не гасится, код из бота гасится.
+    ok = (await codeMatches(staff.id, h, kind)) || (await codeMatches(staff.id, h, kind === "perm" ? "tg" : "perm"));
+    // такого телефона нет — ok остаётся false: счёт и ответ те же, что у неверного кода
   }
   if (ok && staff) {
     await clearPair(who, ipk, kind);
@@ -107,6 +117,12 @@ export async function verifyCode(phoneRaw: unknown, codeRaw: unknown, kind: Logi
 export async function tgChatOf(phone: string): Promise<number | null> {
   const [r] = await rows<{ chat_id: string }>(sql`select chat_id from lk_tg_contacts where phone = ${phone}`);
   return r ? Number(r.chat_id) : null;
+}
+
+/** Номер, к которому привязан этот чат (бот уже знает человека: /start не просит номер снова); null — чат не подключён. Если номеров несколько — последний. */
+export async function tgPhoneOfChat(chatId: number): Promise<string | null> {
+  const [r] = await rows<{ phone: string }>(sql`select phone from lk_tg_contacts where chat_id = ${chatId} order by created_at desc limit 1`);
+  return r?.phone ?? null;
 }
 
 /** Запомнить: этот номер — этот чат. Вызывает только бот, получивший собственный контакт человека. */
@@ -126,24 +142,48 @@ export type CodeRequest = "sent" | "need_bot" | "no_bot";
  */
 export async function requestTgCode(phoneRaw: unknown, send: Sender | null, ip: string = "local"): Promise<CodeRequest> {
   if (!send) return "no_bot";
+  await issueTgCode(phoneRaw, send, ip, (code) => `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`);
+  return "sent";
+}
+
+/** Итог выпуска кода; снаружи (в ответе сайта) по нему ничего не видно — различает его только бот, который говорит с хозяином номера. */
+export type IssueOutcome = "issued" | "no_staff" | "locked" | "no_chat" | "recent" | "no_key";
+
+/**
+ * Выпуск кода в бота — ОДИН путь и для кнопки на сайте (`requestTgCode`), и для бота (свой контакт, /start подключённого чата; Z177-n53).
+ * Сотрудник по телефону (`staffByPhone`) → вход не закрыт → бот подключён → не чаще раза в `TG_RESEND_SEC` → не больше `TG_LIVE_CODES` живых → код уходит в чат.
+ * Проверка «недавно» и вставка — под замком на сотрудника: два одновременных запроса (сайт и бот) не выпустят два кода.
+ * `text(code)` — текст сообщения; `markup` — клавиатура бота (например, убрать кнопку «Поделиться номером»).
+ */
+export async function issueTgCode(
+  phoneRaw: unknown,
+  send: Sender,
+  ip: string,
+  text: (code: string) => string,
+  markup?: Record<string, unknown>,
+): Promise<IssueOutcome> {
   const phone = normalizePhone(phoneRaw);
-  if (!phone) return "sent";
+  if (!phone) return "no_staff";
   const staff = await staffByPhone(phone);
-  if (!staff || (await isLocked("s:" + staff.id, ipKey(ip), "tg"))) return "sent";
+  if (!staff) return "no_staff";
+  if (await isLocked("s:" + staff.id, ipKey(ip), "tg")) return "locked";
   const chat = await tgChatOf(phone);
-  if (chat === null) return "sent";
-  const [recent] = await rows<{ n: number }>(sql`
-    select count(*)::int as n from lk_login_codes where staff_id = ${staff.id} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC})`);
-  if ((recent?.n ?? 0) > 0) return "sent";
+  if (chat === null) return "no_chat";
   const code = newCode();
   const h = codeHash(staff.id, code);
-  if (!h) return "sent";
+  if (!h) return "no_key";
   const expires = new Date(Date.now() + TG_CODE_MINUTES * 60_000).toISOString();
-  await db().transaction(async (tx) => {
+  const made = await db().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(2026122901, (${staff.id})::int)`);
+    const recent = await tx.execute(sql`
+      select 1 from lk_login_codes where staff_id = ${staff.id} and created_at > now() - make_interval(secs => ${TG_RESEND_SEC}) limit 1`);
+    if ((recent as unknown as unknown[]).length > 0) return false;
     await tx.execute(sql`update lk_login_codes set used_at = now() where staff_id = ${staff.id} and used_at is null
       and id not in (select id from lk_login_codes where staff_id = ${staff.id} and used_at is null order by id desc limit ${TG_LIVE_CODES - 1})`);
     await tx.execute(sql`insert into lk_login_codes (staff_id, code_hash, expires_at) values (${staff.id}, ${h}, ${expires})`);
+    return true;
   });
-  await send(chat, `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`).catch(() => false);
-  return "sent";
+  if (!made) return "recent";
+  await send(chat, text(code), markup).catch(() => false);
+  return "issued";
 }

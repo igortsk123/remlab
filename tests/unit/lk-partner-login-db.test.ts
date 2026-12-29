@@ -53,7 +53,7 @@ const cookieOf = (r: Response): string | null => {
 };
 /** Код из последнего сообщения бота в этот чат. */
 const codeSentTo = (chat: number): string => {
-  const m = [...sent].reverse().find((x) => x.chat_id === chat && /Код для входа/.test(x.text));
+  const m = [...sent].reverse().find((x) => x.chat_id === chat && /од для входа/.test(x.text));
   const c = m && /: (\d{6})\n/.exec(m.text)?.[1];
   if (!c) throw new Error("нет кода для чата " + chat);
   return c;
@@ -197,7 +197,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     await ask(phone);
     const first = codeSentTo(chat);
     await ask(phone);   // меньше минуты: новый код не шлём (чужой запрос не мешает человеку набрать первый)
-    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);
+    expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);
     await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
     await ask(phone);
     const second = codeSentTo(chat);
@@ -234,7 +234,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const b = await (await ask(known)).json();
     expect(a).toEqual({ state: "sent" });
     expect(b).toEqual(a);
-    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);   // чужому — ничего не ушло
+    expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);   // чужому — ничего не ушло
     const c = await ask(unbound);   // настоящий телефон, бот не открыт: раньше «need_bot» выдавал, что телефон есть
     expect(c.status).toBe(200);
     expect(await c.json()).toEqual(a);
@@ -257,7 +257,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const go = await enter(phone, code, "perm");
     expect(go.status).toBe(200);
     expect(((await (await whoami(cookieOf(go))).json()) as { partner: { id: string } }).partner.id).toBe(P + "e");
-    expect((await enter(phone, code, "tg")).status).toBe(401);   // постоянный код не годится как код из бота
+    expect((await enter(phone, code, "tg")).status).toBe(200);   // Z177-n53: поле кода принимает любой годный код — постоянный тоже
     let g2 = (await L.access.issueAccessCode(P + "e", "t")) as { code: string };
     while (g2.code === code) g2 = (await L.access.issueAccessCode(P + "e", "t")) as { code: string };   // раз в миллион выпадет тот же
     expect((await enter(phone, code, "perm")).status).toBe(401);
@@ -440,7 +440,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect(sixth.status).toBe(429);
     expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(0);
     expect((await ask(phone, {}, ip())).status).toBe(200);   // чужой адрес исчерпанных запросов человека не отнимает
-    expect(sent.filter((x) => /Код для входа/.test(x.text))).toHaveLength(1);   // и код в бота за эти минуты ушёл один раз
+    expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);   // и код в бота за эти минуты ушёл один раз
     const same = ip();
     for (let i = 0; i < 10; i++) expect((await ask(newPhone(), {}, same)).status).toBe(200);
     expect((await ask(newPhone(), {}, same)).status).toBe(429);

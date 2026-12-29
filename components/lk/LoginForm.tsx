@@ -20,7 +20,7 @@ const TEXT = {
   emptyCode: "Введите 6 цифр кода.",
   badCode: "Код — это 6 цифр.",
   wrong: "Неверный телефон или код. Проверьте и попробуйте ещё раз.",
-  wrongTg: "Неверный код. Проверьте сообщение в боте.",
+  wrongTg: "Неверный код. Проверьте код из бота или введите постоянный код.",
   server: "Не получилось. Попробуйте ещё раз.",
   blocked: (at: string) => `Слишком много попыток. Вход откроется в ${at}.`,
 };
@@ -256,9 +256,9 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
   if (step === "code") {
     return shell(
       <>
-        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота, нажмите «Start» и «Поделиться номером» — или войдите постоянным кодом.</>)}
+        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота, нажмите «Start» и «Поделиться номером» — код придёт сразу. В это же поле подходит и постоянный код.</>)}
         {openBot("Открыть бота в Телеграме")}
-        {codeField("Код из 6 цифр", "tg")}
+        {codeField("Код из Телеграма или постоянный код", "tg")}
         {errorLine}
         {blockedPlate}
         {submit("Войти")}

@@ -1,11 +1,11 @@
 // Телеграм-бот кабинета партнёра: присылает коды для входа и знакомится с номером. Токен бота и секрет вебхука — только в окружении сервера:
 // `LK_TG_TOKEN` (токен от BotFather), `LK_TG_BOT` (имя бота без «@»; нет — Remlabenter_bot), `LK_TG_WEBHOOK_SECRET` (секрет заголовка вебхука).
 // Нет токена — бот выключен, вход работает по постоянному коду. Telegram не даёт боту писать первым: человек открывает бота, жмёт Start
-// и делится СВОИМ номером кнопкой — так бот узнаёт чат для этого номера (чужой контакт не принимаем).
+// и делится СВОИМ номером кнопкой — так бот узнаёт чат для этого номера (чужой контакт не принимаем) и сразу присылает код входа (Z177-n53).
 
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { bindTgContact, type Sender } from "@/lib/lk/login-code";
+import { TG_CODE_MINUTES, bindTgContact, issueTgCode, tgPhoneOfChat, type Sender } from "@/lib/lk/login-code";
 import { LK_BOT_NAME } from "@/lib/lk/bot-name";
 import { normalizePhone } from "@/lib/lk/phone";
 
@@ -66,7 +66,25 @@ type Update = {
   };
 };
 
-/** Разобрать сообщение боту: /start → просьба поделиться номером; свой контакт → запомнить номер; остальное — подсказка. */
+
+/** Названия кнопок сайта (`components/lk/LoginForm.tsx`) — в текстах бота ровно они: владелец искал кнопку без слов «в Телеграме», такой нет (Z177-n53, TG 399). */
+const SITE_BUTTON = "«Получить код в Телеграме»";
+/** Адрес клиента для бота: у вебхука его нет — пара «человек + адрес» не закрывается, но суточное закрытие сотрудника действует (`isLocked`). */
+const BOT_IP = "tg-bot";
+
+const codeText = (head: string) => (code: string) =>
+  `${head} Ваш код для входа: ${code}\nВведите его на сайте — он действует ${TG_CODE_MINUTES} минут.\nОкно входа закрыли? Откройте сайт и нажмите ${SITE_BUTTON}.`;
+/** Код не ушёл: нет сотрудника с доступом, вход закрыт, бот без ключа или код только что слали. Одно и то же для всех причин — по тексту не видно, какая. */
+const noCodeText = (head: string) =>
+  `${head}\nКод придёт сюда, когда вы нажмёте ${SITE_BUTTON} на сайте. Если код уже приходил — он выше в этом чате.`;
+
+/**
+ * Разобрать сообщение боту.
+ * • Свой контакт (`user_id` совпал) → запомнить номер и СРАЗУ выпустить код тем же путём, что кнопка на сайте (`issueTgCode`: лимит раз в минуту, живых кодов не больше трёх);
+ *   нет сотрудника с доступом — нейтральное «Номер запомнили» без кода и без слов «такого номера нет». Чужой контакт — отказ, ничего не запоминаем.
+ * • /start из уже подключённого чата → номер не просим: то же, что выше, по запомненному номеру. Новый чат → просим поделиться номером.
+ * • Остальное — подсказка.
+ */
 export async function handleLkUpdate(raw: unknown, send: Sender): Promise<void> {
   const m = (raw as Update | null)?.message;
   const chat = m?.chat;
@@ -78,12 +96,19 @@ export async function handleLkUpdate(raw: unknown, send: Sender): Promise<void> 
       return;
     }
     await bindTgContact(phone, chat.id);
-    await send(chat.id, "Готово. Вернитесь на сайт и нажмите «Получить код» — код придёт сюда.", HIDE);
+    const out = await issueTgCode(phone, send, BOT_IP, codeText("Готово."), HIDE);
+    if (out !== "issued") await send(chat.id, noCodeText("Готово. Номер запомнили."), HIDE);
     return;
   }
   if (typeof m.text === "string" && m.text.startsWith("/start")) {
+    const phone = await tgPhoneOfChat(chat.id);
+    if (phone) {
+      const out = await issueTgCode(phone, send, BOT_IP, codeText("Вы подключены."), HIDE);
+      if (out !== "issued") await send(chat.id, noCodeText("Вы подключены."), HIDE);
+      return;
+    }
     await send(chat.id, "Это бот кабинета партнёра RemLab: он присылает коды для входа. Нажмите «Поделиться номером» внизу экрана — номер должен совпадать с тем, который вы дали нам при подключении.", SHARE);
     return;
   }
-  await send(chat.id, "Коды для входа приходят сюда, когда вы нажимаете «Получить код» на сайте. Чтобы подключить номер, отправьте /start.");
+  await send(chat.id, `Коды для входа приходят сюда, когда вы нажимаете ${SITE_BUTTON} на сайте. Чтобы подключить номер, отправьте /start.`);
 }

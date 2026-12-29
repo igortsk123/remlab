@@ -41,7 +41,7 @@ const cookieOf = (r: Response): string | null => {
   return sc ? sc.split(";")[0]!.split("=").slice(1).join("=") : null;
 };
 const codeSentTo = (chat: number): string => {
-  const m = [...sent].reverse().find((x) => x.chat_id === chat && /Код для входа в «Админ»/.test(x.text));
+  const m = [...sent].reverse().find((x) => x.chat_id === chat && /од для входа в «Админ»/.test(x.text));
   const c = m && /: (\d{6})\n/.exec(m.text)?.[1];
   if (!c) throw new Error("нет кода для чата " + chat);
   return c;
@@ -143,7 +143,7 @@ describe.skipIf(!URL)("«Админ»: вход по телефону (real post
     expect(log!.detail).toMatchObject({ kind: "tg" });
   });
 
-  it("постоянный код из ADMIN_CODES входит; неверный и телефон без пары — нет; код из бота и постоянный не подменяют друг друга", async () => {
+  it("постоянный код из ADMIN_CODES входит; неверный и телефон без пары — нет; одно поле кода: постоянный код проходит и в поле «из бота» (Z177-n53), телефон без пары — нет", async () => {
     const a = newPhone();
     const b = newPhone();
     admins([a, b], { [a]: "123456" });
@@ -152,7 +152,8 @@ describe.skipIf(!URL)("«Админ»: вход по телефону (real post
     expect(L.adm.verifyAdminToken(cookieOf(ok), Date.now())).toBe(true);
     expect((await enter(a, "123457", "perm")).status).toBe(401);
     expect((await enter(b, "123456", "perm")).status).toBe(401);   // у b постоянного кода нет
-    expect((await enter(a, "123456", "tg")).status).toBe(401);     // постоянный код не годится как код из бота
+    expect((await enter(a, "123456", "tg")).status).toBe(200);     // Z177-n53: поле кода принимает любой годный код — постоянный тоже
+    expect((await enter(b, "123456", "tg")).status).toBe(401);     // а чужому телефону постоянный код a не подходит в любом поле
   });
 
   it("чужой телефон: запрос кода отвечает так же, ничего не шлёт и не пишет; неверный ответ одинаков для настоящего и чужого", async () => {

@@ -62,7 +62,26 @@ async function audit(action: string, detail: Record<string, unknown>, actor: str
   }
 }
 
-/** Проверка кода: `kind` — постоянный (`perm`) или из бота (`tg`); `ip` — адрес клиента (счёт ошибок по паре с ним). Верный код из бота гасится сразу. */
+/** Подходит ли код администратора по ОДНОМУ виду: постоянный (`perm`, не гасится) или из бота (`tg`, подходящий гасится сразу). Ошибку не пишет; ключа кодов нет — не подходит. */
+async function adminCodeMatches(kind: LoginKind, phone: string, code: string, who: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const given = sign(kind, phone, code, env);
+  if (!given) return false;
+  if (kind === "perm") {
+    const set = permanentCodes(env).get(phone);
+    const want = set ? sign("perm", phone, set, env) : null;
+    return !!want && safeEqual(want, given);
+  }
+  const [r] = await rows<{ id: string }>(sql`
+    update admin_login_codes set used_at = now()
+    where id = (select id from admin_login_codes where who = ${who} and used_at is null and expires_at > now() and code_hash = ${given} order by id desc limit 1)
+      and used_at is null returning id`);
+  return !!r;
+}
+
+/**
+ * Проверка кода: поле принимает ЛЮБОЙ годный код — из бота или постоянный. `kind` — вид, заявленный формой: по нему идут закрытие и счёт ошибок
+ * (одна запись на попытку), другой вид проверяется без записи. `ip` — адрес клиента. Верный код из бота гасится сразу, постоянный — нет.
+ */
 export async function verifyAdminCode(
   phoneRaw: unknown,
   codeRaw: unknown,
@@ -77,20 +96,10 @@ export async function verifyAdminCode(
   const who = whoOf(isAdmin, phone);
   const ipk = ipKey(ip);
   if (await isLocked(who, ipk, kind)) return { ok: false, reason: "locked" };
-  const given = sign(kind, phone, code, env);
   let ok = false;
-  if (isAdmin && given) {
-    if (kind === "perm") {
-      const set = permanentCodes(env).get(phone);
-      const want = set ? sign("perm", phone, set, env) : null;
-      ok = !!want && safeEqual(want, given);
-    } else {
-      const [r] = await rows<{ id: string }>(sql`
-        update admin_login_codes set used_at = now()
-        where id = (select id from admin_login_codes where who = ${who} and used_at is null and expires_at > now() and code_hash = ${given} order by id desc limit 1)
-          and used_at is null returning id`);
-      ok = !!r;
-    }
+  if (isAdmin) {
+    // Одно поле кода (Z177-n53): сперва заявленный вид, потом другой — без записи ошибки; ошибка пишется один раз, ниже, по заявленному виду.
+    ok = (await adminCodeMatches(kind, phone, code, who, env)) || (await adminCodeMatches(kind === "perm" ? "tg" : "perm", phone, code, who, env));
   }
   if (ok) {
     await clearPair(who, ipk, kind);
