@@ -18,6 +18,7 @@
 | `napr-otvet N файл` | ведущий → владелец, в ТЕМУ направления (`napr-bot-send --tema N`) |
 | `napr-nanyat [--proba] N машина имя бриф.md` | ведущий нанимает рабочего: ≤ 2 живых на направление, ОЗУ ≥ 1 ГБ, окно 5 ч < 80 %, неделя < 97 % |
 | `napr-puti [--git ДИАПАЗОН] [--napr N] [--pokrytie ВЕТКА] [путь…]` | направление файла по маскам `puti.tsv` (самая конкретная маска; одинаковая у двух — «спор»; нет маски — «ничьё», код 3); `--napr N` показывает в диапазоне чужое для №N (приёмка ведущего) |
+| `napr-z-proverka [--vse] [--reestr П] [--delenie П]` / `--brif «[рабочий …] Zn …»` | у каждой Z есть направление ДО выдачи (Z180-n19): 9-е поле `zadachi.tsv`, запасной — `delenie-astra-1228.tsv`; без направления — «Z… без направления» (код 1; по умолчанию только незакрытые Z); `--brif` печатает номер направления или код 2 «нет направления — не выдавать»; тест `test_napr_z_proverka.py` |
 Машины: `sessii.tsv` (common — 1/3/5/7, algor — 2/4/6). Тесты: `test_napravleniya.py`, `test_napr_bot_send_tema.py`, `test_napr_nanyat.py`, `test_napr_prinyal.py`, `test_napr_marshrut.py`, `test_napr_puti.py`, `test_napravleniya_kartochki.py`.
 
 Ключи: `--baza` (где zadachi.tsv, по умолчанию `~/.local/share/remlab`), `--logs` (`~/remlab-logs`), `--out`. Модель не вызывается, сети нет, запись атомарная.
