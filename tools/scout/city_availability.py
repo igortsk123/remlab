@@ -13,6 +13,7 @@
 
   python3 city_availability.py --report [город]   # чтение: сколько подтверждено и почему нет (таблицы нет — всё «город неизвестен»)
   python3 city_availability.py --feeds            # сухо: какие строки наличия дал бы фид hoff (без записи)
+  SCOUT_PSQL_CONTAINER=<тестовый> python3 city_availability.py --apply-feeds   # запись строк в ТЕСТОВЫЙ контейнер (devdb не пишет)
   python3 city_availability.py --selftest
 """
 import datetime as dt
@@ -25,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 RULES = os.path.join(HERE, 'rules', 'cities.json')
 SOURCES = os.path.join(HERE, 'feed-sources.json')
-PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab', '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
+PSQL = ['docker', 'exec', '-i', os.environ.get('SCOUT_PSQL_CONTAINER') or 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab', '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
 
 CITY_UNKNOWN = 'city_unknown'          # для этого города строки нет (старые карточки, чужие города)
 CONFIRMED = 'confirmed'
@@ -193,13 +194,15 @@ def _selftest() -> int:
     return 1 if bad else 0
 
 
-def _feeds_dry() -> int:
+def _feed_rows() -> tuple[list[dict], dict]:
+    """Строки наличия по городу из фидов (чтение файлов, без базы). Заблокированный источник строк не даёт."""
     import zipfile
     import load3 as L
     srcs = load_sources()
     fresh = L.load_fresh()
     catrole, known = L.load_roles()
-    n, per = 0, {}
+    allrows, per = [], {}
+    now = dt.datetime.now(dt.timezone.utc)
     for fh, s in srcs.items():                       # ключ источника = имя файла фида (hoff → hoff.xml.zip) и ключ реестра свежести
         z = os.path.join(L.FEEDS, f'{fh}.xml.zip')
         why = L.feed_block_reason(fresh, fh, os.path.exists(z) and zipfile.is_zipfile(z))
@@ -207,16 +210,42 @@ def _feeds_dry() -> int:
             print(f"{s['shop']}: источник заблокирован — {why}; строк города нет")
             continue
         offs, _ = L.parse_feed(z, catrole, known)
-        rows = rows_from_offers(offs, dt.datetime.now(dt.timezone.utc), srcs)
+        rows = rows_from_offers(offs, now, srcs)
         per[s['shop']] = {st: sum(1 for r in rows if r['state'] == st) for st in ('in_stock', 'out_of_stock')}
-        n += len(rows)
-    print(f'строк наличия по городу из фидов (сухо, без записи): {n} {per}')
+        allrows += rows
+    return allrows, per
+
+
+def _feeds_dry() -> int:
+    rows, per = _feed_rows()
+    print(f'строк наличия по городу из фидов (сухо, без записи): {len(rows)} {per}')
+    return 0
+
+
+def _feeds_apply(chunk: int = 5000) -> int:
+    """Запись строк из фидов — ТОЛЬКО в тестовый контейнер: имя задаётся SCOUT_PSQL_CONTAINER и не может быть боевым devdb
+    (миграцию и запись на devdb/прод включает директор по слову владельца)."""
+    box = os.environ.get('SCOUT_PSQL_CONTAINER') or ''
+    if not box or box == 'remlab-devdb':
+        print('СТОП: запись только в тестовый контейнер — задайте SCOUT_PSQL_CONTAINER (devdb и прод не пишу)')
+        return 2
+    rows, per = _feed_rows()
+    before = int(_run('select count(*) from product_city_availability;')[0][0])   # нет таблицы — ошибка: сперва миграция 020
+    for i in range(0, len(rows), chunk):
+        r = subprocess.run(PSQL, input=upsert_sql(rows[i:i + chunk]), capture_output=True, text=True)
+        if r.returncode:
+            print('ошибка записи:', r.stderr[-300:])
+            return 1
+    after = int(_run('select count(*) from product_city_availability;')[0][0])
+    print(f'записано: строк из фидов {len(rows)} {per}; в таблице было {before} стало {after}; новых {after - before}')
     return 0
 
 
 if __name__ == '__main__':
     if '--selftest' in sys.argv:
         sys.exit(_selftest())
+    if '--apply-feeds' in sys.argv:
+        sys.exit(_feeds_apply())
     if '--feeds' in sys.argv:
         sys.exit(_feeds_dry())
     if '--report' in sys.argv:

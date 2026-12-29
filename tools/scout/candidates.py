@@ -27,7 +27,7 @@ import bank_tiers as PT  # noqa: E402 — ОДИН resolver ступеней ц�
 import mesh_photo as MP  # noqa: E402 — ОДНО выражение показываемого адреса фото (HD, иначе image_url)
 import pool_gate as PG  # noqa: E402 — граница качества 0.65 включительно (план mesh-14)
 INDEX = os.path.join(HERE, 'candidates-index.json')
-PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
+PSQL = ['docker', 'exec', '-i', os.environ.get('SCOUT_PSQL_CONTAINER') or 'remlab-devdb', 'psql', '-U', 'remlab', '-d', 'remlab',
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
 MIN_QUALITY = PG.MIN_QUALITY   # граница — pool_gate (0.65 включительно, план mesh-14)
 

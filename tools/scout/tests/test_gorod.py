@@ -160,3 +160,19 @@ def test_с_городом_без_таблицы_отбор_падает_а_не
     monkeypatch.setattr(CA, 'table_exists', lambda db=None: False)
     with pytest.raises(CA.CityTableMissing):
         C.build('moskva')
+
+
+def test_запись_строк_города_только_в_тестовый_контейнер(monkeypatch, capsys):
+    """devdb и прод — по слову директора: без своего контейнера или на боевом имени запись отказывает до всякого чтения фидов."""
+    monkeypatch.setattr(CA, '_feed_rows', lambda: (_ for _ in ()).throw(AssertionError('фиды читать нельзя')))
+    monkeypatch.delenv('SCOUT_PSQL_CONTAINER', raising=False)
+    assert CA._feeds_apply() == 2
+    monkeypatch.setenv('SCOUT_PSQL_CONTAINER', 'remlab-devdb')
+    assert CA._feeds_apply() == 2
+    assert 'СТОП' in capsys.readouterr().out
+
+
+def test_контейнер_базы_берётся_из_окружения_по_умолчанию_devdb():
+    src = open(os.path.join(SCOUT, 'city_availability.py'), encoding='utf-8').read()
+    assert "os.environ.get('SCOUT_PSQL_CONTAINER') or 'remlab-devdb'" in src
+    assert "os.environ.get('SCOUT_PSQL_CONTAINER') or 'remlab-devdb'" in open(os.path.join(SCOUT, 'candidates.py'), encoding='utf-8').read()
