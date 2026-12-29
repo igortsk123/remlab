@@ -57,6 +57,7 @@ export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"
           </RowCard>
         ))}
       </div>
+      {feeds.length === 1 && <p className="mt-3 text-sm text-tertiary" data-testid="vtoroj-fid">Второй фид: не подключён</p>}
     </>
   );
 }

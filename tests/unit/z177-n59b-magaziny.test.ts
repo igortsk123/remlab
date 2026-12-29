@@ -333,6 +333,14 @@ describe("магазин → Фиды", () => {
     expect(h).toContain("Фид 2");
     expect(h).toContain("/admin/magaziny/103/fid/103-2");
   });
+  it("у магазина один фид — серая строка «Второй фид: не подключён» (макет v5, ничего не убирать); у двух фидов её нет", () => {
+    const one = html(createElement(FeedsList, { mid: HOFF, feeds: Z.fidy(HOFF) }));
+    expect(one).toContain("Второй фид: не подключён");
+    expect(one).toContain("text-tertiary");
+    const two = html(createElement(FeedsList, { mid: 103, feeds: Z.fidy(103) }));
+    expect(two).not.toContain("Второй фид");
+    expect(html(createElement(FeedsList, { mid: HOFF, feeds: [] }))).not.toContain("Второй фид");
+  });
   it("фидов нет — одна фраза", () => {
     expect(html(createElement(FeedsList, { mid: HOFF, feeds: [] }))).toContain("Фидов нет");
   });
