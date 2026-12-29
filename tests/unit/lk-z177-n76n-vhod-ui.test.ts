@@ -15,7 +15,7 @@ describe("Z177-n76н: форма входа — цели 44 и текст шаг
 
   it("шаг «код»: отсчёт обычным текстом (не блёклая неактивная кнопка), абзац отделён от заголовка, без «нажмите Start»", async () => {
     const src = await readFile(path.join(process.cwd(), "components/lk/LoginForm.tsx"), "utf8");
-    expect(src).toContain("Отправить код ещё раз можно через {wait} с");
+    expect(src).toContain("Отправить код ещё раз можно через {wait}&nbsp;с");
     expect(src).not.toContain("isDisabled={wait > 0");
     expect(src).toContain('<p className="mt-3 ');
     expect(src).toContain("код и кнопка входа уже ждут в чате");

@@ -264,7 +264,7 @@ export function LoginForm({ contact, botLink, admin = false, next = null }: { co
         {submit("Войти")}
         <div className="flex flex-col">
           {wait > 0 ? (
-            <p role="status" className="flex min-h-11 items-center justify-center text-sm text-secondary">Отправить код ещё раз можно через {wait} с</p>
+            <p role="status" className="flex min-h-11 items-center justify-center text-sm text-secondary">Отправить код ещё раз можно через {wait}&nbsp;с</p>
           ) : (
             <Button size="md" color="link-color" className="min-h-11 self-center" isDisabled={busy || blocked} onPress={() => void requestCode()}>
               Отправить код ещё раз
