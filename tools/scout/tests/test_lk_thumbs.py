@@ -221,5 +221,115 @@ check('план из базы — только чтение', 'begin read only' 
 src = open(os.path.join(SCOUT, 'lk_thumbs.py'), encoding='utf-8').read()
 check('в модуле нет записи в базу и на прод (rsync/scp/ssh)', not re.search(r'\b(rsync|scp|ssh)\b|insert into|update products', src))
 
+# ---- Z312: ночной шаг --tick ----
+import datetime  # noqa: E402
+
+T0 = datetime.datetime(2026, 12, 30, 2, 0, 0, tzinfo=datetime.timezone.utc)
+
+
+def day(n):
+    return T0 + datetime.timedelta(days=n)
+
+
+def tick(rows, d, fetch, n=0):
+    return LK.run(rows, d, fetch, pause=0, tick=True, now=day(n))
+
+
+good = png(700, 500)
+
+
+def boom(code):
+    def f(u):
+        raise LK.BadSource(code)
+    return f
+
+
+# новое → делаем; повтор → готовое пропускаем; смена фото + сбой → прежняя миниатюра держится, но не вечно
+d = tempfile.mkdtemp()
+r1 = [row('1:a', hd='https://x.ru/a', sha='S1')]
+res = tick(r1, d, lambda u: good, 0)
+check('tick: новый товар сделан', res.get('ok') == 1 and LK.load_manifest(d)['1:a']['st'] == 'ok', str(res))
+h_old = LK.load_manifest(d)['1:a']['h']
+res = tick(r1, d, boom('http500'), 1)
+check('tick: готовое пропущено, в сеть не ходим', res.get('propusk_gotovo') == 1 and 'ok' not in res, str(res))
+r2 = [row('1:a', hd='https://x.ru/a', sha='S2')]
+res = tick(r2, d, boom('http404'), 2)
+m = LK.load_manifest(d)['1:a']
+check('tick: фото сменилось, новое не открылось → прежняя миниатюра держится (stale), причина записана',
+      m['st'] == 'ok' and m['stale'] is True and m['h'] == h_old and 'http404' in m['why'] and res.get('ok_staroe') == 1
+      and all(os.path.exists(os.path.join(d, k, h_old + '.webp')) for k in 'sm'), str(m))
+res = tick(r2, d, boom('http404'), 3)
+check('tick: после сбоя 404 повтор не раньше чем через 7 суток', res.get('propusk_zhdet') == 1 and 'ok_staroe' not in res, str(res))
+res = tick(r2, d, boom('http404'), 9)
+check('tick: на 7-е сутки пробуем снова, держим прежнюю (ещё < 14 суток от успеха)', res.get('ok_staroe') == 1, str(res))
+res = tick(r2, d, boom('http404'), 16)
+m = LK.load_manifest(d)['1:a']
+check('tick: прежней > 14 суток — статус неудачи, не stale', m['st'] == 'ne_otkrylos' and not m.get('stale') and res.get('ne_otkrylos') == 1, str(m))
+res = tick(r2, d, lambda u: good, 30)
+m = LK.load_manifest(d)['1:a']
+check('tick: фото открылось — новая миниатюра, пометок нет', m['st'] == 'ok' and not m.get('stale') and 'why' not in m and m['h'] == LK.h12(good), str(m))
+
+# сроки повторов по причинам
+d = tempfile.mkdtemp()
+rw = [row('1:n', hd='https://x.ru/n'), row('1:t', hd='https://x.ru/t'), row('1:f', hd='https://x.ru/f')]
+res0 = tick(rw, d, boom('http404'), 0)
+check('tick: первый проход: все три пробуем и все не открылись', res0.get('ne_otkrylos') == 3, str(res0))
+seen = []
+
+
+def spy(u):
+    seen.append(u.rsplit('/', 1)[1])
+    raise LK.BadSource('http404')
+
+
+tick(rw, d, spy, 1)
+check('tick: через сутки 404 ждёт (7), 502/403 в этом тесте записаны как 404 — тоже ждут', seen == [], str(seen))
+man = LK.load_manifest(d)
+man['1:t']['why'] = 'hd:http502'
+man['1:f']['why'] = 'hd:http403|img:host_blok'
+LK.save_manifest(d, man)
+seen.clear()
+tick(rw, d, spy, 1.5)
+check('tick: через 1,5 суток 502 пробуем (сутки), 403 (3 суток) и 404 (7) — нет', seen == ['t'], str(seen))
+seen.clear()
+tick(rw, d, spy, 3.5)
+check('tick: через 3,5 суток — 403 (3 суток) да; 502, пробованный на 1,5 и теперь записанный как 404 (7 суток), и 404 — нет', sorted(set(seen)) == ['f'], str(seen))
+seen.clear()
+tick(rw, d, spy, 20)
+check('tick: через 20 суток все три', sorted(set(seen)) == ['f', 'n', 't'], str(seen))
+
+# пустой адрес: ждём, пока адрес появится
+d = tempfile.mkdtemp()
+tick([row('2:z')], d, boom('x'), 0)
+res = tick([row('2:z')], d, boom('x'), 5)
+check('tick: net_foto без адреса не дёргаем, пока адреса нет', res.get('propusk_zhdet') == 1 and LK.load_manifest(d)['2:z']['st'] == 'net_foto', str(res))
+res = tick([row('2:z', hd='https://x.ru/z')], d, lambda u: good, 5)
+check('tick: адрес появился — делаем в тот же день', res.get('ok') == 1, str(res))
+
+# ушедшие из плана остаются в манифесте, файлы целы, число в итоге
+res = tick([row('9:q', hd='https://x.ru/q')], d, lambda u: good, 6)
+man = LK.load_manifest(d)
+check('tick: товары вне плана — не удаляем, считаем (net_v_plane)', res.get('net_v_plane') == 1 and '2:z' in man and man['2:z']['st'] == 'ok'
+      and os.path.exists(os.path.join(d, 's', man['2:z']['h'] + '.webp')), str(res))
+
+# замок, соединения, пустой план
+d = tempfile.mkdtemp()
+with LK.tick_lock(d) as first:
+    with LK.tick_lock(d) as second:
+        check('tick: второй --tick на той же папке не стартует', first is True and second is False)
+with LK.tick_lock(d) as again:
+    check('tick: замок снят после выхода', again is True)
+try:
+    LK.run([], d, per_shop=5)
+    check('per_shop > 4 — отказ', False)
+except ValueError:
+    check('per_shop > 4 — отказ', True)
+check('rows_from_plan: как read_tsv', LK.rows_from_plan([['1:a', 'h', 'i', 's'], ['2:b', '', '', '']]) == [row('1:a', 'h', 'i', 's'), row('2:b')])
+sys.argv = ['lk_thumbs.py', '--tick', os.path.join(d, 'pusto.tsv'), '--out', d]
+open(os.path.join(d, 'pusto.tsv'), 'w').close()
+check('tick: пустой план — rc=1, манифест не тронут', LK.main() == 1 and not os.path.exists(os.path.join(d, LK.MANIFEST)))
+check('--tick не пишет в базу и не публикует: PLAN_SQL прежний, в модуле нет rm/unlink/remove файлов',
+      not re.search(r'os\.(remove|unlink|rmdir)|shutil\.rmtree', src))
+
 print('FAIL: ' + ', '.join(fails) if fails else 'ВСЁ ЗЕЛЁНОЕ')
 sys.exit(1 if fails else 0)

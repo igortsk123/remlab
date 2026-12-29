@@ -10,10 +10,19 @@
   python lk_thumbs.py --suho plan.tsv                      # сухо: кого, откуда, сколько по магазинам; ничего не скачивает и не пишет
   python lk_thumbs.py --obrazec 20 plan.tsv --out DIR      # скачать N картинок (по кругу по магазинам), 1 запрос в секунду
   python lk_thumbs.py --bulk plan.tsv --out DIR            # ПОЛНЫЙ проход (на cpu1 через heavy-slot, по слову директора)
+  python lk_thumbs.py --tick [plan.tsv] --out DIR          # НОЧНОЙ шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; план из базы (чтение) или TSV
   python lk_thumbs.py --selftest
 
+ЧТО ДЕЛАЕТ `--tick` (по умолчанию не запускается нигде — только руками или кроном по слову директора; на прод не пишет):
+  • новый товар (нет записи) и смена фото (`source_sha` другой) — делаем сразу; готовое (ok, файлы на месте, хеш тот же) — пропуск;
+  • не открылось — пробуем снова не каждую ночь, а по сроку от `at`: 404 — через 7 суток, 403/429/блок хоста — через 3, прочее (5xx, сеть) — через сутки;
+    `net_foto` из-за пустого адреса — только когда у товара адрес появился;
+  • сменилось фото, а новое не открылось — прежняя миниатюра остаётся 14 суток (`stale: true`, `popytka_at`, `why`), потом — статус неудачи;
+  • товары, которых больше нет в плане (ушли из наличия), в манифесте остаются; их число — `net_v_plane` в итоге; файлы не удаляются;
+  • один `--tick` на папку одновременно (замок `.lock`, снимается сам при выходе процесса).
+
 ВЫХОД (`--out`): `s/<h12>.webp` 96×72, `m/<h12>.webp` 320×240, `net-foto.svg` (заглушка), `manifest.json`
-  {sku: {h, src: hd|img, at, st: ok|net_foto|ne_otkrylos, sha, w, hh, bs, bm, why?, heavy?}}.
+  {sku: {h, src: hd|img, at, st: ok|net_foto|ne_otkrylos, sha, w, hh, bs, bm, why?, heavy?, stale?, popytka_at?}}.
 Правила: потолок файла 20 КБ (качество вниз 72→60→50→40, дальше — пометка heavy, файл всё равно кладётся); ≤4 соединения на
 магазин и пауза между запросами; адрес divan CDN (cdn*.divan.ru) пропускается — берём запасной `url_img` Гдеслон; 403/429 —
 пауза и пропуск адреса. Базу не меняет, на прод не пишет (выкладка — отдельным шагом по слову директора).
@@ -43,6 +52,9 @@ PER_SHOP = 4                   # соединений на магазин
 PAUSE = 0.25                   # пауза после запроса, сек (на нитку)
 BACKOFF = 60                   # пауза при 403/429, сек
 TIMEOUT = 25
+STALE_DAYS = 14                # `--tick`: прежняя миниатюра живёт столько, если новое фото не открылось
+RETRY_DAYS = {'http404': 7, 'http403': 3, 'http429': 3, 'host_blok': 3}   # `--tick`: через сколько суток пробовать неоткрывшееся снова
+RETRY_DEFAULT = 1              # прочие причины (5xx, сеть, не картинка) — через сутки
 MANIFEST = 'manifest.json'
 ZAGLUSHKA = 'net-foto.svg'
 ZAGLUSHKA_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="72" viewBox="0 0 96 72">'
@@ -101,6 +113,38 @@ def read_tsv(path: str) -> list[dict]:
                 continue
             rows.append({'sku': c[0], 'hd': c[1], 'img': c[2], 'sha': c[3] or None, 'shop': c[0].split(':')[0]})
     return rows
+
+
+def rows_from_plan(plan: list[list[str]]) -> list[dict]:
+    """Строки `plan_rows()` (sku, url_hd, url_img, source_sha) → словари, как у `read_tsv`."""
+    out = []
+    for c in plan:
+        c = (list(c) + ['', '', '', ''])[:4]
+        if c[0]:
+            out.append({'sku': c[0], 'hd': c[1], 'img': c[2], 'sha': c[3] or None, 'shop': c[0].split(':')[0]})
+    return out
+
+
+class tick_lock:
+    """Замок папки на время `--tick` (flock, снимается сам при выходе процесса, в том числе аварийном): второй `--tick` не мешает первому."""
+    def __init__(self, out: str):
+        self.path = os.path.join(out, '.lock')
+        self.f = None
+
+    def __enter__(self) -> bool:
+        import fcntl
+        self.f = open(self.path, 'a')
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            self.f.close()
+            self.f = None
+            return False
+
+    def __exit__(self, *exc) -> None:
+        if self.f:
+            self.f.close()
 
 
 def plan_rows() -> list[list[str]]:
@@ -249,8 +293,53 @@ def done_already(rec: dict | None, row: dict, out: str) -> bool:
     return all(os.path.exists(os.path.join(out, k, rec['h'] + '.webp')) for k in SIZES)
 
 
-def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pause: float = PAUSE, progress=None) -> dict:
-    """Весь проход: по магазинам параллельно, внутри магазина ≤ per_shop нитей и пауза после каждого запроса."""
+def _utc(s: str | None) -> datetime.datetime | None:
+    try:
+        return datetime.datetime.strptime(s or '', '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def nado_povtorit(rec: dict | None, row: dict, now: datetime.datetime) -> bool:
+    """`--tick`: пробовать ли товар сейчас, если он НЕ «готов» (`done_already` ложь). Нет записи / фото сменилось — да; иначе по давности последней
+    попытки и причине (`RETRY_DAYS`, прочее — сутки); пустой адрес — только когда адрес появился."""
+    if not rec:
+        return True
+    if row['sha'] and rec.get('sha') and rec['sha'] != row['sha'] and not rec.get('stale') and rec.get('st') == 'ok':
+        return True                                    # ok, но фото сменилось (нет ещё попытки на новом)
+    last = _utc(rec.get('popytka_at') or rec.get('at'))
+    why = rec.get('why') or ''
+    if rec.get('st') == 'net_foto' and why in ('net_adresa', 'adres_ne_goden'):
+        return bool(candidates(row['hd'], row['img']))
+    if rec.get('st') == 'ok' and not rec.get('stale'):
+        return True                                    # ok, но файла нет на диске (done_already ложь) — переделать
+    if last is None:
+        return True
+    codes = [w.split(':', 1)[-1] for w in why.split('|') if w] or ['']
+    days = min(RETRY_DAYS.get(c, RETRY_DEFAULT) for c in codes)
+    return (now - last).total_seconds() >= days * 86400
+
+
+def derzhat_staroe(prev: dict | None, new: dict, now: datetime.datetime, out: str) -> dict:
+    """`--tick`: новое фото не открылось, а прежняя миниатюра была и лежит на диске — оставляем её на `STALE_DAYS` суток от ЕЁ удачи.
+    Возврат: запись для манифеста (`stale: true`, `popytka_at`, `why` — причина последней неудачи)."""
+    if new.get('st') == 'ok' or not prev or prev.get('st') != 'ok' or not prev.get('h'):
+        return new
+    if not all(os.path.exists(os.path.join(out, k, prev['h'] + '.webp')) for k in SIZES):
+        return new
+    base = _utc(prev.get('at'))
+    if base is None or (now - base).total_seconds() >= STALE_DAYS * 86400:
+        return new
+    return {**prev, 'stale': True, 'popytka_at': new['at'], 'why': new.get('why', '')}
+
+
+def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pause: float = PAUSE, progress=None,
+        tick: bool = False, now: datetime.datetime | None = None) -> dict:
+    """Весь проход: по магазинам параллельно, внутри магазина ≤ per_shop нитей и пауза после каждого запроса.
+    `tick=True` (Z312): неоткрывшиеся — по сроку (`nado_povtorit`), прежняя миниатюра при сбое новой держится 14 суток (`derzhat_staroe`)."""
+    if not 1 <= per_shop <= PER_SHOP:
+        raise ValueError(f'per_shop 1…{PER_SHOP}')
+    now = now or datetime.datetime.now(datetime.timezone.utc)
     os.makedirs(out, exist_ok=True)
     write_atomic(os.path.join(out, ZAGLUSHKA), ZAGLUSHKA_SVG.encode('utf-8'))
     man = load_manifest(out)
@@ -259,19 +348,26 @@ def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pau
     cnt = collections.Counter()
     by_shop = collections.defaultdict(list)
     for r in rows:
-        if done_already(man.get(r['sku']), r, out):
+        rec = man.get(r['sku'])
+        if done_already(rec, r, out):
             cnt['propusk_gotovo'] += 1
+        elif tick and not nado_povtorit(rec, r, now):
+            cnt['propusk_zhdet'] += 1
         else:
             by_shop[r['shop']].append(r)
+    if tick:
+        cnt['net_v_plane'] = len(set(man) - {r['sku'] for r in rows})
 
     def one(r):
-        rec = build_one(r, out, fetch_fn, guard=guard)
+        rec = build_one(r, out, fetch_fn, now=now, guard=guard)
+        if tick:
+            rec = derzhat_staroe(man.get(r['sku']), rec, now, out)
         with lock:
             man[r['sku']] = rec
-            cnt[rec['st']] += 1
+            cnt['ok_staroe' if rec.get('stale') else rec['st']] += 1
             if rec.get('heavy'):
                 cnt['heavy'] += 1
-            n = sum(cnt[k] for k in ('ok', 'net_foto', 'ne_otkrylos'))
+            n = sum(cnt[k] for k in ('ok', 'ok_staroe', 'net_foto', 'ne_otkrylos'))
             if n % 500 == 0:
                 save_manifest(out, man)
                 if progress:
@@ -399,6 +495,8 @@ def main() -> int:
     ap.add_argument('--suho', action='store_true', help='сухо: без скачивания и записи')
     ap.add_argument('--obrazec', type=int, metavar='N', help='скачать N картинок (1 запрос в секунду)')
     ap.add_argument('--bulk', action='store_true', help='полный проход (по слову директора, cpu1 через heavy-slot)')
+    ap.add_argument('--tick', action='store_true', help='ночной шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; TSV не нужен — план из базы (чтение)')
+    ap.add_argument('--per-shop', type=int, default=PER_SHOP, metavar='N', help=f'соединений на магазин, 1…{PER_SHOP} (по умолчанию {PER_SHOP})')
     ap.add_argument('--out', default=os.path.expanduser('~/scout-scenes/lk-thumbs'))
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
@@ -407,6 +505,20 @@ def main() -> int:
     if a.plan:
         for r in plan_rows():
             print('\t'.join(r))
+        return 0
+    if not 1 <= a.per_shop <= PER_SHOP:
+        ap.error(f'--per-shop: от 1 до {PER_SHOP}')
+    if a.tick:
+        rows = read_tsv(a.tsv) if a.tsv else rows_from_plan(plan_rows())
+        if not rows:
+            print('[tick] план пуст — ничего не делаю (защита от пустого плана: базу не меняю, манифест не трогаю)')
+            return 1
+        os.makedirs(a.out, exist_ok=True)
+        with tick_lock(a.out) as got:
+            if not got:
+                print('[tick] уже идёт другой --tick на этой папке (замок .lock) — выхожу')
+                return 3
+            print(json.dumps(run(rows, a.out, per_shop=a.per_shop, tick=True, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
         return 0
     if not a.tsv:
         ap.error('нужен TSV (сделать: --plan > plan.tsv)')
@@ -419,9 +531,9 @@ def main() -> int:
             print(json.dumps(t, ensure_ascii=False))
         return 0
     if a.bulk:
-        print(json.dumps(run(rows, a.out, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
+        print(json.dumps(run(rows, a.out, per_shop=a.per_shop, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
         return 0
-    ap.error('укажите режим: --suho, --obrazec N или --bulk')
+    ap.error('укажите режим: --suho, --obrazec N, --bulk или --tick')
 
 
 if __name__ == '__main__':
