@@ -107,6 +107,7 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
         s = P[(y >= i / R['sloev']) & (y < (i + 1) / R['sloev']), 2]
         sloi.append(None if len(s) < R['sloj_min_tochek'] else float((np.percentile(s, q1) - np.percentile(s, q0)) * 100 / karta[2]))
     est = [(i, g) for i, g in enumerate(sloi) if g is not None]
+    est_staryj = list(est)                                       # клин против каталожной глубины — как судило прежнее правило (нужно, чтобы формула не сняла брак в «годна»)
     svoya = None
     if formula is not None and est:                              # клин — от СВОЕЙ типичной глубины модели (медиана слоёв), не от каталожной: каталожная может быть из среднего по типу
         svoya = float(np.median([g for _, g in est]))
@@ -139,6 +140,15 @@ def proverit(V: np.ndarray, F: np.ndarray, karta_sm, rol: str | None, R: dict | 
         why.append(f'зад не сплошной: стенка у задней плоскости занимает {100 * zad:.0f} % (нужно не меньше {100 * R["zad_zapolnenie_min"]:.0f} %) — дыра или выступ')
     if verh < R['verh_zapolnenie_min']:
         why.append(f'крыша не сплошная или перекошена: у верхней плоскости и на ровных площадках {100 * verh:.0f} % (нужно не меньше {100 * R["verh_zapolnenie_min"]:.0f} %)')
+    if formula is not None and not why:                          # формула брак в «годна» не переводит (a5 29.12): прежний размерный брак (глубина вне допуска каталога, клин против каталожной глубины) → «проверить человеком»
+        staroe = []
+        if abs(otkl[2]) > R['gabarit_dopusk']:
+            staroe.append(f'глубина модели {model[2]:.0f} см против {karta[2]:.0f} см каталога ({100 * otkl[2]:+.0f} %, допуск {100 * R["gabarit_dopusk"]:.0f} %)')
+        hud_s = min(est_staryj, key=lambda t: t[1]) if est_staryj else None
+        if hud_s is not None and hud_s[1] < R['sloj_glubina_min']:
+            staroe.append(f'клин против каталожной глубины: слой {hud_s[0] + 1} из {R["sloev"]} — доля {hud_s[1]:.2f} (нужно не меньше {R["sloj_glubina_min"]:.2f})')
+        if staroe:
+            why.append('прежнее правило ставило бы брак по размеру (' + '; '.join(staroe) + ') — размер сам «годна» не ставит, решают другие проверки или человек')
     if why:
         out['ok'] = False
         out['prichina'] = (BRAK if formula is None else HUMAN_FORMA) + ': ' + '; '.join(why)

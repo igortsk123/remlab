@@ -424,6 +424,7 @@ def plan(v, card_cm, role='', force_level=False, stretch_limit=STRETCH_LIMIT, f=
             from tools.scout.konveyer import razmer_osi as RO     # ленивый импорт: ручной запуск файла из папки scout формулу не включает
             s, info = RO.masshtaby(s, formula, dims_source)
             rep['формула'] = info
+            rep['прежняя_растяжка_макс_%'] = round(100 * float(np.abs(ratio - 1).max()))      # что дало бы прежнее правило: брак «формула не превращает в годна» (Z267, a5 29.12)
             rep['растяжка_макс_%'] = round(max(abs(x) for _, x in RO.mera_sudimyh(info['otkloneniya'], formula)))
             stretch_limit = 1e9
         else:

@@ -141,11 +141,12 @@ def test_glubina_ne_brakuetsya_a_podgonyaetsya(tmp_path, stend):
     """Модель глубже нужного на 40 % (при Ш и В верных нужна глубина 0,5, у модели 0,7): сжатие глубины −28,6 % в пределах 40 % — встаёт ровно по карточке, «прошла», слова «брак» нет."""
     stend('диван', [200, 90, 100])
     rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
-    assert rez.status == 'proshla', rez.prichina
     assert rez.chisla['gabarit_sm'] == pytest.approx([200.0, 90.0, 100.0], abs=0.6)         # глубину подогнали под 100 см
     f = rez.chisla['formula_razmerov']
     assert f['glubina']['podgonyat'] is True and f['glubina']['zhelaemaya_pct'] == pytest.approx(-28.6, abs=0.2)
-    assert 'брак' not in rez.prichina.lower() and rez.chisla['razmery_polosa'] == 'godna'
+    # a5 29.12: прежнее правило тут ставило брак по размеру (глубина −29 % против каталога) → формула «годна» не ставит, только «проверить человеком»
+    assert rez.status == 'ne_proshla' and 'проверить человеком' in rez.prichina and 'прежнее правило' in rez.prichina, rez.prichina
+    assert not rez.prichina.startswith('брак') and 'брак:' not in rez.prichina and rez.chisla['razmery_polosa'] == 'glazom'
 
 
 def test_glubina_za_predelom_cheloveku_bez_braka(tmp_path, stend):
@@ -162,9 +163,9 @@ def test_glubina_za_predelom_cheloveku_bez_braka(tmp_path, stend):
 def test_glubina_iz_tipa_ne_podgonyaetsya_i_ne_zhaluetsya(tmp_path, stend):
     stend('диван', [200, 90, 100], dims_source='prior:3')
     rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
-    assert rez.status == 'proshla', rez.prichina
     f = rez.chisla['formula_razmerov']['glubina']
-    assert f['iz_tipa'] is True and f['podgonyat'] is False and f['chelovek'] is False
+    assert f['iz_tipa'] is True and f['podgonyat'] is False and f['chelovek'] is False       # сама формула глубину не судит и не подгоняет…
+    assert rez.status == 'ne_proshla' and 'прежнее правило' in rez.prichina, rez.prichina    # …но прежнее правило ставило брак по размеру → минимум «проверить человеком», не «годна» (a5 29.12)
     assert rez.chisla['gabarit_sm'][2] == pytest.approx(140.0, abs=0.6)                      # 0,7 × масштаб Ш и В (2): к карточке (100 см) не тянули
 
 
@@ -224,7 +225,10 @@ def test_korpus_dopusk_gabarita_po_glubine_ne_sudit(tmp_path):
     bez = FRZ.proverit(v, f, [200, 100, 50], 'тумба')
     s_f = FRZ.proverit(v, f, [200, 100, 50], 'тумба', formula=vkl())
     assert bez['ok'] is False and any('глубина' in p for p in bez['prichina'].split(';'))
-    assert s_f['ok'] is True and not s_f['prichina']
+    assert s_f['ok'] is False and s_f['prichina'].startswith(FRZ.HUMAN_FORMA) and 'прежнее правило' in s_f['prichina']      # прежний брак формула в «годна» не переводит (a5 29.12)
+    v2 = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.5)
+    ok = FRZ.proverit(v2, f, [200, 100, 50], 'тумба', formula=vkl())
+    assert ok['ok'] is True and not ok['prichina']                                                                       # прежнего брака нет — формула ничего не добавляет
 
 
 # ── mesh_rovno_razmer.plan/apply и splyushch ─────────────────────────────────────────────────────────────────────
@@ -246,10 +250,43 @@ def test_splyushch_formula_glubinu_ne_flagit():
     s_f = SP.izmerit(v, [200, 100, 50], 'тумба', formula=vkl(), dims_source='scrape')
     assert bez['status'] == 'ne_proshla' and 'splyushchivanie' in bez['prichina']
     assert s_f['status'] == 'ne_proshla' and 'до подгонки' in s_f['prichina'] and 'брак' not in s_f['prichina'].lower()        # глубина 0,3 → нужно +67 % > 40 %: человеку
-    assert SP.izmerit(v, [200, 100, 50], 'тумба', formula=vkl(), dims_source='prior:2')['status'] == 'proshla'              # глубина из среднего по типу: не жалуемся и не подгоняем
+    r_p = SP.izmerit(v, [200, 100, 50], 'тумба', formula=vkl(), dims_source='prior:2')                                      # глубина из среднего по типу: формула не жалуется и не подгоняет,
+    assert r_p['status'] == 'ne_proshla' and 'прежнее правило' in r_p['prichina']                                          # но прежний брак «годна» не становится (a5 29.12)
     v2 = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.45)
     assert SP.izmerit(v2, [200, 100, 50], 'тумба', formula=vkl(), dims_source='scrape')['status'] == 'proshla'              # +11 % по глубине — подгоняется
     assert SP.izmerit(v2, [200, 100, 50], 'тумба')['status'] == 'proshla'                                                   # и прежней мерой (≤ 20 %) годна: формула не ужесточает
+
+
+# ── правило a5 29.12 (Astra п.5, ADR-0578): формула никогда не переводит прежний размерный брак в «годна» ──────────
+@pytest.mark.parametrize('p,staroe,ozhid', [('', True, 'glazom'), ('', False, ''), ('glazom', True, 'glazom'), ('glazom', False, 'glazom')])
+def test_staroe_brak_minimum_tablica(p, staroe, ozhid):
+    r, t = RO.staroe_brak_minimum(p, 'своя причина' if p else '', staroe, 'прежнее правило: тест')
+    assert r == ozhid
+    if staroe and not p:
+        assert t.startswith(RO.HUMAN) and 'прежнее правило: тест' in t and 'брак:' not in t       # причина — размер, слово брак окончательным не звучит
+    if p:
+        assert t == 'своя причина'
+
+
+def test_pravilo_zapisano_v_fajle_pravil():
+    assert RO.pravila()['staroe_brak_minimum'] == 'chelovek' and RO.pravila()['vkl'] is False
+
+
+def test_postavka_ne_menyaet_godnu_na_prezhnij_brak(tmp_path, stend):
+    """Шаг «форма-постановка»: Ш и В в допуске, глубина −29 % подогнана; прежнее правило ставило брак по растяжке → полоса «glazom» (не «godna»), модель при этом поставлена и подогнана."""
+    stend('диван', [200, 90, 100])
+    rez = _run(_tovar(tmp_path, (1.0, 0.45, 0.7)), tmp_path, vkl())
+    assert rez.chisla['staroe_pravilo']['zhel_pct'] and rez.chisla['razmery_polosa'] == 'glazom'
+    assert os.path.isfile(rez.vyhod['glb_forma'])
+    # то же без прежнего брака: глубина 0,45 вместо нужных 0,5 → оба правила согласны, «годна»
+    ok = _run(_tovar(tmp_path, (1.0, 0.45, 0.45)), tmp_path, vkl())
+    assert ok.status == 'proshla' and ok.chisla['razmery_polosa'] == 'godna', ok.prichina
+
+
+def test_plan_otdaet_prezhnyuyu_rastyazhku(tmp_path):
+    v = np.array([[x, y, z] for x in (-.5, .5) for y in (-.5, .5) for z in (-.5, .5)], float) * (2.0, 1.0, 0.7)
+    M, shift, rep, why = RR.plan(v, [200, 100, 100], 'диван', formula=vkl(), dims_source='scrape')
+    assert not why and rep['прежняя_растяжка_макс_%'] > 20 and 'формула' in rep               # прежнее правило здесь ставило бы брак: вызывающий его не теряет
 
 
 # ── конфиги: формула нигде не включена ──────────────────────────────────────────────────────────────────────────

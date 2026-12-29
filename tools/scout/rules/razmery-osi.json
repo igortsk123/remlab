@@ -9,6 +9,8 @@
   "glubina_podgonka_max": 0.40,
   "glubina_iz_tipa": ["prior"],
   "glubina_bez_istochnika": "ne_podgonyat",
+  "staroe_brak_minimum": "chelovek",
+  "_staroe_brak": "a5 29.12 (Astra п.5, ADR-0578, итог Z268): формула НИКОГДА не переводит прежний размерный брак в годна — только снимает до «проверить человеком» (причина: размер); годна ставят другие проверки формы/цвета/текстуры или человек. Правило в коде постоянное (razmer_osi.staroe_brak_minimum), ключ — для чтения человеком и теста.",
   "_glubina": "Глубина не судится и не бракуется: подгоняется под карточку, если нужная растяжка относительно среднего масштаба судимых осей ≤ glubina_podgonka_max; больше — модель ставится без подгонки глубины, причина «проверить человеком до подгонки» (не брак, не платная переделка). Глубина из среднего по типу (dims_source содержит любую из glubina_iz_tipa) — автоподгонка запрещена; нет dims_source в карточке — по glubina_bez_istochnika (ne_podgonyat | podgonyat).",
   "korpus_sloj_otnositelno": "svoya_glubina_modeli",
   "korpus_sploshchen_min": 0.60,

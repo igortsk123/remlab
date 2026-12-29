@@ -129,3 +129,11 @@ def prigovor(ot: dict, gl: dict | None, RO: dict) -> tuple[str, str]:
     if gl and gl.get('chelovek'):
         text.append(f'{HUMAN}: {gl["prichina"]}')
     return ('glazom', ' · '.join(text)) if text else ('', '')
+
+
+def staroe_brak_minimum(p: str, t: str, staroe_brak: bool, t_staroe: str = '') -> tuple[str, str]:
+    """Правило a5 (Astra п.5, ADR-0578, 29.12): формула размеров НИКОГДА не переводит прежний размерный «брак» в «годна». Она его только снимает до «проверить человеком» (причина — размер);
+    «годна» ставят другие проверки формы/цвета/текстуры или человек. p — приговор формулы ('' | 'glazom'), staroe_brak — прежнее правило поставило бы брак по размеру."""
+    if p or not staroe_brak:
+        return p, t                                   # уже «проверить человеком» или прежнего брака не было
+    return 'glazom', f'{HUMAN}: {t_staroe or "прежнее правило ставило брак по размеру"} — размер сам «годна» не ставит, решают другие проверки формы/цвета/текстуры или человек (ADR-0578)'

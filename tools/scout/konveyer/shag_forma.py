@@ -498,6 +498,10 @@ def _vypolnit(glb_syroy: str, rgba: str, dst: str, kar: dict, R: dict, force_lev
         if formula is not None and rep.get('формула'):                                            # приговор по формуле: только «проверить человеком», брака и отказа нет
             chisla['formula_razmerov'] = rep['формула']
             p_f, t_f = RO.prigovor(rep['формула']['otkloneniya'], rep['формула']['glubina'], formula)
+            staroe = pct if (kar.get('os_tolshchiny') is not None and iskaz) else rep.get('прежняя_растяжка_макс_%')       # что дало бы прежнее правило (по лицу, если толщину назначили мы)
+            lim = 100 * R['rastyazhka_peredelka']
+            p_f, t_f = RO.staroe_brak_minimum(p_f, t_f, staroe is not None and staroe > lim,
+                                              f'прежнее правило: растяжка {staroe:g} % > {lim:g} % — брак по размеру')       # формула брак в «годна» не переводит (a5 29.12)
             if p_f:
                 glazom.append(t_f)
             pct = None

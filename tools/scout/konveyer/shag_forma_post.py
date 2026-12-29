@@ -71,6 +71,7 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
         s = masshtaby(gab, card_sm)
         otkaz = None
         formula = None
+        staroe = None
         if R is not None:
             ro = RO.iz_nastroek(R)
             sr0 = float(np.exp(np.log(s).mean()))
@@ -79,6 +80,7 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
             prich = None
             if RO.vkl(ro):                                   # формула Z267: судим Ш и В, глубину подгоняем (≤ 40 %) или оставляем своей; приговор — в `proverka_razmerov`
                 s_f, formula = RO.masshtaby(s, ro, dims_source)
+                staroe = {'zhel_pct': list(zhel), 'ostanovka': bool(ostanovka_po_razmeru(h))}      # что судило бы прежнее правило: формула брак в «годна» не переводит (a5 29.12)
                 zhel = formula['otkloneniya']['ot_srednego_pct']
                 if ostanovka_po_razmeru(h):
                     prich = 'постановка остановилась по размеру: карточка к модели не ложится'
@@ -108,6 +110,7 @@ def postavit(glb_syroy: str, dst: str, h: dict, card_sm, R: dict | None = None, 
         out['rastyazhka_otkazana'] = otkaz
     if formula:
         out['formula_razmerov'] = formula                         # оба расчёта (от среднего и от карточки), судьба глубины: читает `proverka_razmerov`
+        out['staroe_pravilo'] = staroe
     return out
 
 
@@ -228,6 +231,16 @@ def proverka_razmerov(dst: str, card, kar: dict, chisla: dict, polosa: str, why:
         chisla['forma_razmery'] = {k: frz[k] for k in ('primenimo', 'ok', 'chisla')}
     if RO.vkl(ro):
         p, tekst = prigovor_po_formule(formula, frz, ro)
+        st = chisla.get('staroe_pravilo') or {}                                      # прежнее правило поставило бы размерный брак → формула «годна» не ставит, минимум «проверить человеком»
+        brak_pct = 100 * float((R or {}).get('post_rastyazhka_brak', RASTYAZHKA_BRAK))
+        zh = [float(x) for x in (st.get('zhel_pct') or [])]
+        if st.get('ostanovka'):
+            t_st = 'прежнее правило: постановка остановилась по размеру — карточка к модели не ложится, брак'
+        elif zh and max(abs(x) for x in zh) > brak_pct:
+            t_st = f'прежнее правило: растяжка оси {max(zh, key=abs):+.0f} % больше допуска {brak_pct:g} % — брак по размеру'
+        else:
+            t_st = ''
+        p, tekst = RO.staroe_brak_minimum(p, tekst, bool(t_st), t_st)
         chisla['razmery_polosa'] = p or 'godna'
         if p:
             return ('glazom' if polosa == 'godna' else polosa), (why + ' · ' if why else '') + tekst

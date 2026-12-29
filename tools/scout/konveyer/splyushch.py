@@ -118,6 +118,8 @@ def izmerit(v, card_whd_cm, role='', faces=None, porog=POROG, yaw='avto', formul
         gl = RO.glubina(ot, formula, RO.glubina_iz_tipa(dims_source, formula))
         chisla['formula_razmerov'] = {'otkloneniya': ot, 'glubina': gl}
         p, tekst = RO.prigovor(ot, gl, formula)
+        p, tekst = RO.staroe_brak_minimum(p, tekst, abs(float(dev[i])) > porog,                    # формула брак в «годна» не переводит (a5 29.12)
+                                          f'прежнее правило: по оси {OSI[i]} {chisla["max_pct"]:g} % > {100 * porog:g} % — брак по размеру')
         if p:
             return {'status': NE_PROSHLA, 'prichina': f'splyushchivanie: {tekst}', 'chisla': chisla}
         return {'status': PROSHLA, 'prichina': '', 'chisla': chisla}
