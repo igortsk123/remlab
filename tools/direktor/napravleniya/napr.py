@@ -149,6 +149,15 @@ def zhurnal_put(n):
     return os.path.join(okr('NAPR_ZHURNAL', HERE), f'{n}-perepiska.jsonl')
 
 
+def zhurnal_objekt(ln):
+    """Строка журнала → dict; не json или не объект (5, null, [..], обрыв) → None: одна битая строка не роняет разбор остальных."""
+    try:
+        e = json.loads(ln)
+    except ValueError:
+        return None
+    return e if isinstance(e, dict) else None
+
+
 def zhurnal_dopisat(n, zapis):
     zapis = dict(zapis, t=seychas())
     with open(zhurnal_put(n), 'a', encoding='utf-8') as f:
@@ -168,11 +177,9 @@ def nomer_soobscheniya(n):
     k = 0
     try:
         for ln in open(zhurnal_put(n), encoding='utf-8'):
-            try:
-                if json.loads(ln).get('kto') == 'direktor':
-                    k += 1
-            except ValueError:
-                pass
+            e = zhurnal_objekt(ln)
+            if e and e.get('kto') == 'direktor':
+                k += 1
     except OSError:
         pass
     return k + 1
@@ -256,11 +263,8 @@ def zhurnal_est_k(n, k):
     """В журнале уже есть отправка директора №k (значит № потрачен и повторная запись его не удвоит)."""
     try:
         for ln in open(zhurnal_put(n), encoding='utf-8'):
-            try:
-                z = json.loads(ln)
-            except ValueError:
-                continue
-            if z.get('kto') == 'direktor' and z.get('k') == k:
+            z = zhurnal_objekt(ln)
+            if z and z.get('kto') == 'direktor' and z.get('k') == k:
                 return True
     except OSError:
         pass
@@ -563,9 +567,8 @@ def cmd_neprinyatye(args):
         dostavleno, prinyato = {}, set()
         try:
             for ln in open(zhurnal_put(r['n']), encoding='utf-8'):
-                try:
-                    z = json.loads(ln)
-                except ValueError:
+                z = zhurnal_objekt(ln)
+                if not z:
                     continue
                 if z.get('kto') == 'direktor' and z.get('itog') == 'dostavleno':
                     dostavleno[str(z.get('k'))] = z.get('t', '')
@@ -632,11 +635,8 @@ def otvechal_li(n, s):
     try:
         with open(zhurnal_put(n), encoding='utf-8') as f:
             for ln in f:
-                try:
-                    e = json.loads(ln)
-                except ValueError:
-                    continue
-                if e.get('kuda') == 'vladelec' and e.get('itog') == 'dostavleno' and str(e.get('t', '')) >= s:
+                e = zhurnal_objekt(ln)
+                if e and e.get('kuda') == 'vladelec' and e.get('itog') == 'dostavleno' and str(e.get('t', '')) >= s:
                     return True
     except FileNotFoundError:
         return False
@@ -682,8 +682,10 @@ def cmd_napomni(args):
     for imya in sorted(os.listdir(vhod_papka())) if os.path.isdir(vhod_papka()) else []:
         put = os.path.join(vhod_papka(), imya)
         z = vhod_chitat(put)
-        t = vremya_razbor(z.get('vremya')) if z else None
-        if not z or t is None or (z.get('napomneno_ved') and z.get('napomneno_dir')):
+        if not isinstance(z, dict) or not all(z.get(k) for k in ('n', 'chat', 'msg')):     # битая запись входа: пропускаем, остальные слова не страдают
+            continue
+        t = vremya_razbor(z.get('vremya'))
+        if t is None or (z.get('napomneno_ved') and z.get('napomneno_dir')):
             continue
         chasy = (teper - t).total_seconds() / 3600
         if chasy < chasov or chasy > okno or otvechal_li(z['n'], z['vremya']) is not False:
