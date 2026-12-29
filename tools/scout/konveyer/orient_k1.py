@@ -19,8 +19,12 @@
   K1_KORPUS_FOTO_PROVEREN=1 — допущение «сторона фото = +Z» (Z252, риск 1: проверено на Hunyuan, у к1 другая нейросеть) проверено ГЛАЗОМ
                               на одном шкафу к1; без него даже уверенная форма уходит человеку (`k1_ne_proveren_glazom`).
 
+  K1_KORPUS_ZAPIS=1        — разрешение на запись `--apply` (Z314 п.5, просмотр a9): без него `--apply` отказывает, случайный запуск в живой среде не пишет.
+
   cd <копия> && ~/venvs/scout/bin/python -B -m tools.scout.konveyer.orient_k1 --sklad <склад k1> [--nomer 93965:…] [--out F.json] [--apply]
-Без `--apply` в БД и на диск (orientation/v1) не пишет, только печатает таблицу. `--apply` — только по слову директора."""
+Без `--apply` в БД и на диск (orientation/v1) не пишет, прод не читает, печатает таблицу; сторож поворота в сухом режиме НЕ проверяется — строка «можно»
+помечена «⚠ сторож не проверялся». С `--apply` сторож смотрит прод (`published_orient`), а если прод не прочитан — прежние решения БД (один запрос
+`state_index` на весь склад). `--apply` — только по слову директора."""
 from __future__ import annotations
 
 import argparse
@@ -31,6 +35,7 @@ import sys
 
 RUBILNIK = 'K1_KORPUS_GUARD'
 RUBILNIK_GLAZ = 'K1_KORPUS_FOTO_PROVEREN'
+RUBILNIK_ZAPIS = 'K1_KORPUS_ZAPIS'
 ORIGIN = 'konveyer-'
 SCOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 
@@ -52,13 +57,15 @@ def _ow():
     return OW, KP
 
 
-def _stroka(rk, sku, role, status, source, privyazka, prichina, res=None) -> dict:
-    return {'rk': rk, 'sku': sku, 'role': role, 'status': status, 'source': source, 'privyazka': privyazka, 'prichina': prichina, 'res': res}
+def _stroka(rk, sku, role, status, source, privyazka, prichina, res=None, storozh='') -> dict:
+    return {'rk': rk, 'sku': sku, 'role': role, 'status': status, 'source': source, 'privyazka': privyazka, 'prichina': prichina, 'res': res,
+            'storozh': storozh}      # storozh: 'proveren' | 'ne_proveryalsya' (сухо: ни прод, ни БД не читали) | '' (до сторожа не дошли)
 
 
-def reshit(man: dict, glb: str, *, env=None, svidetel=None, published=None, old=None, sha16=None) -> dict:
-    """Решение ориентации по ОДНОЙ модели склада k1 → строка {rk, sku, role, status, source, privyazka: 'mozhno'|'ne_stavit'|'ne_nuzhno', prichina, res}.
-    Без записи (запись — `zapisat`). `svidetel(res, glb)` — подмена `korpus_witness` для тестов; `published`/`old` — для сторожа поворота."""
+def reshit(man: dict, glb: str, *, env=None, svidetel=None, published=None, old=None, meta=None, sha16=None) -> dict:
+    """Решение ориентации по ОДНОЙ модели склада k1 → строка {rk, sku, role, status, source, privyazka: 'mozhno'|'ne_stavit'|'ne_nuzhno', prichina, res, storozh}.
+    Без записи (запись — `zapisat`). `svidetel(res, glb)` — подмена `korpus_witness` для тестов. Сторож поворота: `published` — прод (`published_orient`),
+    `old` — прежнее решение БД этой модели, `meta` — весь `state_index()[2]` (одним запросом на склад; `old` берётся из него по `rk`)."""
     sku, role = man.get('sku') or '?', (man.get('role') or '?')
     if not vklyuchen(env):
         return _stroka(None, sku, role, 'vyklyucheno', '', 'ne_nuzhno', f'рубильник {RUBILNIK} не 1 — шаг ничего не делает')
@@ -78,6 +85,9 @@ def reshit(man: dict, glb: str, *, env=None, svidetel=None, published=None, old=
     # k1 стоит прямо (генератор отдаёт стоймя), перед по фото — сторона +Z файла, как у «сырого» пути каскада: R — поворот на 180° вокруг вертикали
     res['legacy_front_yaw'], res['up_tilt_deg'] = OW.front_yaw_from_R(OW.RAW_UPRIGHT_R)
     res['glb_sha'] = man.get('glb_sha256') or ''
+    if old is None and meta is not None:
+        old = meta.get(rk)
+    storozh = 'proveren' if (published is not None or meta is not None or old is not None) else 'ne_proveryalsya'
     try:
         kp = (svidetel or OW.korpus_witness)(res, glb)
         new = OW.apply_korpus(res, kp)
@@ -96,18 +106,22 @@ def reshit(man: dict, glb: str, *, env=None, svidetel=None, published=None, old=
                        f'форма уверена (перед = сторона фото), но допущение «фото = +Z» для к1 глазом не проверено ({RUBILNIK_GLAZ}≠1) — человек', new)
     new = OW.yaw_guard(new, rk, published, old)
     if new.get('status') != 'auto_resolved':
-        return _stroka(rk, sku, role, new['status'], new.get('source') or 'yaw_change_guard', 'ne_stavit', 'сторож поворота: решение меняет опубликованный перед — человек', new)
-    return _stroka(rk, sku, role, 'auto_resolved', new['source'], 'mozhno', 'форма уверена, перед = сторона фото, допущение проверено глазом', new)
+        return _stroka(rk, sku, role, new['status'], new.get('source') or 'yaw_change_guard', 'ne_stavit', 'сторож поворота: решение меняет опубликованный перед — человек', new, storozh)
+    return _stroka(rk, sku, role, 'auto_resolved', new['source'], 'mozhno',
+                   'форма уверена, перед = сторона фото, допущение проверено глазом' + ('' if storozh == 'proveren' else '; ⚠ сторож поворота НЕ проверялся (сухо: прод и БД не читаем)'),
+                   new, storozh)
 
 
-def zapisat(stroka: dict, *, store=None) -> bool:
+def zapisat(stroka: dict, *, store=None, meta=None) -> bool:
     """Запись решения в `orientation_state` (+ файл orientation/v1) тем же путём, что каскад. Решённое человеком не трогаем.
-    Пишет только строки с решением `res` (не «не корпус»/«выключено»). `store` — подмена для тестов."""
+    Пишет только строки с решением `res` (не «не корпус»/«выключено»). `store` — подмена для тестов; `meta` — `state_index()[2]`, уже прочитанный
+    на весь склад (нет — читаем сами, один запрос на вызов)."""
     if not stroka.get('res') or not stroka.get('rk'):
         return False
     OW, _KP = _ow()
     if store is None:       # боевой путь: решение человека в БД не затираем (в тесте `store` подменён и БД не читается)
-        meta = OW.state_index()[2]
+        if meta is None:
+            meta = OW.state_index()[2]
         if (meta.get(stroka['rk']) or ('',))[0] == 'human_resolved':
             return False
     (store or OW.store)(stroka['rk'], stroka['sku'], stroka['res'])
@@ -138,17 +152,25 @@ def main(argv=None) -> int:
     if not vklyuchen():
         print(f'[orient_k1] рубильник {RUBILNIK}≠1 — шаг выключен, ничего не делаю')
         return 0
+    if a.apply and os.environ.get(RUBILNIK_ZAPIS, '') != '1':
+        print(f'[orient_k1] --apply отказ: запись в БД разрешена только при {RUBILNIK_ZAPIS}=1 (по слову директора); ничего не записано')
+        return 2
     modeli = sklad_modeli(a.sklad, set(a.nomer or []))
     if not modeli:
         print('[orient_k1] в складе нет моделей k1 (или номер не найден)')
         return 1
     OW, _KP = _ow()
-    pub = OW.published_orient() if a.apply else None     # сторож поворота: без --apply прод не читаем (сухо — только форма)
+    pub = meta = None
+    if a.apply:      # сторож поворота: прод и решения БД читаем ОДИН раз на весь склад (не на каждую модель)
+        pub = OW.published_orient()
+        meta = OW.state_index()[2]
+    else:
+        print('[orient_k1] сухо: прод и БД не читаем — сторож опубликованного поворота НЕ проверялся (строки «можно» с пометкой ⚠)')
     rows, n = [], {}
     for man, glb in modeli:
-        r = reshit(man, glb, published=pub, old=None)
+        r = reshit(man, glb, published=pub, meta=meta)
         if a.apply and r.get('rk'):
-            r['zapisano'] = zapisat(r)
+            r['zapisano'] = zapisat(r, meta=meta)
         rows.append(r)
         n[r['status']] = n.get(r['status'], 0) + 1
         print(f"  {r['sku']} ({r['role']}): {r['status']} [{r['source'] or '-'}] привязка: {'можно' if r['privyazka'] == 'mozhno' else 'не ставить' if r['privyazka'] == 'ne_stavit' else 'не нужна'} — {r['prichina']}", flush=True)

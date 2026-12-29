@@ -82,12 +82,10 @@ def pick_current(gens: list[dict]) -> dict | None:
 
 def revision_status(existing_status: str | None, existing_current: str | None,
                     new_current: str | None, new_status: str, origin: str | None = None) -> str:
-    """Человеческий статус переживает прогон ТОЛЬКО для того же поколения. Мост конвейера (`origin` `konveyer-*`): записанное в манифесте `accepted` не перезаписывает
-    любой другой статус той же текущей модели (отзыв «принято», Z208 №2) — только ключ моста, прочие происхождения как раньше."""
+    """Человеческий статус (`HUMAN_STATUSES`: owner_reject, replace_needed) переживает прогон ТОЛЬКО для того же поколения. Всё остальное (generated, stale,
+    failed…) `accepted` из манифеста моста к1 перезаписывает: принятие человеком не должно зависнуть на машинном статусе (Z314 п.2, просмотр a9 №7).
+    `origin` оставлен в сигнатуре для вызывающих, на результат не влияет."""
     if existing_status in HUMAN_STATUSES and existing_current and existing_current == new_current:
-        return existing_status
-    if str(origin or '').startswith('konveyer-') and new_status == 'accepted' and existing_status not in (None, 'accepted') \
-            and existing_current and existing_current == new_current:
         return existing_status
     return new_status
 
@@ -204,11 +202,7 @@ def _revision_upsert(rk, sku, sha16, glb_sha, status, manifest, variant, current
         "  and asset_revisions.current_generation_key is not null "
         "  and asset_revisions.current_generation_key = excluded.current_generation_key "
         "  then asset_revisions.status "
-        # мост к1: `accepted` из манифеста не перезаписывает иной статус той же текущей модели (зеркало `revision_status`, Z208 №2)
-        "  when excluded.origin like 'konveyer-%' and excluded.status = 'accepted' and asset_revisions.status <> 'accepted' "
-        "  and asset_revisions.current_generation_key is not null "
-        "  and asset_revisions.current_generation_key = excluded.current_generation_key "
-        "  then asset_revisions.status else excluded.status end;")
+        "  else excluded.status end;")
 
 
 def main() -> None:
@@ -277,7 +271,9 @@ def _selftest() -> int:
     cases_k1 = [  # (статус в БД, текущее в БД, новое текущее, происхождение) → ожидание при `accepted` в манифесте
         ('replace_needed', 'g1', 'g1', 'konveyer-k1', 'replace_needed'),   # отзыв живёт
         ('owner_reject', 'g1', 'g1', 'konveyer-k1', 'owner_reject'),
-        ('failed', 'g1', 'g1', 'konveyer-k1', 'failed'),                   # иной статус той же модели `accepted` из манифеста не затирает
+        ('failed', 'g1', 'g1', 'konveyer-k1', 'accepted'),                 # машинный статус принятие человеком не блокирует (Z314 п.2)
+        ('generated', 'g1', 'g1', 'konveyer-k1', 'accepted'),              # в БД generated, в манифесте accepted → accepted
+        ('stale', 'g1', 'g1', 'konveyer-k1', 'accepted'),
         ('failed', 'g1', 'g1', 'salad-pilot', 'accepted'),                 # прочие происхождения — как раньше
         ('failed', 'g1', 'g2', 'konveyer-k1', 'accepted'),                 # новая модель — чистый лист
         ('accepted', 'g1', 'g1', 'konveyer-k1', 'accepted'),
@@ -286,8 +282,9 @@ def _selftest() -> int:
     for es, ec, nc, org, want in cases_k1:
         if revision_status(es, ec, nc, 'accepted', org) != want:
             bad += 1; print(f'  FAIL revision_status к1 {es},{ec},{nc},{org}: ожидалось {want}')
-    if "like 'konveyer-%'" not in build_sql([], []) + _revision_upsert('r', 's', 'h', None, 'accepted', {}, None, None):
-        bad += 1; print('  FAIL _revision_upsert: нет защиты статуса моста к1')
+    up = build_sql([], []) + _revision_upsert('r', 's', 'h', None, 'accepted', {}, None, None)
+    if "like 'konveyer-%'" in up or "'owner_reject','replace_needed'" not in up:
+        bad += 1; print('  FAIL _revision_upsert: защищены должны быть ТОЛЬКО человеческие статусы, без особой ветки моста к1')
     k1 = {**a, 'revision_key': revision_key('x', 's', 'k1v1'), 'sku': 'x', 'sha16': 's', 'seed': 0,
           'glb_sha': 'aaaaaaaaaaaaaaaa', 'job_id': 'j', 'path': '/p', 'glb_bytes': 1, 'glb_mtime': 1.0, 'machine_verdict': None, 'manifest': {},
           'pipeline': 'k1v1', 'origin': 'konveyer-k1', 'status': 'accepted'}

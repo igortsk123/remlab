@@ -96,6 +96,24 @@ def test_сторож_опубликованного_поворота():
     assert O.reshit(man(), glb('+z'), env=ON_GLAZ, published=pub0, sha16=SHA)['status'] == 'auto_resolved'
 
 
+def test_сторож_без_прода_смотрит_прежнее_решение_БД():
+    """Z314 п.1: прод не прочитан (published=None) — сравниваем с прежним решением БД (old/meta); раньше old не передавался и сторож молчал."""
+    rk = f'{SKU}|{SHA}|{OW.CONTRACT}'
+    for kw in ({'old': ('auto_resolved', {'legacy_front_yaw': 180})}, {'meta': {rk: ('human_resolved', {'legacy_front_yaw': 180})}}):
+        r = O.reshit(man(), glb('+z'), env=ON_GLAZ, published=None, sha16=SHA, **kw)
+        assert (r['status'], r['source'], r['privyazka'], r['storozh']) == ('review_pending', 'yaw_change_guard', 'ne_stavit', 'proveren'), kw
+    same = O.reshit(man(), glb('+z'), env=ON_GLAZ, sha16=SHA, meta={rk: ('auto_resolved', {'legacy_front_yaw': 0})})
+    assert same['status'] == 'auto_resolved' and same['storozh'] == 'proveren' and '⚠' not in same['prichina']
+    nov = O.reshit(man(), glb('+z'), env=ON_GLAZ, sha16=SHA, meta={})            # БД прочитана, записи нет — сравнивать не с чем, но сторож отработал
+    assert nov['status'] == 'auto_resolved' and nov['storozh'] == 'proveren'
+
+
+def test_сухо_сторож_не_проверялся_и_это_видно():
+    r = O.reshit(man(), glb('+z'), env=ON_GLAZ, sha16=SHA)
+    assert (r['status'], r['privyazka'], r['storozh']) == ('auto_resolved', 'mozhno', 'ne_proveryalsya')
+    assert 'сторож поворота НЕ проверялся' in r['prichina']
+
+
 def test_сбой_свидетеля_не_валит_шаг():
     def boom(res, g):
         raise RuntimeError('рендер упал')
@@ -115,6 +133,52 @@ def test_запись_решение_человека_не_затирается(
     assert O.zapisat(O.reshit(man(role='диван'), glb('+z'), env=ON_GLAZ, sha16=SHA)) is False      # нечего писать
 
 
+def _sklad2(name):
+    base = os.path.join(TMP, name)
+    for i, sku in enumerate((SKU, '93965:111')):
+        sk = os.path.join(base, sku.replace(':', '_'), f'k1-{i}')
+        os.makedirs(sk)
+        shutil.copy(glb('+z'), os.path.join(sk, 'model.glb'))
+        import json
+        json.dump(man(sku=sku), open(os.path.join(sk, 'manifest.json'), 'w', encoding='utf-8'))
+    return base
+
+
+def test_apply_без_ключа_записи_отказ(monkeypatch, capsys):
+    base = _sklad2('sklad-bez-klyucha')
+    boom = lambda *a, **k: (_ for _ in ()).throw(AssertionError('без K1_KORPUS_ZAPIS нельзя ни читать, ни писать'))     # noqa: E731
+    for f in ('store', 'state_index', 'published_orient'):
+        monkeypatch.setattr(OW, f, boom)
+    for k, v in ON_GLAZ.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv(O.RUBILNIK_ZAPIS, raising=False)
+    assert O.main(['--sklad', base, '--apply']) == 2
+    assert 'отказ' in capsys.readouterr().out
+
+
+def test_apply_читает_БД_один_раз_и_сторож_работает_без_прода(monkeypatch, capsys):
+    """Z314 п.1+п.4: на весь склад ОДИН state_index; прод не прочитан (None) → сторож по прежнему решению БД: перед меняется → review_pending."""
+    base = _sklad2('sklad-apply')
+    rk0 = None
+    calls, got = [], []
+    sha0 = OW._sha16(os.path.join(base, SKU.replace(':', '_'), 'k1-0', 'model.glb'))
+    rk0 = f'{SKU}|{sha0}|{OW.CONTRACT}'
+    monkeypatch.setattr(OW, 'published_orient', lambda: None)
+    def idx():
+        calls.append(1)
+        return set(), None, {rk0: ('auto_resolved', {'legacy_front_yaw': 180})}
+    monkeypatch.setattr(OW, 'state_index', idx)
+    monkeypatch.setattr(OW, 'store', lambda rk, sku, res, *a, **k: got.append((sku, res['status'], res['source'])))
+    for k, v in {**ON_GLAZ, O.RUBILNIK_ZAPIS: '1'}.items():
+        monkeypatch.setenv(k, v)
+    assert O.main(['--sklad', base, '--apply']) == 0
+    assert len(calls) == 1, 'state_index на каждую модель — сотни запросов на большом складе'
+    by = dict((s, (st, so)) for s, st, so in got)
+    assert by[SKU] == ('review_pending', 'yaw_change_guard')        # прежнее решение БД 180, новое 0 → сторож остановил
+    assert by['93965:111'][0] == 'auto_resolved'                     # записи БД нет — сравнивать не с чем
+    assert 'ЗАПИСЬ' in capsys.readouterr().out
+
+
 def test_main_без_apply_в_бд_не_пишет(monkeypatch, capsys):
     sk = os.path.join(TMP, 'sklad', SKU.replace(':', '_'), 'k1-abc')
     os.makedirs(sk)
@@ -128,6 +192,7 @@ def test_main_без_apply_в_бд_не_пишет(monkeypatch, capsys):
     assert O.main(['--sklad', os.path.join(TMP, 'sklad'), '--out', os.path.join(TMP, 'o.json')]) == 0
     out = capsys.readouterr().out
     assert 'auto_resolved' in out and 'привязка: можно' in out and 'в БД не писал' in out
+    assert 'сторож опубликованного поворота НЕ проверялся' in out and 'сторож поворота НЕ проверялся' in out
     assert json.load(open(os.path.join(TMP, 'o.json')))[0]['status'] == 'auto_resolved'
     assert O.main(['--sklad', os.path.join(TMP, 'sklad'), '--nomer', '1:1']) == 1                   # такого номера нет
     monkeypatch.delenv(O.RUBILNIK)
