@@ -76,7 +76,7 @@ describe("шапка /try: вошедший не видит «Войти в ка
   it("вошёл — «В кабинет» на «Задания» (вход привёл бы обратно на /try); не вошёл — «Войти в кабинет» на /lk/vhod, как было", () => {
     expect(shell).toMatch(/signedIn \? <Link[^>]*href="\/lk\/zadaniya" data-testid="trial-cabinet-in"/);
     expect(shell).toMatch(/!signedIn \? <Link[^>]*href="\/lk\/vhod" data-testid="trial-cabinet"/);
-    expect(page).toContain("signedIn={actor !== null}");
+    expect(page).toContain("signedIn={actor !== null || stopped}");   // Z177-n44: агент остановленной компании тоже вошёл — «В кабинет» (кабинет ему открыт на чтение)
   });
   it("обе надписи на обоих языках", async () => {
     const { textOf } = await import("@/lib/trial/i18n");
