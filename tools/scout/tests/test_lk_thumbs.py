@@ -219,7 +219,11 @@ check('TSV: два товара, пустой sha — None, магазин из 
       len(r) == 2 and r[1]['sha'] is None and r[0]['shop'] == '99272' and r[1]['hd'] == '', str(r))
 check('план из базы — только чтение', 'begin read only' in LK.PLAN_SQL and not re.search(r'\b(insert|update|delete|drop|alter)\b', LK.PLAN_SQL, re.I))
 src = open(os.path.join(SCOUT, 'lk_thumbs.py'), encoding='utf-8').read()
-check('в модуле нет записи в базу и на прод (rsync/scp/ssh)', not re.search(r'\b(rsync|scp|ssh)\b|insert into|update products', src))
+_code = src[src.index('import argparse'):]
+_pub = _code[_code.index('# ---------- выкладка на сайт (Z343)'):_code.index('# ---------- сухой режим и образец')]
+_rest = '\n'.join(ln for ln in _code.replace(_pub, '').splitlines() if "'--publish'" not in ln)
+check('в модуле нет записи в базу и на прод (rsync/scp/ssh) — вне блока --publish (Z343), там только rsync, без scp',
+      not re.search(r'\b(rsync|scp|ssh)\b|insert into|update products', _rest) and not re.search(r'\bscp\b|insert into|update products', _pub))
 
 # ---- Z312: ночной шаг --tick ----
 import datetime  # noqa: E402
@@ -330,6 +334,94 @@ open(os.path.join(d, 'pusto.tsv'), 'w').close()
 check('tick: пустой план — rc=1, манифест не тронут', LK.main() == 1 and not os.path.exists(os.path.join(d, LK.MANIFEST)))
 check('--tick не пишет в базу и не публикует: PLAN_SQL прежний, в модуле нет rm/unlink/remove файлов',
       not re.search(r'os\.(remove|unlink|rmdir)|shutil\.rmtree', src))
+
+# ---------- Z343: --publish (рубильник ВЫКЛ, rsync без удаления) ----------
+import contextlib  # noqa: E402
+import subprocess  # noqa: E402
+
+
+def mk_out(ok_files=True, zaglushka=True, manifest=True):
+    d = tempfile.mkdtemp()
+    for k in ('s', 'm'):
+        os.makedirs(os.path.join(d, k))
+        if ok_files:
+            open(os.path.join(d, k, 'aaa.webp'), 'wb').write(b'x')
+    if zaglushka:
+        open(os.path.join(d, LK.ZAGLUSHKA), 'w').write('<svg/>')
+    if manifest:
+        LK.save_manifest(d, {'1:a': {'h': 'aaa', 'st': 'ok'}, '1:b': {'st': 'ne_otkrylos', 'why': 'http404'}})
+    return d
+
+
+def rules_file(val):
+    p = os.path.join(tempfile.mkdtemp(), 'lk-thumbs.json')
+    open(p, 'w').write(val if isinstance(val, str) else json.dumps(val))
+    return p
+
+
+class Rs:
+    """Подставной subprocess.run: запоминает команды, отдаёт заданный код."""
+    def __init__(self, rc=0, out='Number of regular files transferred: 1,234\nTotal transferred file size: 10,485,760 bytes\n', err=''):
+        self.calls, self.rc, self.out, self.err = [], rc, out, err
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, self.rc, self.out, self.err)
+
+
+def run_publish(d, rules, suho=False, rs=None):
+    rs = rs or Rs()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = LK.publish(d, suho=suho, rules=rules, run_fn=rs)
+    return rc, rs, buf.getvalue()
+
+
+check('publish: рубильник — только `true`; нет файла, «true» строкой, false, битый JSON, не словарь — выключено',
+      not LK.publish_on('/нет/такого.json') and not LK.publish_on(rules_file({'publish': 'true'})) and not LK.publish_on(rules_file({'publish': False}))
+      and not LK.publish_on(rules_file('{битый')) and not LK.publish_on(rules_file('[]')) and not LK.publish_on(rules_file({}))
+      and LK.publish_on(rules_file({'publish': True})))
+real = json.load(open(LK.RULES, encoding='utf-8'))
+check('publish: в репозитории rules/lk-thumbs.json — publish=false (включает директор отдельным словом)', real.get('publish') is False and not LK.publish_on())
+
+d = mk_out()
+rc, rs, text = run_publish(d, rules_file({'publish': False}))
+check('publish: рубильник выключен — код 2, rsync не вызван', rc == 2 and rs.calls == [] and 'выключено' in text, text)
+rc, rs, text = run_publish(d, rules_file({'publish': True}))
+cmd = rs.calls[0] if rs.calls else []
+check('publish: включено — rsync -a, без удаления и без -n, манифест/замок/part не едут, источник со слешем, адрес прод-папки',
+      rc == 0 and cmd[:2] == ['rsync', '-a'] and not any('delete' in c for c in cmd) and '-n' not in cmd
+      and all(x in cmd for x in (LK.MANIFEST, '.lock', '*.part')) and cmd[-2] == d + '/' and cmd[-1] == LK.PUBLISH_DEST
+      and LK.PUBLISH_DEST.endswith('/opt/remlab/test/lk-thumbs/'), str(cmd))
+check('publish: итоговая строка — файлов 1,234 и 10,0 МБ', 'файлов 1,234' in text and '10.0 МБ' in text, text)
+rc, rs, text = run_publish(d, rules_file({'publish': False}), suho=True)
+check('publish --suho: рубильник не нужен, rsync -n (ничего не пишет), «ушло бы»', rc == 0 and '-n' in rs.calls[0] and 'ушло бы' in text, str(rs.calls))
+rc, rs, text = run_publish(d, rules_file({'publish': True}), rs=Rs(rc=23, err='boom'))
+check('publish: rsync упал — его код наружу и причина строкой', rc == 23 and 'boom' in text, text)
+
+on = rules_file({'publish': True})
+for name, bad, want in (('нет файла готового товара', mk_out(ok_files=False), 'нет файлов готовых товаров'),
+                        ('нет заглушки', mk_out(zaglushka=False), 'нет заглушки'),
+                        ('пустой манифест', mk_out(manifest=False), 'манифест пуст')):
+    rc, rs, text = run_publish(bad, on)
+    check(f'publish: {name} — стоп (код 4), rsync не вызван', rc == 4 and rs.calls == [] and want in text, text)
+d = mk_out()
+open(os.path.join(d, 's', 'bbb.webp.1.2.part'), 'w').close()
+rc, rs, text = run_publish(d, on)
+check('publish: недописанный *.part — стоп (идёт проход)', rc == 4 and rs.calls == [] and '.part' in text, text)
+d = mk_out()
+with LK.tick_lock(d) as held:
+    rc, rs, text = run_publish(d, on)
+check('publish: идёт --tick (замок) — стоп', held is True and rc == 4 and rs.calls == [] and 'замок' in text, text)
+rc, rs, text = run_publish(os.path.join(d, 'нет'), on)
+check('publish: нет папки — код 4', rc == 4 and rs.calls == [])
+
+d = mk_out()
+sys.argv = ['lk_thumbs.py', '--publish', '--out', d]
+with contextlib.redirect_stdout(io.StringIO()):
+    rc_main = LK.main()
+check('publish: через main() с боевым rules/lk-thumbs.json (publish=false) — код 2, ничего не выложено', rc_main == 2)
+check('publish: в модуле нет флага удаления rsync', "'--delete" not in src and '"--delete' not in src)
 
 print('FAIL: ' + ', '.join(fails) if fails else 'ВСЁ ЗЕЛЁНОЕ')
 sys.exit(1 if fails else 0)

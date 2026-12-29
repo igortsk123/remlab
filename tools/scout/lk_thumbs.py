@@ -11,7 +11,12 @@
   python lk_thumbs.py --obrazec 20 plan.tsv --out DIR      # скачать N картинок (по кругу по магазинам), 1 запрос в секунду
   python lk_thumbs.py --bulk plan.tsv --out DIR            # ПОЛНЫЙ проход (на cpu1 через heavy-slot, по слову директора)
   python lk_thumbs.py --tick [plan.tsv] --out DIR          # НОЧНОЙ шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; план из базы (чтение) или TSV
+  python lk_thumbs.py --publish [--suho] --out DIR         # ВЫКЛАДКА на сайт (Z343): только при publish=true в rules/lk-thumbs.json (включает директор); --suho — проверка и счёт без записи
   python lk_thumbs.py --selftest
+
+ЧТО ДЕЛАЕТ `--publish`: проверяет папку (манифест, файлы готовых товаров, заглушка, нет `*.part` и идущего `--tick`) и делает `rsync -a` в /opt/remlab/test/lk-thumbs/
+  БЕЗ удаления; `manifest.json`, `.lock`, `*.part` не едут. Рубильник выключен — код 2, ничего не пишет; проблема папки — код 4. Базу и Caddy не трогает;
+  ЛК сам по себе ничего не покажет, пока в снимок не вложат `thumb_url`. Перед первой выкладкой нужен блок Caddy `/test/lk-thumbs/*` (Z340 §3, кнопка владельца).
 
 ЧТО ДЕЛАЕТ `--tick` (по умолчанию не запускается нигде — только руками или кроном по слову директора; на прод не пишет):
   • новый товар (нет записи) и смена фото (`source_sha` другой) — делаем сразу; готовое (ok, файлы на месте, хеш тот же) — пропуск;
@@ -34,6 +39,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -386,6 +392,68 @@ def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pau
     return dict(cnt)
 
 
+# ---------- выкладка на сайт (Z343) ----------
+RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'lk-thumbs.json')
+PUBLISH_DEST = 'root@89.167.127.0:/opt/remlab/test/lk-thumbs/'
+PUBLISH_SSH = 'ssh -p 22222 -o BatchMode=yes -o ConnectTimeout=20'   # тот же канал и ключ, что у постеров (mesh_audit_sync.py)
+
+
+def publish_on(path: str = RULES) -> bool:
+    """Рубильник `publish` в rules/lk-thumbs.json: включает ТОЛЬКО директор; нет файла, не читается или не `true` — выключено."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f).get('publish') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def publish_problems(out: str) -> list[str]:
+    """Что мешает выкладке (пусто — можно): манифест, все файлы готовых товаров на месте, заглушка, нет недописанных `*.part` и идущего `--tick`."""
+    man = load_manifest(out)
+    hs = sorted({r['h'] for r in man.values() if isinstance(r, dict) and r.get('st') == 'ok' and r.get('h')})
+    if not hs:
+        return ['манифест пуст или в нём нет готовых миниатюр (st=ok)']
+    miss = [f'{k}/{h}.webp' for h in hs for k in SIZES if not os.path.exists(os.path.join(out, k, h + '.webp'))]
+    res = []
+    if miss:
+        res.append(f'нет файлов готовых товаров: {len(miss)} (например {", ".join(miss[:3])})')
+    if not os.path.exists(os.path.join(out, ZAGLUSHKA)):
+        res.append(f'нет заглушки {ZAGLUSHKA}')
+    part = [n for d in ('', *SIZES) if os.path.isdir(os.path.join(out, d)) for n in os.listdir(os.path.join(out, d)) if n.endswith('.part')]
+    if part:
+        res.append(f'недописанные файлы *.part: {len(part)} — идёт проход')
+    with tick_lock(out) as got:
+        if not got:
+            res.append('идёт --tick (замок .lock)')
+    return res
+
+
+def publish(out: str, suho: bool = False, dest: str = PUBLISH_DEST, rules: str = RULES, run_fn=subprocess.run) -> int:
+    """`rsync -a` без удаления: файлы только добавляются; manifest.json и служебное не едут. `suho` — `rsync -n`, ничего не пишет.
+    Коды: 0 — готово, 2 — рубильник выключен, 4 — выкладке мешает проблема из publish_problems, иначе код rsync."""
+    if not suho and not publish_on(rules):
+        print('[publish] выключено (rules/lk-thumbs.json: publish ≠ true) — ничего не пишу; проверка без записи: --publish --suho')
+        return 2
+    if not os.path.isdir(out):
+        print(f'[publish] нет папки {out}')
+        return 4
+    problems = publish_problems(out)
+    if problems:
+        print('[publish] стоп, не выкладываю: ' + '; '.join(problems))
+        return 4
+    cmd = ['rsync', '-a', '--stats', '--exclude', MANIFEST, '--exclude', '.lock', '--exclude', '*.part'] + (['-n'] if suho else []) \
+        + ['-e', PUBLISH_SSH, out.rstrip('/') + '/', dest]
+    r = run_fn(cmd, capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0:
+        print(f'[publish] rsync rc={r.returncode}: {(r.stderr or "").strip()[-200:]}')
+        return r.returncode
+    n = re.search(r'files transferred: ([\d,]+)', r.stdout or '')
+    b = re.search(r'Total transferred file size: ([\d,]+)', r.stdout or '')
+    print(f'[publish] {"сухо (ничего не записано), ушло бы" if suho else "выложено"}: файлов {n.group(1) if n else "?"}, '
+          f'{round(int(b.group(1).replace(",", "")) / 1048576, 1) if b else "?"} МБ → {dest}')
+    return 0
+
+
 # ---------- сухой режим и образец ----------
 def suho(rows: list[dict]) -> dict:
     """Что сделал бы проход: по магазинам — товаров, откуда адрес, без адреса, с адресом divan CDN. Без сети и записи."""
@@ -496,6 +564,7 @@ def main() -> int:
     ap.add_argument('--obrazec', type=int, metavar='N', help='скачать N картинок (1 запрос в секунду)')
     ap.add_argument('--bulk', action='store_true', help='полный проход (по слову директора, cpu1 через heavy-slot)')
     ap.add_argument('--tick', action='store_true', help='ночной шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; TSV не нужен — план из базы (чтение)')
+    ap.add_argument('--publish', action='store_true', help='выкладка папки --out на сайт (Z343): rsync без удаления; нужен рубильник publish=true в rules/lk-thumbs.json (включает директор); с --suho — проверка без записи')
     ap.add_argument('--per-shop', type=int, default=PER_SHOP, metavar='N', help=f'соединений на магазин, 1…{PER_SHOP} (по умолчанию {PER_SHOP})')
     ap.add_argument('--out', default=os.path.expanduser('~/scout-scenes/lk-thumbs'))
     ap.add_argument('--selftest', action='store_true')
@@ -508,6 +577,8 @@ def main() -> int:
         return 0
     if not 1 <= a.per_shop <= PER_SHOP:
         ap.error(f'--per-shop: от 1 до {PER_SHOP}')
+    if a.publish:
+        return publish(a.out, suho=a.suho)
     if a.tick:
         rows = read_tsv(a.tsv) if a.tsv else rows_from_plan(plan_rows())
         if not rows:
