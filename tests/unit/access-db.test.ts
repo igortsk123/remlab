@@ -184,6 +184,12 @@ describe.skipIf(!URL)("агент компании и права — Z177 зон
     expect((await L.ak.apiKeyOwner(company.key))?.staffId).toBeNull();
     const act = await L.actor.actorFromApiKey(apiReq(key));
     expect("actor" in act && [act.actor.role, act.actor.staffId, act.actor.canApi, act.actor.via]).toEqual(["agent", ag, true, "api_key"]);
+    // Z177 n35: остаток — только ключу компании; агенту 403 forbidden_perm, ключ компании — 200 с числами
+    const lim = await L.apiLimit.GET(apiReq(key));
+    expect([lim.status, ((await lim.json()) as { error?: string }).error]).toEqual([403, "forbidden_perm"]);
+    const limC = await L.apiLimit.GET(apiReq(company.key));
+    expect(limC.status).toBe(200);
+    expect(typeof ((await limC.json()) as { remaining?: unknown }).remaining).toBe("number");
     const actC = await L.actor.actorFromApiKey(apiReq(company.key));
     expect("actor" in actC && [actC.actor.role, actC.actor.staffId]).toEqual(["company_key", null]);
     const list = (await L.keys.lkKeys(p.id))!.keys;

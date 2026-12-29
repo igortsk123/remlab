@@ -35,6 +35,8 @@ export function useTrialJob(id: string): { state: JobState; offline: boolean; re
       const res = await fetch(`/api/trial/${encodeURIComponent(id)}${keyQuery()}`, { cache: "no-store" });
       if (res.status === 404) { setState({ kind: "missing" }); next = null; }
       else if (res.status === 410) { setState({ kind: "expired" }); next = null; }
+      // Z177 n31б (a6): ссылка агента без сеанса кабинета (TRY_LOGIN=1) — 401 login_required: ведём на вход и обратно на свою ссылку (`/try/<id>/open`), а не «Нет связи с сервером»
+      else if (res.status === 401) { next = null; window.location.replace(`/lk/vhod?next=${encodeURIComponent(`/try/${id}/open`)}`); }
       else if (!res.ok) throw new Error(String(res.status));
       else {
         const body = (await res.json()) as { job?: unknown };
