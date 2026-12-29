@@ -62,6 +62,8 @@ export const magazin = z.object({
   /** Фид отдал 0 офферов или активных товаров 0 (c3 § 5). У h-f-l.ru: «Давно не обновлялся» + `pusto` — экран показывает оба. */
   pusto: z.boolean(),
   fidov: z.number().int(),
+  /** Строка «Второй фид: не подключён»: у магазина один фид (c3: у divan.ru один фид за всю историю); два и больше — false. */
+  vtoroj_fid_ne_podklyuchen: z.boolean(),
   /** Адрес магазина для «Сайт ↗». */
   ssylka_sait: z.string().nullable(),
 });
@@ -83,6 +85,8 @@ export const itogFida = z.enum(["ok", "shrunk", "stale", "empty", "net_zapuskov"
 export type ItogFida = z.infer<typeof itogFida>;
 
 export const fid = z.object({
+  /** Откуда фид: «Гдеслон», «свой загрузчик (advcake)»; `null` — снимок не сказал. Адрес файла (с ключом в пути) наружу не отдаём. */
+  istochnik: z.string().nullable(),
   /** Устойчивый номер фида внутри магазина; сейчас у каждого магазина один фид — `<mid>-1`. */
   id: z.string(),
   /** Адрес файла фида; снимок его не отдаёт — `null` (экран пишет «<домен>/…»). */
@@ -120,7 +124,7 @@ export const fid = z.object({
 });
 export type Fid = z.infer<typeof fid>;
 
-export const fidyOtvet = z.object({ svezhest, fidy: z.array(fid) });
+export const fidyOtvet = z.object({ svezhest, /** Сколько фидов у магазина и «второй не подключён» (то же, что в списке магазинов). */ fidov: z.number().int(), vtoroj_fid_ne_podklyuchen: z.boolean(), fidy: z.array(fid) });
 export type FidyOtvet = z.infer<typeof fidyOtvet>;
 
 // ── Товары ──────────────────────────────────────────────────────────────────
@@ -267,6 +271,8 @@ export const snimokMagazin = z.object({
   model_prinyato: z.number().int().nullable().default(null),
   pusto: z.boolean().default(false),
   fidov: z.number().default(1),
+  /** Список фидов магазина (c3): источник и состояние файла; адрес с ключом наружу не отдаём. */
+  fidy_spisok: z.array(z.object({ fid: z.string().optional(), istochnik: z.string().nullable().optional() }).passthrough()).default([]),
   zapuskov: z.number().default(0),
   posledniy_zapusk: snimokZapusk.nullable().default(null),
 });

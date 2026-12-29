@@ -64,7 +64,7 @@ export async function handleFidy(req: Request, midStr: string, d: Deps = {}): Pr
   try {
     const f = await magazinOf(d, midStr);
     if (!f) return notFoundJson();
-    const body: FidyOtvet = { svezhest: svezhestOf(f.snimok.sdelano, undefined, nowOf(d)), fidy: [buildFid(f.m, f.snimok.fidy[String(f.m.mid)] ?? [], f.snimok)] };
+    const body: FidyOtvet = { svezhest: svezhestOf(f.snimok.sdelano, undefined, nowOf(d)), fidov: f.m.fidov, vtoroj_fid_ne_podklyuchen: f.m.fidov < 2, fidy: [buildFid(f.m, f.snimok.fidy[String(f.m.mid)] ?? [], f.snimok)] };
     return json(body);
   } catch {
     return serverError();

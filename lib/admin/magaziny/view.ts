@@ -80,6 +80,7 @@ export function mapMagazin(m: SnimokMagazin): Magazin {
     status: m.status === "ok" && m.pusto ? "Пусто" : STATUS_OF[m.status],
     pusto: m.pusto,
     fidov: m.fidov,
+    vtoroj_fid_ne_podklyuchen: m.fidov < 2,
     ssylka_sait: `https://${m.magazin}`,
   };
 }
@@ -129,6 +130,7 @@ export function buildFid(m: SnimokMagazin, runs: SnimokZapusk[], shapka?: Pick<S
   const uspeshnyj = obn ? runs.find((r) => toIso(r.vremya) === obn) : undefined;
   return {
     id: fidIdOf(m.mid),
+    istochnik: (m.fidy_spisok[0]?.istochnik as string | null | undefined) ?? null,
     url: null,
     zagruzhen: toIso(last?.vremya),
     poslednij_uspeshnyj: { kogda: obn, prinyato: uspeshnyj ? uspeshnyj.prinyato : null },
