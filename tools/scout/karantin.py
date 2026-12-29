@@ -165,9 +165,16 @@ def _dolya(rows, f) -> float | None:
 
 
 def mediana_otseva(pary: list[tuple[int, int]]) -> float | None:
-    """Обычная доля читаемых: медиана accepted/raw по прошлым успешным прогонам магазина (список (raw, accepted)). Мало данных (< 5) — None."""
+    """Обычная доля читаемых: медиана accepted/raw по прошлым успешным прогонам магазина (список (raw, accepted), СВЕЖИЕ ПЕРВЫМИ). Мало данных (< 5) — None.
+    Магазин сменил режим насовсем (был нечитаемый → стал читаемый, как mid 109882 с 05.12: 111 прогонов с 0, потом 1887) — медиана месяц держится на старом.
+    Два свежих успешных прогона совпадают между собой (±0,01), но не с медианой → норма = свежая доля. Повреждённые/частичные прогоны в `ok` не попадают."""
     xs = [a / r for r, a in pary if r and r > 0 and a is not None]
-    return float(statistics.median(xs)) if len(xs) >= 5 else None
+    if len(xs) < 5:
+        return None
+    med = float(statistics.median(xs))
+    if abs(xs[0] - med) > 0.05 and abs(xs[0] - xs[1]) <= 0.01:
+        return float(xs[0])
+    return med
 
 
 def podryad_chastichnyh(verdikty_novye_pervye: list[str]) -> int:
