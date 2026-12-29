@@ -907,7 +907,7 @@ def test_main_snimok_pishet_tolko_snimki_ni_odnogo_soobshcheniya(tmp_path, monke
     sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
     assert O.main(['--snimok']) == 0
     assert 'снимок: 3 окон' in capsys.readouterr().out
-    assert not any('send-keys' in k or 'printf' in k for k in calls) and not (tmp_path / 'st.json').exists()      # «сухой» круг: никому не пишем, состояние пинков не трогаем
+    assert not any('send-keys' in k or 'printf' in k for k in calls) and all(k.startswith('ved ') for k in (json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')) if (tmp_path / 'st.json').exists() else {}))      # «сухой» круг: никому не пишем, ступени и пинки не трогаем (только память о ведущих)
     rows = _snimki_vse(db)
     assert ('algor', 'work:remlab-a8', 7, 'rabochij', 'prostoj') in rows and ('algor', 'work:remlab-a5', 7, 'vedushchij', 'zanyat') in rows and ('algor', 'work:remlab-a2', 2, 'vedushchij', 'zanyat') in rows
 
@@ -1182,3 +1182,16 @@ def test_main_ved_ne_opredelyon_zamenyaetsya_zapomnennym_i_stroka_idet_vedushche
     assert json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))['ved algor a13']['n'] == '2'
     out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={})      # без памяти — по-старому
     assert 'ведущий не определён' in out and not any('send-keys' in k and 'remlab-a2' in k for m, k in calls)
+
+
+def test_suhoj_rezhim_bez_pinkov_popolnyaet_pamyat_o_vedushchikh_i_nichego_bolshe(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286')]
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, vyvod('18:05', *okna), '') if (m == 'algor' and k == 'bash -s') else (0, '14\n' if k.startswith('find ') else '', ''))
+    assert O.main(['--bez-pinkov']) == 0
+    d = json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))
+    assert d['ved algor a8']['n'] == '7' and all(k.startswith('ved ') or k.startswith('du') for k in d)

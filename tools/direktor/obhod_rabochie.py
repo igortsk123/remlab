@@ -415,6 +415,15 @@ def adresat(s, ved, hod=None):
 KESH_CHAS = 12      # запомненному ведущему окна верим 12 ч (r14, Z180-n28: a13 определялся в 1–2 проходах, потом шапка ушла из панели — «ведущий не определён»)
 
 
+def pomnit_vedushchih(stroki, ved, hod, teper):
+    """Сухие режимы (--bez-pinkov, --snimok): сообщений и ступеней лестницы не трогают, но память о ведущих (ключи «ved …») пополняют — иначе проверочные проходы её не наполнят."""
+    sost = sostoyanie_pinkov()
+    do = {k: json.dumps(v) for k, v in sost.items() if k.startswith('ved ')}
+    kesh_vedushchih(stroki, ved, hod, sost, teper)
+    if do != {k: json.dumps(v) for k, v in sost.items() if k.startswith('ved ')}:
+        zapisat_pinki(sost)
+
+
 def kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=True):
     """Ведущего берём из видимого (шапка, ХОД), но запоминаем в состоянии обхода: когда видимого не стало — окно получает запомненного (s['kesh']) не дольше KESH_CHAS ч.
     zapis=False («сухие» режимы) — только читаем, состояние не трогаем. Окна самих ведущих не запоминаем."""
@@ -824,7 +833,7 @@ def main(argv=None):
     hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
     if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
         hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
-        kesh_vedushchih(stroki, ved, hod, sostoyanie_pinkov(), teper, zapis=False)
+        pomnit_vedushchih(stroki, ved, hod, teper)
         n = zapisat_snimok(stroki, ved, hod)
         import ochered_rabochih as _Q
         if not n and not SNIMOK_OSHIBKA and not _Q.dostupna():
@@ -832,7 +841,7 @@ def main(argv=None):
         print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
         return 1 if SNIMOK_OSHIBKA else 0
     if bez_pinkov:
-        kesh_vedushchih(stroki, ved, hod, sostoyanie_pinkov(), teper, zapis=False)
+        pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
         return 0
