@@ -62,7 +62,7 @@ export function ProductsTable({ mid, data, onPage, onMore, rows }: { mid: number
                   <div className="flex items-center gap-3">
                     <Thumb src={t.preview} />
                     <div className="min-w-0">
-                      <Table.CellLink href={productHref(mid, t.id)}><span className="block truncate text-sm font-semibold text-primary" title={t.nazvanie}>{t.nazvanie}</span></Table.CellLink>
+                      <Table.CellLink href={productHref(mid, t.id)}><span className="line-clamp-2 break-words text-sm font-semibold text-primary" title={t.nazvanie}>{t.nazvanie}</span></Table.CellLink>
                       <div className="truncate text-xs text-tertiary">{[t.artikul, rub(t.cena)].filter(Boolean).join(" · ")}</div>
                     </div>
                   </div>
@@ -156,7 +156,7 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", no
     <div className="flex flex-col gap-3 md:px-5 md:pt-4">
       <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center">
         <div className="md:w-72 md:shrink-0"><Input size="md" placeholder="Название или артикул" icon={SearchLg} value={text} onChange={setText} aria-label="Название или артикул" /></div>
-        <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap">
+        <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
           <div><NativeSelect selectClassName="pr-9" aria-label="Фид" size="md" value={query.fid} onChange={(e) => setQuery((p) => ({ ...p, fid: e.target.value, page: 1 }))} options={feedOptions} /></div>
           <div><NativeSelect selectClassName="pr-9" aria-label="Наличие" size="md" value={query.nalichie} onChange={(e) => setQuery((p) => ({ ...p, nalichie: e.target.value as ListQuery["nalichie"], page: 1 }))} options={NAL_OPTIONS} /></div>
           <div><NativeSelect selectClassName="pr-9" aria-label="Проверка" size="md" value={query.proverka} onChange={(e) => setQuery((p) => ({ ...p, proverka: e.target.value as ListQuery["proverka"], page: 1 }))} options={proverkaOptions} /></div>

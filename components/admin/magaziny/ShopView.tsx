@@ -6,7 +6,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
-import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
+import { ExternalButton, Failed, Freshness, TABS_44, Loading, PageHead, Pill, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { ProductsList } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { noCatalogSnapshot } from "@/components/admin/magaziny/ShopsView";
@@ -18,7 +18,8 @@ export type ShopTab = "tovary" | "fidy";
 /** Одна строка вместо кнопки «Принять всё равно» (владелец TG 872): чтобы никто не искал кнопку. */
 const FEED_RULE = "Неполный фид берём сразу, что читается; пропавшие товары не удаляем";
 
-export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"] }) {
+/** `vtorojNePodklyuchen` — поле ручки (`vtoroj_fid_ne_podklyuchen`): серая строка «Второй фид: не подключён» рисуется по нему, а не по числу фидов. */
+export function FeedsList({ mid, feeds, vtorojNePodklyuchen = false }: { mid: number; feeds: FidyOtvet["fidy"]; vtorojNePodklyuchen?: boolean }) {
   if (feeds.length === 0) return <div className="flex flex-col gap-3"><p className="text-sm text-tertiary" data-testid="fid-pravilo">{FEED_RULE}</p><div className="card"><p className="text-md font-semibold text-primary">Фидов нет</p></div></div>;
   const label = (i: number) => feedName(i, feeds.length);
   return (
@@ -62,12 +63,12 @@ export function FeedsList({ mid, feeds }: { mid: number; feeds: FidyOtvet["fidy"
           </RowCard>
         ))}
       </div>
-      {feeds.length === 1 && <p className="mt-3 text-sm text-tertiary" data-testid="vtoroj-fid">Второй фид: не подключён</p>}
+      {vtorojNePodklyuchen && <p className="mt-3 text-sm text-tertiary" data-testid="vtoroj-fid">Второй фид: не подключён</p>}
     </>
   );
 }
 
-export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialFid }: { shop: Magazin; feeds: FidyOtvet["fidy"]; tab: ShopTab; onTab: (t: ShopTab) => void; api: Api; svezhest: Svezhest; now?: Date; initialFid?: string }) {
+export function ShopPage({ shop, feeds, vtorojNePodklyuchen = false, tab, onTab, api, svezhest, now, initialFid }: { shop: Magazin; feeds: FidyOtvet["fidy"]; vtorojNePodklyuchen?: boolean; tab: ShopTab; onTab: (t: ShopTab) => void; api: Api; svezhest: Svezhest; now?: Date; initialFid?: string }) {
   const site = safeUrl(shop.ssylka_sait);
   return (
     <div className="flex flex-col gap-6">
@@ -89,9 +90,9 @@ export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialF
         { label: "Не нужна", value: num(shop.sostoyaniya.ne_nuzhna) },
       ]} />
       <Tabs selectedKey={tab} onSelectionChange={(k) => onTab(k as ShopTab)}>
-        <TabList type="underline" size="md" items={[{ id: "tovary", label: "Товары", badge: num(shop.tovarov) }, { id: "fidy", label: "Фиды", badge: shop.fidov }]} aria-label="Разделы магазина" />
+        <TabList type="underline" size="md" className={TABS_44} items={[{ id: "tovary", label: "Товары", badge: num(shop.tovarov) }, { id: "fidy", label: "Фиды", badge: shop.fidov }]} aria-label="Разделы магазина" />
         <TabPanel id="tovary" className="pt-4"><ProductsList mid={shop.id} feeds={feeds} api={api} initialFid={initialFid} /></TabPanel>
-        <TabPanel id="fidy" className="pt-4"><FeedsList mid={shop.id} feeds={feeds} /></TabPanel>
+        <TabPanel id="fidy" className="pt-4"><FeedsList mid={shop.id} feeds={feeds} vtorojNePodklyuchen={vtorojNePodklyuchen} /></TabPanel>
       </Tabs>
     </div>
   );
@@ -119,7 +120,7 @@ export function ShopBody({ mid, data, failed, onRetry, tab, onTab, api, initialF
       </div>
     );
   }
-  return <ShopPage shop={shop} feeds={data.feeds?.fidy ?? []} tab={tab} api={api} initialFid={initialFid} svezhest={data.shops.svezhest} onTab={onTab} now={now} />;
+  return <ShopPage shop={shop} feeds={data.feeds?.fidy ?? []} vtorojNePodklyuchen={data.feeds?.vtoroj_fid_ne_podklyuchen ?? false} tab={tab} api={api} initialFid={initialFid} svezhest={data.shops.svezhest} onTab={onTab} now={now} />;
 }
 
 export function ShopView({ mid, api = realApi }: { mid: number; api?: Api }) {

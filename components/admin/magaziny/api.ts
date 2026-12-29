@@ -1,7 +1,7 @@
 // Обращения экрана «Магазины» к ручкам a14 (`/api/admin/magaziny/**`, ответы — типы `contracts/magaziny.ts`). Экраны получают `Api` пропом:
 // в тестах и при сборке кадров подставляется заглушка по макету (`zaglushki.ts`), на сайте — `realApi`.
 
-import type { FidyOtvet, MagaziniOtvet, OtmetkaOtvet, TovarKartaOtvet, TovaryOtvet } from "@/contracts/magaziny";
+import { otmetkaOshibkaKod, type FidyOtvet, type MagaziniOtvet, type OtmetkaOshibkaKod, type OtmetkaOtvet, type OtmetkaZapros, type TovarKartaOtvet, type TovaryOtvet } from "@/contracts/magaziny";
 import type { Deystvie } from "@/components/admin/magaziny/proverka";
 import { tovaryParams, type ListQuery, toZapros } from "@/components/admin/magaziny/model";
 
@@ -10,16 +10,23 @@ export type Api = {
   tovary: (mid: number, q: ListQuery) => Promise<TovaryOtvet>;
   fidy: (mid: number) => Promise<FidyOtvet>;
   tovar: (mid: number, id: string) => Promise<TovarKartaOtvet>;
-  /** Отметка владельца (ручка a14/a11: POST …/tovary/<id>/otmetka {action}): ответ — новый статус проверки. 503 — запись ещё не подключена. */
-  otmetka: (mid: number, id: string, action: Deystvie) => Promise<OtmetkaOtvet>;
+  /** Отметка владельца (ручка a11: POST …/tovary/<id>/otmetka {action, gk}); gk — ключ модели из карточки/списка. Отказ — ApiError с кодом из тела. */
+  otmetka: (mid: number, id: string, action: Deystvie, gk: string) => Promise<OtmetkaOtvet>;
 };
 
 /** Ручка ответила не 2xx; `status` — код (404 = «нет такого магазина/товара», не поломка). */
 export class ApiError extends Error {
-  constructor(readonly status: number) {
-    super(String(status));
+  /** `code` — поле `error` из тела ответа (контракт `otmetkaOshibkaKod`); неизвестный или пустой — `null`. */
+  constructor(readonly status: number, readonly code: OtmetkaOshibkaKod | null = null) {
+    super(code ? `${status} ${code}` : String(status));
   }
 }
+
+/** Код отказа из тела ответа ручки (`{error: <код>}`); тело не разобрать или код неизвестен — `null`. */
+export const kodOtkaza = (body: unknown): OtmetkaOshibkaKod | null => {
+  const r = otmetkaOshibkaKod.safeParse((body as { error?: unknown } | null | undefined)?.error);
+  return r.success ? r.data : null;
+};
 
 /** Ответ «нет такого» (404): экран говорит «Магазина нет»/«Товара нет», а не «Не загрузилось» с бесполезной кнопкой «Повторить». */
 export const isNotFound = (e: unknown): boolean => e instanceof ApiError && e.status === 404;
@@ -35,12 +42,12 @@ export const realApi: Api = {
   tovary: (mid, q) => get<TovaryOtvet>(`/api/admin/magaziny/${mid}/tovary?${tovaryParams(toZapros(q))}`),
   fidy: (mid) => get<FidyOtvet>(`/api/admin/magaziny/${mid}/fidy`),
   tovar: (mid, id) => get<TovarKartaOtvet>(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}`),
-  otmetka: async (mid, id, action) => {
-    const r = await fetch(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}/otmetka`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) });
-    if (!r.ok) throw new ApiError(r.status);
+  otmetka: async (mid, id, action, gk) => {
+    const zapros: OtmetkaZapros = { action, gk };
+    const r = await fetch(`/api/admin/magaziny/${mid}/tovary/${encodeURIComponent(id)}/otmetka`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(zapros) });
+    if (!r.ok) throw new ApiError(r.status, kodOtkaza(await r.json().catch(() => null)));
     return (await r.json()) as OtmetkaOtvet;
   },
-
 };
 
 /** Ссылка «Скачать CSV» (ручка a14): те же фильтры, все найденные. */

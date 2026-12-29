@@ -60,7 +60,7 @@ function Menu({ sections, pathname, onNavigate }: { sections: MenuSection[]; pat
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={onNavigate}
-                  className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-1 text-sm font-semibold text-secondary hover:bg-secondary_hover md:min-h-9"
+                  className="flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-secondary_hover md:min-h-9"
                 >
                   <it.icon aria-hidden className="size-5 shrink-0 text-fg-quaternary" />
                   <span className="flex flex-col">
@@ -78,12 +78,13 @@ function Menu({ sections, pathname, onNavigate }: { sections: MenuSection[]; pat
                 onClick={onNavigate}
                 aria-current={on ? "page" : undefined}
                 className={cx(
-                  "flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-semibold md:min-h-9",
+                  "flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-semibold md:min-h-9",
                   on ? "bg-brand-primary text-brand-secondary" : "text-secondary hover:bg-secondary_hover",
                 )}
               >
-                <it.icon aria-hidden className={cx("size-5", on ? "text-fg-brand-secondary" : "text-fg-quaternary")} />
-                {it.label}
+                <it.icon aria-hidden className={cx("size-5 shrink-0", on ? "text-fg-brand-secondary" : "text-fg-quaternary")} />
+                {/* длинное название переносится на вторую строку по словам, значок не сжимается (d1: «Инструкция для программиста» на 1280) */}
+                <span className="min-w-0">{it.label}</span>
               </Link>
             );
           })}
@@ -127,7 +128,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}
       {/* Колонка тянется на всю высоту страницы (фон не обрывается), само меню внутри — липкое на высоту окна */}
-      <aside className="hidden w-70 shrink-0 border-r border-secondary bg-primary md:block">
+      <aside className="hidden w-72 shrink-0 border-r border-secondary bg-primary md:block">
         <div className="sticky top-0 flex h-screen flex-col gap-6 px-4 py-6">
           <div className="px-3">
             <Brand area={area} />

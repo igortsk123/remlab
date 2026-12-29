@@ -90,12 +90,15 @@ export function StampText({ stamp, className }: { stamp: Stamp; className?: stri
 }
 
 /** Шапка страницы: «‹ Назад» (ведёт на уровень выше), один h1, метки под ним, действие справа (на телефоне — под текстом). */
+/** Вкладки магазина и товара на телефоне — цель нажатия не ниже 44 px (c5, 375); на ПК прежняя высота. */
+export const TABS_44 = "[&_[role=tab]]:min-h-11 [&_[role=tab]]:items-end md:[&_[role=tab]]:min-h-0";
+
 export function PageHead({ back, backHref, title, tags, action }: { back?: string; backHref?: string; title: string; tags?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
       <div className="flex min-w-0 flex-col gap-2">
         {back && backHref && (
-          <Button href={backHref} size="sm" color="link-color" iconLeading={ChevronLeft} className="w-fit">
+          <Button href={backHref} size="sm" color="link-color" iconLeading={ChevronLeft} className="min-h-11 w-fit md:min-h-0">
             {back}
           </Button>
         )}

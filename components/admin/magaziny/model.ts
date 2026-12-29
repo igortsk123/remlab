@@ -88,9 +88,12 @@ export function snapshotTime(iso: string | null, now: Date = new Date()): string
 
 /** Состояние снимка для метки в шапке: «нет» — файла нет; «устарел» — старше срока (часы из ответа ручки); «свежий». Цифры при этом не прячем. */
 export type SnapshotState = { kind: "net" | "ustarel" | "svezhij"; at: string | null };
+/** Жёлтая полоса «Данные устарели» — только когда снимку больше суток (по времени файла); срок из ответа ручки короче суток полосу не включает (c5, 29.12). */
+export const SNIMOK_USTAREL_H = 24;
 export function snapshotState(iso: string | null, staleAfterH: number, now: Date = new Date()): SnapshotState {
   if (!iso) return { kind: "net", at: null };
-  return { kind: now.getTime() - new Date(iso).getTime() > staleAfterH * 3_600_000 ? "ustarel" : "svezhij", at: iso };
+  const limitH = Math.max(staleAfterH, SNIMOK_USTAREL_H);
+  return { kind: now.getTime() - new Date(iso).getTime() > limitH * 3_600_000 ? "ustarel" : "svezhij", at: iso };
 }
 
 /** Страница списка товаров → строка запроса ручки (пустые фильтры не шлём). */

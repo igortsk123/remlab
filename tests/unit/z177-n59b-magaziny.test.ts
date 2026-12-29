@@ -21,7 +21,9 @@ const { ProductPage, ProductBody, PathPanel, StylesPanel } = await import("@/com
 const { Freshness, PathLegend, StageRow, Stats, StatusPlashka: Z_Plashka } = await import("@/components/admin/magaziny/bits");
 
 const P = await import("@/components/admin/magaziny/proverka");
-const { ProverkaView, ProverkaPanel } = await import("@/components/admin/magaziny/ProverkaPanel");
+const O = await import("@/components/admin/magaziny/ProverkaPanel");
+const { ProverkaView, ProverkaPanel } = O;
+const C = await import("@/contracts/magaziny");
 
 const noop = () => {};
 const HOFF = 101;
@@ -128,8 +130,11 @@ describe("правила показа", () => {
   it("свежесть снимка: нет файла · старше срока · свежий (часы берём из ответа ручки)", () => {
     const now = new Date("2026-12-29T12:00:00Z");
     expect(M.snapshotState(null, 3, now).kind).toBe("net");
-    expect(M.snapshotState("2026-12-29T08:59:00Z", 3, now).kind).toBe("ustarel");
-    expect(M.snapshotState("2026-12-29T09:01:00Z", 3, now).kind).toBe("svezhij");
+    // срок ручки короче суток полосу не включает: снимок 3 часа назад при сроке 3 ч — ещё «Данные на …»; устарел — только старше суток (24 ч) или срока ручки, если он длиннее
+    expect(M.snapshotState("2026-12-29T08:59:00Z", 3, now).kind).toBe("svezhij");
+    expect(M.snapshotState("2026-12-28T12:01:00Z", 3, now).kind).toBe("svezhij");
+    expect(M.snapshotState("2026-12-28T11:59:00Z", 3, now).kind).toBe("ustarel");
+    expect(M.snapshotState("2026-12-28T11:59:00Z", 26, now).kind).toBe("svezhij");
     expect(M.snapshotState("2026-12-28T09:00:00Z", 26, now).kind).toBe("ustarel");
   });
 });
@@ -161,9 +166,11 @@ describe("«Магазины»: список", () => {
   it("метка «Данные на …»: свежий снимок; старый — жёлтая плашка, цифры на месте; файла нет — «Снимка ещё нет»", () => {
     const now = new Date("2026-12-29T09:10:00Z");
     expect(html(createElement(ShopsList, { data: shops, now }))).toMatch(/Данные на 0[89]:\d\d/);
-    const old = { ...shops, svezhest: { ...shops.svezhest, fidy: "2026-12-29T04:00:00Z" } };
+    const old = { ...shops, svezhest: { ...shops.svezhest, fidy: "2026-12-28T04:00:00Z" } };
     const hOld = html(createElement(ShopsList, { data: old, now }));
-    expect(hOld).toContain("Данные устарели: последний снимок 04:00");
+    expect(hOld).toContain("Данные устарели: последний снимок 28.12 04:00");
+    // снимку 5 часов — полосы нет
+    expect(html(createElement(ShopsList, { data: { ...shops, svezhest: { ...shops.svezhest, fidy: "2026-12-29T04:00:00Z" } }, now }))).not.toContain("Данные устарели");
     expect(hOld).toContain("50 253");
     const none = html(createElement(ShopsList, { data: { ...shops, svezhest: { ...shops.svezhest, fidy: null } }, now }));
     expect(none).toContain("Снимка ещё нет");
@@ -343,8 +350,8 @@ describe("магазин: шапка, числа, вкладки", () => {
   it("метка «Данные на …»; старый снимок — жёлтая плашка, числа остаются; файла нет — «Снимка ещё нет»", () => {
     const now = new Date("2026-12-29T09:10:00Z");
     expect(page("tovary")).toMatch(/Данные на 0[89]:\d\d/);
-    const old = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: { ...shops.svezhest, fidy: "2026-12-29T04:00:00Z" }, now }));
-    expect(old).toContain("Данные устарели: последний снимок 04:00");
+    const old = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: { ...shops.svezhest, fidy: "2026-12-28T04:00:00Z" }, now }));
+    expect(old).toContain("Данные устарели: последний снимок 28.12 04:00");
     expect(old).toContain("23 009");
     const none = html(createElement(ShopPage, { shop: hoff, feeds, tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: { ...shops.svezhest, fidy: null }, now }));
     expect(none).toContain("Снимка ещё нет");
@@ -376,12 +383,16 @@ describe("магазин → Фиды", () => {
     expect(h).toContain("Фид 2");
     expect(h).toContain("/admin/magaziny/103/fid/103-2");
   });
-  it("у магазина один фид — серая строка «Второй фид: не подключён» (макет v5, ничего не убирать); у двух фидов её нет", () => {
-    const one = html(createElement(FeedsList, { mid: HOFF, feeds: Z.fidy(HOFF) }));
+  it("у магазина один фид — серая строка «Второй фид: не подключён» (макет v5, ничего не убирать); у двух фидов её нет", async () => {
+    const one = html(createElement(FeedsList, { mid: HOFF, feeds: Z.fidy(HOFF), vtorojNePodklyuchen: true }));
     expect(one).toContain("Второй фид: не подключён");
     expect(one).toContain("text-tertiary");
-    const two = html(createElement(FeedsList, { mid: 103, feeds: Z.fidy(103) }));
+    const two = html(createElement(FeedsList, { mid: 103, feeds: Z.fidy(103), vtorojNePodklyuchen: false }));
     expect(two).not.toContain("Второй фид");
+    // строка идёт от поля ручки, а не от числа фидов: один фид без флага — строки нет, флаг при одном фиде — есть
+    expect(html(createElement(FeedsList, { mid: HOFF, feeds: Z.fidy(HOFF) }))).not.toContain("Второй фид");
+    expect((await Z.zaglushkiApi.fidy(HOFF)).vtoroj_fid_ne_podklyuchen).toBe(true);
+    expect((await Z.zaglushkiApi.fidy(103)).vtoroj_fid_ne_podklyuchen).toBe(false);
     expect(html(createElement(FeedsList, { mid: HOFF, feeds: [] }))).not.toContain("Второй фид");
   });
   it("фидов нет — одна фраза", () => {
@@ -633,7 +644,7 @@ describe("статус проверки, кнопки владельца, «из
   const TOV = 102; // tvoydom.ru: есть «Модель есть»
   const modelItems = Z.queryTovary(TOV, M.DEFAULT_QUERY).items.filter((t) => t.sostoyanie === "model_est");
   const view = (over: Partial<Parameters<typeof ProverkaView>[0]> = {}) =>
-    html(createElement(ProverkaView, { status: "ozhidaet_proverki", rol: "vladelec", ask: null, msg: null, busy: false, onAsk: noop, onYes: noop, onNo: noop, ...over }));
+    html(createElement(ProverkaView, { status: "ozhidaet_proverki", gk: "gk-1", rol: "vladelec", ask: null, msg: null, busy: false, onAsk: noop, onYes: noop, onNo: noop, ...over }));
 
   it("«Принять всё равно» нет совсем: ни кнопки, ни «скоро», ни подсказки — вместо неё одна строка про неполный фид", () => {
     const h = html(createElement(FeedPage, { mid: HOFF, domain: "hoff.ru", feed: Z.fidy(HOFF)[0]!, index: 0, total: 1 }));
@@ -653,14 +664,14 @@ describe("статус проверки, кнопки владельца, «из
   });
   it("статус читается только у известных значений; пустое и мусор — «нет данных»", () => {
     expect(P.statusOf({ status_proverki: "proveren" })).toBe("proveren");
-    expect(P.statusOf({ status_proverki: "что-то" })).toBeNull();
+    expect(P.statusOf({ status_proverki: "что-то" as never })).toBeNull();
     expect(P.statusOf({})).toBeNull();
     expect(P.statusOf(null)).toBeNull();
   });
   it("в списке у «Модель есть» — плашка статуса; у остальных состояний плашки нет; нет данных — серая пометка", () => {
     const h = body({ data: { ...page1, items: modelItems.slice(0, 2) }, rows: modelItems.slice(0, 2) });
     expect(h).toMatch(/Ожидает проверки|Проверен/);
-    const none = body({ data: { ...page1, items: [{ ...modelItems[0]!, status_proverki: null } as never] }, rows: [{ ...modelItems[0]!, status_proverki: null } as never] });
+    const none = body({ data: { ...page1, items: [{ ...modelItems[0]!, status_proverki: null, itog: null, gk: null } as never] }, rows: [{ ...modelItems[0]!, status_proverki: null, itog: null, gk: null } as never] });
     expect(none).toContain("проверка: нет данных");
     const notModel = Z.queryTovary(TOV, M.DEFAULT_QUERY).items.filter((t) => t.sostoyanie !== "model_est").slice(0, 3);
     const h2 = body({ data: { ...page1, items: notModel }, rows: notModel });
@@ -708,60 +719,136 @@ describe("статус проверки, кнопки владельца, «из
     expect(done).toContain("Отмечено: «Брак»");
     expect(done).toContain(">Не брак<");     // откат — одна кнопка «Не брак», ссылки «Отменить» нет
     expect(done).not.toContain("Отменить");
-    expect(view({ msg: { kind: "err", text: P.otmetkaOshibka(503) } })).toContain('role="alert"');
+    expect(view({ msg: { kind: "err", text: P.otmetkaOshibka("hranilishche_ne_podklyucheno", 503) } })).toContain('role="alert"');
   });
-  it("ошибки отметки — по-человечески, без слова «ручка»; 503 и 501 — «скоро», статус прежний", () => {
-    for (const c of [503, 501, 429, 409, 404, 403, 500, null]) {
-      const t = P.otmetkaOshibka(c);
+  it("ошибки отметки — по КОДУ из тела ответа, а не по числу: четыре разные причины под 409; без слова «ручка»; 503/501 — «скоро», статус прежний", () => {
+    for (const code of C.otmetkaOshibkaKod.options) {
+      const t = P.otmetkaOshibka(code);
       expect(t).toMatch(/Статус прежний\.$/);
       expect(t).not.toMatch(/ручк/i);
     }
-    expect(P.otmetkaOshibka(503)).toBe("Отметка пока не сохраняется — запись ещё не готова. Статус прежний.");
-    expect(P.otmetkaOshibka(501)).toBe(P.otmetkaOshibka(503));
-    expect(P.otmetkaOshibka(409)).toContain("готовой моделью");
+    for (const st of [503, 501, 429, 404, 403, 500, null]) expect(P.otmetkaOshibka(null, st)).toMatch(/Статус прежний\.$/);
+    expect(P.otmetkaOshibka("hranilishche_ne_podklyucheno", 503)).toBe("Отметка пока не сохраняется — запись ещё не готова. Статус прежний.");
+    expect(P.otmetkaOshibka(null, 501)).toBe(P.otmetkaOshibka(null, 503));
+    // под одним числом 409 — четыре разные фразы
+    const f409 = ["net_modeli", "stale", "state_conflict", "brak_stoit"].map((c) => P.otmetkaOshibka(c as never, 409));
+    expect(new Set(f409).size).toBe(4);
+    expect(P.otmetkaOshibka("net_modeli", 409)).toContain("готовой моделью");
+    expect(P.otmetkaOshibka("stale", 409)).toContain("Модель обновилась");
+    expect(P.otmetkaOshibka("brak_stoit", 409)).toContain("снимите брак");
+    expect(P.otmetkaOshibka("state_conflict", 409)).toContain("приёмке мешей");
+    expect(P.otmetkaOshibka("limit", 429)).toContain("подождите");
+    // число без кода не подменяет код: 409 «stale» не читается как «net_modeli»
+    expect(P.otmetkaOshibka("stale", 409)).not.toContain("готовой моделью");
   });
-  it("настоящая отметка: POST …/otmetka с {action}, ответ a14 читается, 503 → ApiError(503)", async () => {
+  it("настоящая отметка — по форме запроса a11: тело {action, gk} проходит контракт otmetkaZapros; ответ a11 с itog/gk читается; отказ несёт код из тела", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const real = globalThis.fetch;
     try {
       globalThis.fetch = (async (url: string, init: RequestInit) => {
         calls.push({ url, init });
-        return calls.length === 1 ? Response.json({ ok: true, id: "m1", status_proverki: "ozhidaet_peredelki", kto: "+7 ••• 12-34", kogda: "2026-12-29T20:00:00.000Z" }) : Response.json({ error: "hranilishche_ne_podklyucheno" }, { status: 503 });
+        if (calls.length === 1) return Response.json({ ok: true, id: "m1", status_proverki: "ozhidaet_peredelki", itog: "brak", kto: "+7 ••• 12-34", kogda: "2026-12-29T20:00:00.000Z", gk: "gk-новый" });
+        if (calls.length === 2) return Response.json({ error: "stale", detail: "модель обновилась" }, { status: 409 });
+        if (calls.length === 3) return Response.json({ error: "hranilishche_ne_podklyucheno" }, { status: 503 });
+        return new Response("<html>не json</html>", { status: 502 });
       }) as never;
-      const { realApi, ApiError } = await import("@/components/admin/magaziny/api");
-      const r = await realApi.otmetka(102, "a/b", "brak");
-      expect(r.status_proverki).toBe("ozhidaet_peredelki");
+      const { realApi, ApiError: AE } = await import("@/components/admin/magaziny/api");
+      const r = await realApi.otmetka(102, "a/b", "brak", "gk-1");
       expect(calls[0]!.url).toBe("/api/admin/magaziny/102/tovary/a%2Fb/otmetka");
       expect(calls[0]!.init.method).toBe("POST");
-      expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ action: "brak" });
-      await expect(realApi.otmetka(102, "x", "proveren")).rejects.toMatchObject({ status: 503 });
-      expect(new ApiError(503).status).toBe(503);
+      const body = JSON.parse(String(calls[0]!.init.body));
+      expect(body).toEqual({ action: "brak", gk: "gk-1" });
+      expect(C.otmetkaZapros.safeParse(body).success).toBe(true);        // ровно то, что ждёт ручка a11 (без gk — 400)
+      expect(C.otmetkaZapros.safeParse({ action: "brak" }).success).toBe(false);
+      expect(C.otmetkaOtvet.safeParse(r).success).toBe(true);
+      expect([r.itog, r.gk]).toEqual(["brak", "gk-новый"]);
+      const e1 = await realApi.otmetka(102, "x", "proveren", "gk-1").catch((e) => e);
+      expect(e1).toBeInstanceOf(AE);
+      expect([e1.status, e1.code]).toEqual([409, "stale"]);
+      const e2 = await realApi.otmetka(102, "x", "proveren", "gk-1").catch((e) => e);
+      expect([e2.status, e2.code]).toEqual([503, "hranilishche_ne_podklyucheno"]);
+      const e3 = await realApi.otmetka(102, "x", "proveren", "gk-1").catch((e) => e);
+      expect([e3.status, e3.code]).toEqual([502, null]);      // тело не JSON — кода нет, остаётся число
+      expect(new ApiError(503).code).toBeNull();
     } finally {
       globalThis.fetch = real;
+    }
+  });
+  it("без ключа модели (gk пуст — товара нет в приёмке мешей) кнопок владельца нет, вместо них одна строка; с ключом — кнопки", () => {
+    const bez = view({ gk: null });
+    expect(bez).not.toContain("knopki-vladelca");
+    expect(bez).toContain("нет в приёмке мешей");
+    expect(view({ gk: null, rol: "sotrudnik" })).not.toContain("нет в приёмке мешей");   // сотруднику строка ни к чему
+    expect(view({ status: "proveren", gk: null })).not.toContain("нет в приёмке мешей");    // кнопок и так нет
+    expect(view()).toContain("knopki-vladelca");
+    // карточка заглушки: у «Модель есть» ключ есть и доходит до панели
+    const m = Z.karta(TOV, modelItems[0]!.id)!;
+    expect(m.gk).toBe(`gk-${m.id}`);
+    expect(html(createElement(ProverkaPanel, { mid: TOV, id: m.id, status: "ozhidaet_proverki", gk: null, rol: "vladelec" }))).not.toContain("knopki-vladelca");
+    expect(html(createElement(ProverkaPanel, { mid: TOV, id: m.id, status: "ozhidaet_proverki", gk: m.gk, rol: "vladelec" }))).toContain("knopki-vladelca");
+  });
+  it("нажатие шлёт gk из карточки; ответ a11 обновляет статус, итог и ключ; stale → фраза «Модель обновилась» + карточка перечитана, свежий ключ", async () => {
+    const sent: { action: string; gk: string }[] = [];
+    let reads = 0;
+    const fresh = { ...Z.karta(TOV, modelItems[0]!.id)!, gk: "gk-свежий", itog: "ozhidaet" as const, status_proverki: "ozhidaet_proverki" as const };
+    const api = {
+      ...Z.zaglushkiApi,
+      otmetka: async (_m: number, id: string, action: "proveren" | "brak" | "ne_brak", gk: string) => {
+        sent.push({ action, gk });
+        if (gk !== "gk-свежий" && sent.length === 2) throw new ApiError(409, "stale");
+        return { ok: true as const, id, status_proverki: "ozhidaet_peredelki" as const, itog: "brak" as const, kto: null, kogda: null, gk };
+      },
+      tovar: async () => { reads++; return { svezhest: (await Z.zaglushkiApi.tovar(TOV, fresh.id)).svezhest, tovar: fresh }; },
+    };
+    const bylo = { status: "ozhidaet_proverki" as const, itog: "ozhidaet" as const };
+    const ok = await O.otmetit(api, TOV, fresh.id, "brak", "gk-старый", bylo);
+    expect(sent[0]).toEqual({ action: "brak", gk: "gk-старый" });
+    expect([ok.status, ok.itog, ok.gk]).toEqual(["ozhidaet_peredelki", "brak", "gk-старый"]);
+    expect(ok.msg).toEqual({ kind: "ok", text: "Отмечено: «Брак» — ожидает переделки." });
+    expect(reads).toBe(0);
+    const st = await O.otmetit(api, TOV, fresh.id, "brak", "gk-старый", bylo);
+    expect(reads).toBe(1);
+    expect(st.gk).toBe("gk-свежий");                       // следующее нажатие пойдёт с новым ключом
+    expect([st.status, st.itog]).toEqual(["ozhidaet_proverki", "ozhidaet"]);
+    expect(st.msg).toEqual({ kind: "err", text: P.otmetkaOshibka("stale", 409) });
+    const again = await O.otmetit(api, TOV, fresh.id, "brak", st.gk!, bylo);
+    expect(sent[2]).toEqual({ action: "brak", gk: "gk-свежий" });
+    expect(again.msg?.kind).toBe("ok");
+  });
+  it("отказ другим кодом оставляет статус и ключ прежними и пишет фразу по коду", async () => {
+    const mk = (code: "brak_stoit" | "net_modeli" | "limit") => ({
+      ...Z.zaglushkiApi,
+      otmetka: async () => { throw new ApiError(code === "limit" ? 429 : 409, code); },
+    });
+    const bylo = { status: "proveren" as const, itog: "proveren" as const };
+    for (const code of ["brak_stoit", "net_modeli", "limit"] as const) {
+      const r = await O.otmetit(mk(code), TOV, "x", "proveren", "gk-1", bylo);
+      expect([r.status, r.itog, r.gk]).toEqual(["proveren", "proveren", "gk-1"]);
+      expect(r.msg).toEqual({ kind: "err", text: P.otmetkaOshibka(code, code === "limit" ? 429 : 409) });
     }
   });
   it("заглушка отметки — как ручка a11: «Брак» → ждёт переделки → «Не брак» (в трёх статусах — проверен) → «Брак» снова; третий брак — замена; «Не брак» у не-брака ничего не меняет; чужое состояние — 404", async () => {
     const ts = modelItems.filter((x) => (x as { status_proverki?: string }).status_proverki === "ozhidaet_proverki");
     const t = ts[0]!;
-    const b = await Z.zaglushkiApi.otmetka(TOV, t.id, "brak");
+    const b = await Z.zaglushkiApi.otmetka(TOV, t.id, "brak", t.gk ?? "gk");
     expect(b.status_proverki).toBe("ozhidaet_peredelki");
     expect(P.itogOf(b)).toBe("brak");
-    const nb = await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak");
+    const nb = await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak", t.gk ?? "gk");
     expect([nb.status_proverki, P.itogOf(nb)]).toEqual(["proveren", "ne_brak"]);
-    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak"))).toBe("ne_brak");
-    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak"))).toBe("brak");
-    await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak");
-    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak"))).toBe("zamena");
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak", t.gk ?? "gk"))).toBe("ne_brak");
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak", t.gk ?? "gk"))).toBe("brak");
+    await Z.zaglushkiApi.otmetka(TOV, t.id, "ne_brak", t.gk ?? "gk");
+    expect(P.itogOf(await Z.zaglushkiApi.otmetka(TOV, t.id, "brak", t.gk ?? "gk"))).toBe("zamena");
     const u = ts[1]!;
-    expect((await Z.zaglushkiApi.otmetka(TOV, u.id, "proveren")).status_proverki).toBe("proveren");
+    expect((await Z.zaglushkiApi.otmetka(TOV, u.id, "proveren", u.gk ?? "gk")).status_proverki).toBe("proveren");
     const nm = Z.queryTovary(TOV, M.DEFAULT_QUERY).items.find((x) => x.sostoyanie === "ne_goden")!;
-    await expect(Z.zaglushkiApi.otmetka(TOV, nm.id, "proveren")).rejects.toThrow("404");
+    await expect(Z.zaglushkiApi.otmetka(TOV, nm.id, "proveren", nm.gk ?? "gk")).rejects.toThrow("404");
   });
   it("итог из пяти (договор с a11): плашки «Ожидает замены» и «Не брак», кнопки по итогу, итог читается из ответа и из товара, нет поля — из трёх статусов", () => {
     expect(P.ITOG_LABEL).toEqual({ ozhidaet: "Ожидает проверки", proveren: "Проверен", brak: "Ожидает переделки", ne_brak: "Не брак", zamena: "Ожидает замены" });
     expect(P.itogOf({ itog: "zamena", status_proverki: "ozhidaet_peredelki" })).toBe("zamena");
     expect(P.itogOf({ status_proverki: "ozhidaet_peredelki" })).toBe("brak");
-    expect(P.itogOf({ itog: "мусор", status_proverki: "proveren" })).toBe("proveren");
+    expect(P.itogOf({ itog: "мусор" as never, status_proverki: "proveren" })).toBe("proveren");
     expect(P.itogOf({})).toBeNull();
     const z = view({ status: "ozhidaet_peredelki", itog: "zamena" });
     expect(z).toContain("Ожидает замены");
@@ -797,5 +884,35 @@ describe("статус проверки, кнопки владельца, «из
   it("страница товара в админке передаёт роль владельца; панель без состояния рендерится", () => {
     expect(src("app/admin/(kabinet)/magaziny/[shop]/tovar/[id]/page.tsx")).toContain('rol="vladelec"');
     expect(html(createElement(ProverkaPanel, { mid: TOV, id: "x", status: "ozhidaet_proverki", rol: "vladelec" }))).toContain("Ожидает проверки");
+  });
+});
+
+describe("телефон 375: цели нажатия и фильтры (замечания c5 п.2, 29.12)", () => {
+  const TOV = 102;
+  const now = new Date("2026-12-29T09:10:00Z");
+  const shopHtml = html(createElement(ShopPage, { shop: hoff, feeds: Z.fidy(HOFF), tab: "tovary", onTab: noop, api: Z.zaglushkiApi, svezhest: shops.svezhest, now }));
+  it("вкладки «Товары»/«Фиды» и ссылка «Магазины» на телефоне не ниже 44 px (min-h-11), на ПК прежние", () => {
+    expect(shopHtml).toContain("[&amp;_[role=tab]]:min-h-11");
+    expect(shopHtml).toContain("md:[&amp;_[role=tab]]:min-h-0");
+    expect(shopHtml).toMatch(/min-h-11 w-fit md:min-h-0/);
+    const prod = html(createElement(ProductPage, { shopMid: TOV, domain: "tvoydom.ru", t: Z.karta(TOV, Z.queryTovary(TOV, M.DEFAULT_QUERY).items.filter((t) => t.sostoyanie === "model_est")[0]!.id)! }));
+    expect(prod).toContain("[&amp;_[role=tab]]:min-h-11");
+  });
+  it("три списка фильтров на телефоне — одним столбцом, одной ширины (не сетка 2+1); на ПК — в ряд", () => {
+    expect(shopHtml).not.toContain("grid-cols-2 gap-3 md:flex");
+    expect(shopHtml).toContain("flex flex-col gap-3 md:flex-row md:flex-wrap");
+    for (const l of ["Фид", "Наличие", "Проверка"]) expect(shopHtml).toContain(`aria-label="${l}"`);
+  });
+  it("левое меню: значок не сжимается, длинное название переносится по словам (d1: «Инструкция для программиста» в 2 строки на 1280) — у пункта есть отступ сверху и снизу", () => {
+    const sh = src("components/lk/Shell.tsx");
+    expect(sh).toContain('className={cx("size-5 shrink-0"');
+    expect(sh).toContain('<span className="min-w-0">{it.label}</span>');
+    expect(sh.split("px-3 py-1.5 text-sm font-semibold").length - 1).toBe(2);
+    expect(sh).toContain("w-72 shrink-0 border-r");
+  });
+  it("название товара в таблице не режется молча: до двух строк, полное — в подсказке (title)", () => {
+    const h = body({});
+    expect(h).toContain("line-clamp-2");
+    expect(h).toContain(`title="${page1.items[0]!.nazvanie.replace(/&/g, "&amp;")}"`);
   });
 });

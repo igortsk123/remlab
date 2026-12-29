@@ -11,7 +11,7 @@ import { Tabs, TabList, TabPanel } from "@/components/application/tabs/tabs";
 import { LinkExternal01 } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
 import { fmtDateTime, fmtDay } from "@/lib/admin/dates";
-import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, useLoad } from "@/components/admin/magaziny/bits";
+import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, TABS_44, useLoad } from "@/components/admin/magaziny/bits";
 import { Thumb } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
@@ -162,7 +162,7 @@ export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realA
           </div>
           {note && t.sostoyanie === "model_est" && <p className="flex items-center gap-2 rounded-xl bg-secondary px-4 py-3 text-sm text-secondary"><span aria-hidden className="size-2 shrink-0 rounded-full bg-utility-neutral-500" /><span><strong className="font-semibold text-primary">Замечание:</strong> {note}</span></p>}
           {t.zamechaniya.filter((z) => z !== note).length > 0 && <div className="flex flex-wrap items-center gap-1.5" data-testid="ogrehi"><span className="text-sm text-tertiary">Замечания:</span>{t.zamechaniya.filter((z) => z !== note).map((z) => <Pill key={z} color="gray">{z}</Pill>)}</div>}
-          {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} itog={itogOf(t)} rol={rol} api={api} />}
+          {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} itog={itogOf(t)} gk={t.gk} rol={rol} api={api} />}
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
           <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
             {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}
@@ -171,7 +171,7 @@ export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realA
         </div>
       </section>
       <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(String(k))}>
-        <TabList type="underline" size="md" aria-label="Разделы товара" items={[{ id: "char", label: "Характеристики" }, { id: "path", label: "Путь в 3D" }, { id: "style", label: "Стили" }, { id: "avail", label: "Наличие" }]} className="overflow-x-auto" />
+        <TabList type="underline" size="md" aria-label="Разделы товара" items={[{ id: "char", label: "Характеристики" }, { id: "path", label: "Путь в 3D" }, { id: "style", label: "Стили" }, { id: "avail", label: "Наличие" }]} className={`overflow-x-auto ${TABS_44}`} />
         <TabPanel id="char" className="pt-4"><Characteristics t={t} /></TabPanel>
         <TabPanel id="path" className="pt-4"><PathPanel t={t} /></TabPanel>
         <TabPanel id="style" className="pt-4"><StylesPanel t={t} /></TabPanel>
