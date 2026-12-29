@@ -93,7 +93,7 @@ function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose
       </div>
       <p className="text-sm text-tertiary">Фото или скан плана квартиры — через минуту-две вы получите чертёж и 3D-тур.</p>
       <FileTrigger acceptedFileTypes={ACCEPT.split(",")} onSelect={(list) => { setFile(list?.[0] ?? null); setError(null); }}>
-        <Button size="xl" color="secondary" isDisabled={saving || none} aria-label="Файл планировки" className="min-h-28 w-full flex-col gap-2 px-4 py-5 text-center">
+        <Button size="xl" color="secondary" isDisabled={saving || none} aria-label="Файл планировки" className="min-h-28 w-full flex-col gap-2 whitespace-normal px-4 py-5 text-center" data-testid="plan-file-trigger">
           <UploadCloud02 aria-hidden className="size-6 text-tertiary" />
           {file ? (
             <>
@@ -103,7 +103,7 @@ function UploadForm({ remaining, onClose, onDone }: { remaining: number; onClose
           ) : (
             <>
               <span className="text-sm font-semibold text-primary">Выбрать файл</span>
-              <span className="text-sm font-normal text-tertiary">{FORMATS_TEXT} до {MAX_MB} МБ</span>
+              <span className="max-w-full text-sm font-normal text-tertiary">{FORMATS_TEXT} до {MAX_MB} МБ</span>
             </>
           )}
         </Button>

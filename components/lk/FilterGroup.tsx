@@ -13,7 +13,7 @@ export function FilterGroup<T extends string>({ label, items, value, onChange, c
     <ButtonGroup
       aria-label={label}
       size="md"
-      className={className ?? "w-full max-w-full overflow-x-auto md:w-auto md:overflow-visible"}
+      className={className ?? "w-full max-w-full overflow-x-auto md:w-fit min-[1024px]:overflow-visible"}
       selectionMode="single"
       disallowEmptySelection
       selectedKeys={[value]}
