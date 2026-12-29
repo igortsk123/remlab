@@ -2482,3 +2482,75 @@ def test_vlito_ХОД_до_влития_не_гасит(h):
     _vlito(h, 'abc1234def56', [(10, False), (20, True)])
     h.shag(m(51), vlito=lambda s: True)
     assert len(h.eps('vlito', 'otkryt')) == 1                                                   # ХОД был раньше влития — сдача всё равно забыта
+
+
+# ── Z180-n14: «нет хода» — по окну, а не по одному номеру Z ──
+
+def zadachi_bez_hoda(h):
+    return sorted(e['z'] for e in h.eps('bez_hoda'))
+
+
+def z1_zhdet_okno_svobodno(h):
+    """Z1 принята в окне и ждёт (ЖДУ, срок 01:05 вышел) — ЖДУ окно не держит, новая выдача в него проходит; «нет хода» по Z1 набегает с 01:15."""
+    W = h.v_hod('Z1', T0, OKNO)
+    h.rab('zhdu', W, m(1), kogo='машину cpu1', do='2026-12-24T01:05Z')
+    return W
+
+
+def test_n14_novaya_vydacha_okna_zakryvaet_staruyu_nuzhnoj_net_hoda_ne_pishetsya(h):
+    z1_zhdet_okno_svobodno(h)
+    h.v_hod('Z2', m(10), OKNO)                                                          # в том же окне новая выдача: Z1 больше не про окно
+    h.shag(m(31))
+    assert zadachi_bez_hoda(h) == [] and h.sent == []                                   # по Z1 хода нет 30 мин, но окно работает по Z2; у Z2 только 21 мин
+    h.shag(m(41))
+    assert zadachi_bez_hoda(h) == ['Z2'] and 'Z2: нет хода' in h.sent[0] and 'Z1' not in h.sent[0]      # а по Z2 молчать окно уже нельзя
+
+
+def test_n14_kontrol_bez_novoj_vydachi_net_hoda_po_z1_pishetsya(h):
+    z1_zhdet_okno_svobodno(h)
+    h.shag(m(31))
+    assert zadachi_bez_hoda(h) == ['Z1']
+
+
+def test_n14_hod_po_drugoj_z_togo_zhe_okna_gasit_nuzhnoe_hoda_ne_pishetsya(h):
+    z1_zhdet_okno_svobodno(h)
+    W2 = h.v_hod('Z2', m(10), OKNO)
+    h.rab('hod', W2, m(25), tekst='ход по новой Z')
+    h.shag(m(31))
+    assert 'Z1' not in zadachi_bez_hoda(h)
+
+
+def test_n14_otkrytyj_epizod_gasnet_kogda_okno_poluchilo_novuyu_vydachu(h):
+    z1_zhdet_okno_svobodno(h)
+    h.shag(m(31))
+    assert zadachi_bez_hoda(h) == ['Z1'] and h.eps('bez_hoda')[0]['sostoyanie'] == 'otkryt'
+    h.v_hod('Z2', m(35), OKNO)
+    h.shag(m(36))
+    ep = h.eps('bez_hoda')[0]
+    assert ep['sostoyanie'] == 'pogashen' and ep['pogashen_pochemu'] == 'окно получило новое поручение/ход по другой задаче (Z2)'
+
+
+def test_n14_drugoe_okno_staruyu_ne_gasit(h):
+    z1_zhdet_okno_svobodno(h)
+    h.v_hod('Z2', m(10), 'common/рабочий 2')                                            # другое окно: Z1 по-прежнему молчит
+    h.shag(m(31))
+    assert zadachi_bez_hoda(h) == ['Z1']
+
+
+def test_n14_poslednej_dvigala_okno_z1_molchit_a_vydacha_z2_do_eyo_hoda_zakryta(h):
+    W1 = z1_zhdet_okno_svobodno(h)
+    h.v_hod('Z2', m(10), OKNO)
+    h.rab('hod', W1, m(20), tekst='ход Z1 позже выдачи Z2')                              # Z1 снова движет окно и после этого молчит
+    h.shag(m(60))
+    assert zadachi_bez_hoda(h) == ['Z1']
+
+
+def test_n14_kvitanciya_okna_po_drugoj_z_gasit_nuzhnoe_hoda_a_staraya_kvitanciya_net(h):
+    h.v_hod('Z1', T0, OKNO)
+    _kvit(h, m(-5), 'рабочий 1', 'Z2')                                                  # квитанция ДО последнего события Z1 — старая история окна
+    h.shag(m(31))
+    assert zadachi_bez_hoda(h) == ['Z1']
+    _kvit(h, m(32), 'рабочий 1', 'Z2')                                                  # окно приняло Z2 после — это уже другое поручение окна
+    h.shag(m(33))
+    ep = h.eps('bez_hoda')[0]
+    assert ep['sostoyanie'] == 'pogashen' and ep['pogashen_pochemu'] == 'окно получило новое поручение/ход по другой задаче'

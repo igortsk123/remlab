@@ -165,6 +165,26 @@ def kvit_drugoj(c, okno, z, ot_ts):
         return False
 
 
+DVIZHENIE_OKNA = ('naznacheno', 'prinyal', 'hod', 'zhdu', 'sdal')
+
+
+def okno_dvizhetsya_po_drugoj(c, zst, po_z, okno, z, ot_ts):
+    """Z180-n14: «нет хода» считается по ОКНУ, а не по одному номеру Z. После `ot_ts` (событие, поставившее Z нынешний статус) окно получило новое поручение или ход по ДРУГОЙ задаче —
+    в журнале (другая Z того же окна: НАЗНАЧЕНА/ПРИНЯЛ/ХОД/ЖДУ/СДАЛ) или квитанцией ПРИНЯЛ окна → номер этой другой Z | True (квитанция без номера в журнале) | None. Старое поручение окна новой выдачей закрыто,
+    «нет хода» про него — ложь (Z135/Z180: рабочий пишет ХОД под новой Z, старая висит «принята»)."""
+    if not okno or not ot_ts:
+        return None
+    try:
+        for z2, zs2 in sorted(zst['z'].items()):
+            if z2 == z or zs2.get('okno') != okno:
+                continue
+            if any(e['cmd'] in DVIZHENIE_OKNA and e.get('ts') and t_(e['ts']) > t_(ot_ts) for e in po_z.get(z2, [])):
+                return z2
+        return True if kvit_drugoj(c, okno, z, ot_ts) else None
+    except (ValueError, TypeError):
+        return None
+
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 
 
@@ -305,7 +325,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
                 add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин — в брифе директор обещал: «{obesh}». Отправь рабочему обещанное (ключ nz поручения) — без него ПРИНЯЛ не записать{prover}', okno)
             else:
                 add('ne_prinyal', z, por, last['n'], last['ts'], f'{z}: окно {okno} не приняло {por} за {mn} мин и в hod.txt по {z} пусто{prover} — бриф не дошёл: вставь его в окно заново (текст — zadacha povtor-brifa {z})', okno)
-        elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda']:
+        elif s_ in ('PRINYAL', 'HOD') and mn >= POROG['bez_hoda'] and not okno_dvizhetsya_po_drugoj(c, zst, po_z, okno, z, last['ts']):
             o_ = okno_sostoyanie(c, ved, okno, now) if okno else None
             vid_n = 'zhurnal_molchit' if o_ and o_[0] == 'zanyat' else 'bez_hoda'          # окно по ведомости в ходе, а журнал молчит: «нет хода» — ложь (24.12, 7 из 7); строка «журнал не ведётся»
             sib = c.execute("SELECT klyuch, vid FROM epizody WHERE vid IN ('bez_hoda', 'zhurnal_molchit') AND z=? AND por=? AND start_n=? AND rezhim=? "
@@ -323,7 +343,7 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
             do = t_(zs['do_utc']) if zs['do_utc'] else None                      # ЖДУ без срока (старые записи после ВОЗВРАТа) — не падаем: отсчёт от самого события
             if do is None:
                 do = t_(last['ts']) + timedelta(minutes=POROG['bez_hoda'] - POROG['zhdu_posle'])
-            if now >= do + timedelta(minutes=POROG['zhdu_posle']):
+            if now >= do + timedelta(minutes=POROG['zhdu_posle']) and not okno_dvizhetsya_po_drugoj(c, zst, po_z, okno, z, last['ts']):
                 add('bez_hoda', z, por, last['n'], iso(do), f'{z}: ЖДУ «{zs["kogo"]}» истекло {zs["do_utc"]}, хода нет {minut(now, iso(do))} мин ({okno}, {por})', okno)
             if 'директор' in (zs['kogo'] or '').lower() and mn >= POROG['vopros']:
                 add('vopros', z, por, last['n'], last['ts'], f'{z}: рабочий ждёт ответа директора {mn} мин («{zs["kogo"]}»)', okno, okno_sessiya(ved, okno))
@@ -473,6 +493,9 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
             return 'новое ХОД/ЖДУ/СДАЛ'
         if posle(sob, n, ('osvobodil',)):
             return 'ОСВОБОДИЛ'                                          # Z76 (Astra к1 п.9, A13): поручение снято — «нет хода N мин» по нему больше не повторяется
+        drugaya = okno_dvizhetsya_po_drugoj(c, zst, po_z, ep['okno'], z, ep['start_ts'])
+        if drugaya:                                                     # Z180-n14: окно получило новое поручение/ход по другой Z — старая выдача окна закрыта
+            return f'окно получило новое поручение/ход по другой задаче{"" if drugaya is True else " (" + drugaya + ")"}'
         return None
     if vid == 'zhurnal_otstal':
         if any(zs['okno'] == ep['okno'] and zs['status'] in ('NAZNACHENA', 'PRINYAL', 'HOD', 'ZHDU', 'SDAL', 'STOP') for zs in zst['z'].values()):
