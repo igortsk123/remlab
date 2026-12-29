@@ -41,9 +41,23 @@ PIPELINE = 'k1v1'
 ORIGIN = 'konveyer-k1'
 STATUS = 'accepted'
 SKLAD = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k1')      # без тильды в константе: реестр и галерея читают склад по абсолютному пути (ч.5, Z208 №6)
+SKLAD_K51 = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k51')      # отдельный склад: к5.1 не смешивается со складом к1 и с боевой галереей
+RUBILNIK_K51 = 'MOST_K51'     # Z337: профиль «к5.1» выключен по умолчанию; включает только слово директора (`MOST_K51=1`)
+PROFILI = {'k1': ('k1', 'k1v1', 'konveyer-k1', SKLAD), 'k51': ('k51', 'k51v1', 'konveyer-k51', SKLAD_K51)}
 NOMER = re.compile(r'^\d{3,7}:\d{6,25}$')
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
+
+
+def profil(imya: str = 'k1') -> None:
+    """Выбрать конвейер моста: ключ решения человека, `pipeline`, происхождение, склад. По умолчанию `k1` (как было); `k51` — только с `MOST_K51=1`.
+    Свой `pipeline` (`k51v1`) и `origin` (`konveyer-k51`) — запись Hunyuan `v1` и ревизия к1 не затираются; дальше реестр, привязка и ориентация берут их из манифеста."""
+    global KLYUCH, PIPELINE, ORIGIN, SKLAD
+    if imya not in PROFILI:
+        raise ValueError(f'нет профиля {imya!r}: {sorted(PROFILI)}')
+    if imya != 'k1' and os.environ.get(RUBILNIK_K51) != '1':
+        raise ValueError(f'профиль {imya} выключен: {RUBILNIK_K51}=1 — только по слову директора')
+    KLYUCH, PIPELINE, ORIGIN, SKLAD = PROFILI[imya]
 
 
 # ───────────── чистые правила ─────────────
@@ -300,8 +314,16 @@ def main(argv: list | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--nomer', action='append', default=[])
     ap.add_argument('--nomera', help='файл: номера товаров по строке')
-    ap.add_argument('--sklad', nargs='?', const=SKLAD, help='положить принятые файлы на склад (диск; по умолчанию ничего не пишем)')
+    ap.add_argument('--sklad', nargs='?', const='', help='положить принятые файлы на склад (диск; по умолчанию ничего не пишем; без папки — склад профиля)')
+    ap.add_argument('--konveyer', default='k1', choices=sorted(PROFILI), help='k1 (по умолчанию) или k51 (нужен MOST_K51=1)')
     a = ap.parse_args(argv)
+    try:
+        profil(a.konveyer)
+    except ValueError as e:
+        print('отказ:', e)
+        return 2
+    if a.sklad == '':
+        a.sklad = SKLAD
     nomera = list(a.nomer)
     if a.nomera:
         nomera += [x.strip() for x in open(os.path.expanduser(a.nomera), encoding='utf-8') if x.strip()]

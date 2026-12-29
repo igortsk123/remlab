@@ -421,3 +421,37 @@ def test_pick_revision_ne_menyaet_vybor_sredi_boevyh():
     assert rev['pipeline'] == 'v2'                                 # как и было: старшая версия конвейера
     rev, _ = RB.pick_revision([_rev('v2', 'owner_reject'), _rev('v1')], lambda r: True)
     assert rev['pipeline'] == 'v1'                                 # годный статус главнее версии
+
+
+# ───────────── Z337: профиль к5.1 — выключен по умолчанию, свой ключ/pipeline/origin/склад ─────────────
+def _k1_obratno():
+    M.profil('k1')
+
+
+def test_profil_k51_vyklyuchen_bez_rubilnika(monkeypatch):
+    import pytest
+    monkeypatch.delenv('MOST_K51', raising=False)
+    with pytest.raises(ValueError):
+        M.profil('k51')
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN) == ('k1', 'k1v1', 'konveyer-k1')      # ничего не сдвинулось
+    assert M.main(['--konveyer', 'k51', '--nomer', NOMER]) == 2                    # CLI отказывает до чтения базы
+
+
+def test_profil_k51_s_rubilnikom_svoj_klyuch_i_sklad(tmp_path, monkeypatch):
+    monkeypatch.setenv('MOST_K51', '1')
+    try:
+        M.profil('k51')
+        videl = []
+        papka, pas, data, sha = _papka(tmp_path, foto_url=ADRES_ORIGINAL)
+        r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=lambda k, n, p: videl.append(k) or CHELOVEK_OK)
+        assert videl == ['k51'] and r['prinyato'] is True
+        z = r['zapis']
+        assert z['pipeline_version'] == 'k51v1' and z['origin'] == 'konveyer-k51' and z['istochnik']['konveyer'] == 'k51'
+        man = M.manifest(z)
+        assert (man['registry_pipeline'], man['registry_origin'], man['registry_status']) == ('k51v1', 'konveyer-k51', 'accepted')
+        assert M.SKLAD.endswith('/prinyato/k51') and not M.SKLAD.endswith('/prinyato/k1')
+        assert z['job_id'].startswith('k1-')                                       # `orient_k1.sklad_modeli` берёт папки склада по `k1-*`: у к5.1 то же имя задания, склад свой
+        assert M.ORIGIN.startswith('konveyer-')                                    # orient_k1, mesh_bind и ch10 берут `konveyer-%`: к5.1 они видят
+    finally:
+        _k1_obratno()
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN) == ('k1', 'k1v1', 'konveyer-k1') and M.SKLAD.endswith('/prinyato/k1')
