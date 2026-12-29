@@ -172,6 +172,7 @@ def test_pechat_svodka_okno_vedushchij_minuty():
     O.pechat(ss, ['algor: не опрошена (код 20) — окон этой машины в таблице НЕТ'], itogi, vyv.append)
     t = '\n'.join(vyv)
     assert 'Окон remlab 3: router 1 · algor 2 · common 0 · pakardev 0' in t
+    assert 'pakardev 0 · свободно 1 (простой от 5 мин)' in t      # из таблицы только a8 (25 мин); r4 3 мин и занятое не в счёте
     assert '❗ algor: не опрошена (код 20)' in t
     assert '❗ algor work:remlab-a8 (Z177) → №3 common:remlab-c2 → 25 мин → отправлено' in t
     assert '❗ algor work:remlab-a9 → ведущий не определён → 12 мин → ведущий не определён' in t
@@ -581,3 +582,10 @@ def test_okno_bez_mesta_pomecheno_vosklitsatelnym_znakom_v_tablice():
 def test_testy_ne_pishut_v_zhivoe_sostoyanie(tmp_path):
     assert os.path.expanduser(O.WFILE).startswith(str(tmp_path)) and os.path.expanduser(O.STATE).startswith(str(tmp_path))
     assert not os.path.exists(os.path.expanduser('~/.local/state/remlab/zhdet-proverok.json'))
+
+
+def test_svobodno_ne_schitaet_zanyatyh_korotkie_i_mesto():
+    ss = [stroka(mins=4), stroka(mins=5), stroka(vid='zanyat', mins=None), stroka(vid='mesto', mins=30), stroka(mins=60)]
+    out = []
+    O.pechat(ss, [], [], out.append)
+    assert 'свободно 2 (простой от 5 мин)' in out[0]

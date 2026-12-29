@@ -399,7 +399,7 @@ def mesto_stroki(stroki, du=None):
 def pechat(stroki, oshibki, itogi, pech=print, du=None):
     def cnt(m):
         return sum(1 for s in stroki if s['mashina'] == m)
-    pech(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Окон remlab {len(stroki)}: ' + ' · '.join(f'{m} {cnt(m)}' for m in MASHINY))
+    pech(f'СТРОКА ДЛЯ СВОДКИ (TG 4833): 👷 Окон remlab {len(stroki)}: ' + ' · '.join(f'{m} {cnt(m)}' for m in MASHINY) + f' · свободно {len(prostoi(stroki))} (простой от {PORIG_MIN} мин)')
     for o in oshibki:
         pech(f'❗ {o}')
     for ms in mesto_stroki(stroki, du):
