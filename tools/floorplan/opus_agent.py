@@ -375,6 +375,7 @@ def _stop(reason):
 
 
 def _run(cmd, msg, env):
+    os.makedirs(CWD, exist_ok=True)                      # пустая рабочая папка создаётся здесь, а не только в preflight: на раннере CI и на чистой машине её нет (Z195-Э2, main красный 21:42)
     return subprocess.run(cmd, input=json.dumps(msg, ensure_ascii=False) + '\n', capture_output=True, text=True, cwd=CWD, env=env, timeout=TIMEOUT)
 
 

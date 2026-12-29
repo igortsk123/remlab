@@ -18,7 +18,8 @@ FAKE_CLAUDE = ("import json, os, sys\nsys.stdin.read()\n"
                "print(json.dumps({k: os.environ.get(k) for k in ['TRIAL_API_URL','TRIAL_WORKER_TOKEN','TRIAL_UCHET_LEASE','TRIAL_UCHET_ATTEMPT','TRIAL_WORKER_ID','TRIAL_OPUS_ZADANIE','VERCEL_AI_GATEWAY_KEY']}))\n")
 
 
-def test_uchet_dohodit_do_processa_claude_v_ochishchennom_okruzhenii(tmp_path):
+def test_uchet_dohodit_do_processa_claude_v_ochishchennom_okruzhenii(tmp_path, monkeypatch):
+    monkeypatch.setattr(AG, 'CWD', str(tmp_path / 'cwd-empty'))                                     # папки ещё нет: _run сам её создаёт (на раннере CI её нет); в домашнюю папку тест не пишет
     fake = tmp_path / 'fake_claude.py'
     fake.write_text(FAKE_CLAUDE, encoding='utf-8')
     env, removed = AG.clean_env(WORKER_ENV)
@@ -62,3 +63,13 @@ def test_zapros_bez_tokena_vorkera_nesyot_token_arendy():
     w.opener = opener
     w.event('c2', 'request_sent')
     assert seen[-1][0] == 'Bearer ' + 't' * 20                                                          # у воркера (токен есть) — как прежде
+
+
+def test_run_sam_sozdayot_rabochuyu_papku(tmp_path, monkeypatch):
+    cwd = tmp_path / 'net' / 'takoj' / 'papki'
+    monkeypatch.setattr(AG, 'CWD', str(cwd))
+    assert not cwd.exists()
+    fake = tmp_path / 'fake_claude.py'
+    fake.write_text("import sys\nsys.stdin.read()\nprint('ok')\n", encoding='utf-8')
+    p = AG._run([sys.executable, str(fake)], AG.build_message_text('x'), {'PATH': '/usr/bin:/bin'})
+    assert p.returncode == 0 and p.stdout.strip() == 'ok' and cwd.is_dir()
