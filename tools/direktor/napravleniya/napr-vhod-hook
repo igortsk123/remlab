@@ -2,8 +2,8 @@
 """Хук UserPromptSubmit для сессии директора на router (Z180-n13г, владелец 29.12 06:40 «все 7 тем, ведущие отвечают сами»).
 
 Слово владельца из темы группы приходит в сессию директора тегом <channel source="telegram" chat_id=… message_id=… user=… message_thread_id=…>слова</channel>.
-Хук находит такие теги и ОДНОЙ командой napr-vhod передаёт слово ведущему направления (текст и фото — само; голос — только напоминание: файл
-скачивает инструмент download_attachment, хук токен не читает). В контекст директора кладёт строку, что передано и кому, — отвечать самому не надо.
+Хук находит такие теги и ОДНОЙ командой napr-vhod передаёт слово ведущему направления (текст и фото — само; голос — сам скачивает файл Bot API с токеном из .env
+папки состояния сессии, распознаёт ~/.local/bin/stt и передаёт текстом; не вышло — напоминание про download_attachment). В контекст директора кладёт строку, что передано и кому, — отвечать самому не надо.
 
 Тема General (нет message_thread_id) и личный чат — не трогает. Тема не включена / чужой чат — napr-vhod ответит кодом 3, хук молчит (слово директора).
 Повтор того же сообщения napr-vhod не удваивает (запись входа по чату и сообщению). Сбой хука не останавливает приём промпта (всегда exit 0).
@@ -19,6 +19,8 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 
 TEG = re.compile(r'<channel\s+([^>]*)>(.*?)</channel>', re.S)
@@ -39,6 +41,55 @@ def zhurnal(stroka):
 
 def teg_atributy(s):
     return {k: html.unescape(v) for k, v in ATR.findall(s)}
+
+
+def prochitat_token():
+    """Токен бота — из окружения сессии или из .env её папки состояния; в журнал, вывод и сообщения об ошибках не попадает."""
+    if os.environ.get('TELEGRAM_BOT_TOKEN'):
+        return os.environ['TELEGRAM_BOT_TOKEN']
+    papki = [os.environ['TELEGRAM_STATE_DIR']] if os.environ.get('TELEGRAM_STATE_DIR') else []
+    osnova = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+    papki += [os.path.join(osnova, 'channels', 'tg-remlab'), os.path.join(osnova, 'channels', 'telegram')]
+    for papka in papki:
+        try:
+            for ln in open(os.path.join(papka, '.env'), encoding='utf-8'):
+                if ln.startswith('TELEGRAM_BOT_TOKEN='):
+                    return ln.split('=', 1)[1].strip().strip('"\'')
+        except OSError:
+            continue
+    return None
+
+
+def raspoznat_golos(a):
+    """Голос → (текст, None) или (None, причина без токена). Скачивает файл Bot API, распознаёт ~/.local/bin/stt (Whisper)."""
+    token = prochitat_token()
+    fid = a.get('attachment_file_id')
+    if not token or not fid:
+        return None, 'нет токена бота' if not token else 'нет file_id'
+    api = (os.environ.get('NAPR_TG_API') or 'https://api.telegram.org').rstrip('/')
+
+    def bezopasno(e):
+        return type(e).__name__ + ' ' + str(e).replace(token, '***')[:120]
+
+    try:
+        with urllib.request.urlopen(f'{api}/bot{token}/getFile?' + urllib.parse.urlencode({'file_id': fid}), timeout=20) as r:
+            put = json.load(r)['result']['file_path']
+        papka = os.path.expanduser('~/.local/state/remlab/golos-vhod')
+        os.makedirs(papka, mode=0o700, exist_ok=True)
+        fajl = os.path.join(papka, f'{a["message_id"]}{os.path.splitext(put)[1] or ".oga"}')
+        with urllib.request.urlopen(f'{api}/file/bot{token}/{put}', timeout=60) as r, open(fajl, 'wb') as f:
+            f.write(r.read(25_000_000))
+    except Exception as e:  # noqa: BLE001
+        return None, 'не скачал файл: ' + bezopasno(e)
+    stt = os.environ.get('NAPR_STT') or os.path.expanduser('~/.local/bin/stt')
+    try:
+        p = subprocess.run([stt, fajl], capture_output=True, text=True, timeout=150, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, 'не распознал: ' + bezopasno(e)
+    tekst = ' '.join(p.stdout.split())
+    if p.returncode != 0 or not tekst:
+        return None, f'не распознал (stt код {p.returncode})'
+    return tekst, None
 
 
 def peredat(a, tekst):
@@ -74,8 +125,16 @@ def main():
         tekst = html.unescape(m.group(2)).strip()
         if not a.get('message_thread_id') or not a.get('message_id', '').lstrip('-').isdigit():
             continue                                                       # General, личный чат, не сообщение владельца
-        if a.get('attachment_kind') and not a.get('image_path'):
-            golos = a['attachment_kind'] in ('voice', 'audio', 'video_note')
+        golos = a.get('attachment_kind') in ('voice', 'audio', 'video_note')
+        raspoznano = False
+        if golos and not a.get('image_path'):
+            slova, prichina = raspoznat_golos(a)
+            if slova:
+                tekst = f'🎤 (голос, распознано Whisper) {slova}' + (f' [подпись: {tekst}]' if tekst not in PUSTYE and not tekst.startswith('(') else '')
+                raspoznano = True
+            else:
+                zhurnal(f'golos-ne-vyshel\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}\t{prichina}')
+        if a.get('attachment_kind') and not a.get('image_path') and not raspoznano:
             stroki.append(f'{"ГОЛОС" if golos else "ВЛОЖЕНИЕ (" + a["attachment_kind"] + ")"} из темы (поток {a["message_thread_id"]}, сообщение {a["message_id"]}): хук такое не передаёт — скачай '
                           f'download_attachment(file_id={a.get("attachment_file_id", "?")}) и вызови napr-vhod --thread {a["message_thread_id"]} --msg {a["message_id"]} --queue '
                           f'{"--golos" if golos else "--foto"} ФАЙЛ{" (и --tekst подпись, если есть)" if tekst else ""}. Если тема не включена (napr-vhod код 3) — слово твоё.')
@@ -85,7 +144,7 @@ def main():
             continue
         vyzovov += 1
         rc, vyvod = peredat(a, '' if tekst in PUSTYE else tekst)
-        zhurnal(f'rc={rc}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}')
+        zhurnal(f'rc={rc}\tthread={a["message_thread_id"]}\tmsg={a["message_id"]}' + ('\tgolos=raspoznan' if raspoznano else ''))
         if rc == 3:
             continue                                                       # не направление — слово директора
         if rc in (0, 17):
@@ -94,7 +153,8 @@ def main():
         else:
             stroki.append(f'НЕ ПЕРЕДАНО ведущему (napr-vhod код {rc}): тема {a["message_thread_id"]}, сообщение {a["message_id"]} — {vyvod}. Передай вручную командой napr-vhod или ответь сам.')
     if not vyzovov and not stroki:
-        zhurnal(f'net-slov\ttegov={len(TEG.findall(prompt))}')
+        nachalo = ' '.join(prompt.split())[:120]                           # чтобы видеть, в каком виде слово доходит до хука
+        zhurnal(f'net-slov\ttegov={len(TEG.findall(prompt))}\tklyuchi={",".join(sorted(d))[:80]}\tdlina={len(prompt)}\tnachalo={nachalo}')
     if stroki:
         print('=== napr-vhod-hook (слово владельца из темы группы) ===')
         for s in stroki:

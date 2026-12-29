@@ -34,7 +34,8 @@ def mir(tmp_path):
     stub.write_text(STUB, encoding='utf-8')
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
     env = dict(os.environ, NAPR_VHOD_PUT=str(stub), STUB_LOG=str(tmp_path / 'stub.log'), NAPR_VHOD_HOOK_LOG=str(tmp_path / 'hook.log'), HOME=str(tmp_path))
-    env.pop('NAPR_ACK_WAIT', None)
+    for k in ('NAPR_ACK_WAIT', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_STATE_DIR', 'CLAUDE_CONFIG_DIR', 'NAPR_TG_API', 'NAPR_STT'):
+        env.pop(k, None)
     return dict(env=env, tmp=tmp_path)
 
 
@@ -146,3 +147,122 @@ def test_general_ne_obryvaet_sleduyushchij_teg(mir):
     p = zapustit(mir, teg(thread=None, msg='700', tekst='общее') + '\n' + teg(thread='7', msg='701', tekst='в тему три'))
     (a,) = vyzovy(mir)
     assert a[a.index('--msg') + 1] == '701' and p.stdout.count('ПЕРЕДАНО ВЕДУЩЕМУ') == 1
+
+
+# ---- голос: хук сам скачивает файл Bot API, распознаёт stt и передаёт ведущему текстом (Z180-n13г3, владелец 29.12 TG 245) ----
+import http.server
+import threading
+
+TOKEN = 'SEKRET-9876:abcdefTOKEN'
+STT = '''#!/usr/bin/env python3
+import os, sys
+open(os.environ['STT_LOG'], 'a').write(sys.argv[1] + '\\n')
+sys.stdout.write(os.environ.get('STT_OUT', 'Покажи итоги по выкладке'))
+sys.exit(int(os.environ.get('STT_RC', '0')))
+'''
+
+
+@pytest.fixture()
+def tg(mir, tmp_path):
+    """Подставной Telegram API на локальном порту + stt-заглушка + .env с токеном в папке состояния."""
+    zaprosy = []
+    rezhim = {'getfile': 200, 'file': 200}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            zaprosy.append(self.path)
+            if self.path.startswith(f'/bot{TOKEN}/getFile'):
+                kod, telo = rezhim['getfile'], json.dumps({'ok': True, 'result': {'file_path': 'voice/f1.oga'}}).encode()
+            elif self.path == f'/file/bot{TOKEN}/voice/f1.oga':
+                kod, telo = rezhim['file'], b'OggS-golos'
+            else:
+                kod, telo = 404, b'{}'
+            self.send_response(kod)
+            self.end_headers()
+            self.wfile.write(telo)
+
+    srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    papka = tmp_path / 'sost'
+    papka.mkdir()
+    (papka / '.env').write_text(f'TELEGRAM_BOT_TOKEN={TOKEN}\n', encoding='utf-8')
+    stt = tmp_path / 'stt-stub'
+    stt.write_text(STT, encoding='utf-8')
+    stt.chmod(stt.stat().st_mode | stat.S_IEXEC)
+    mir['env'].update(NAPR_TG_API=f'http://127.0.0.1:{srv.server_port}', TELEGRAM_STATE_DIR=str(papka), NAPR_STT=str(stt), STT_LOG=str(tmp_path / 'stt.log'))
+    yield dict(zaprosy=zaprosy, rezhim=rezhim)
+    srv.shutdown()
+
+
+def golos_teg(**kw):
+    return teg(tekst='(voice message)', attachment_kind='voice', attachment_file_id='AwACxyz', msg='777', **kw)
+
+
+def test_golos_skachan_raspoznan_i_ushel_tekstom(mir, tg):
+    p = zapustit(mir, golos_teg())
+    (a,) = vyzovy(mir)
+    assert 'Покажи итоги по выкладке' in a[a.index('--tekst') + 1] and a[a.index('--tekst') + 1].startswith('🎤')
+    assert a[a.index('--msg') + 1] == '777' and '--golos' not in a
+    assert 'ПЕРЕДАНО ВЕДУЩЕМУ' in p.stdout and 'ГОЛОС из темы' not in p.stdout
+    assert any(z.startswith(f'/bot{TOKEN}/getFile') and 'AwACxyz' in z for z in tg['zaprosy'])
+    skachan = mir['tmp'] / '.local/state/remlab/golos-vhod/777.oga'
+    assert skachan.read_bytes() == b'OggS-golos' and (mir['tmp'] / 'stt.log').read_text().strip() == str(skachan)
+    assert 'golos=raspoznan' in (mir['tmp'] / 'hook.log').read_text(encoding='utf-8')
+
+
+def test_token_ne_popadaet_ni_v_vyvod_ni_v_zhurnal_ni_v_vyzov(mir, tg):
+    tg['rezhim']['file'] = 500
+    p = zapustit(mir, golos_teg())
+    vse = p.stdout + p.stderr + (mir['tmp'] / 'hook.log').read_text(encoding='utf-8') + json.dumps(vyzovy(mir))
+    assert TOKEN not in vse and 'SEKRET' not in vse
+
+
+def test_ne_skachalos_ostaetsya_napominanie_i_prichina_v_zhurnale(mir, tg):
+    tg['rezhim']['getfile'] = 400
+    p = zapustit(mir, golos_teg())
+    assert vyzovy(mir) == [] and 'ГОЛОС' in p.stdout and 'AwACxyz' in p.stdout
+    assert 'golos-ne-vyshel' in (mir['tmp'] / 'hook.log').read_text(encoding='utf-8')
+
+
+def test_stt_pustoj_otvet_napominanie(mir, tg):
+    p = zapustit(mir, golos_teg(), STT_OUT='')
+    assert vyzovy(mir) == [] and 'ГОЛОС' in p.stdout
+
+
+def test_stt_oshibka_napominanie(mir, tg):
+    p = zapustit(mir, golos_teg(), STT_RC='3')
+    assert vyzovy(mir) == [] and 'ГОЛОС' in p.stdout and 'stt код 3' in (mir['tmp'] / 'hook.log').read_text(encoding='utf-8')
+
+
+def test_net_tokena_napominanie_bez_padeniya(mir, tg):
+    (mir['tmp'] / 'sost' / '.env').unlink()
+    p = zapustit(mir, golos_teg())
+    assert p.returncode == 0 and vyzovy(mir) == [] and 'ГОЛОС' in p.stdout and tg['zaprosy'] == []
+
+
+def test_token_iz_okruzheniya_sessii(mir, tg):
+    (mir['tmp'] / 'sost' / '.env').unlink()
+    zapustit(mir, golos_teg(), TELEGRAM_BOT_TOKEN=TOKEN)
+    assert len(vyzovy(mir)) == 1
+
+
+def test_golos_s_podpisju_podpis_ne_teryaetsya(mir, tg):
+    zapustit(mir, teg(tekst='срочно', attachment_kind='voice', attachment_file_id='AwACxyz', msg='778'))
+    (a,) = vyzovy(mir)
+    assert 'Покажи итоги' in a[a.index('--tekst') + 1] and 'срочно' in a[a.index('--tekst') + 1]
+
+
+def test_dokument_ne_golos_ne_skachivaetsya(mir, tg):
+    p = zapustit(mir, teg(tekst='(document: a.pdf)', attachment_kind='document', attachment_file_id='AwDoc', msg='779'))
+    assert vyzovy(mir) == [] and tg['zaprosy'] == [] and 'ВЛОЖЕНИЕ' in p.stdout
+
+
+def test_token_ne_utekaet_cherez_tekst_isklyucheniya(mir, tg):
+    """InvalidURL в тексте несёт весь адрес вместе с токеном — он должен быть вырезан."""
+    p = zapustit(mir, golos_teg(), NAPR_TG_API="http://127.0.0.1:9/a b")
+    zhurnal = (mir["tmp"] / "hook.log").read_text(encoding="utf-8")
+    assert "golos-ne-vyshel" in zhurnal and "InvalidURL" in zhurnal and "***" in zhurnal
+    assert TOKEN not in zhurnal + p.stdout + p.stderr and "SEKRET" not in zhurnal
