@@ -8,6 +8,9 @@
 #              LK_TG_OUTBOX, LK_TG_BOT, LK_TG_WEBHOOK_SECRET (случайный; LK_TG_TOKEN в stend.env не кладём); 3) токен в /etc/remlab-lk-most/token (640 root:remlab-test);
 #              4) мост в /opt/remlab-test/infra/test-env/ и юнит remlab-stend-lk-most (на 240 мин, сам выходит); 5) `stend.sh obnovit app`, ждёт здоровья;
 #              6) проверка: имена переменных в app есть (значения не печатаем), LK_TG_TOKEN в app нет, мост в журнале назвал бота. Повтор безопасен.
+#   avtostart — (Z177, слово директора 29.12) мост живёт 1200 мин и сам поднимается вместе со стендом: юнит моста с `--minutes 1200`, в /etc/systemd/system — `remlab-test-start.service` (после подъёма стенда
+#              05:15 стартует мост) и `remlab-test-stop.service` (в 01:05 мост останавливается) из этой папки репо (старые — в $BAK); работающий мост перезапускается (1200 мин с этого момента).
+#              stend.env и токен не трогает; нужен установленный мост (vypolnit раньше). Повтор безопасен.
 #   otkat    — остановить мост; из stend.env убрать ТОЛЬКО строки, которые добавил vypolnit (список — $DOBAVLENO); токен и юнит — mv в бэкап; `obnovit app`.
 # Секретов на экране и в журнале нет: только имена, длины, «есть/нет». Ничего не удаляет (rm нет), процессов не убивает; убранное лежит в $BAK (root, 700).
 set -euo pipefail
@@ -38,6 +41,7 @@ UNIT=remlab-stend-lk-most
 BAK=$K/opt/remlab-test/bak-lk-bot-$TS
 DOBAVLENO=$K/opt/remlab-test/lk-bot-dobavleno.txt
 ST_USER=remlab-test
+MOST_MIN=1200                              # мост живёт 20 ч: подъём 05:15 (remlab-test-start) → 01:05 (remlab-test-stop гасит) с запасом
 
 if [ "${LKBOT_TEST:-0}" != 1 ]; then
   [ "$(id -u)" -eq 0 ] || { echo "ОТКАЗ: через sudo"; exit 1; }
@@ -46,7 +50,7 @@ if [ "${LKBOT_TEST:-0}" != 1 ]; then
 else
   WHO=$(id -un)
 fi
-case "$MODE" in proba|vypolnit|otkat) ;; *) echo "ОТКАЗ: режим proba | vypolnit | otkat"; exit 1;; esac
+case "$MODE" in proba|vypolnit|avtostart|otkat) ;; *) echo "ОТКАЗ: режим proba | vypolnit | avtostart | otkat"; exit 1;; esac
 
 mkdir -p "$LOGDIR"
 exec > >(tee -a "$LOG") 2>&1
@@ -116,22 +120,26 @@ shag_most() {
   install -m 755 "$SRC_DIR/lk-tg-most.py" "$OPT/lk-tg-most.py"
   own root:root "$OPT/lk-tg-most.py"
   ok "мост: $OPT/lk-tg-most.py"
+  zapisat_yunit
+  ok "юнит $UNIT.service записан (автозапуска нет)"
+}
+
+zapisat_yunit() {
   {
     echo "[Unit]"
-    echo "Description=remlab-stend-lk-most: мост бота кабинета для стенда (Z148; сам выходит через 240 минут)"
+    echo "Description=remlab-stend-lk-most: мост бота кабинета для стенда (Z148; сам выходит через $MOST_MIN минут)"
     echo "After=network-online.target"
     echo ""
     echo "[Service]"
     echo "User=$ST_USER"
     echo "Environment=HOME=/mnt/test-sreda/home TMPDIR=/mnt/test-sreda/tmp TEST_ENV_DIR=/mnt/test-sreda/stend STEND_SH=$STEND_SH"
     echo "Environment=DOCKER_HOST=unix:///mnt/test-sreda/run/docker.sock LK_MOST_TOKEN_FILE=/etc/remlab-lk-most/token"
-    echo "ExecStart=/usr/bin/python3 -u $OPT/lk-tg-most.py --minutes 240"
+    echo "ExecStart=/usr/bin/python3 -u $OPT/lk-tg-most.py --minutes $MOST_MIN"
     echo "Restart=no"
     echo "NoNewPrivileges=yes"
   } > "$SYSD/$UNIT.service"
   chmod 644 "$SYSD/$UNIT.service"
   systemctl daemon-reload
-  ok "юнит $UNIT.service записан (автозапуска нет)"
 }
 
 shag_app() {
@@ -155,7 +163,30 @@ shag_proverka() {
   systemctl is-active --quiet "$UNIT" && ok "мост $UNIT запущен" || { log "  ОШИБКА: мост не active"; bad=1; }
   if journalctl -u "$UNIT" --no-pager -n 20 2>/dev/null | grep -q 'бот: @'; then ok "мост назвал бота (getMe прошёл)"; else log "  ОШИБКА: в журнале моста нет «бот: @» (токен, сеть?)"; bad=1; fi
   [ "$bad" = 0 ] || fail "проверка красная — откат: sudo bash $0 otkat"
-  log "ГОТОВО. Открыть @$BOT_NAME → Start → «Поделиться номером» → на /admin/vhod «Получить код». Мост живёт 240 минут, потом: sudo systemctl start $UNIT."
+  log "ГОТОВО. Открыть @$BOT_NAME → Start → «Поделиться номером» → на /admin/vhod «Получить код». Мост живёт $MOST_MIN минут; чтобы он сам поднимался со стендом в 05:15 и гас в 01:05: sudo bash $0 avtostart."
+}
+
+avtostart() {
+  log "== автозапуск моста: $MOST_MIN минут; подъём с remlab-test-start (05:15), остановка с remlab-test-stop (01:05)"
+  [ -f "$SYSD/$UNIT.service" ] || fail "юнит моста не установлен — сперва: sudo bash $0 vypolnit"
+  local f
+  for f in remlab-test-start.service remlab-test-stop.service; do
+    [ -f "$SRC_DIR/$f" ] || fail "нет $SRC_DIR/$f (обновить основную копию репо до main)"
+  done
+  grep -q 'ExecStartPost=.*systemctl start remlab-stend-lk-most' "$SRC_DIR/remlab-test-start.service" || fail "в $SRC_DIR/remlab-test-start.service нет запуска моста — копия репо без этой правки"
+  grep -q 'ExecStartPost=.*systemctl stop remlab-stend-lk-most' "$SRC_DIR/remlab-test-stop.service" || fail "в $SRC_DIR/remlab-test-stop.service нет остановки моста — копия репо без этой правки"
+  mkdir -p "$BAK"; chmod 700 "$BAK"
+  cp -p "$SYSD/$UNIT.service" "$BAK/$UNIT.service"
+  zapisat_yunit
+  ok "юнит $UNIT.service: --minutes $MOST_MIN (старый — в $BAK)"
+  for f in remlab-test-start.service remlab-test-stop.service; do
+    [ -f "$SYSD/$f" ] && cp -p "$SYSD/$f" "$BAK/$f"
+    install -m 644 "$SRC_DIR/$f" "$SYSD/$f"
+    ok "$f установлен (старый — в $BAK)"
+  done
+  systemctl daemon-reload
+  if systemctl is-active --quiet "$UNIT"; then systemctl restart "$UNIT"; ok "мост перезапущен: ещё $MOST_MIN минут"; else log "  мост не запущен — сам поднимется в 05:15; сейчас: sudo systemctl start $UNIT"; fi
+  log "ГОТОВО. Завтра 05:15 мост поднимется со стендом, в 01:05 погаснет. Откат: вернуть файлы из $BAK в $SYSD и systemctl daemon-reload."
 }
 
 otkat() {
@@ -189,5 +220,6 @@ case "$MODE" in
     app_zdorov || fail "app стенда не здоров"
     [ -s "$TOKSRC" ] || fail "нет токена бота ($TOKSRC) — stend.env не менял"
     shag_env; shag_most; shag_app; shag_proverka;;
+  avtostart) avtostart;;
   otkat) otkat;;
 esac

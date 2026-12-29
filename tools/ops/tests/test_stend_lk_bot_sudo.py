@@ -51,6 +51,7 @@ case "$1" in
   is-active) s=$(cat {st}/"$2" 2>/dev/null || echo inactive); [ "$2" = "--quiet" ] && s=$(cat {st}/"$3" 2>/dev/null || echo inactive); echo "$s"; [ "$s" = active ];;
   start) echo active > {st}/"$2";;
   stop) echo inactive > {st}/"$2";;
+  restart) echo active > {st}/"$2";;
 esac
 """)
     _x(fb / "journalctl", f"#!/bin/sh\n[ -f {st}/net-bota ] || echo '[lk-most] бот: @Remlabenter_bot; живу 240 мин'\nexit 0\n")
@@ -125,7 +126,7 @@ def test_bez_root_otkaz_pervoj_strokoj():
 
 def test_neizvestnyj_rezhim_otkaz(mir):
     r = run(mir, "chto-to")
-    assert r.returncode == 1 and "режим proba | vypolnit | otkat" in r.stdout
+    assert r.returncode == 1 and "режим proba | vypolnit | avtostart | otkat" in r.stdout
 
 
 def test_proba_nichego_ne_menyaet_i_govorit_pro_yashchik(mir):
@@ -184,7 +185,7 @@ def test_vypolnit_dopisyvaet_tolko_nedostayushchee_i_ne_kladet_token_v_app(mir):
     assert tokf.read_text().strip() == TOKEN and stat.S_IMODE(tokf.stat().st_mode) == 0o640
     assert (mir["opt"] / "lk-tg-most.py").is_file()
     unit = (mir["k"] / "etc/systemd/system/remlab-stend-lk-most.service").read_text()
-    assert "lk-tg-most.py --minutes 240" in unit and TOKEN not in unit and "User=remlab-test" in unit and "LK_MOST_TOKEN_FILE=/etc/remlab-lk-most/token" in unit
+    assert "lk-tg-most.py --minutes 1200" in unit and TOKEN not in unit and "User=remlab-test" in unit and "LK_MOST_TOKEN_FILE=/etc/remlab-lk-most/token" in unit
     vyz = mir["log"].read_text()
     assert "stend.sh obnovit app" in vyz and "systemctl start remlab-stend-lk-most" in vyz
     assert "enable" not in vyz                                # автозапуска нет
@@ -270,3 +271,49 @@ def test_compose_stenda_peredayot_v_app_kazhdoe_imya_skripta():
     env = yaml.safe_load((KOREN / "infra" / "test-env" / "compose.yml").read_text(encoding="utf-8"))["services"]["app"]["environment"]
     zadano = {(s.split("=", 1)[0] if isinstance(s, str) else s) for s in (env if isinstance(env, list) else [f"{k}=" for k in env])}
     assert not [n for n in imena if n not in zadano], f"compose стенда не передаёт в app: {[n for n in imena if n not in zadano]}"
+
+
+# ── avtostart: мост живёт 1200 мин и ходит за стендом (директор 29.12) ───────────────────────────────────────────────────────
+def test_avtostart_bez_ustanovlennogo_mosta_otkaz_i_nichego_ne_menyaet(mir):
+    do = snimok(mir)
+    r = run(mir, "avtostart")
+    assert r.returncode == 1 and "сперва" in r.stdout and "vypolnit" in r.stdout
+    assert snimok(mir) == do
+
+
+def test_avtostart_stavit_1200_i_yunity_stenda_i_perezapuskaet_most(mir):
+    assert run(mir, "vypolnit").returncode == 0
+    sysd = mir["k"] / "etc/systemd/system"
+    (sysd / "remlab-test-start.service").write_text("STAROE-START\n")
+    sreda_do = (mir["envf"].read_bytes(), (mir["k"] / "etc/remlab-lk-most/token").read_bytes())
+    mir["log"].write_text("")
+    r = run(mir, "avtostart")
+    assert r.returncode == 0, r.stdout + r.stderr
+    unit = (sysd / "remlab-stend-lk-most.service").read_text()
+    assert "lk-tg-most.py --minutes 1200" in unit and "--minutes 240" not in unit and "через 1200 минут" in unit and TOKEN not in unit
+    start, stop = (sysd / "remlab-test-start.service").read_text(), (sysd / "remlab-test-stop.service").read_text()
+    assert re.search(r"^ExecStartPost=-\+/usr/bin/systemctl start remlab-stend-lk-most\.service$", start, re.M)
+    assert re.search(r"^ExecStartPost=-\+/usr/bin/systemctl stop remlab-stend-lk-most\.service$", stop, re.M)
+    assert start == (SKRIPT.parent / "remlab-test-start.service").read_text() and stop == (SKRIPT.parent / "remlab-test-stop.service").read_text()
+    bak = sorted(p.parent for p in (mir["k"] / "opt/remlab-test").glob("bak-lk-bot-*/remlab-test-start.service"))     # папка этого запуска (у vypolnit — своя, с stend.env)
+    assert len(bak) == 1 and (bak[0] / "remlab-test-start.service").read_text() == "STAROE-START\n"       # старое — в бэкап
+    assert "lk-tg-most.py" in (bak[0] / "remlab-stend-lk-most.service").read_text()          # прежний юнит моста — тоже в бэкапе
+    vyz = mir["log"].read_text()
+    assert "systemctl restart remlab-stend-lk-most" in vyz and "daemon-reload" in vyz and "enable" not in vyz
+    assert "stend.sh" not in vyz                                     # app не трогаем
+    assert (mir["envf"].read_bytes(), (mir["k"] / "etc/remlab-lk-most/token").read_bytes()) == sreda_do      # env и токен как были
+    systemctl_tolko_most(mir)
+    bez_sekretov(mir, r)
+
+
+def test_avtostart_most_ne_zapushchen_ne_zapuskaet_ego_sam_i_povtor_bezopasen(mir):
+    assert run(mir, "vypolnit").returncode == 0
+    (mir["st"] / "remlab-stend-lk-most").write_text("inactive")
+    mir["log"].write_text("")
+    r = run(mir, "avtostart")
+    assert r.returncode == 0 and "сам поднимется в 05:15" in r.stdout
+    vyz = mir["log"].read_text()
+    assert "systemctl restart" not in vyz and "systemctl start" not in vyz
+    r2 = run(mir, "avtostart")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "--minutes 1200" in (mir["k"] / "etc/systemd/system/remlab-stend-lk-most.service").read_text()

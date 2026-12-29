@@ -14,4 +14,6 @@ Environment=HOME=/mnt/test-sreda/home
 Environment=TMPDIR=/mnt/test-sreda/tmp
 Environment=TEST_ENV_DIR=/mnt/test-sreda/stend
 ExecStart=/opt/remlab-test/infra/test-env/stend.sh zapusk
+# Z177 (директор 29.12): мост бота кабинета (код входа в Telegram) живёт вместе со стендом: поднимается тут, гасится в remlab-test-stop. «-» — нет моста/не вышло: стенд всё равно поднят; «+» — от root (юнит моста системный).
+ExecStartPost=-+/usr/bin/systemctl start remlab-stend-lk-most.service
 TimeoutStartSec=900

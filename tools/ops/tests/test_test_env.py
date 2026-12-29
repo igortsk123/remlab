@@ -173,6 +173,9 @@ def test_start_unit_and_timer_after_night_window():
     if shutil.which("systemd-analyze"):
         r = run(["systemd-analyze", "calendar", "--iterations=1", tm["OnCalendar"][0]])
         assert r.returncode == 0, r.stderr
+    # Z177 (29.12): мост бота кабинета ходит за стендом — поднимается после подъёма, гасится при остановке; «-» (нет моста — не беда), «+» (от root: юнит системный)
+    assert sv["ExecStartPost"] == ["-+/usr/bin/systemctl start remlab-stend-lk-most.service"], sv.get("ExecStartPost")
+    assert sp["ExecStartPost"] == ["-+/usr/bin/systemctl stop remlab-stend-lk-most.service"], sp.get("ExecStartPost")
     readme = (TE / "README.md").read_text(encoding="utf-8")
     assert "remlab-test-start.{service,timer}" in readme and "remlab-test-start.timer" in readme.split("## Подготовка", 1)[1], "док установки не знает про подъём"
 
