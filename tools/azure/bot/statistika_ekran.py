@@ -197,6 +197,30 @@ def ekran(sn: dict | None, sejchas: datetime, vnesh: dict | None = None, mesyac:
     return '\n'.join(strok)
 
 
+PREDEL_SUTOK_VLADELCU = 80.0       # ❗ владельцу, когда расход за сегодня по всем службам дошёл до этого (TG 870, ❓536); остановки платного — только по его слову
+
+
+def segodnya_po_tarifam(sn: dict | None, sejchas: datetime) -> tuple[float, list[tuple[float, str]], str] | None:
+    """(расход за сегодня по нашему расчёту, три самых дорогих сервиса, день снимка) — или None: снимка нет, он устарел или не за сегодняшний день (UTC)."""
+    if not sn or not sn.get('sobrano') or ustarel(sn, sejchas):
+        return None
+    dni = sn.get('dni') or []
+    sejchas_den = sejchas.astimezone(timezone.utc).strftime('%Y-%m-%d')
+    if not dni or dni[-1] != sejchas_den:
+        return None
+    sp = [(float(((sv.get('dni') or {}).get(sejchas_den) or {}).get('usd') or 0), str(sv.get('nazvanie') or imya)) for imya, sv in (sn.get('servisy') or {}).items()]
+    return sum(x for x, _ in sp), sorted([t for t in sp if t[0] >= 0.005], key=lambda t: -t[0])[:3], sejchas_den
+
+
+def predel_sutok_tekst(summa: float, top: list[tuple[float, str]], predel: float = PREDEL_SUTOK_VLADELCU) -> str:
+    """Сообщение владельцу: сумма за сегодня, из чего она, что бот сам ничего не останавливает."""
+    strok = [f'❗ **Расход Azure за сегодня уже ≈{summa:.0f} долл. — выше {predel:.0f}**', 'Наш расчёт по всем службам: часы работы × тариф, GPT по журналу токенов.']
+    if top:
+        strok += ['Больше всего: ' + ', '.join(f'{n} ≈{x:.0f}' for x, n in top) + ' долл.']
+    strok.append('Платное я сам не останавливаю — только по вашему слову (кнопки «Что запущено» и «Пороги денег»).')
+    return '\n'.join(strok)
+
+
 VNESH_STAROST_S = 40 * 60          # файл счётчика Salad/Clore старше 40 минут (тик раз в 10) — «устарели»
 
 

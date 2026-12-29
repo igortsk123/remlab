@@ -283,3 +283,40 @@ def test_flagi_ne_menyayutsya_cherez_set_i_pg(tmp_path):
     for dannye in ('pg:boevoj_ostanovka', 'pg:cpu_vo_progon', 'fl:chto_to_drugoe', 'fl:'):
         b.obrabotat(T.cb(dannye, n=7))
     assert pf.read_text() == do
+
+
+def test_predel_sutok_80_odno_soobshchenie_v_sutki_i_nichego_ne_ostanavlivaet(tmp_path, monkeypatch):
+    """Владелец TG 870 (❓536): ❗ при ≥ 80 долл. за сегодня по нашему расчёту; раз в сутки; платное бот не трогает (в Azure — ни одного вызова)."""
+    snimok(tmp_path, monkeypatch, SN.sobrat(None, SCHET, [], {'2026-12-23': 85.0, '2026-12-22': 4.0}, T.T0))
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    st = {}
+    b.predel_sutok(st)
+    b.predel_sutok(st)
+    o = [t for t in T.otvety(mir) if 'выше 80' in t]
+    assert len(o) == 1 and '≈87' in o[0] and '<b>Расход Azure за сегодня' in o[0] and 'GPT' in o[0] and 'не останавливаю' in o[0]
+    assert st['predel_sutok']['den'] == '2026-12-23'
+    st['predel_sutok']['den'] = '2026-12-22'                                        # прошли сутки — снова
+    b.predel_sutok(st)
+    assert len([t for t in T.otvety(mir) if 'выше 80' in t]) == 2
+    assert [m for m, u, _ in mir.vyzovy if 'api.telegram.org' not in u] == []       # ни одного вызова Azure: только сообщение
+
+
+def test_predel_sutok_nizhe_80_staryj_snimok_i_net_fajla_molchat(tmp_path, monkeypatch):
+    from datetime import timedelta
+    snimok(tmp_path, monkeypatch, SN.sobrat(None, SCHET, [], {'2026-12-23': 60.0}, T.T0))          # 60 + 3,2 < 80
+    mir = T.Mir()
+    b, _ = T.bot(tmp_path, mir)
+    b.predel_sutok({})
+    assert not [t for t in T.otvety(mir) if 'выше 80' in t]
+    snimok(tmp_path, monkeypatch, SN.sobrat(None, SCHET, [], {'2026-12-23': 85.0}, T.T0 - timedelta(days=1)))   # снимок не за сегодня
+    b.predel_sutok({})
+    assert not [t for t in T.otvety(mir) if 'выше 80' in t]
+    monkeypatch.setattr(B, 'SNIMOK_FAJL', str(tmp_path / 'net.json'))
+    b.predel_sutok({})
+    assert not [t for t in T.otvety(mir) if 'выше 80' in t]
+
+
+def test_predel_sutok_vyzyvaetsya_iz_oprosa():
+    import inspect
+    assert 'self.predel_sutok(state)' in inspect.getsource(B.Bot.opros) and SE.PREDEL_SUTOK_VLADELCU == 80.0

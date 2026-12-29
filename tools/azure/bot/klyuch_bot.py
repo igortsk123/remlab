@@ -3309,6 +3309,15 @@ class Bot:
             self.otvet(tekst, parse_mode='HTML', disable_web_page_preview=True, reply_markup=markup)
             state['napomnil'] = segodnya
 
+    def predel_sutok(self, state: dict) -> None:
+        """❗ раз в сутки, когда расход за сегодня по нашему расчёту (снимок: тарифы × часы, GPT по токенам) ≥ 80 долл. по всем службам (владелец TG 870).
+        Только сообщение: платное не останавливается. Снимка нет, он устарел или не за сегодня — молчим (число не выдумываем)."""
+        r = ST.segodnya_po_tarifam(SR.chitat(SNIMOK_FAJL), self.sejchas())
+        if not r or r[0] < ST.PREDEL_SUTOK_VLADELCU or (state.get('predel_sutok') or {}).get('den') == r[2]:
+            return
+        if self.otvet(CZ.v_html(skryt(ST.predel_sutok_tekst(r[0], r[1]), self._sekrety)), parse_mode='HTML', disable_web_page_preview=True):
+            state['predel_sutok'] = {'den': r[2], 'summa': round(r[0], 1)}
+
     def napominanie_kredita(self, state: dict) -> None:
         """Конец кредита Azure (`kredit_konec` в файле порогов): ⏰ за 7 дней и раньше КАЖДЫЙ день, пока дату не продлили; после конца — один раз.
         Дату поменяли — начинается заново. Нет файла или ключа — молчим."""
@@ -3429,6 +3438,8 @@ class Bot:
             self.napominanie_ostatka(state)
         with contextlib.suppress(Exception):  # ❗ ворот Salad ночью — файл счётчика, не Azure и не Salad
             self.napominanie_salad(state)
+        with contextlib.suppress(Exception):  # ❗ расход за сегодня ≥ 80 долл. — только сообщение владельцу
+            self.predel_sutok(state)
 
     def _dolg(self, mid, dobavit: bool, strogo: bool = False) -> None:
         """Список `dolg_udalit` в состоянии: сообщения с секретом, удаление которых Telegram ещё не подтвердил. Номера, не тексты."""
