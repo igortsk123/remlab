@@ -43,16 +43,24 @@ export function confirmationMail(v: ConfirmIn): { subject: string; text: string 
   return { subject: `remont-lab: ${head}`, text: `Здравствуйте!\n\n${head} — «${v.partnerName}».\n\n${lines.join("\n")}\n\nremont-lab` };
 }
 
-export type InvoiceMailIn = { id: number; partnerName: string; invoiceNo: string; invoiceDate: string; qty: number; sumKop: number; advanceKop: number; purpose: string };
+export type InvoiceMailIn = { id: number; partnerName: string; invoiceNo: string; invoiceDate: string; qty: number; sumKop: number; advanceKop: number; purpose: string; attached?: boolean };
 
-/** Письмо со счётом месяца: сам PDF — в кабинете (почтовик шлёт только текст), в письме номер, сумма и назначение платежа. */
+/** Предел PDF во вложении (решение владельца TG 367): больше — письмо без вложения, счёт только в кабинете. */
+export const MAIL_PDF_MAX = 5 * 1024 * 1024;
+
+/** Имя файла вложения: «Счёт № 17 от 11.01.2027.pdf»; знаки, недопустимые в имени файла (шаблон номера может дать «/»), — дефисом. */
+export function invoiceFileName(invoiceNo: string, invoiceDate: string): string {
+  return `Счёт № ${invoiceNo.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-")} от ${ruDate(invoiceDate)}.pdf`;
+}
+
+/** Письмо со счётом месяца: номер, сумма, назначение платежа; PDF — вложением (`attached`) и всегда в кабинете. */
 export function invoiceMail(v: InvoiceMailIn): { subject: string; text: string } {
   const sum = rub(v.sumKop / 100);
   return {
     subject: `remont-lab: счёт № ${v.invoiceNo} на пакет ${v.qty} шт. — ${sum}`,
     text: `Здравствуйте!\n\nСчёт по подписке ${subNumber(v.id)} для «${v.partnerName}»: № ${v.invoiceNo} от ${ruDate(v.invoiceDate)}, пакет ${v.qty} шт., к оплате ${sum}`
       + `${v.advanceKop > 0 ? ` (с зачётом аванса ${rub(v.advanceKop / 100)})` : ""}.\n\n`
-      + `Назначение платежа:\n${v.purpose}\n\nСчёт в PDF — в кабинете: ${SITE}/lk/podpiska\n`
+      + `Назначение платежа:\n${v.purpose}\n\nСчёт в PDF — ${v.attached ? "во вложении и " : ""}в кабинете: ${SITE}/lk/podpiska\n`
       + "Планировки зачисляются после оплаты. Если счёт не нужен в этом месяце — ничего делать не надо: он ни к чему не обязывает.\n\nremont-lab",
   };
 }

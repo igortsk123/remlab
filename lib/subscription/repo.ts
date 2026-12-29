@@ -5,7 +5,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
-import { sendLeadEmail } from "@/lib/leads/mailer";
+import { sendLeadEmail, type MailAttachment } from "@/lib/leads/mailer";
 import { MAX_SIZE, num } from "@/lib/admin/partners-view";
 import { uslugaName } from "@/lib/lk/limit-view";
 import { NO_CONTRACT, dogovorOf } from "@/lib/partner/dogovor";
@@ -14,10 +14,10 @@ import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
 import { addDays, addMonths, invoiceDate, moscowToday, monthOf, shiftBusinessDays, validDate } from "@/lib/subscription/calendar";
 import { subPrice } from "@/lib/subscription/price";
 import { paymentPurpose, rlCode } from "@/lib/subscription/naznachenie";
-import { confirmationMail, invoiceMail, subNumber } from "@/lib/subscription/mail";
+import { MAIL_PDF_MAX, confirmationMail, invoiceFileName, invoiceMail, subNumber } from "@/lib/subscription/mail";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 
-export type Mailer = (to: string, subject: string, text: string) => Promise<boolean>;
+export type Mailer = (to: string, subject: string, text: string, attachments?: MailAttachment[]) => Promise<boolean>;
 type Tx = Parameters<Parameters<ReturnType<typeof db>["transaction"]>[0]>[0];
 const q = async <T>(ex: Pick<Tx, "execute">, s: SQL): Promise<T[]> => (await ex.execute(s)) as unknown as T[];
 
@@ -269,14 +269,18 @@ export async function runSubscriptions(o: { now?: Date; send?: Mailer; alert?: b
     await Promise.resolve((o.notify ?? ((t: string) => tgSend(ADMIN_TG_TOKEN(), ADMIN_TG_CHAT(), t)))(text)).catch(() => undefined);
   }
   // письма со счетами: новые и не дошедшие в течение 3 суток
-  const due = await rows<{ id: string; sid: string; name: string; invoice_no: string; invoice_date: string; qty: number; sum_kop: string; advance_kop: string; purpose: string; email: string }>(sql`
-    select i.id, i.subscription_id as sid, p.name, i.invoice_no, to_char(i.invoice_date, 'YYYY-MM-DD') as invoice_date, i.qty, i.sum_kop::text, i.advance_kop::text, i.purpose,
+  const due = await rows<{ id: string; sid: string; name: string; invoice_no: string; invoice_date: string; qty: number; sum_kop: string; advance_kop: string; purpose: string; email: string; invoice_pdf: Uint8Array | null }>(sql`
+    select i.id, i.subscription_id as sid, i.invoice_pdf, p.name, i.invoice_no, to_char(i.invoice_date, 'YYYY-MM-DD') as invoice_date, i.qty, i.sum_kop::text, i.advance_kop::text, i.purpose,
       coalesce((select c.invoice_email from partner_subscription_changes c where c.subscription_id = i.subscription_id and c.invoice_email is not null and c.from_month <= i.month order by c.from_month desc, c.id desc limit 1), s.invoice_email) as email
     from partner_sub_invoices i join partners p on p.id = i.partner_id join partner_subscriptions s on s.id = i.subscription_id
     where i.mailed_at is null and i.invoice_date >= ${addDays(today, -3)}::date order by i.id`);
   for (const d of due) {
-    const m = invoiceMail({ id: Number(d.sid), partnerName: d.name, invoiceNo: d.invoice_no, invoiceDate: d.invoice_date, qty: d.qty, sumKop: Number(d.sum_kop), advanceKop: Number(d.advance_kop), purpose: d.purpose });
-    const ok = await send(d.email, m.subject, m.text).catch(() => false);
+    // PDF счёта — вложением (решение владельца TG 367); нет файла или больше 5 МБ — без вложения, ссылка на кабинет
+    const pdf = d.invoice_pdf ? Buffer.from(d.invoice_pdf) : null;
+    const att: MailAttachment[] | undefined = pdf && pdf.length > 0 && pdf.length <= MAIL_PDF_MAX
+      ? [{ filename: invoiceFileName(d.invoice_no, d.invoice_date), content: pdf, contentType: "application/pdf" }] : undefined;
+    const m = invoiceMail({ id: Number(d.sid), partnerName: d.name, invoiceNo: d.invoice_no, invoiceDate: d.invoice_date, qty: d.qty, sumKop: Number(d.sum_kop), advanceKop: Number(d.advance_kop), purpose: d.purpose, attached: !!att });
+    const ok = await send(d.email, m.subject, m.text, att).catch(() => false);
     if (ok) {
       r.mailed++;
       await db().execute(sql`update partner_sub_invoices set mailed_at = now() where id = ${Number(d.id)}`);
