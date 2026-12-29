@@ -254,7 +254,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
               <Row label="Метка «тест»">
                 {c.isTest ? "Есть" : "Нет"}
                 {c.testAuto ? " · стоит сама (тестовый партнёр или номер объявления)" : (
-                  <Button size="sm" color="link-color" className="ml-2" isDisabled={busy} onPress={() => void mark(!c.isTest)}>
+                  <Button size="sm" color="link-color" className="ml-2 max-w-full whitespace-normal text-right" isDisabled={busy} onPress={() => void mark(!c.isTest)} data-testid="card-test-mark">
                     {c.isTest ? "Снять метку" : "Это наша проверка — пометить «тест»"}
                   </Button>
                 )}

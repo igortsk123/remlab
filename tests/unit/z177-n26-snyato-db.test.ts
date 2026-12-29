@@ -1,6 +1,6 @@
 // Z177 (находка d1, n26, Б-1): «Админ → Все загрузки» и карточка загрузки показывают снятое партнёром задание как «Снято», а не «Готово»/«Истёк срок»
 // (раньше статус брался из `trial_jobs.status` без `partner_revoked_at`: владелец видел снятое как действующее). Фильтр «Статус → Снято» и обычные статусы не пересекаются.
-import { promises as fs } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
@@ -73,6 +73,10 @@ describe.skipIf(!URL_DB)("админка: снятое партнёром зад
     expect((await items("status=done")).map((i) => i.id.slice(P.length))).toEqual(["zhivoe1"]);
   });
 
+  it("карточка загрузки на 375 не шире экрана: кнопка метки «тест» переносится (d1, n28-1)", () => {
+    const card = readFileSync(path.join(process.cwd(), "components/lk/UploadCard.tsx"), "utf8");
+    expect(card).toMatch(/className="ml-2 max-w-full whitespace-normal text-right"[\s\S]*?data-testid="card-test-mark"/);
+  });
   it("карточка загрузки: статус «revoked»", async () => {
     await job("snyato1", "done", true);
     const r = await L.card.GET(new Request(`https://x.test/api/admin/uploads/${P}snyato1`, { headers: { cookie: owner() } }), { params: Promise.resolve({ id: `${P}snyato1` }) });
