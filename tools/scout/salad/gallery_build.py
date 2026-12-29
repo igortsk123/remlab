@@ -113,7 +113,7 @@ def painted_winners(entries: list, only: set | None, refused: set, guard_pass: s
 
 
 def select(entries: list, only: set | None, bound: dict, from_binding: bool, refused: set | frozenset = frozenset(),
-           guard_pass: str = 'pass', accepted: dict | None = None) -> tuple:
+           guard_pass: str = 'pass', accepted: dict | None = None, battle_first: bool = False) -> tuple:
     """Какую папку поколения показывать на SKU. entries — папки в порядке обхода сборки (свежий manifest первым):
     {dir, sku, owner_reject, role_mesh, has_glb}. Прежнее правило: первая папка SKU без брака владельца, из списка отбора,
     с ролью-мешем и model.glb (папка без model.glb SKU не занимает). bound — sku → папка файла привязки (уже проверенного:
@@ -130,9 +130,14 @@ def select(entries: list, only: set | None, bound: dict, from_binding: bool, ref
             if e is not None and e['sku'] == sku and ok(e):
                 want[sku] = os.path.normpath(d)
     chosen, how = dict(won), {s: 'painted' for s in won}
+    # Z205 G3. `battle_first` (GALLERY_BATTLE_FIRST=1, по умолчанию выкл.): без файла привязки не «самый свежий манифест», а боевая модель
+    # раньше конвейерной (`origin` `konveyer-*`) — как `room_bindings.pick_revision`; конвейерная — лишь если боевой годной нет.
+    battle = {e['sku'] for e in entries if ok(e) and not e.get('konveyer')} if battle_first else set()
     for e in entries:
         s = e['sku']
         if s in chosen or not ok(e):
+            continue
+        if s not in want and e.get('konveyer') and s in battle:
             continue
         if s in want:
             if os.path.normpath(e['dir']) != want[s]:
@@ -419,6 +424,7 @@ def build() -> str:
         painted = man.get('source') == pcfg['source']
         entries.append({'dir': d, 'sku': man['sku'], 'owner_reject': os.path.exists(os.path.join(d, 'owner_reject.json')),
                         'role_mesh': AS.has_mesh(man.get('role')),
+                        'konveyer': str(man.get('registry_origin') or '').startswith('konveyer-'),
                         'has_glb': os.path.exists(os.path.join(d, 'model.glb')),
                         # крашеная: сторож и sha файла нужны победителю (г); у Hunyuan sha не считаем (4 000 файлов)
                         'painted': painted, 'guard': man.get('guard') if painted else None,
@@ -435,7 +441,8 @@ def build() -> str:
     bound, bad = binding_dirs(bind_only if bind_only is not None else only) if from_binding else ({}, {})
     refused = refused_shas()
     accepted = accepted_skus(painted=pcfg)
-    chosen, how = select(entries, only, bound, from_binding, refused, pcfg['guard_pass'], accepted)
+    chosen, how = select(entries, only, bound, from_binding, refused, pcfg['guard_pass'], accepted,
+                         battle_first=os.environ.get('GALLERY_BATTLE_FIRST') == '1')
     n_p = sum(1 for v in how.values() if v == 'painted')
     n_pe = sum(1 for e in entries if e.get('painted'))
     if n_pe:

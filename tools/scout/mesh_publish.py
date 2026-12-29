@@ -97,7 +97,33 @@ def scene_keys(ready: list, rows: dict | None) -> set[str]:
     return {k.replace('_', ':', 1) for k in keys if k}     # None — модели сцены нет (представитель не проверен, T-25/5)
 
 
-def ready_skus(files: list[str] | None = None, rows: dict | None = None) -> set[str]:
+def extra_skus(argv: list | None = None, env=None) -> set[str]:
+    """Z205 G2. Дополнительные товары к выкладке: `--extra-skus <файл|a:b,c:d>` или `MESH_PUBLISH_EXTRA_SKUS` (файл со строкой на товар
+    или список через запятую/пробел). Формат `mid:eid` (цифры); остальное — отказ ValueError, молча не пропускаем. Без ключа — пусто
+    (отбор прежний). Нужен для моделей, которых нет ни в комплектах живого банка, ни в ленте (шкаф конвейера к1)."""
+    import re
+    argv = sys.argv if argv is None else argv
+    env = os.environ if env is None else env
+    src = None
+    if '--extra-skus' in argv:
+        i = argv.index('--extra-skus')
+        if i + 1 >= len(argv):
+            raise ValueError('--extra-skus без значения')
+        src = argv[i + 1]
+    elif env.get('MESH_PUBLISH_EXTRA_SKUS'):
+        src = env['MESH_PUBLISH_EXTRA_SKUS']
+    if not src:
+        return set()
+    p = os.path.expanduser(src)
+    text = open(p, encoding='utf-8').read() if os.path.isfile(p) else src
+    out = {t.replace('_', ':', 1) for t in re.split(r'[\s,]+', text) if t}
+    bad = sorted(t for t in out if not re.fullmatch(r'\d+:\d+', t))
+    if bad:
+        raise ValueError('--extra-skus: не `mid:eid`: ' + ', '.join(bad[:5]))
+    return out
+
+
+def ready_skus(files: list[str] | None = None, rows: dict | None = None, extra: set | None = None) -> set[str]:
     """Ключи КАТАЛОГА МЕШЕЙ для товаров комплектов, у которых меш готов.
 
     Ключ — не артикул товара, а МОДЕЛЬ СЦЕНЫ (T-20261106-77/6): та же, что грузит демо (`flat215_demo._msid` →
@@ -116,7 +142,7 @@ def ready_skus(files: list[str] | None = None, rows: dict | None = None) -> set[
         if '~' not in line:
             continue
         sku, rep = line.strip().split('~', 1)
-        if sku in want:
+        if sku in want or sku in (extra or ()):    # extra — Z205 G2: товары вне комплектов банка (по слову), всё равно только `ready`
             ready.append((sku, rep))
     return scene_keys(ready, rows)
 
@@ -185,7 +211,17 @@ def main() -> int:
         rows, why = None, repr(e)[:160]
     if rows is None:
         print(f'WARN:mesh_publish: привязка не читается ({why}) — отбор гостиной по представителю (прежнее правило)', flush=True)
-    skus = ready_skus(files, rows)
+    try:
+        extra = extra_skus()
+    except ValueError as e:
+        print(f'WARN:mesh_publish: {e} — выкладку не начинаю', flush=True)
+        return 2
+    skus = ready_skus(files, rows, extra)
+    if extra:
+        got = {s.replace(':', '_', 1) for s in skus}
+        miss = sorted(s for s in extra if s.replace(':', '_', 1) not in got)
+        print(f'[публикация] --extra-skus: задано {len(extra)}, в отборе {len(extra) - len(miss)}'
+              + (f'; НЕ готовы (mesh_status≠ready) или без модели сцены: {", ".join(miss[:5])}' if miss else ''), flush=True)
     # ПОД НЕДОБОР ЛЕНТЫ ЗАМЕН (план demo-20 В1, владелец 22.10 TG 793): готовые меши годных в полосе размера, которых нет на
     # сервере, — в той же выкладке. До этого шаг брал только товары комплектов, и модели «под ленту» до ленты не доходили
     demo = set()
@@ -212,6 +248,7 @@ def main() -> int:
         return 0
     sel = {s.replace(':', '_', 1) for s in skus}
     bound = living_bound(rplans, sel)
+    bind_list = bound | ({s.replace(':', '_', 1) for s in extra} & sel)      # Z205 G3: extra — файл по привязке, не по свежести
     if bound:
         print(f'[публикация] гостиная: файл по привязке у {len(bound)} моделей отбора, по галерее (свежесть) — у '
               f'{len(sel - bound)}', flush=True)
@@ -233,11 +270,13 @@ def main() -> int:
         with open(lst, 'w', encoding='utf-8') as f:
             f.write('\n'.join(sorted(skus)))
         env = f'GALLERY_ONLY={lst} '
-        if bound:                             # галерея кладёт тот же файл привязки — иначе ночной пинг-понг байтов с `stage`
+        if bind_list:                         # галерея кладёт тот же файл привязки — иначе ночной пинг-понг байтов с `stage`
             blst = os.path.join(HERE, '.mesh-publish-bound.txt')
             with open(blst, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(sorted(bound)))
+                f.write('\n'.join(sorted(bind_list)))
             env += f'GALLERY_FROM_BINDING=1 GALLERY_BIND_ONLY={blst} '
+        if extra:
+            env += 'GALLERY_BATTLE_FIRST=1 '
         code, out = sh(f'{env}GALLERY_SRC={gallery_src()} '
                        f'{PY} {SALAD}/gallery_build.py', 3600)
         print(f'[публикация] галерея: код {code}; {out.splitlines()[-1][:160] if out else ""}', flush=True)

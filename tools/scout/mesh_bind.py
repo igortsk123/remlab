@@ -145,6 +145,58 @@ commit;""")
     return len(need), len(skip)
 
 
+BY_PICK_ENV = 'MESH_BIND_BY_PICK'   # Z205 G1: «1» — у товаров с файлом конвейера (origin konveyer-*) поколение по правилу привязки; по умолчанию выкл.
+
+
+def by_pick_enabled(env=None) -> bool:
+    """Строго «1» (как у остальных выключателей); пусто/иное — прежнее правило «самое новое поколение»."""
+    return (os.environ if env is None else env).get(BY_PICK_ENV) == '1'
+
+
+def pick_generation(cands: list) -> tuple | None:
+    """Z205 G1. Поколение товара по ПРАВИЛУ ПРИВЯЗКИ, а не «самое новое по всем конвейерам»: сперва ревизия, которую выберет
+    `room_bindings.pick_revision` (текущее фото → годный статус → боевая (Hunyuan) раньше конвейерной `konveyer-*` → старшая версия),
+    внутри ревизии — самое новое поколение (время, при равенстве — больший ключ, как у реестра).
+    cands — словари {gen, revision_key, status, origin, pipeline, photo_ok, at}; gen — кортеж строки `current_generations`.
+    Нет ни одной ревизии с текущим фото — берём все (инвариант `enforce_ready_invariant` сам пометит stale, как раньше). → gen | None."""
+    if not cands:
+        return None
+    import room_bindings as RB
+    revs = {}
+    for c in cands:
+        r = revs.setdefault(c['revision_key'], {'revision_key': c['revision_key'], 'status': c['status'], 'origin': c['origin'],
+                                                'pipeline': c['pipeline'], 'photo_ok': c['photo_ok'], 'gens': []})
+        r['gens'].append(c)
+    allr = list(revs.values())
+    rev, _ = RB.pick_revision(allr, lambda r: r['photo_ok'])
+    if rev is None:
+        rev, _ = RB.pick_revision(allr, lambda r: True)
+    return max(rev['gens'], key=lambda c: (c['at'], c['gen'][1]))['gen']
+
+
+def konveyer_generations() -> dict:
+    """{sku: gen} по правилу `pick_generation` — только для товаров, у которых есть ревизия конвейера (origin `konveyer-*`);
+    остальные остаются на прежнем правиле (их поведение не меняется)."""
+    r = subprocess.run(PSQL[:-1] + ['\x1f', '-c',
+                       "select g.sku, g.generation_key, g.job_id, g.generated_at, coalesce(g.owner_verdict,''), g.path, "
+                       "       coalesce(r.revision_key, g.sku||'|'||g.source_sha||'|'||g.pipeline_version), coalesce(r.status,''), "
+                       "       coalesce(r.origin,''), g.pipeline_version, "
+                       "       exists (select 1 from product_photo_current c where c.sku = g.sku and c.source_sha like g.source_sha||'%') "
+                       "  from mesh_generations g left join asset_revisions r "
+                       "    on r.revision_key = g.sku||'|'||g.source_sha||'|'||g.pipeline_version "
+                       " where g.sku in (select sku from asset_revisions where origin like 'konveyer-%')"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[:300])
+    by_sku: dict[str, list] = {}
+    for ln in r.stdout.splitlines():
+        p = ln.split('\x1f')
+        if len(p) == 11 and p[0]:
+            by_sku.setdefault(p[0], []).append({'gen': tuple(p[:6]), 'revision_key': p[6], 'status': p[7], 'origin': p[8],
+                                                'pipeline': p[9], 'photo_ok': p[10] in ('t', 'true'), 'at': p[3]})
+    return {sku: g for sku, c in by_sku.items() if (g := pick_generation(c))}
+
+
 def current_generations() -> list[tuple[str, str, str, str, str]]:
     """(sku, generation_key, job_id, generated_at, owner_verdict) — ТЕКУЩЕЕ поколение каждого
     товара из реестра `mesh_generations` (его заполняет `salad/ingest_registry.py` шагом раньше).
@@ -162,6 +214,9 @@ def current_generations() -> list[tuple[str, str, str, str, str]]:
         parts = ln.split('\x1f')
         if len(parts) == 6 and parts[0]:
             out.append(tuple(parts))
+    if by_pick_enabled():                  # Z205 G1: файл конвейера не перебивает боевую модель только потому, что новее
+        pick = konveyer_generations()
+        out = [pick.get(row[0], row) for row in out]
     return out
 
 
