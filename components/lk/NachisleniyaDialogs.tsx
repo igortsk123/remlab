@@ -5,7 +5,7 @@
 
 import { RadioButton, RadioGroup } from "@/components/base/radio-buttons/radio-buttons";
 import { CloseButton } from "@/components/base/buttons/close-button";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -13,6 +13,9 @@ import { num } from "@/lib/admin/partners-view";
 import { REASON_MAX, REASON_MIN, rubles, ruDay } from "@/lib/lk/ledger-view";
 
 export type PayInvoice = { id: number; nomer: string; qty: number; unit: number; sum: number; status: "open" | "cancelled"; at: string };
+
+/** Новый ключ повтора окна «Корректировка» (без crypto.randomUUID — тоже работает). */
+const newKey = (): string => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`);
 
 const ERRORS: Record<string, string> = {
   invoice_used: "Этот счёт уже зачтён. Обновите страницу.",
@@ -153,6 +156,8 @@ function AdjustForm({ partnerId, partnerName, remaining, onClose, onDone }: { pa
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Ключ повтора (Z177 n34): один на это окно — повторная отправка, второй клик, F5 с повтором отдают ту же корректировку, а не вторую; ошибка — ключ тот же (повторить безопасно)
+  const key = useRef<string>(newKey());
   const qty = /^[+\-\u2212]?\d{1,6}$/.test(qtyText.trim()) ? Number(qtyText.trim().replace("\u2212", "-")) : NaN;
   const okQty = Number.isInteger(qty) && qty !== 0;
   const okReason = reason.trim().length >= REASON_MIN && reason.trim().length <= REASON_MAX;
@@ -161,12 +166,13 @@ function AdjustForm({ partnerId, partnerName, remaining, onClose, onDone }: { pa
     if (!okQty || !okReason || saving) return;
     setSaving(true);
     setError(null);
-    const e = await post(`/api/admin/partners/${encodeURIComponent(partnerId)}/nachisleniya`, { action: "adjust", qty, reason });
+    const e = await post(`/api/admin/partners/${encodeURIComponent(partnerId)}/nachisleniya`, { action: "adjust", qty, reason, key: key.current });
     if (e) {
       setError(e);
       setSaving(false);
       return;
     }
+    key.current = newKey();
     onDone(`Корректировка ${qty > 0 ? "+" : "\u2212"}${num(Math.abs(qty))} записана: ${partnerName}, теперь ${num(remaining + qty)}.`);
   }
 

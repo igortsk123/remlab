@@ -59,29 +59,43 @@ export async function markPaid(partnerId: string, invoiceId: unknown, paidOn: un
   return res;
 }
 
-export type AdjustOk = { ok: true; qty: number; balance: number };
+export type AdjustOk = { ok: true; qty: number; balance: number; /** повтор уже записанной корректировки: вторая строка не добавлена */ replayed?: true };
+
+/** Окно повтора без ключа: те же ± N и причина от того же сотрудника за последние секунды — это второе нажатие, а не новая корректировка (Z177 n34, d1: два запроса — двойное начисление). */
+export const ADJUST_REPLAY_SEC = 10;
+/** Ключ повтора окна «Корректировка»: свой на каждое открытие окна; тот же ключ — та же корректировка, как бы ни повторили запрос. */
+export const ADJUST_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** «Корректировка»: новая строка ± N с причиной; прежние строки не меняются. Остаток не уходит ниже нуля. */
-export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unknown, actor: string): Promise<AdjustOk | NachFail> {
+export async function addAdjust(partnerId: string, qtyIn: unknown, reasonIn: unknown, actor: string, keyIn?: unknown): Promise<AdjustOk | NachFail> {
   if (!actor) throw new Error("addAdjust: нужен actor — кто сделал");
   if (typeof qtyIn !== "number" || !Number.isInteger(qtyIn) || qtyIn === 0 || Math.abs(qtyIn) > ADJUST_MAX) return { ok: false, error: "bad_qty" };
   const reason = clean(reasonIn, REASON_MAX);
   if (reason.length < REASON_MIN || reason.length > REASON_MAX) return { ok: false, error: "bad_reason" };
+  const key = typeof keyIn === "string" && ADJUST_KEY_RE.test(keyIn) ? keyIn : null;
   let name = "";
   const res = await db().transaction(async (tx): Promise<AdjustOk | NachFail> => {
     const [p] = await q<{ id: string; name: string }>(tx, sql`select id, name from partners where id = ${partnerId} for update`);
     if (!p) return { ok: false, error: "not_found" };
     const [b] = await q<{ n: number }>(tx, sql`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${partnerId}`);
+    // Повтор: строка партнёра заперта, поэтому два одновременных запроса идут по очереди — второй видит запись первого в журнале действий и ничего не добавляет.
+    // С ключом — та же корректировка по ключу (в любое время); без ключа — те же ± N, причина и сотрудник за ADJUST_REPLAY_SEC секунд.
+    const [again] = await q<{ qty: number }>(tx, key !== null
+      ? sql`select (detail->>'qty')::int as qty from admin_audit_log where action = 'partner.adjust' and partner_id = ${partnerId} and detail->>'key' = ${key} order by id desc limit 1`
+      : sql`select (detail->>'qty')::int as qty from admin_audit_log where action = 'partner.adjust' and partner_id = ${partnerId} and actor = ${actor}
+          and (detail->>'qty')::int = ${qtyIn} and detail->>'reason' = ${reason} and detail->>'key' is null
+          and at > now() - make_interval(secs => ${ADJUST_REPLAY_SEC}::int) order by id desc limit 1`);
+    if (again) return { ok: true, qty: again.qty, balance: b!.n, replayed: true };
     if (b!.n + qtyIn < 0) return { ok: false, error: "below_zero" };
     // Суточный потолок ручных начислений (Z130, находка 1): корректировка вверх считается вместе с «тестом» и «компенсацией»; вниз потолок не трогает
     const over = await dailyOver(tx, qtyIn);
     if (over) return { ok: false, error: "daily_limit", used: over.used, max: over.max };
     await tx.execute(sql`insert into partner_limit_ledger (partner_id, kind, qty, note) values (${partnerId}, 'adjust', ${qtyIn}, ${reason})`);
-    await tx.execute(audit("partner.adjust", partnerId, { qty: qtyIn, reason }, actor));
+    await tx.execute(audit("partner.adjust", partnerId, key !== null ? { qty: qtyIn, reason, key } : { qty: qtyIn, reason }, actor));
     name = p.name;
     return { ok: true, qty: qtyIn, balance: b!.n + qtyIn };
   });
-  if (res.ok) notifyBig({ actor, what: "корректировка", partner: name, qty: qtyIn, note: `Причина: ${reason}` });
+  if (res.ok && !res.replayed) notifyBig({ actor, what: "корректировка", partner: name, qty: qtyIn, note: `Причина: ${reason}` });
   return res;
 }
 

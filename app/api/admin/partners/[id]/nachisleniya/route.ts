@@ -50,7 +50,7 @@ export async function POST(req: Request, { params }: Ctx): Promise<Response> {
       return r.ok ? Response.json(r, { headers: NO_STORE }) : nachFail(r);
     }
     if (b.action === "adjust") {
-      const r = await addAdjust(id, b.qty, b.reason, adminActorOfRequest(req));
+      const r = await addAdjust(id, b.qty, b.reason, adminActorOfRequest(req), b.key);
       return r.ok ? Response.json(r, { headers: NO_STORE }) : nachFail(r);
     }
     return Response.json({ error: "bad_state" }, { status: 400, headers: NO_STORE });
