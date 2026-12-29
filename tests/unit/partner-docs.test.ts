@@ -190,7 +190,7 @@ describe("страница и новый прод", () => {
     expect(LK_DOCS_HREF).toBe("/lk/dokumentaciya");
     const lk = read("app/lk/dokumentaciya/page.tsx");
     expect(lk).toContain("redirect(PUBLIC_DOCS_HREF)");
-    expect(lk).toContain("<ApiDocs share />");
+    expect(lk).toContain("<ApiDocs share ");   // Z177-n55: рядом — что знаем про ключи партнёра (primery)
   });
   it("открытая — /partner/api без входа и без базы (force-static), своя шапка вместо шапки сайта, без ссылок в несуществующий кабинет", () => {
     expect(PUBLIC_DOCS_HREF).toBe("/partner/api");

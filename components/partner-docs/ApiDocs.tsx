@@ -4,10 +4,9 @@
 // Два входа: `/partner/api` — открыто без входа (тот же адрес пропускает Caddyfile.rem-lab, `@partnerdocs`); `/lk/dokumentaciya` — пункт
 // «Документация API» в кабинете партнёра (`share`: ссылка без входа для программиста).
 
-import type { ReactNode } from "react";
-import { Download01 } from "@untitledui/icons";
-import { Button } from "@/components/base/buttons/button";
+import { Fragment, type ReactNode } from "react";
 import { CopyCode } from "@/components/partner-docs/CopyCode";
+import { PrimeryKoda, type PrimeryKodaProps } from "@/components/partner-docs/PrimeryKoda";
 import { parse, toc, type Block, type Inline } from "@/lib/partner-api/doc-md";
 import { PARTNER_API_DOC_MD } from "@/lib/partner-api/doc-files";
 
@@ -171,10 +170,20 @@ const Heading = ({ children }: { children: ReactNode }) => (
 /** В оглавлении: название раздела без адреса запроса, «Статус планировки (`GET /plans/{id}`)» → «Статус планировки». */
 export const tocLabel = (text: string): string => text.split(/ \(`/)[0]!.replace(/`/g, "");
 
-/** `share` — в кабинете: показать открытую ссылку, чтобы партнёр отдал её своему программисту. */
-export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: string; share?: boolean }) {
+/** «Примеры кода» (Z177-n55): карточка стоит сразу после «Быстрого старта» и есть в оглавлении под тем же номером. */
+export const PRIMERY_ID = "primery-koda";
+const AFTER_SECTION = "Быстрый старт";
+const DEFAULT_PRIMERY = { serverNone: false, canCreate: false, keysHref: "/lk/klyuchi" };
+const withPrimery = (items: { id: string; text: string }[]): { id: string; text: string }[] => {
+  const i = items.findIndex((t) => tocLabel(t.text) === AFTER_SECTION);
+  const p = { id: PRIMERY_ID, text: "Примеры кода" };
+  return i < 0 ? [p, ...items] : [...items.slice(0, i + 1), p, ...items.slice(i + 1)];
+};
+
+/** `share` — в кабинете: показать открытую ссылку, чтобы партнёр отдал её своему программисту. `primery` — что знает страница про ключи партнёра. */
+export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false, primery = DEFAULT_PRIMERY }: { md?: string; share?: boolean; primery?: Pick<PrimeryKodaProps, "serverNone" | "canCreate" | "keysHref"> }) {
   const blocks = parse(md);
-  const items = toc(blocks);
+  const items = withPrimery(toc(blocks));
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3 border-b border-secondary pb-5 md:flex-row md:items-start md:justify-between">
@@ -182,7 +191,6 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: strin
           <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">
             Документация API
           </div>
-          <div className="mt-1 text-sm text-tertiary">Как подключить ваш сайт: ключ, отправка планировки, статусы, сообщения, лимит, ошибки</div>
           {share && (
             <div className="mt-2 text-sm text-tertiary">
               Ссылка без входа, для вашего программиста:{" "}
@@ -192,9 +200,6 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: strin
             </div>
           )}
         </div>
-        <Button size="md" color="secondary" href={PRIMER_HREF} iconLeading={<Download01 data-icon aria-hidden />} className="w-full md:w-auto">
-          Скачать пример программы
-        </Button>
       </div>
 
       <details className="group rounded-xl border border-secondary bg-primary shadow-xs lg:hidden">
@@ -210,12 +215,20 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false }: { md?: strin
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_220px] lg:items-start lg:gap-8">
         <div className="flex min-w-0 flex-col gap-6">
           {sections(blocks).map((s) => (
-            <section key={s.id} id={s.id} aria-label={s.title ?? "Что это"} className="card flex scroll-mt-24 flex-col gap-4">
-              {s.title && <Heading>{s.title.replace(/`/g, "")}</Heading>}
-              {s.blocks.map((b, i) => (
-                <BlockView key={i} b={b} />
-              ))}
-            </section>
+            <Fragment key={s.id}>
+              <section id={s.id} aria-label={s.title ?? "Что это"} className="card flex scroll-mt-24 flex-col gap-4">
+                {s.title && <Heading>{s.title.replace(/`/g, "")}</Heading>}
+                {s.blocks.map((b, i) => (
+                  <BlockView key={i} b={b} />
+                ))}
+              </section>
+              {s.title && tocLabel(s.title) === AFTER_SECTION && (
+                <section id={PRIMERY_ID} aria-label="Примеры кода" className="card flex scroll-mt-24 flex-col gap-4">
+                  <Heading>Примеры кода</Heading>
+                  <PrimeryKoda {...primery} />
+                </section>
+              )}
+            </Fragment>
           ))}
         </div>
         <nav aria-label="Разделы документации" className="sticky top-8 hidden lg:block">

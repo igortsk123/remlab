@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { ApiDocs, PUBLIC_DOCS_HREF } from "@/components/partner-docs/ApiDocs";
 import { LkShell } from "@/components/lk/Shell";
 import { partnerSession } from "@/lib/lk/auth";
+import { lkKeys } from "@/lib/lk/keys";
 import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 
 export const metadata = { title: "Документация API · RemLab ЛК" };
@@ -14,9 +15,13 @@ export default async function LkApiDocsPage() {
   if (!partner) redirect(PUBLIC_DOCS_HREF);
   const perms = permsOfPartner(partner);
   if (!perms.includes("docs.view")) redirect(homeOfPartner(partner));   // агенту без API документация не нужна
+  // «Примеры кода» (Z177-n55): ключи видит и создаёт администратор компании (`keys.company`); у остальных метка «ВАШ_КЛЮЧ» и без кнопки создания.
+  const canKeys = perms.includes("keys.company");
+  const keys = canKeys ? await lkKeys(partner.id) : null;
+  const serverNone = keys !== null && !keys.keys.some((k) => k.active && !k.service);
   return (
     <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", perms }} exitAction="/lk/exit">
-      <ApiDocs share />
+      <ApiDocs share primery={{ serverNone, canCreate: canKeys && serverNone, keysHref: canKeys ? "/lk/klyuchi" : null }} />
     </LkShell>
   );
 }
