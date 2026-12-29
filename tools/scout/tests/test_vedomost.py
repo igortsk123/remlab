@@ -37,10 +37,50 @@ def test_готовая_модель_идёт_на_сайт_а_огрехи_в_f
     r = {**OK, 'mesh_status': 'ready', 'enrichment_status': 'stale', 'verdict': None, 'in_stock': False}
     assert V.classify(r)['stage'] == 9 and V.classify(r)['reason'] == 'site_not_bound'          # место этапов 3–7 пройдено фактом
     assert V.flags(r) == ['enrichment_stale', 'stock_out', 'photo_not_assessed']
-    assert V.classify({**r, 'binding_status': 'ready', 'published_3d': '{}'}) == {'stage': 10, 'state': 'done', 'reason': 'on_site'}
+    assert V.classify({**r, 'binding_status': 'ready', 'published_3d': 'true'}) == {'stage': 10, 'state': 'done', 'reason': 'on_site'}
     assert V.classify({**r, 'binding_status': 'blocked', 'binding_reason': '["catalog_dims_missing"]'})['reason'].startswith('site_blocked:')
     assert V.classify({**r, 'binding_status': 'ready'})['reason'] == 'site_not_published'
     assert V.flags({**OK}) == []                                                                # без готовой модели огрехов «задним числом» нет
+
+
+def test_as_bool_строго_разбирает_булево_из_базы():
+    """Z216: `published_3d::text` приходит как 'true'/'false'; `_has('false')` была истиной → «на сайте» 2 239 вместо 1 324."""
+    for v in ('true', 'True', 'TRUE', 't', 'T', ' true ', '1', 1, True):
+        assert V.as_bool(v) is True, repr(v)
+    for v in ('false', 'False', 'FALSE', 'f', 'F', '0', 0, False, '', '  ', None, '{}', 'yes', 'null', 2, 'tru'):
+        assert V.as_bool(v) is False, repr(v)
+
+
+def test_на_сайте_только_ready_и_published_3d_истина():
+    """Привязка ready + published_3d=true (+ mesh_status=ready — иначе classify до _site не доходит). `false`/`f`/пусто/None — не на сайте."""
+    r = {**OK, 'mesh_status': 'ready', 'binding_status': 'ready'}
+    done = {'stage': 10, 'state': 'done', 'reason': 'on_site'}
+    for v in ('true', 't', True, '1', 'True'):
+        assert V.classify({**r, 'published_3d': v}) == done, repr(v)
+    for v in ('false', 'f', False, '0', '', None, 'False'):
+        assert V.classify({**r, 'published_3d': v}) == {'stage': 9, 'state': 'waiting', 'reason': 'site_not_published'}, repr(v)
+    # blocked остаётся «не готов», даже если published_3d=true (948 таких в базе 29.12)
+    assert V.classify({**r, 'binding_status': 'blocked', 'published_3d': 'true', 'binding_reason': 'x'})['reason'].startswith('site_blocked:')
+    # без mesh_status=ready на сайт не попасть, как бы ни стояла привязка
+    assert V.classify({**r, 'mesh_status': 'stale', 'published_3d': 'true'})['reason'] == 'model_stale'
+
+
+def test_ведомость_до_после_исправления_on_site_уходит_лишнее():
+    """Модель 1 324 / 2 239: из «ready» с published_3d=false (текст) раньше все попадали в on_site; теперь — только true."""
+    rows = [{**OK, 'sku': f'1:{i}', 'mesh_status': 'ready', 'binding_status': 'ready', 'published_3d': p}
+            for i, p in enumerate(['true'] * 3 + ['false'] * 2 + ['t', 'f', '', None])]
+
+    def old_site(row):                                               # прежнее правило: любой непустой текст
+        return row['binding_status'] == 'ready' and row['published_3d'] is not None and str(row['published_3d']).strip() != ''
+
+    before = sum(old_site(x) for x in rows)
+    after = sum(x['reason'] == 'on_site' for x in V.ledger(rows))
+    assert (before, after) == (7, 4)                                 # true, true, true, t остаются; false, false, f уходят; пусто и None не считались и раньше
+
+
+def test_строки_published_3d_из_запроса_не_теряются_в_read_rows():
+    """SQL отдаёт published_3d текстом (`::text`): разбор булева обязан это пережить; текстовые колонки по-прежнему идут через `_has`."""
+    assert 'b.published_3d::text' in V.SQL and V.as_bool('false') is False and V._has('false') is True
 
 
 def test_причина_никогда_не_пустая_на_переборе_значений():

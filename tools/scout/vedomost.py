@@ -36,7 +36,22 @@ STATES = ('done', 'not_required', 'waiting', 'stopped')
 
 
 def _has(v) -> bool:
+    """Значение НЕ пустое. Только для ТЕКСТОВЫХ колонок (роль, адрес фото, хеш, дата). Для булевых — `as_bool`: строка `false` непустая."""
     return v is not None and str(v).strip() != ''
+
+
+_TRUE_TEXT = frozenset({'true', 't', '1'})
+
+
+def as_bool(v) -> bool:
+    """Строгий разбор булева из базы (Z216). psql отдаёт `t`/`f`, а `::text` — `true`/`false`; обе записи — одна и та же правда.
+    Истина — только bool True, число 1 и тексты true/t/1 (любой регистр, пробелы по краям). Всё остальное — ложь: false/f/0, пусто, None,
+    а также незнакомое значение (`{}`, `yes`) — лучше недосчитать «на сайте», чем завысить (ведомость 28.12: 2 239 вместо 1 324)."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, int):
+        return v == 1
+    return v is not None and str(v).strip().lower() in _TRUE_TEXT
 
 
 def _pos(v) -> bool:
@@ -119,7 +134,7 @@ def flags(r: dict) -> list[str]:
 def _site(r: dict) -> dict:
     # цвет по товару в базе не ведётся — причина названа в доке и в отчёте, не пропущена
     b = r.get('binding_status')
-    if b == 'ready' and _has(r.get('published_3d')):
+    if b == 'ready' and as_bool(r.get('published_3d')):                         # булево: `_has('false')` было истиной (Z216)
         return _o(10, 'done', 'on_site')
     if b == 'blocked':
         return _o(9, 'waiting', f'site_blocked:{(r.get("binding_reason") or "unknown")[:60]}')
@@ -166,7 +181,7 @@ def read_rows() -> list[dict]:
             continue
         r = dict(zip(COLS, ln))
         for k in ('mesh_required', 'in_stock'):
-            r[k] = r[k] == 't'
+            r[k] = as_bool(r[k])
         out.append({k: (None if v == '' else v) for k, v in r.items()})
     read_rows.skipped = skipped                        # type: ignore[attr-defined]
     return out
