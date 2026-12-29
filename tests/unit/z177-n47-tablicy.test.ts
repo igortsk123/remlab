@@ -71,6 +71,9 @@ describe("n47-5: на широком экране ничего не вылеза
   it("в ячейках таблиц нет подписей «по ширине экрана» (min-[1600px]:, min-[1920px]:, 2xl: …)", () => {
     for (const f of files) for (const c of cells(src(f))) expect(c, f).not.toMatch(/\b(?:min-\[1[4-9]\d\dpx\]|min-\[2\d{3}px\]|2xl):(?:inline|block|flex)/);
     expect(src(`${DIR}/UploadsView.tsx`)).not.toContain("min-[1600px]");
+    // «Загрузки»: дата и браузер переносятся (на 1600/2560 таблица была шире карточки на 16–25 px)
+    expect(src(`${DIR}/UploadsView.tsx`)).toContain('<Table.Cell className="min-w-[5.5rem] text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>');
+    expect(src(`${DIR}/UploadsView.tsx`)).toContain('<Table.Cell className="px-3 text-secondary">{dash(u.browser)}</Table.Cell>');
   });
 
   it("блоки кода документации переносятся (не прокрутка вбок)", () => {
@@ -126,7 +129,7 @@ describe("n47-6: «Скопировать ссылку агента»", () => {
     expect(s).toContain("<Table.Body items={data.items} dependencies={[copiedId]}>");   // строки таблицы кэшируются — без этого галочка на ПК не появлялась
     expect(s).toContain('{copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}');
     expect(s).toMatch(/setTimeout\(\(\) => setCopiedId\(\(c\) => \(c === u\.id \? null : c\)\), 2000\)/);
-    expect(s).toMatch(/className=\{`fixed inset-x-4 bottom-4 z-50/);                // не в верху страницы за прокруткой
+    expect(s).toMatch(/className=\{`fixed right-4 bottom-4 left-4 z-50 rounded-lg sm:right-6 sm:bottom-6 sm:left-auto/);   // внизу справа, у колонки кнопок                // не в верху страницы за прокруткой
     expect(s).toMatch(/<Input ref=\{ref\} isReadOnly value=\{m\.url\}/);                 // поле дизайн-системы, только для чтения
     expect(s).toContain("ref.current?.select()");
     expect(s).toContain("<ManualCopy m={manual} onClose={() => setManual(null)} />");

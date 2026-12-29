@@ -271,7 +271,7 @@ export function UploadsView({ cardBase }: Props) {
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {notice && (
           <p role={notice.bad ? "alert" : "status"} data-testid="zagruzki-plashka"
-            className={`fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md rounded-lg bg-primary px-4 py-3 text-sm font-semibold shadow-lg ring-1 ring-secondary md:bottom-6 ${notice.bad ? "text-error-primary" : "text-primary"}`}>{notice.text}</p>
+            className={`fixed right-4 bottom-4 left-4 z-50 rounded-lg sm:right-6 sm:bottom-6 sm:left-auto sm:max-w-sm bg-primary px-4 py-3 text-sm font-semibold shadow-lg ring-1 ring-secondary md:bottom-6 ${notice.bad ? "text-error-primary" : "text-primary"}`}>{notice.text}</p>
         )}
         {failed && (
           <p role="alert" className="note mb-4">
@@ -310,7 +310,7 @@ export function UploadsView({ cardBase }: Props) {
                   <Table.Body items={data.items} dependencies={[copiedId]}>{/* строки кэшируются: без этого галочка «скопировано» на ПК не появлялась (Z177-n47 ч.6, как в «Заданиях») */}
                     {(u) => (
                       <Table.Row id={u.id} onAction={hrefFor ? () => openRow(u) : undefined} className={hrefFor ? "cursor-pointer" : undefined}>
-                        <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
+                        <Table.Cell className="min-w-[5.5rem] text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3 text-secondary"><PartnerCell u={u} /></Table.Cell>
                         <Table.Cell className="px-2 text-secondary">{dash(u.author)}</Table.Cell>
                         <Table.Cell className="px-2 text-secondary">
@@ -321,7 +321,7 @@ export function UploadsView({ cardBase }: Props) {
                         <Table.Cell className="px-3"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
                         <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
+                        <Table.Cell className="px-3 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className={ACT_CELL}>
                           {u.linkKey === false ? (
                             <span title={NO_KEY_HINT} className="inline-flex">
