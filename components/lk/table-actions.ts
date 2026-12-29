@@ -13,3 +13,6 @@ export const ACT_ROW = "inline-flex items-center justify-end gap-2";
 export const ACT_BTN = "min-w-28 justify-center";
 /** Кнопка-значок (подпись — в aria-label и подсказке). */
 export const ACT_ICON = "shrink-0 justify-center";
+
+/** Текстовая ссылка-кнопка в ряду действий («Изменить · Продлить · Снять»): одна ширина у всех трёх (Z177-n54, находка a6 Д-2: было 73/73/46 px). */
+export const ACT_LINK = "min-w-20 justify-center";

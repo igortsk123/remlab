@@ -8,7 +8,7 @@ import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Copy01, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
-import { ACT_BTN } from "@/components/lk/table-actions";
+import { ACT_BTN, ACT_LINK } from "@/components/lk/table-actions";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
@@ -273,9 +273,9 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                             {p.buyerWaits && <span className="max-w-[220px] text-right text-xs text-tertiary">Ссылка покупателя — после «Подтвердить планировку»</span>}
                             {(a.label || a.extend || a.revoke) && (
                               <span className="inline-flex items-center justify-end gap-x-3">
-                                {a.label && <Button size="sm" color="link-color" onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
-                                {a.extend && <Button size="sm" color="link-color" onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить</Button>}
-                                {a.revoke && <Button size="sm" color="link-color" onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
+                                {a.label && <Button size="sm" color="link-color" className={ACT_LINK} onPress={() => setRename(p)} aria-label={`Изменить ваш номер у задания ${p.short}`}>Изменить</Button>}
+                                {a.extend && <Button size="sm" color="link-color" className={ACT_LINK} onPress={() => setExtend(p)} aria-label={`Продлить тур ${p.short} на 365 дней`}>Продлить</Button>}
+                                {a.revoke && <Button size="sm" color="link-color" className={ACT_LINK} onPress={() => setRevoke(p)} aria-label={`Снять публикацию ${p.short}`}>Снять</Button>}
                               </span>
                             )}
                           </span>
