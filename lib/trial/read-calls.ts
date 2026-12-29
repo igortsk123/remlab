@@ -36,6 +36,7 @@ export async function transitionsOf(jobId: string): Promise<number> {
 }
 
 export async function openCall(c: OpenIn, now: Date = new Date()): Promise<OpenOut> {
+  const off = c.path === "api" ? (await getPaidRead()).off : false;   // рубильник читаем ДО транзакции: getPaidRead берёт своё соединение из пула (max 5) — внутри транзакции 5 параллельных открытий вставали намертво (cpu1, 29.12)
   return db().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"read_calls:" + c.jobId}))`);    // один счёт на задание: параллельные открытия идут по очереди
     const [same] = await q<{ job_id: string }>(tx, sql`select job_id from read_calls where id = ${c.id}`);
@@ -43,7 +44,7 @@ export async function openCall(c: OpenIn, now: Date = new Date()): Promise<OpenO
     const [job] = await q<{ partner_speed: string | null }>(tx, sql`select partner_speed from trial_jobs where id = ${c.jobId} and status = 'running'
       and attempt = ${c.attempt} and lease_token = ${c.leaseToken} and lease_until > now()`);
     if (!job) return { ok: false, code: "lease_lost" };               // платить за задание, которое ведёт другой воркер, нельзя
-    if (c.path === "api" && (await getPaidRead()).off) return { ok: false, code: "api_off" };   // Z195-Э4: рубильник на сервере — платного вызова нет, запись не создаём (ни денег, ни счёта переходов)
+    if (c.path === "api" && off) return { ok: false, code: "api_off" };   // Z195-Э4: рубильник на сервере — платного вызова нет, запись не создаём (ни денег, ни счёта переходов)
     await tx.execute(sql`update read_calls set state = 'lost', closed_at = coalesce(closed_at, ${at(now)})
       where job_id = ${c.jobId} and state in ${OPEN} and opened_at < ${at(new Date(now.getTime() - CALL_LOST_AFTER_MS))}`);
     if (c.transition && c.path === "api") {

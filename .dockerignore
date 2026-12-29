@@ -29,6 +29,10 @@ services/knowledge-db
 
 # lib/trial/owner-check.ts импортирует правила комнат (pravila-98 ц.1, 041e3c68e) — без него next build в образе упал бы (prepush docker_context, vlit9 29.11)
 !tools/floorplan/komnaty_rules.json
+# lib/trial/read-calls.ts, read-errors.ts и read-alarms.ts импортируют правила API-чтения (Z195) — без строк next build в образе упал бы (conveyor_check docker_context, 29.12)
+!tools/floorplan/rules/api-opus.json
+!tools/floorplan/rules/read-errors.json
+!tools/floorplan/rules/read-alarms.json
 # contracts/trial.ts и lib/trial/tour-page.ts импортируют настройки редактора размеров (S1–S3 + ф.2, e5e1ca4d1) — без строки next build в образе упал бы (conveyor_check docker_context, vlit10 30.11)
 !tools/scout/rules/plan-editor.json
 # lib/trial/tour-page.ts и lib/trial/areas-approx.ts импортируют экран тура и пересчёт примерных площадей (a4 75d1c7897, a5) — без строк next build в образе упал бы (conveyor_check docker_context, wt-noch 09.12)
