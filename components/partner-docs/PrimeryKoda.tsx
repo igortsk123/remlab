@@ -258,7 +258,7 @@ export function PrimeryKoda({ serverNone, canCreate, keysHref, initialLang = DEF
 
       {/* скачать */}
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-x-4">
-        <Button color="secondary" size="md" iconLeading={Download01} onPress={() => download(info.file, info.mime + ";charset=utf-8", fileText(lang, apiKey))} className="w-full md:w-auto">
+        <Button color="secondary" size="md" iconLeading={Download01} onPress={() => download(info.file, info.mime + ";charset=utf-8", fileText(lang, apiKey))} className="min-h-11 w-full md:min-h-0 md:w-auto">
           Скачать {info.file}
         </Button>
         <Button color="link-color" size="md" onPress={() => download(ZIP_NAME, "application/zip", makeZip(zipFiles(apiKey)) as BlobPart)} className="min-h-11 w-full md:min-h-0 md:w-auto">
