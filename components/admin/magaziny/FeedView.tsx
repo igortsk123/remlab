@@ -69,7 +69,7 @@ export function FeedPage({ mid, domain, feed, index, total, svezhest, now, nalic
     <div className="flex flex-col gap-6">
       <PageHead
         back={domain} backHref={shopHref(mid, "fidy")} title={name}
-        tags={<><Pill color={ITOG_COLOR[feed.itog]}>{status}</Pill><Pill color="gray">{runStamp(feed.zagruzhen)}</Pill><span className="max-w-full [&>*]:max-w-full [&>*]:whitespace-normal [&>*]:break-words [&>*]:rounded-2xl"><Pill color="gray">{feed.raspisanie ?? "расписание: нет данных"}</Pill></span></>}
+        tags={<><Pill color={ITOG_COLOR[feed.itog]}>{status}</Pill><Pill color="gray">{runStamp(feed.zagruzhen)}</Pill><span className="inline-block max-w-full whitespace-normal break-words rounded-2xl bg-utility-neutral-50 px-2 py-0.5 text-xs font-medium text-utility-neutral-700 ring-1 ring-inset ring-utility-neutral-200" data-testid="raspisanie"><span className="mr-1 inline-block size-1.5 rounded-full bg-utility-neutral-500 align-middle" aria-hidden="true" />{feed.raspisanie ?? "расписание: нет данных"}</span></>}
         action={feed.karantin ? (
           <div className="flex items-center gap-2">
             <Button size="md" color="secondary" isDisabled aria-describedby="prinyat-hint">Принять всё равно</Button>
