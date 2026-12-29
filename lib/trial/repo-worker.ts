@@ -131,11 +131,12 @@ export async function heartbeat(h: TrialHeartbeatIn): Promise<{ leaseUntil: stri
 
 /** Принять результат. "again" — тот же результат той же аренды пришёл повторно (ответ потерялся) — тоже успех. */
 export async function acceptResult(
-  f: { id: string; attempt: number; leaseToken: string; spentUsd?: number; furniture?: boolean }, json: string, hash: string,
+  f: { id: string; attempt: number; leaseToken: string; spentUsd?: number; furniture?: boolean; readSource?: string }, json: string, hash: string,
 ): Promise<"ok" | "again" | "lease_lost"> {
   const done = await settling(async (ex) => {
     const r = await exRows<{ id: string }>(ex, sql`update trial_jobs set status = 'done', stage = 'done', stages = ${stagePush("done")},
         result = ${json}::jsonb, result_hash = ${hash}, result_version = result_version + 1, error_code = ${f.furniture === false ? NO_FURNITURE : f.furniture === true ? WITH_FURNITURE : null},
+        read_source = coalesce(${f.readSource ?? null}::text, read_source),
         ${spentSet(f.spentUsd)}, ${terminalSet()}
       where ${fence(f)} returning id`);
     if (r.length) await settleIfOn(ex, sql`${f.id}`);   // задание партнёра API — списание резерва: планировка получилась (план partner-api-01 § «Как идёт»)

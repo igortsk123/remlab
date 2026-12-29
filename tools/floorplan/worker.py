@@ -69,6 +69,7 @@ sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
 import conveyor  # noqa: E402 — стадии мебели после стен
 import try_trace  # noqa: E402 — запись шагов /try и копия фактуры (С1)
+import istochnik  # noqa: E402 — откуда ответ чтения: запись/кэш пакет партнёра не списывают (Z195-Э2, TG 611)
 import vyzyvalshchik  # noqa: E402 — сроки online/queue: режим и возраст задания → окружение чтения (Z195-Э1)
 from conveyor import child_failure  # noqa: E402
 
@@ -1598,9 +1599,25 @@ class Worker:
         log(f'{lease["id"]}: пересборка fail {code} retryable={retryable} → {st}')
         self.done.append((lease['id'], f'fail:{code}:{st}'))
 
+    def istochnik_chteniya(self, lease: dict, wd: Path) -> str | None:
+        """Источник ответа задания (`istochnik.opredelit`): запись стенда — по переменной повтора; платное — по тратам задания (`spent` > 0) и журналу переходов на API;
+        иначе подписка. Только воркер партнёров: у воркера /try пакета нет, поле не шлём (прежнее поведение). Сбой определения — поля нет (сервер спишет как раньше), а не молчаливый «бесплатно»."""
+        if self.cfg.lane != 'partner':
+            return None
+        try:
+            avto = False
+            if not (os.environ.get(POVTOR) or '').strip():
+                import api_opus
+                avto = api_opus.perehodov_zadaniya(str(lease.get('id') or '')) > 0
+            return istochnik.opredelit(bool((os.environ.get(POVTOR) or '').strip()), 1 if self.spent(wd) > 0 else 0, avto, 1)
+        except Exception as e:          # noqa: BLE001 — определение источника не должно ронять сдачу результата
+            log(f'{lease.get("id")}: источник чтения не определён ({type(e).__name__}) — поле не шлю')
+            return None
+
     def result(self, lease: dict, wd: Path, res: dict, mebel: bool | None = None) -> bool:
         self.flush_trace(lease, True)
         body = {**lease, 'result': res, 'spentUsd': self.spent(wd), **({'furniture': mebel} if mebel is not None else {})}   # furniture — только воркер партнёров с мебелью (Z152)
+        body = istochnik.telo_rezultata(body, self.istochnik_chteniya(lease, wd))   # откуда ответ (TG 611): запись/кэш пакет партнёра не списывают
         st = self._post('/api/trial/worker/result', body)
         if st == 200:
             self.streak = 0

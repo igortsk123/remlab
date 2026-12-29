@@ -647,12 +647,20 @@ export type TrialRebuildClaimed = {
    *  подтверждением не считается: ворота клиента не открывает, черновики не подтверждает, автофото не ставит. */
   fon?: boolean;
 };
-export const trialHeartbeatIn = z.object({ ...lease, stage: trialStage, spentUsd: spent });
+export const READ_SOURCES = ["subscription", "api", "api_home_down", "record", "cache"] as const;
+export const trialReadSource = z.enum(READ_SOURCES);
+export type TrialReadSource = z.infer<typeof trialReadSource>;
+/** Источники, где было настоящее чтение (списание пакета). Остальные — запись и кэш — не списываются. */
+export const REAL_READ_SOURCES: readonly TrialReadSource[] = ["subscription", "api", "api_home_down"];
+export const trialHeartbeatIn =z.object({ ...lease, stage: trialStage, spentUsd: spent });
 export const trialResultIn = z.object({
   ...lease, result: z.unknown(), spentUsd: spent,
   /** Z152: только воркер партнёров с мебелью в туре. `false` — тур собран без мебели: задание `done`, но планировка партнёру ВОЗВРАЩАЕТСЯ (в журнале refund, не charge;
    *  владелец TG 6329 ❓42). Нет поля — как раньше (charge). Хранится как `error_code = 'no_furniture'` у done-задания (миграции нет; публичный вид кода у done не показывает). */
   furniture: z.boolean().optional(),
+  /** Z195-Э2 (владелец TG 611): откуда ответ. Настоящее чтение — подписка / API / «дом не отвечает → API»: пакет партнёра списывается. Запись стенда и кэш того же листа — НЕ чтение:
+   *  резерв возвращается (refund, причина в журнале). Нет поля — как раньше (charge). Список закрыт: опечатка воркера не должна молча давать бесплатное чтение. */
+  readSource: trialReadSource.optional(),
 });
 export const trialFailIn = z.object({
   ...lease, code: trialFailCode, retryable: z.boolean(), detail: z.string().max(2000).optional(), spentUsd: spent,

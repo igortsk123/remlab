@@ -17,11 +17,15 @@ export const NO_FURNITURE = NO_FURNITURE_MARK;
 /** Отметка «мебель в туре есть» (Z152-n2): воркер партнёров сдал `furniture: true`. Расчёт её не меняет — списание как раньше; нужна ответу API и `plan.ready`. */
 export const WITH_FURNITURE = FURNITURE_MARK;
 const FURNITURE_JSON = sql`case when j.error_code = ${WITH_FURNITURE} then 'true'::jsonb when j.error_code = ${NO_FURNITURE} then 'false'::jsonb else 'null'::jsonb end`;
-const CHARGED = sql`(j.status = 'done' and j.error_code is distinct from ${NO_FURNITURE})`;
+/** Z195-Э2 (владелец TG 611): «если настоящего чтения нет — не списывать». Запись стенда и кэш того же листа — не чтение: задание готово («Готово (из записи)»), пакет возвращается.
+ *  null (старый воркер, воркер /try) — как раньше. Список слов — `contracts/trial.ts:READ_SOURCES`. */
+const NOT_READ = sql`(j.read_source in ('record', 'cache'))`;
+const CHARGED = sql`(j.status = 'done' and j.error_code is distinct from ${NO_FURNITURE} and not coalesce(${NOT_READ}, false))`;
 
 /** `ids` — список номеров (`sql.join`) или подзапрос, дающий номера заданий. */
-export const settleSql = (ids: SQL): SQL => sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id)
-  select j.partner_id, case when ${CHARGED} then 'charge' else 'refund' end, case when ${CHARGED} then 0 else 1 end, j.id
+export const settleSql = (ids: SQL): SQL => sql`insert into partner_limit_ledger (partner_id, kind, qty, job_id, note)
+  select j.partner_id, case when ${CHARGED} then 'charge' else 'refund' end, case when ${CHARGED} then 0 else 1 end, j.id,
+    case when j.status = 'done' and ${NOT_READ} then j.read_source else null end
   from trial_jobs j
   where j.id in (${ids}) and j.partner_id is not null and j.status in ('done', 'failed', 'expired', 'cancelled')
     and exists (select 1 from partner_limit_ledger r where r.job_id = j.id and r.kind = 'reserve')
