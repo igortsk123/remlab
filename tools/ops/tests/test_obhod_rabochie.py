@@ -657,7 +657,7 @@ def test_lestnica_6_okno_12_vedushchij_s_prichinoj_20_direktoru_kazhdaya_odin_ra
     s['minuty'] = 21
     r = O.lestnica([s], VED7, {}, zapusk, 1e6 + 840, sost)
     assert len(vyz) == 2 and r[0]['okno'] is None and r[0]['ved'] is None      # окну и ведущему повторно не пишем
-    assert r[0]['dir'].startswith('❗ окно algor work:remlab-a8 (Z286) стоит 21 мин') and 'ведущему №3: да' in r[0]['dir'] and 'Сдал Z286' in r[0]['dir']
+    assert r[0]['dir'].startswith('❗ окно algor work:remlab-a8 (Z286) стоит 21 мин') and 'ведущему №3: отправлено' in r[0]['dir'] and 'Сдал Z286' in r[0]['dir']
 
 
 def test_lestnica_vopros_vedushchemu_s_10_min_a_okno_beret_drugoe_i_ved_ne_opredelen():
@@ -779,3 +779,89 @@ def test_lestnica_okno_samo_vedushchee_vtoroj_stroki_emu_ne_pishem():
     s = stroka(okno_="work:remlab-a2", mins=13, n=None, z="")
     r = O.lestnica([s], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, {})
     assert len(vyz) == 1 and r[0]["ved"] == "окно само ведущее" and r[0]["okno"] == "отправлено"      # ведущий №2 — само окно: одна строка, не две
+
+
+
+
+# ───────────── Z180-n33 фаза 1б: правки по чужому глазу r14 (серая подсказка, новый простой после короткого шага, «недавно пинали», срок фона) ─────────────
+GHOST = '\x1b[39m❯ \x1b[2mпринято, ❓1 да, жди\x1b[0m'
+TYPED = '\x1b[39m❯ \x1b[0mнабранный текст'
+
+
+def test_podskazka_seraya_ne_vvod_a_nabrannyj_tekst_vvod():
+    assert O.podskazka(GHOST) == 'podskazka'
+    assert O.podskazka(TYPED) == 'nabrano'
+    assert O.podskazka('❯ ') == 'pusto' and O.podskazka('\x1b[1m❯\x1b[0m \x1b[7m \x1b[0m') == 'pusto'      # курсор-блок — не текст
+    assert O.podskazka('❯ привет') == 'nabrano'
+    assert O.podskazka('\x1b[2m❯ \x1b[0mтекст') == 'nabrano'      # серым был только значок, текст обычный
+
+
+def test_sostoyanie_s_podskazkoj_prostoj_a_s_nabrannym_vvod():
+    lines = _idle('❯ принято, ❓1 да, жди')
+    assert O.sostoyanie(lines, '18:05', GHOST)[0] == 'prostoj'
+    assert O.sostoyanie(lines, '18:05', TYPED)[0] == 'vvod'
+    assert O.sostoyanie(lines, '18:05')[0] == 'vvod'      # escape-кодов нет — по тексту, осторожно: не будим
+
+
+def test_snippet_prinosit_stroku_vvoda_s_escape_kodami_i_razbor_ee_chitaet():
+    assert '@@@P' in O.SNIPPET and 'capture-pane -p -e' in O.SNIPPET
+    out = vyvod('18:05', okno('work', 'remlab-a8', _idle('❯ принято, жди'), v='') + f'@@@P\n{GHOST}\n')
+    assert O.sobrat('algor', out)[0]['vid'] == 'prostoj'
+    out = vyvod('18:05', okno('work', 'remlab-a8', _idle('❯ набранный текст'), v='') + f'@@@P\n{TYPED}\n')
+    assert O.sobrat('algor', out)[0]['vid'] == 'vvod'
+
+
+def test_komanda_pinka_podskazka_ne_pomeha_a_nabrannyj_tekst_da(fake_tmux):
+    kom = O.komanda_pinka('work:remlab-a8', 'проверка')
+    assert vypolnit(fake_tmux, kom, pane=GHOST) == 0
+    assert vypolnit(fake_tmux, kom, pane=TYPED) == 6
+
+
+def test_srok_fona_do_22_40_v_08_00_eto_vperedi_a_ne_prosrocheno():
+    assert O.srok_fona(['● до 22:40'], '08:00') == 880
+    assert O.srok_fona(['● до 22:40'], '04:00') == 1120
+    assert O.srok_fona(['● до 12:00'], '13:00') == -60
+    assert O.srok_fona(['● ETA 23:50'], '00:10') == -20 and O.srok_fona(['● до 00:10'], '23:50') == 20
+
+
+def _vyz():
+    vyz = []
+    return vyz, (lambda m, k, v: vyz.append((m, k)) or 0)
+
+
+def test_lestnica_posle_korotkogo_shaga_prostoj_nachinaetsya_zanovo_i_ping_ne_chashche_15_min():
+    vyz, zapusk = _vyz()
+    sost = {}
+    s = stroka(mins=7)
+    s['ekran'] = 'aaa'
+    assert O.lestnica([s], VED7, {}, zapusk, 1e6, sost)[0]['okno'] == 'отправлено'      # 1-й пинок окну
+    s2 = stroka(mins=40)      # «done» не обновилось после короткого шага — минуты стали БОЛЬШЕ, но экран другой
+    s2['ekran'] = 'bbb'
+    r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 300, sost)[0]
+    assert r['okno'] is None and r['ved'] is None and r['min'] == 0 and len(vyz) == 1      # простой с нуля: ни окну, ни ведущему сразу
+    r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 300 + 7 * 60, sost)[0]
+    assert r['min'] == 7 and r['okno'] is None and len(vyz) == 1      # 7 мин нового простоя, но прошлый пинок окну был 12 мин назад — не чаще 15
+    r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 1000, sost)[0]
+    assert r['okno'] == 'отправлено' and len(vyz) == 2      # второй пинок окну — после 15 мин
+    assert O.lestnica([s2], VED7, {}, zapusk, 1e6 + 1060, sost)[0]['okno'] is None      # третьего пинка окну нет
+
+
+def test_lestnica_ekran_bez_izmenenij_minuty_idut_dalshe_i_bez_ekrana_prezhnee_povedenie():
+    vyz, zapusk = _vyz()
+    sost = {}
+    s = stroka(mins=7)
+    s['ekran'] = 'aaa'
+    O.lestnica([s], VED7, {}, zapusk, 1e6, sost)
+    s['minuty'] = 15
+    r = O.lestnica([s], VED7, {}, zapusk, 1e6 + 480, sost)[0]
+    assert r['min'] == 15 and r['ved'] is not None and len(vyz) == 2      # экран тот же — простой продолжается: 12+ мин — ведущему
+
+
+def test_lestnica_nedavno_pinali_vedushchego_ne_schitaetsya_otpravlennym_i_direktoru_nel_zya_da():
+    vyz, zapusk = _vyz()
+    s = stroka(mins=25, n='3')
+    sost = {'algor work:remlab-a8': 1e6 - 60}      # прошлый пинок ведущему (старым путём) — минуту назад
+    r = O.lestnica([s], VED7, {}, zapusk, 1e6, sost)[0]
+    assert r['ved'].endswith('недавно пинали') and 'r2' not in sost['lest algor work:remlab-a8']      # ступень не закрыта — повторим, когда можно
+    assert 'ведущему №3: нет' in r['dir'] and 'ведущему №3: да' not in r['dir']
+    assert O.lestnica([s], VED7, {}, zapusk, 1e6 + 1300, sost)[0]['ved'].endswith('отправлено') and sost['lest algor work:remlab-a8']['r2_itog'] == 'отправлено'

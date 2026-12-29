@@ -11,6 +11,7 @@
 Z180-n27: ведущий окна — из живых источников, не таблицей. По силе: (1) шапки в панели окна — «[рабочий aN №K от aM] Z…» (№K — направление, aM — окно ведущего) и «[ведущий №K …]» в сообщении ведущего;
 (2) Z → направление (реестр, таблица деления); (3) ХОД на pakardev (последние ~1500 строк): «ЧЧ:ММ c2 → d1, a14 · …» — окно ведущего (из sessii.tsv) стоит перед стрелкой, рабочие — после, позднее упоминание побеждает."""
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,8 @@ tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_curr
   printf '%s\n' "$buf" | grep -oiE '\bz[0-9]{2,3}\b' | tr z Z | tail -60 | sort | uniq -c | sort -rn | head -1
   echo "@@@V"
   printf '%s\n' "$buf" | grep -o '\[ведущий №[0-9][^]]*\]' | tail -1
+  echo "@@@P"
+  tmux capture-pane -p -e -t "$i" 2>/dev/null | grep -a '❯' | tail -1
 done
 '''
 
@@ -51,6 +54,7 @@ SZHATIE = re.compile(r'Compacting')
 SUDO = re.compile(r'\[sudo\] (?:password|пароль)|sudo: a password is required|sudo: необходимо ввести пароль')
 SROK = re.compile(r'(?:\bдо|срок|окончани\w*|закончит\w*|\bETA|\beta)\s*[≈~:]?\s*(\d{1,2}):(\d{2})')
 ITOG_KOD = {3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю'}
+PINOK_MIN = 15          # пинок окну — не чаще раза в 15 мин (и между простоями)
 KOPII_PORIG = 10        # копий git в ~/remlab-wt за час (диск pakardev, директор 29.12 21:05)
 KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/null | wc -l'
 HOD_FAJL = '~/remlab-logs/T-20261225-proverka/hod.txt'
@@ -99,7 +103,7 @@ def razbor(vyvod):
             seichas = ln[7:].strip()
         elif ln.startswith('@@@W|'):
             p = ln.split('|', 4)
-            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='')
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='', p='')
             okna.append(tek)
             rezhim = 'tail'
         elif ln.startswith('@@@DU'):
@@ -110,9 +114,13 @@ def razbor(vyvod):
             rezhim = 'm'
         elif ln.startswith('@@@V'):
             rezhim = 'v'
+        elif ln.startswith('@@@P'):
+            rezhim = 'p'
         elif tek is not None:
             if rezhim == 'tail':
                 tek['tail'].append(ln)
+            elif rezhim == 'p':
+                tek['p'] = ln
             elif ln.strip() and rezhim == 'z':
                 tek['z'] = ln.strip()
             elif ln.strip() and rezhim == 'v':
@@ -122,7 +130,7 @@ def razbor(vyvod):
     return seichas, okna
 
 
-def sostoyanie(tail, seichas_hm):
+def sostoyanie(tail, seichas_hm, prompt_e=None):
     """→ (vid, minuty|None, posledniy ход). vid: zanyat | prostoj | vstavka | dialog | zakryt | zhdet. minuty — только у prostoj (по «done ЧЧ:ММ AM|PM» и часам машины)."""
     stroki = [x for x in tail if x.strip()]
     t = '\n'.join(stroki[-12:])
@@ -148,7 +156,7 @@ def sostoyanie(tail, seichas_hm):
         return 'mesto', mins, last
     if SUDO.search(t):       # Z180-n33: общая помеха — ждёт пароль sudo (рабочим нельзя)
         return 'sudo', mins, last
-    if vvod_nabran(stroki):  # Z180-n33: в строке ввода набран текст — будить нельзя, он смешается
+    if vvod_nabran(stroki, prompt_e):  # Z180-n33: в строке ввода набран текст — будить нельзя, он смешается
         return 'vvod', mins, last
     if mins is not None:
         return 'prostoj', mins, last
@@ -157,8 +165,40 @@ def sostoyanie(tail, seichas_hm):
     return 'zhdet', None, last
 
 
-def vvod_nabran(stroki):
-    """Последняя строка ввода «❯ …» (под ней нет вывода ● / ✻) содержит набранный текст."""
+SGR = re.compile(r'\x1b\[([0-9;]*)m')
+
+
+def podskazka(p):
+    """Строка ввода с escape-кодами (tmux capture-pane -e): 'pusto' | 'podskazka' (серый dim-текст Claude Code — не ввод, память tmux-ghost-suggestion) | 'nabrano' (обычный текст)."""
+    i = p.find('❯')
+    if i < 0:
+        return 'pusto'
+    dim, nabrano, vidno = False, False, False
+    for tok in re.split(r'(\x1b\[[0-9;]*m)', p[i + 1:]):
+        m = SGR.fullmatch(tok)
+        if m:
+            kody = (m.group(1) or '0').split(';')
+            if '2' in kody:
+                dim = True
+            if '0' in kody or '22' in kody:
+                dim = False
+        elif tok.strip():
+            vidno = True
+            if not dim:
+                nabrano = True
+    return 'nabrano' if nabrano else 'podskazka' if vidno else 'pusto'
+
+
+def ekran_sig(tail):
+    """Подпись содержимого окна по последним строкам разговора (● ✻ ⎿), без полосы состояния: изменилась между обходами — окно между ними работало."""
+    s = [x.strip() for x in tail if x.strip().startswith(('● ', '✻', '⎿'))][-6:]
+    return hashlib.md5('\n'.join(s).encode('utf-8')).hexdigest()[:12] if s else None
+
+
+def vvod_nabran(stroki, prompt_e=None):
+    """Последняя строка ввода «❯ …» (под ней нет вывода ● / ✻) содержит набранный текст. Есть строка с escape-кодами (prompt_e) — решает она: серая подсказка не ввод."""
+    if prompt_e:
+        return podskazka(prompt_e) == 'nabrano'
     for i in range(len(stroki) - 1, -1, -1):
         if stroki[i].startswith('❯'):
             return bool(stroki[i][1:].strip()) and not any(x.startswith(('● ', '✻ ')) for x in stroki[i + 1:])
@@ -175,7 +215,7 @@ def srok_fona(tail, seichas_hm):
         return None
     nh, nm = (int(x) for x in seichas_hm.split(':'))
     d = int(mm.group(1)) * 60 + int(mm.group(2)) - (nh * 60 + nm)
-    return d + 1440 if d < -720 else d - 1440 if d > 720 else d
+    return d + 1440 if d < -180 else d - 1440 if d > 1260 else d      # «до 22:40» в 08:00 — сегодня вечером (880), а не просрочено; «ETA 23:50» в 00:10 — просрочено на 20
 
 
 def napravlenie_po_deleniyu(z):
@@ -271,7 +311,7 @@ def sobrat(mashina, vyvod):
     for o in okna:
         if not okno_remlab(o['sessiya'], o['okno'], o['cwd']):
             continue
-        vid, mins, last = sostoyanie(o['tail'], seichas)
+        vid, mins, last = sostoyanie(o['tail'], seichas, o.get('p') or None)
         mins0, ost = mins, None
         if FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])) and vid == 'prostoj':      # Z180-n33: фон — работа, пока срок не прошёл; срока нет — не будим, но в таблице ❗
             ost = srok_fona(o['tail'], seichas)
@@ -285,7 +325,7 @@ def sobrat(mashina, vyvod):
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(mashina=mashina, fon=fon, fon_srok=ost, mins_done=mins0, ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(mashina=mashina, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -332,7 +372,7 @@ def komanda_pinka(okno, tekst):
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | grep -qE "Enter to confirm|Esc to cancel"; then exit 3; fi; '
             f'if tmux capture-pane -p -t "$p" | tail -14 | grep -qE "esc to interrupt|Compacting|… \\([0-9]+(m [0-9]+)?s"; then exit 5; fi; '
-            f'if tmux capture-pane -p -t "$p" | grep "^❯" | tail -1 | grep -qE "^❯ +[^ ]"; then exit 6; fi; '
+            f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l {shlex.quote(tekst)} && tmux send-keys -t "$p" Enter')
 
 
@@ -391,36 +431,47 @@ def sbros_lestnicy(stroki, sost):
 
 def lestnica(stroki, ved, hod, zapusk, teper, sost):
     """Z180-n33: простой окна — лестница. 6 мин — само окно (если готово принять ввод); 12 мин — ведущему с причиной; 20 мин — ❗ директору (строка в ХОД).
-    Вопрос, ждущий ответа, — ведущему уже с 10 мин, окну — «возьми другое». Каждая ступень — один раз за простой. → [dict(s, okno, ved, dir)]."""
+    Вопрос, ждущий ответа, — ведущему уже с 10 мин, окну — «возьми другое». Каждая ступень — один раз за простой; пинок окну — не чаще раза в 15 мин и между простоями.
+    Минуты простоя — свои (с момента, когда мы увидели простой; первый раз — по «done»): экран изменился между обходами — окно работало, простой начался заново.
+    → [dict(s, okno, ved, dir, min)]."""
     rows = []
     for s in prostoi(stroki, LEST_OKNU):
         k = f'lest {s["mashina"]} {s["okno"]}'
-        zap = sost.get(k) if isinstance(sost.get(k), dict) else {}
-        if s['minuty'] < zap.get('m', 0) - 2:      # время простоя уменьшилось — окно работало между обходами
-            zap = {}
+        zap = dict(sost.get(k)) if isinstance(sost.get(k), dict) else {}
+        sig = s.get('ekran')
+        if zap and sig and zap.get('sig') and zap['sig'] != sig:      # экран изменился — между обходами окно работало: простой с нуля
+            zap = {'r1_t': zap.get('r1_t', 0), 'ep_t': teper}
+        elif zap and s['minuty'] < zap.get('m', 0) - 2:                # «done» стал свежее — то же самое
+            zap = {'r1_t': zap.get('r1_t', 0), 'ep_t': teper - s['minuty'] * 60}
+        if 'ep_t' not in zap:
+            zap['ep_t'] = teper - s['minuty'] * 60
+        mins = min(s['minuty'], int((teper - zap['ep_t']) // 60))
         vopros = bool(OTVET.search(s['last']))
-        row = dict(s=s, okno=None, ved=None, dir=None)
-        if 'r1' not in zap:
-            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=s['minuty'])), '')
+        row = dict(s=s, okno=None, ved=None, dir=None, min=mins)
+        if mins >= LEST_OKNU and 'r1' not in zap and teper - zap.get('r1_t', 0) >= PINOK_MIN * 60:
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=mins)), '')
             if rc == 0:
-                zap['r1'] = teper
+                zap['r1'] = zap['r1_t'] = teper
             row['okno'] = 'отправлено' if rc == 0 else f'не отправлено: {ITOG_KOD.get(rc, f"код {rc}")}'
-        if 'r2' not in zap and s['minuty'] >= (VOPROS_MIN if vopros else LEST_VEDUSHCHEMU):
+        if 'r2' not in zap and mins >= (VOPROS_MIN if vopros else LEST_VEDUSHCHEMU):
             adr = adresat(s, ved, hod)
             if adr and adr[1] == s['mashina'] and adr[2] == s['okno']:
                 zap['r2'] = teper      # окно само ведущее — ему уже написали
-                row['ved'] = 'окно само ведущее'
+                zap['r2_itog'] = 'окно само ведущее'
             else:
                 dop = f' Причина: {prichina(s)}.' + (' Ответь рабочему или спроси Астру (astra-napravlenie.sh) — рабочий пока берёт другое дело.' if vopros else '')
                 r = razoslat([s], ved, zapusk, teper, sost=sost, hod=hod, dop=dop)[0]
-                if not r[2].startswith('не дошло'):
+                if r[2] in ('отправлено', 'ведущий не определён'):      # «недавно пинали» и «не дошло» ступень не закрывают — следующий обход попробует снова
                     zap['r2'] = teper
+                    zap['r2_itog'] = r[2]
                 row['ved'] = (f'№{r[1][0]}: ' if r[1] else '') + r[2]
-        if s['minuty'] >= LEST_DIREKTORU:
+            row['ved'] = row['ved'] or zap.get('r2_itog')
+        if mins >= LEST_DIREKTORU:
             adr = adresat(s, ved, hod)
-            row['dir'] = (f'❗ окно {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' стоит {s["minuty"]} мин, ступени пройдены (окну: {("да" if "r1" in zap else "нет")}, '
-                          f'ведущему{" №" + adr[0] if adr else " — не определён"}: {("да" if "r2" in zap else "нет")}); причина: {prichina(s)}')
+            row['dir'] = (f'❗ окно {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' стоит {mins} мин, ступени пройдены (окну: {("да" if "r1" in zap else "нет")}, '
+                          f'ведущему{" №" + adr[0] if adr else " — не определён"}: {zap.get("r2_itog") or "нет"}); причина: {prichina(s)}')
         zap['m'] = s['minuty']
+        zap['sig'] = sig
         sost[k] = zap
         rows.append(row)
     return rows
@@ -552,7 +603,7 @@ def pechat(stroki, oshibki, itogi, pech=print, du=None, lest=None, dir_itogi=Non
             pech(f'нет окон, простаивающих ≥ {LEST_OKNU} мин')
         for r in sorted(lest, key=lambda x: -(x['s']['minuty'] or 0)):
             s = r['s']
-            pech(f'❗ {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' → {s["minuty"]} мин → окну: {r["okno"] or "уже писали"} · ведущему: {r["ved"] or "—"} · директору: {"в строке ниже" if r["dir"] else "—"}')
+            pech(f'❗ {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' → {r["min"]} мин → окну: {r["okno"] or "уже писали"} · ведущему: {r["ved"] or "—"} · директору: {"в строке ниже" if r["dir"] else "—"}')
     else:
         pech('=== ПРОСТОЙ ≥ 5 МИН (окно → ведущий → простой мин → строка ведущему) ===')
         if not itogi:
