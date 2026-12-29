@@ -48,12 +48,13 @@ describe("копирование ссылки агента по клику", () 
     }
   });
 
-  it("нет буфера обмена — понятный отказ, запрос за ссылкой не делается", async () => {
+  it("нет буфера обмена — ссылку всё равно запрашиваем ОДНИМ запросом по клику и отдаём в окно «Скопируйте вручную» (Z177-n47 ч.6; было: отказ без запроса)", async () => {
     const calls: { url: string }[] = [];
     const res = await copyAgentLink("AbCdEf123456xyz", { fetchFn: fakeFetch(200, { agentUrl: SECRET_URL }, calls), clipboard: undefined as never });
     // без подмены navigator в node буфера нет
     expect(res.ok).toBe(false);
-    expect(calls).toEqual([]);
+    expect(calls.length).toBe(1);
+    expect(res).toMatchObject({ manual: expect.stringContaining("?k=") });
   });
 });
 
@@ -62,8 +63,11 @@ describe("страница «Все загрузки»", () => {
 
   it("кнопка «Открыть» заменена на «Скопировать ссылку агента» в каждой строке; клик по строке ведёт в подробности", () => {
     expect(view).not.toMatch(/>\s*Открыть\s*</);
-    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(2); // ПК-таблица (подпись — от 1600; ниже — значок: в таблице теперь Автор и Канал) и карточка на телефоне
-    expect(view).toContain('min-[1600px]:inline">Скопировать ссылку агента<');
+    // ПК-таблица — значок (подпись «от 1600» обрезала кнопку: карточка ≤ 1080 на любом экране, Z177-n47 ч.5), подпись — в aria-label; карточка телефона — с подписью
+    expect(view).not.toContain("min-[1600px]");
+    expect(view).toContain("aria-label={copiedId === u.id ? `Ссылка агента ${u.short} скопирована` : `Скопировать ссылку агента ${u.short}`}");
+    expect(view).toContain('{copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}');
+    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(1); // неактивная кнопка карточки без ключа
     expect(view).toMatch(/className="mt-2 flex flex-col gap-2"/); // на телефоне кнопки одна под другой, не за краем карточки
     expect(view).toContain("onAction={hrefFor ?");
     expect(view).toContain("router.push(hrefFor(u))");
@@ -71,7 +75,9 @@ describe("страница «Все загрузки»", () => {
 
   it("ключ агента в списке не светится: ни в данных строки, ни в разметке, ни в запросе списка", () => {
     const server = read("lib/admin/uploads.ts");
-    expect(server).not.toMatch(/edit_key(?!_hash)|agent_url|agentUrl|\?k=/); // edit_key_hash — только признак «есть ключ» для активации, сам ключ не читается
+    // edit_key_hash — только признак «есть ключ» для активации; edit_key_enc — только да/нет «ключ сохранён» (Z177-n47 ч.6), сам ключ не читается
+    expect(server).toContain("(j.edit_key_enc is not null) as link_key");
+    expect(server.replace("(j.edit_key_enc is not null) as link_key", "")).not.toMatch(/edit_key(?!_hash)|agent_url|agentUrl|\?k=/);
     expect(view).not.toMatch(/agentUrl|\?k=/);
   });
 

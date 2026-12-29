@@ -6,6 +6,7 @@
 import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ACT_BTN, ACT_CELL, ACT_ROW } from "@/components/lk/table-actions";
 import { Badge } from "@/components/base/badges/badges";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Table, TableCard } from "@/components/application/table/table";
@@ -85,9 +86,9 @@ export function SchetaView() {
     <FilterGroup label="Какие счета" items={TABS.map((t) => ({ id: t.id, label: `${t.label}${t.id === "open" ? ` · ${num(data.counts.open)}` : ""}` }))} value={filter} onChange={setFilter} />
   );
   const paidBtn = (i: InvoiceRow, wide = false) =>
-    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ""} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплачен`}>Оплачен</Button> : null;
+    i.state === "open" ? <Button size={wide ? "md" : "sm"} color="primary" className={wide ? "w-full" : ACT_BTN} onPress={() => setPay(i)} aria-label={`Счёт № ${i.nomer}: оплачен`}>Оплачен</Button> : null;
   const updBtn = (i: InvoiceRow, wide = false) =>
-    i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full" : ""} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
+    i.state === "paid" ? <Button size={wide ? "md" : "sm"} color={i.updAt ? "secondary" : "primary"} className={wide ? "w-full" : ACT_BTN} onPress={() => setUpd(i)} aria-label={`УПД к счёту № ${i.nomer}`}>УПД</Button> : null;
   const paidTab = filter === "paid";
 
   return (
@@ -121,10 +122,10 @@ export function SchetaView() {
                         </Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-primary">{rubles(i.sum)}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{paidTab && i.paidOn ? ruDay(i.paidOn).slice(0, 5) : day(i.at)}{i.state === "paid" && i.payNo ? <span className="block text-sm text-tertiary">платёжка № {i.payNo}</span> : null}</Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 pr-5 text-right">
+                        <Table.Cell className={ACT_CELL}>
                           {i.state === "paid"
-                            ? <span className="flex items-center justify-end gap-3">{paidTab ? <UpdState i={i} /> : <State i={i} />}{updBtn(i)}</span>
-                            : (paidBtn(i) ?? <State i={i} />)}
+                            ? <span className={ACT_ROW}>{paidTab ? <UpdState i={i} /> : <State i={i} />}{updBtn(i)}</span>
+                            : <span className={ACT_ROW}>{paidBtn(i) ?? <State i={i} />}</span>}
                         </Table.Cell>
                       </Table.Row>
                     )}

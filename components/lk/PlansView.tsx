@@ -8,6 +8,7 @@ import { FilterGroup } from "@/components/lk/FilterGroup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Copy01, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { ACT_BTN } from "@/components/lk/table-actions";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
@@ -262,11 +263,11 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                         <Table.Cell className="px-2"><Tour p={p} wrap={who} left={who} /></Table.Cell>
                         <Table.Cell className="min-w-[200px] px-2 pr-4 text-right">
                           <span className="inline-flex flex-col items-end gap-1">
-                            {p.buyerUrl && <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
+                            {p.buyerUrl && <Button size="sm" color="secondary" className={ACT_BTN} iconLeading={Copy01} onPress={() => void copyBuyer(p)} aria-label={`Скопировать ссылку покупателя ${p.short}`}>{copiedId === p.id ? "Скопировано" : "Ссылка покупателя"}</Button>}
                             {(p.canVector || a.editor) && (
                               <span className="inline-flex items-center justify-end gap-2">
-                                {p.canVector && <Button size="sm" color="primary" onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
-                                {a.editor && <Button size="sm" color="secondary" href={editorHref(p.id)} aria-label={`Открыть редактор ${p.short}`}>Редактор</Button>}
+                                {p.canVector && <Button size="sm" color="primary" className={ACT_BTN} onPress={() => openVector(p)} aria-label={`Чертёж ${p.short}`}>Чертёж</Button>}
+                                {a.editor && <Button size="sm" color="secondary" className={ACT_BTN} href={editorHref(p.id)} aria-label={`Открыть редактор ${p.short}`}>Редактор</Button>}
                               </span>
                             )}
                             {p.buyerWaits && <span className="max-w-[220px] text-right text-xs text-tertiary">Ссылка покупателя — после «Подтвердить планировку»</span>}

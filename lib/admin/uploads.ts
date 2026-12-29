@@ -30,6 +30,8 @@ export type UploadItem = {
   author: string | null;
   channel: JobChannel | null;
   keyId: string | null;
+  /** Z177-n47 ч.6: сохранён ли ключ правки агента (сам ключ — только по кнопке, POST …/link). false — кнопка «Скопировать ссылку агента» неактивна (иначе 409). */
+  linkKey?: boolean;
 };
 
 export type UploadStats = { n30: number; today: number; activated30: number; busy: number; queued: number; failed30: number };
@@ -84,10 +86,10 @@ export function authorFields(r: AuthorRaw): { author: string | null; channel: Jo
 const SELECT = sql`select j.id, ${iso(sql`j.created_at`)} as created_at, j.partner_id, p.name as partner_name, (coalesce(p.mode, '') = 'test' or j.is_test or coalesce(j.partner_ref, '') ~* ${TEST_REF_RE}) as is_test,
     (case when j.partner_revoked_at is not null then 'revoked' else j.status end) as status,
     case when j.edit_key_hash is null then 'open' when ${CONFIRMED_SQL} then 'yes' else 'no' end as activation,
-    ${iso(ACTIVATED_AT)} as activated_at, ${AUTHOR_COLS}
+    ${iso(ACTIVATED_AT)} as activated_at, (j.edit_key_enc is not null) as link_key, ${AUTHOR_COLS}
   from trial_jobs j left join partners p on p.id = j.partner_id ${AUTHOR_JOIN}`;
 
-type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; is_test: boolean; status: UploadStatus; activation: Activation; activated_at: string | null } & AuthorRaw;
+type Raw = { id: string; created_at: string; partner_id: string | null; partner_name: string | null; is_test: boolean; status: UploadStatus; activation: Activation; activated_at: string | null; link_key?: boolean } & AuthorRaw;
 
 async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
   const r = await rows<Raw>(sql`${SELECT} ${w} order by j.created_at desc, j.id ${tail}`);
@@ -98,6 +100,7 @@ async function fetchRows(w: SQL, tail: SQL): Promise<UploadItem[]> {
       id: x.id,
       short: shortId(x.id),
       createdAt: x.created_at,
+      linkKey: x.link_key !== false,
       partnerId: x.partner_id,
       partnerName: x.partner_name,
       isTest: x.is_test,

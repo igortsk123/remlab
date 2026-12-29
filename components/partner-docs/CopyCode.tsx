@@ -29,7 +29,7 @@ export function CopyCode({ text, label }: { text: string; label?: string }) {
           <span aria-live="polite">{done ? "Скопировано" : "Копировать"}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto px-3 py-3 font-mono text-[13px] leading-6 text-primary">
+      <pre className="whitespace-pre-wrap px-3 py-3 font-mono text-[13px] leading-6 break-words text-primary [overflow-wrap:anywhere]">
         <code>{text}</code>
       </pre>
     </div>

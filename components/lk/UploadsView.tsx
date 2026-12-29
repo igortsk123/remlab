@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy01, SearchLg } from "@untitledui/icons";
+import { Check, Copy01, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
@@ -20,12 +20,43 @@ import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
 import { copyAgentLink } from "@/components/lk/agent-link";
+import { ACT_CELL, ACT_ICON } from "@/components/lk/table-actions";
+import { CloseButton } from "@/components/base/buttons/close-button";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery, CHANNEL_LABEL } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
 
 const partnerOf = (u: UploadItem): string => u.partnerName ?? FREE_PROBE;
+
+/** Z177-n47 ч.6: у задания без сохранённого ключа ссылки агента нет — кнопка заранее неактивна с этой подсказкой (иначе было бы 409 молча). */
+export const NO_KEY_HINT = "Ключ этого задания не сохранялся — ссылки нет";
+
+/** Запасной путь (Z177-n47 ч.6): буфер обмена отказал (чужой сертификат, запрет браузера) — поле только для чтения, ссылка уже выделена.
+ *  Ссылка живёт в состоянии страницы, только пока окно открыто: крестик/Esc — `onClose` обнуляет её. */
+export function ManualCopy({ m, onClose }: { m: { short: string; url: string } | null; onClose: () => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (m) { const t = setTimeout(() => ref.current?.select(), 50); return () => clearTimeout(t); } }, [m]);
+  return (
+    <ModalOverlay isOpen={m !== null} isDismissable onOpenChange={(o) => !o && onClose()}>
+      <Modal className="max-w-[520px]">
+        <Dialog aria-label="Скопируйте вручную">
+          {m && (
+            <div className="flex w-full flex-col gap-4 p-5 sm:p-6" data-testid="kopiya-vruchnuyu">
+              <div className="flex items-start justify-between gap-4">
+                <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Скопируйте вручную</div>
+                <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
+              </div>
+              <p className="text-sm text-tertiary">Браузер не дал записать ссылку агента {m.short} в буфер обмена. Ссылка в поле уже выделена — нажмите Ctrl+C (на Mac — ⌘+C), на телефоне — долгое нажатие на поле и «Скопировать».</p>
+              <Input ref={ref} isReadOnly value={m.url} aria-label={`Ссылка агента ${m.short}`} inputClassName="font-mono text-sm" onFocus={(e) => (e.target as HTMLInputElement).select()} />
+            </div>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
 
 function PartnerCell({ u }: { u: UploadItem }) {
   return (
@@ -66,14 +97,27 @@ export function UploadsView({ cardBase }: Props) {
   const [data, setData] = useState<UploadsResult | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);   // ответ на нажатие — плашкой внизу экрана (видна при любой прокрутке)
+  const [copiedId, setCopiedId] = useState<string | null>(null);                         // на самой кнопке 2 с — «Скопировано» / галочка
+  const [manual, setManual] = useState<{ short: string; url: string } | null>(null);
+  const noticeT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router = useRouter();
   const seq = useRef(0);
 
+  const say = (n: { text: string; bad: boolean }) => {
+    setNotice(n);
+    if (noticeT.current) clearTimeout(noticeT.current);
+    noticeT.current = setTimeout(() => setNotice(null), n.bad ? 8000 : 4000);
+  };
   const copyLink = async (u: UploadItem) => {
     setNotice(null);
     const res = await copyAgentLink(u.id);
-    setNotice(res.ok ? { text: `Ссылка агента ${u.short} скопирована — вставьте её в адресную строку.`, bad: false } : { text: res.message, bad: true });
+    if (res.ok) {
+      setCopiedId(u.id);
+      setTimeout(() => setCopiedId((c) => (c === u.id ? null : c)), 2000);
+      say({ text: `Ссылка агента ${u.short} скопирована — вставьте её в адресную строку.`, bad: false });
+    } else if (res.manual) setManual({ short: u.short, url: res.manual });
+    else say({ text: res.message, bad: true });
   };
   const openRow = (u: UploadItem) => {
     if (hrefFor) router.push(hrefFor(u));
@@ -226,7 +270,8 @@ export function UploadsView({ cardBase }: Props) {
 
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {notice && (
-          <p role={notice.bad ? "alert" : "status"} className="note mb-4">{notice.text}</p>
+          <p role={notice.bad ? "alert" : "status"} data-testid="zagruzki-plashka"
+            className={`fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md rounded-lg bg-primary px-4 py-3 text-sm font-semibold shadow-lg ring-1 ring-secondary md:bottom-6 ${notice.bad ? "text-error-primary" : "text-primary"}`}>{notice.text}</p>
         )}
         {failed && (
           <p role="alert" className="note mb-4">
@@ -277,10 +322,15 @@ export function UploadsView({ cardBase }: Props) {
                         <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-secondary">{dash(u.browser)}</Table.Cell>
-                        {hrefFor ? (<Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
-                          <Button size="sm" color="secondary" iconLeading={Copy01} onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                            <span className="hidden min-[1600px]:inline">Скопировать ссылку агента</span>
-                          </Button>
+                        {hrefFor ? (<Table.Cell className={ACT_CELL}>
+                          {u.linkKey === false ? (
+                            <span title={NO_KEY_HINT} className="inline-flex">
+                              <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={Copy01} isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`} />
+                            </span>
+                          ) : (
+                            <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={copiedId === u.id ? Check : Copy01} onPress={() => void copyLink(u)}
+                              aria-label={copiedId === u.id ? `Ссылка агента ${u.short} скопирована` : `Скопировать ссылку агента ${u.short}`} />
+                          )}
                         </Table.Cell>) : null}
                       </Table.Row>
                     )}
@@ -315,9 +365,16 @@ export function UploadsView({ cardBase }: Props) {
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
               <div className="mt-2 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
-                <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                  Скопировать ссылку агента
-                </Button>
+                {u.linkKey === false ? (
+                  <>
+                    <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`}>Скопировать ссылку агента</Button>
+                    <p className="text-sm text-tertiary">{NO_KEY_HINT}.</p>
+                  </>
+                ) : (
+                  <Button size="md" color="secondary" iconLeading={copiedId === u.id ? Check : Copy01} className="w-full" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
+                    {copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}
+                  </Button>
+                )}
                 {hrefFor && (
                   <Button size="md" color="secondary" className="w-full" href={hrefFor(u)}>
                     Подробнее
@@ -332,6 +389,7 @@ export function UploadsView({ cardBase }: Props) {
           </Button>
         </div>
       </div>
+      <ManualCopy m={manual} onClose={() => setManual(null)} />
     </div>
   );
 }
