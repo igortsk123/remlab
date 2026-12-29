@@ -1001,3 +1001,85 @@ def test_ekran_sig_sobytiya_monitora_ne_menyayut_podpis_i_prostoj_idet(tmp_path)
     s2['ekran'] = O.ekran_sig(b)
     r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 300, sost)[0]
     assert r['min'] >= 10      # простой не обнулился
+
+
+# ───────────── Z180-n33 1д: зависший хук «running Stop hook · 34m 52s» (директор: a10 стояла 35 мин) ─────────────
+HOOK_34 = ['● Сдал Z286', '✢ Flambéing… (running Stop hook · 34m 52s)', '❯ ', '  ⏵⏵ accept edits on · esc to interrupt', '  done 05:30 PM']
+
+
+def test_hook_visit_bolshe_3_min_eto_zavisanie_a_do_3_min_rabota():
+    assert O.sostoyanie(HOOK_34, '06:05')[0] == 'hook' and O.sostoyanie(HOOK_34, '06:05')[1] == 34
+    assert O.sostoyanie(['✢ Flambéing… (running Stop hook · 2m 59s)', '❯ '], '06:05')[0] == 'zanyat'
+    assert O.sostoyanie(['✢ Flambéing… (running Stop hook · 52s)', '❯ '], '06:05')[0] == 'zanyat'
+    assert O.sostoyanie(['✢ Flambéing… (running Stop hook · 3m 0s)', '❯ '], '06:05')[0] == 'hook'
+    assert O.sostoyanie(['✢ Работаю… (running PreToolUse hook · 10m 5s)', '❯ '], '06:05')[0] == 'hook'      # любой хук
+
+
+def test_hook_v_proze_ne_hook():
+    assert O.sostoyanie(['● Нашёл: «running Stop hook · 34m 52s» — это хук завис', '❯ ', '  done 05:30 PM'], '06:00')[0] == 'prostoj'
+
+
+def test_sobrat_hook_idet_v_tablicu_s_podpisyu_i_ne_v_prostoi():
+    out = vyvod('18:05', okno('work', 'remlab-a10', HOOK_34))
+    s = O.sobrat('algor', out)[0]
+    assert s['vid'] == 'hook' and s['minuty'] == 34 and s['hook'] == 'Stop' and 'ЗАВИС ХУК (34 мин' in O.podpis(s)
+    assert O.prostoi([s]) == []
+
+
+def test_komanda_esc_tolko_poka_hook_visit(fake_tmux):
+    log = fake_tmux['tmp'] / 'tmux.log'
+    kom = O.komanda_esc('work:remlab-a8')
+    assert vypolnit(fake_tmux, kom, okna='work:remlab-a1', pane='\n'.join(HOOK_34)) == 4
+    assert vypolnit(fake_tmux, kom, pane='✢ Работаю… (running Stop hook · 1m 5s)\n❯ ') == 5      # ещё меньше 3 мин
+    assert vypolnit(fake_tmux, kom, pane='● Нашёл: running Stop hook · 34m 52s\n❯ ') == 5      # проза
+    assert vypolnit(fake_tmux, kom, pane='✻ Cogitating… (3m 4s · esc to interrupt)\n❯ ') == 5      # другой спиннер — Esc прервал бы живой ход
+    assert 'send-keys' not in log.read_text(encoding='utf-8')
+    assert vypolnit(fake_tmux, kom, pane='\n'.join(HOOK_34)) == 0
+    assert 'send-keys -t work:remlab-a8 Escape' in log.read_text(encoding='utf-8')
+
+
+def _hook_s(**kw):
+    s = stroka(okno_='work:remlab-a10', mins=34, z='Z286')
+    s.update(vid='hook', hook='Stop')
+    s.update(kw)
+    return s
+
+
+def test_zavisshie_hooki_esc_raz_v_15_min_i_stroka_direktoru_s_processami():
+    vyz, sost = [], {}
+
+    def zapusk(m, k, v):
+        vyz.append((m, k))
+        return 0
+
+    def vyv(m, k, v):
+        return 0, '  3345 3021  2100 node tools/session-reminder.mjs . --block\n 3346 3345 2100 ssh pakar@192.168.0.44 node\n'
+
+    r = O.zavisshie_hooki([_hook_s()], zapusk, vyv, sost, 1e6)
+    assert len(vyz) == 1 and vyz[0][0] == 'algor' and 'Escape' in vyz[0][1] and r[0]['esc'] == 'Esc нажат'
+    assert r[0]['dir'].startswith('❗ окно algor work:remlab-a10 (Z286): хук «Stop» висит 34 мин') and 'session-reminder' in r[0]['dir'] and 'Esc нажат' in r[0]['dir'] and r[0]['kl'] == 'dir hook algor work:remlab-a10'
+    r = O.zavisshie_hooki([_hook_s()], zapusk, vyv, sost, 1e6 + 600)
+    assert len(vyz) == 1 and r[0]['esc'] == 'уже нажимали'      # в течение 15 мин второй Esc не шлём
+    r = O.zavisshie_hooki([_hook_s()], zapusk, vyv, sost, 1e6 + 1000)
+    assert len(vyz) == 2      # через 15 мин хук всё ещё висит — Esc снова
+
+
+def test_zavisshie_hooki_esc_ne_nuzhen_i_ne_nazhat_i_ostalnye_okna_ne_trogayutsya():
+    vyz = []
+    r = O.zavisshie_hooki([_hook_s(), stroka(okno_='work:remlab-a8', mins=30)], lambda m, k, v: vyz.append(k) or 5, lambda m, k, v: (0, ''), {}, 1e6)
+    assert len(r) == 1 and r[0]['esc'] == 'Esc не нужен: хук уже не висит' and len(vyz) == 1 and 'ничего не нашёл' in r[0]['dir']
+    r = O.zavisshie_hooki([_hook_s()], lambda m, k, v: 4, lambda m, k, v: (_ for _ in ()).throw(OSError('нет связи')), {}, 1e6)
+    assert 'окна нет' in r[0]['esc'] and 'ничего не нашёл' in r[0]['dir']      # сбой диагностики не ломает круг
+
+
+def test_main_hook_esc_okny_i_odna_stroka_direktoru_a_vedushchemu_nichego(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', HOOK_34, z='[рабочий a8 №3 от a5] Z286'), okno('work', 'remlab-a2', BUSY)]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    esc = [c for c in calls if 'Escape' in c[1]]
+    assert len(esc) == 1 and esc[0][0] == 'algor'
+    assert any('ИИ-директор' in c[1] and 'хук «Stop» висит 34 мин' in c[1] for c in calls)
+    assert not [c for c in calls if 'send-keys' in c[1] and 'Escape' not in c[1]]      # ни окну, ни ведущему обычных строк
+    assert 'ЗАВИС ХУК' in out
+    n = len(calls)
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna, sost=json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')))
+    assert not [c for c in calls2 if 'Escape' in c[1] or 'printf' in c[1]]      # второй круг: ни Esc, ни ХОД повторно

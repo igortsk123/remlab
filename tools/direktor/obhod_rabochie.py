@@ -130,8 +130,27 @@ def razbor(vyvod):
     return seichas, okna
 
 
-SPINNER = re.compile(r'… \((?:\d+m )?\d+s|\bRunning\b[^\n]{0,60}?(?:…|\.\.\.)\s*(?:\(|·)\s*(?:\d+m )?\d+s')      # «✻ Thinking… (3m 4s · …)», «Running… (12s)», «Running… · 12s»
+SPINNER = re.compile(r'… \((?:\d+m )?\d+s|running \w+ hook|\bRunning\b[^\n]{0,60}?(?:…|\.\.\.)\s*(?:\(|·)\s*(?:\d+m )?\d+s')      # «✻ Thinking… (3m 4s · …)», «Running… (12s)», «Running… · 12s»
 ESC_PRERVAT = re.compile(r'(?:^\s*|[·(]\s*)esc to interrupt\s*(?:[)·]|$)')      # подвал/спиннер: «· esc to interrupt», «(… · esc to interrupt)»; в тексте фразы — нет
+
+
+HOOK = re.compile(r'running (\w+) hook\s*·\s*(?:(\d+)m\s*)?(\d+)s')
+HOOK_MIN = 3        # хук (Stop и др.) в спиннере дольше 3 мин — завис (директор 21:4x: a10 «running Stop hook · 34m 52s»)
+HOOK_RAZ_MIN = 15   # Esc окну — не чаще раза в 15 мин
+
+
+def hook_zavis(stroki):
+    """«✢ Flambéing… (running Stop hook · 34m 52s)» в строке спиннера (не в прозе «● …»): → (имя хука, минуты) если идёт ≥ HOOK_MIN мин, иначе None."""
+    mm = None
+    for x in stroki:
+        if x.lstrip().startswith('● '):
+            continue
+        for m1 in HOOK.finditer(x):
+            mm = m1
+    if not mm:
+        return None
+    mins = int(mm.group(2) or 0) + int(mm.group(3)) // 60
+    return (mm.group(1), mins) if mins >= HOOK_MIN else None
 
 
 def rabotaet(stroki):
@@ -156,6 +175,9 @@ def sostoyanie(tail, seichas_hm, prompt_e=None):
         return 'dialog', None, last
     if any(SZHATIE.search(x) for x in stroki[-12:] if not x.lstrip().startswith('● ')):      # Z180-n33: сжимает контекст — не простой, не будим
         return 'szhatie', None, last
+    hk = hook_zavis(stroki[-12:])
+    if hk:      # спиннер есть, а ход стоит: хук завис — не работа и не простой с пинком, а помеха (Esc окну + ❗ директору)
+        return 'hook', hk[1], last
     if rabotaet(stroki[-12:]):
         return 'zanyat', None, last
     m = None
@@ -352,7 +374,7 @@ def sobrat(mashina, vyvod):
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(mashina=mashina, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -404,6 +426,21 @@ def komanda_pinka(okno, tekst):
             f'if tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
             f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l {shlex.quote(tekst)} && tmux send-keys -t "$p" Enter')
+
+
+def komanda_esc(okno):
+    """Esc окну с зависшим хуком: нет окна — 4; хук уже не висит ≥ 3 мин (в строке спиннера) — 5 (Esc не шлём: он прервал бы ход, а не хук); иначе Escape."""
+    win = shlex.quote(okno)
+    return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
+            f'if ! tmux capture-pane -p -t "$p" | tail -14 | grep -v "^[[:space:]]*●" | grep -qE "running [A-Za-z]+ hook *· *([3-9]|[1-9][0-9]+)m"; then exit 5; fi; '
+            f'tmux send-keys -t "$p" Escape')
+
+
+def komanda_diag(okno):
+    """Что висит под окном: процессы под pane_pid (хук, ssh, r, node, python) — строка для ❗ директору, чтобы найти причину зависания."""
+    win = shlex.quote(okno)
+    return (f'p={win}; pid=$(tmux list-panes -a -F "#{{session_name}}:#{{window_name}} #{{pane_pid}}" | awk -v w="$p" \'$1==w{{print $2; exit}}\'); [ -n "$pid" ] || exit 0; '
+            f'ps -eo pid,ppid,etimes,cmd --forest 2>/dev/null | grep -E "session-reminder|stop_own_edits|stop-gate| r node|ssh .*192\\.168|memory-audit|precompact" | grep -v grep | cut -c1-120 | head -5')
 
 
 def sostoyanie_pinkov():
@@ -514,6 +551,32 @@ def lestnica(stroki, ved, hod, zapusk, teper, sost):
     return rows
 
 
+def zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper):
+    """Окна с зависшим хуком (vid 'hook'): Esc окну — не чаще раза в HOOK_RAZ_MIN мин (и только пока хук висит); директору — одна строка в час на окно с процессами под окном.
+    Ведущему не пишем: рабочий не виноват и не простаивает по своей воле. → [dict(s, esc, kl, dir)]."""
+    rows = []
+    for s in stroki:
+        if s['vid'] != 'hook':
+            continue
+        k = f'hook {s["mashina"]} {s["okno"]}'
+        esc = 'уже нажимали'
+        diag = ''
+        if teper - float(sost.get(k, 0) or 0) >= HOOK_RAZ_MIN * 60:
+            rc = zapusk(s['mashina'], komanda_esc(s['okno']), '')
+            esc = 'Esc нажат' if rc == 0 else f'Esc не нажат: {ITOG_KOD.get(rc, f"код {rc}")}' if rc != 5 else 'Esc не нужен: хук уже не висит'
+            if rc == 0:
+                sost[k] = teper
+            try:
+                rc2, out = zapusk_vyvod(s['mashina'], komanda_diag(s['okno']), '')
+                diag = ' | '.join(x.strip() for x in (out or '').splitlines() if x.strip())[:300] if rc2 == 0 else ''
+            except Exception:      # noqa: BLE001
+                diag = ''
+        z = f' ({s["z"]})' if s.get('z') else ''
+        rows.append(dict(s=s, esc=esc, kl=f'dir hook {s["mashina"]} {s["okno"]}',
+                         dir=f'❗ окно {s["mashina"]} {s["okno"]}{z}: хук «{s.get("hook") or "Stop"}» висит {s["minuty"]} мин (спиннер идёт, хода нет) — {esc}; под окном: {diag or "ничего не нашёл"}; причину ищет r13'))
+    return rows
+
+
 def kopii_git(zapusk_vyvod):
     """Сколько копий git создано в ~/remlab-wt на pakardev за последний час; не ответил — None."""
     try:
@@ -609,7 +672,7 @@ def zapisat_zhdet(d):
 def podpis(s):
     vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин', 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
            'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'sudo': 'ПОМЕХА: ждёт пароль sudo', 'szhatie': 'сжимает контекст (не простой)',
-           'vvod': 'в строке ввода набран текст — не трогаю', 'fon': 'фоновая работа' + (f' до срока (осталось {s["fon_srok"]} мин)' if s.get('fon_srok') is not None else ' — срок не записан (записать срок и % в ХОД)'), 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
+           'vvod': 'в строке ввода набран текст — не трогаю', 'hook': f'ЗАВИС ХУК ({s["minuty"]} мин «running … hook») — Esc окну и ❗ директору', 'fon': 'фоновая работа' + (f' до срока (осталось {s["fon_srok"]} мин)' if s.get('fon_srok') is not None else ' — срок не записан (записать срок и % в ХОД)'), 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
     return vid
 
 
@@ -740,7 +803,8 @@ def main(argv=None):
     sost = sostoyanie_pinkov()
     sbros_lestnicy(stroki, sost)
     rows = lestnica(stroki, ved, hod, zapusk, teper, sost)
-    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
+    hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
+    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
     zapisat_pinki(sost)
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
