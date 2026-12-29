@@ -423,5 +423,91 @@ with contextlib.redirect_stdout(io.StringIO()):
 check('publish: через main() с боевым rules/lk-thumbs.json (publish=false) — код 2, ничего не выложено', rc_main == 2)
 check('publish: в модуле нет флага удаления rsync', "'--delete" not in src and '"--delete' not in src)
 
+# ---------- Z344: --limit и ночной шаг --nochnoj (рубильник ВЫКЛ) ----------
+def spy_fetch(seen):
+    def f(u):
+        seen.append(u.rsplit('/', 1)[1])
+        return good
+    return f
+
+
+def limit_dir():
+    """Папка: одно ok (фото потом сменится) и одно не открывшееся; через 10 суток оба «к делу»."""
+    d = tempfile.mkdtemp()
+    tick([row('1:old', hd='https://x.ru/old', sha='s1'), row('1:bad', hd='https://x.ru/bad', sha='s1')], d,
+         lambda u: good if u.endswith('old') else boom('http404')(u), 0)
+    return d
+
+
+new4 = [row(f'2:n{i}', hd=f'https://y.ru/n{i}', sha='s1') for i in range(1, 5)]
+due = [row('1:old', hd='https://x.ru/old', sha='s2'), row('1:bad', hd='https://x.ru/bad', sha='s1')]
+d, seen = limit_dir(), []
+res = LK.run(due + new4, d, spy_fetch(seen), pause=0, tick=True, now=day(10), limit=3)
+check('limit 3: берём только новые (3 из 4), сменившееся и повтор — не сегодня; остальное в propusk_limit',
+      len(seen) == 3 and all(s.startswith('n') for s in seen) and res.get('propusk_limit') == 3, f'{seen} {res}')
+d, seen = limit_dir(), []
+res = LK.run(due + new4, d, spy_fetch(seen), pause=0, tick=True, now=day(10), limit=5)
+check('limit 5: 4 новых + сменившееся, повтор неоткрывшегося — завтра', sorted(seen) == ['n1', 'n2', 'n3', 'n4', 'old'] and res.get('propusk_limit') == 1, f'{seen} {res}')
+d, seen = limit_dir(), []
+res = LK.run(due + new4, d, spy_fetch(seen), pause=0, tick=True, now=day(10))
+check('без limit — все шесть, propusk_limit нет', len(seen) == 6 and 'propusk_limit' not in res, f'{seen} {res}')
+
+
+def run_noch(d, rules, plan=None, fetch=None):
+    pl = []
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = LK.nochnoj(d, rules=rules, plan_fn=(lambda: (pl.append(1), plan)[1]) if plan is not None else (lambda: pl.append(1) or []), fetch_fn=fetch, pause=0)
+    return rc, buf.getvalue(), pl
+
+
+mini = {'nochnoj_tick': True, 'min_ok_dlya_tika': 1, 'limit': 600, 'per_shop': 2}
+d = mk_out()
+rc, text, pl = run_noch(d, rules_file({**mini, 'nochnoj_tick': False}), plan=[['2:x', 'https://x.ru/x', '', '']])
+check('nochnoj: рубильник выкл — «выключен», код 0, план не читали, ничего не скачали', rc == 0 and 'выключен' in text and pl == [] and sorted(os.listdir(d)) == sorted(['s', 'm', LK.ZAGLUSHKA, LK.MANIFEST]), text)
+rc, text, pl = run_noch(d, rules_file('{битый'), plan=[['2:x', 'https://x.ru/x', '', '']])
+check('nochnoj: файл правил битый/нет — выключено', rc == 0 and 'выключен' in text and pl == [])
+rc, text, pl = run_noch(d, rules_file({**mini, 'min_ok_dlya_tika': 1000}), plan=[['2:x', 'https://x.ru/x', '', '']])
+check('nochnoj: первый проход не сделан (ok < 1000) — WARN lk_thumbs_net_manifesta, код 0, план не читали',
+      rc == 0 and text.startswith('WARN:lk_thumbs_net_manifesta:') and pl == [], text)
+rc, text, pl = run_noch(d, rules_file(mini), plan=[])
+check('nochnoj: пустой план — WARN, а не FAIL (код 0); манифест тот же', rc == 0 and text.startswith('WARN:lk_thumbs_plan_pust:') and sorted(LK.load_manifest(d)) == ['1:a', '1:b'], text)
+with LK.tick_lock(d) as held:
+    rc, text, pl = run_noch(d, rules_file(mini), plan=[['2:x', 'https://x.ru/x', '', '']])
+check('nochnoj: замок занят — WARN, код 0, не скачивали', held is True and rc == 0 and text.startswith('WARN:lk_thumbs_zamok:') and '2:x' not in LK.load_manifest(d), text)
+
+d = mk_out()
+seen = []
+rc, text, pl = run_noch(d, rules_file({**mini, 'limit': 1}), plan=[['1:a', '', '', ''], ['2:x', 'https://x.ru/x', '', ''], ['2:y', 'https://x.ru/y', '', '']], fetch=spy_fetch(seen))
+man = LK.load_manifest(d)
+check('nochnoj: работает — готовое пропущено, лимит 1 из конфига: скачан один, второй в propusk_limit; строка DIGEST:миниатюры',
+      rc == 0 and len(seen) == 1 and '"propusk_limit": 1' in text and '"propusk_gotovo": 1' in text and 'DIGEST:миниатюры: ok +1' in text
+      and sum(1 for k in ('2:x', '2:y') if k in man and man[k]['st'] == 'ok') == 1 and 'WARN:' not in text, text)
+d = mk_out()
+bad_plan = [[f'3:p{i}', f'https://z.ru/p{i}', '', ''] for i in range(60)]
+rc, text, pl = run_noch(d, rules_file(mini), plan=bad_plan, fetch=boom('http404'))
+check('nochnoj: не открылось 60 из 60 (> 6 %) — WARN lk_thumbs_ne_otkrylos, всё равно код 0', rc == 0 and 'WARN:lk_thumbs_ne_otkrylos:' in text and 'не открылось 60' in text, text)
+d = mk_out()
+rc, text, pl = run_noch(d, rules_file(mini), plan=bad_plan, fetch=lambda u: good)
+check('nochnoj: все открылись — без WARN', rc == 0 and 'WARN:' not in text and 'ok +60' in text, text)
+
+c = LK.nochnoj_cfg(rules_file({'nochnoj_tick': 'true', 'per_shop': 9, 'limit': True, 'min_ok_dlya_tika': -5}))
+check('nochnoj_cfg: «true» строкой — выкл; per_shop > 4 → 4; не число/отрицательное → по умолчанию', c == {'on': False, 'per_shop': 4, 'limit': 600, 'min_ok_dlya_tika': 1000}, str(c))
+real = json.load(open(LK.RULES, encoding='utf-8'))
+check('nochnoj: в репозитории rules/lk-thumbs.json — nochnoj_tick=false и числа по плану Z341 (2 / 600 / 1000)',
+      real.get('nochnoj_tick') is False and (real.get('per_shop'), real.get('limit'), real.get('min_ok_dlya_tika')) == (2, 600, 1000), str(real))
+sys.argv = ['lk_thumbs.py', '--nochnoj', '--out', d]
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc_main = LK.main()
+check('nochnoj: через main() с боевым файлом — «выключен», код 0', rc_main == 0 and 'выключен' in buf.getvalue(), buf.getvalue())
+sh = open(os.path.join(SCOUT, 'refresh_daily.sh'), encoding='utf-8').read().splitlines()
+st = [i for i, ln in enumerate(sh) if ln.startswith('step lk_thumbs ')]
+i_rc = next(i for i, ln in enumerate(sh) if ln.startswith('step rooms_cutout '))
+i_sb = next(i for i, ln in enumerate(sh) if ln.startswith('step shadow_backfill '))
+check('refresh_daily.sh: одна строка `step lk_thumbs … --nochnoj` с timeout, между rooms_cutout и shadow_backfill; --publish в ночи нет',
+      len(st) == 1 and i_rc < st[0] < i_sb and 'timeout' in sh[st[0]] and '--nochnoj' in sh[st[0]] and '--tick' not in sh[st[0]]
+      and not any('lk_thumbs' in ln and '--publish' in ln and not ln.lstrip().startswith('#') for ln in sh), str(st))
+
 print('FAIL: ' + ', '.join(fails) if fails else 'ВСЁ ЗЕЛЁНОЕ')
 sys.exit(1 if fails else 0)

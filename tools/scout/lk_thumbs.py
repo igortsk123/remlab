@@ -11,6 +11,7 @@
   python lk_thumbs.py --obrazec 20 plan.tsv --out DIR      # скачать N картинок (по кругу по магазинам), 1 запрос в секунду
   python lk_thumbs.py --bulk plan.tsv --out DIR            # ПОЛНЫЙ проход (на cpu1 через heavy-slot, по слову директора)
   python lk_thumbs.py --tick [plan.tsv] --out DIR          # НОЧНОЙ шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; план из базы (чтение) или TSV
+  python lk_thumbs.py --nochnoj --out DIR                  # НОЧНОЙ шаг refresh_daily (Z344): рубильник rules/lk-thumbs.json:nochnoj_tick (ВЫКЛ), лимит за ночь, WARN вместо отказа
   python lk_thumbs.py --publish [--suho] --out DIR         # ВЫКЛАДКА на сайт (Z343): только при publish=true в rules/lk-thumbs.json (включает директор); --suho — проверка и счёт без записи
   python lk_thumbs.py --selftest
 
@@ -340,9 +341,10 @@ def derzhat_staroe(prev: dict | None, new: dict, now: datetime.datetime, out: st
 
 
 def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pause: float = PAUSE, progress=None,
-        tick: bool = False, now: datetime.datetime | None = None) -> dict:
+        tick: bool = False, now: datetime.datetime | None = None, limit: int | None = None) -> dict:
     """Весь проход: по магазинам параллельно, внутри магазина ≤ per_shop нитей и пауза после каждого запроса.
-    `tick=True` (Z312): неоткрывшиеся — по сроку (`nado_povtorit`), прежняя миниатюра при сбое новой держится 14 суток (`derzhat_staroe`)."""
+    `tick=True` (Z312): неоткрывшиеся — по сроку (`nado_povtorit`), прежняя миниатюра при сбое новой держится 14 суток (`derzhat_staroe`).
+    `limit` (Z344): за раз не больше N товаров — сначала новые, потом сменившиеся, потом повторы; остальное — завтра (`propusk_limit` в итоге)."""
     if not 1 <= per_shop <= PER_SHOP:
         raise ValueError(f'per_shop 1…{PER_SHOP}')
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -353,6 +355,7 @@ def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pau
     guard = HostGuard()
     cnt = collections.Counter()
     by_shop = collections.defaultdict(list)
+    todo = []
     for r in rows:
         rec = man.get(r['sku'])
         if done_already(rec, r, out):
@@ -360,7 +363,13 @@ def run(rows: list[dict], out: str, fetch_fn=None, per_shop: int = PER_SHOP, pau
         elif tick and not nado_povtorit(rec, r, now):
             cnt['propusk_zhdet'] += 1
         else:
-            by_shop[r['shop']].append(r)
+            todo.append((0 if not rec else 1 if rec.get('st') == 'ok' else 2, r))   # 0 — новый, 1 — сменилось фото, 2 — повтор неоткрывшегося
+    if limit is not None and len(todo) > limit:
+        todo.sort(key=lambda p: p[0])                                               # сортировка устойчивая: порядок плана внутри группы
+        cnt['propusk_limit'] = len(todo) - limit
+        todo = todo[:limit]
+    for _, r in todo:
+        by_shop[r['shop']].append(r)
     if tick:
         cnt['net_v_plane'] = len(set(man) - {r['sku'] for r in rows})
 
@@ -451,6 +460,59 @@ def publish(out: str, suho: bool = False, dest: str = PUBLISH_DEST, rules: str =
     b = re.search(r'Total transferred file size: ([\d,]+)', r.stdout or '')
     print(f'[publish] {"сухо (ничего не записано), ушло бы" if suho else "выложено"}: файлов {n.group(1) if n else "?"}, '
           f'{round(int(b.group(1).replace(",", "")) / 1048576, 1) if b else "?"} МБ → {dest}')
+    return 0
+
+
+# ---------- ночной шаг refresh_daily (Z344) ----------
+NOCHNOJ_DEFAULTS = {'per_shop': 2, 'limit': 600, 'min_ok_dlya_tika': 1000}
+WARN_NE_OTKRYLOS = 0.06        # доля неоткрывшихся среди сегодняшних попыток, с которой шаг пишет WARN (норма по Z261 ≈ 3 %)
+
+
+def nochnoj_cfg(path: str = RULES) -> dict:
+    """Настройки ночного шага из rules/lk-thumbs.json; рубильник `nochnoj_tick` — только `true` включает; числа вне допуска → по умолчанию."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    cfg = {'on': raw.get('nochnoj_tick') is True}
+    for k, d in NOCHNOJ_DEFAULTS.items():
+        v = raw.get(k)
+        cfg[k] = v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else d
+    cfg['per_shop'] = min(cfg['per_shop'], PER_SHOP)
+    return cfg
+
+
+def nochnoj(out: str, tsv: str | None = None, rules: str = RULES, plan_fn=None, fetch_fn=None, pause: float = PAUSE) -> int:
+    """Ночной шаг `refresh_daily.sh` (Z344): `--tick` с лимитом, под рубильником. Всегда код 0, кроме настоящей поломки (исключение → FAIL шага):
+    выключено / нет первого прохода / пустой план / занят замок — строка и 0 (`WARN:код: текст` — контракт шага, виден в сводке ночи).
+    Первый полный проход (33 тыс. товаров) ночью на pakardev не допускаем: манифест с ≥ `min_ok_dlya_tika` готовых приходит с cpu1 заранее."""
+    cfg = nochnoj_cfg(rules)
+    if not cfg['on']:
+        print('lk_thumbs: ночной шаг выключен (rules/lk-thumbs.json: nochnoj_tick ≠ true)')
+        return 0
+    ok = sum(1 for r in load_manifest(out).values() if isinstance(r, dict) and r.get('st') == 'ok')
+    if ok < cfg['min_ok_dlya_tika']:
+        print(f'WARN:lk_thumbs_net_manifesta: первый проход не сделан — в манифесте готовых {ok} из {cfg["min_ok_dlya_tika"]}; ночной шаг не стартовал '
+              f'(полный проход — на cpu1, потом манифест и файлы сюда)')
+        return 0
+    rows = read_tsv(tsv) if tsv else rows_from_plan((plan_fn or plan_rows)())
+    if not rows:
+        print('WARN:lk_thumbs_plan_pust: план из базы пуст — шаг ничего не делал (признак сбоя загрузки товаров); манифест не тронут')
+        return 0
+    with tick_lock(out) as got:
+        if not got:
+            print('WARN:lk_thumbs_zamok: на папке уже идёт другой --tick (замок .lock) — этой ночью пропуск')
+            return 0
+        res = run(rows, out, fetch_fn=fetch_fn, per_shop=cfg['per_shop'], pause=pause, tick=True, limit=cfg['limit'])
+    print(json.dumps(res, ensure_ascii=False))
+    tried = sum(res.get(k, 0) for k in ('ok', 'ok_staroe', 'net_foto', 'ne_otkrylos'))
+    print(f'DIGEST:миниатюры: ok +{res.get("ok", 0)}, прежняя держится {res.get("ok_staroe", 0)}, нет фото {res.get("net_foto", 0)}, '
+          f'не открылось {res.get("ne_otkrylos", 0)}, ждёт срока {res.get("propusk_zhdet", 0)}, не вошло в лимит {res.get("propusk_limit", 0)}, '
+          f'вне плана {res.get("net_v_plane", 0)}')
+    if tried >= 50 and res.get('ne_otkrylos', 0) / tried > WARN_NE_OTKRYLOS:
+        print(f'WARN:lk_thumbs_ne_otkrylos: не открылось {res["ne_otkrylos"]} из {tried} сегодняшних попыток (> {round(WARN_NE_OTKRYLOS * 100)} %) — смотреть причины в манифесте (why)')
     return 0
 
 
@@ -564,6 +626,8 @@ def main() -> int:
     ap.add_argument('--obrazec', type=int, metavar='N', help='скачать N картинок (1 запрос в секунду)')
     ap.add_argument('--bulk', action='store_true', help='полный проход (по слову директора, cpu1 через heavy-slot)')
     ap.add_argument('--tick', action='store_true', help='ночной шаг (Z312): новые, сменившиеся, неоткрывшиеся по сроку; TSV не нужен — план из базы (чтение)')
+    ap.add_argument('--nochnoj', action='store_true', help='ночной шаг refresh_daily (Z344): --tick с лимитом под рубильником nochnoj_tick в rules/lk-thumbs.json (по умолчанию ВЫКЛ); WARN и код 0 вместо отказа')
+    ap.add_argument('--limit', type=int, metavar='N', help='за раз не больше N товаров (новые → сменившиеся → повторы); для --tick/--bulk')
     ap.add_argument('--publish', action='store_true', help='выкладка папки --out на сайт (Z343): rsync без удаления; нужен рубильник publish=true в rules/lk-thumbs.json (включает директор); с --suho — проверка без записи')
     ap.add_argument('--per-shop', type=int, default=PER_SHOP, metavar='N', help=f'соединений на магазин, 1…{PER_SHOP} (по умолчанию {PER_SHOP})')
     ap.add_argument('--out', default=os.path.expanduser('~/scout-scenes/lk-thumbs'))
@@ -577,8 +641,12 @@ def main() -> int:
         return 0
     if not 1 <= a.per_shop <= PER_SHOP:
         ap.error(f'--per-shop: от 1 до {PER_SHOP}')
+    if a.limit is not None and a.limit < 1:
+        ap.error('--limit: не меньше 1')
     if a.publish:
         return publish(a.out, suho=a.suho)
+    if a.nochnoj:
+        return nochnoj(a.out, a.tsv)
     if a.tick:
         rows = read_tsv(a.tsv) if a.tsv else rows_from_plan(plan_rows())
         if not rows:
@@ -589,7 +657,7 @@ def main() -> int:
             if not got:
                 print('[tick] уже идёт другой --tick на этой папке (замок .lock) — выхожу')
                 return 3
-            print(json.dumps(run(rows, a.out, per_shop=a.per_shop, tick=True, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
+            print(json.dumps(run(rows, a.out, per_shop=a.per_shop, tick=True, limit=a.limit, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
         return 0
     if not a.tsv:
         ap.error('нужен TSV (сделать: --plan > plan.tsv)')
@@ -602,7 +670,7 @@ def main() -> int:
             print(json.dumps(t, ensure_ascii=False))
         return 0
     if a.bulk:
-        print(json.dumps(run(rows, a.out, per_shop=a.per_shop, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
+        print(json.dumps(run(rows, a.out, per_shop=a.per_shop, limit=a.limit, progress=lambda n, c: print(n, c, flush=True)), ensure_ascii=False))
         return 0
     ap.error('укажите режим: --suho, --obrazec N, --bulk или --tick')
 
