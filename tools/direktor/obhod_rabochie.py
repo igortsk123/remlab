@@ -258,6 +258,54 @@ def vvod_tekst(tail, prompt_e=None):
     return ''
 
 
+RAZR_MIN = 2        # запрос разрешения Claude Code стоит дольше 2 мин — окно ждёт человека (директор 29.12: a10 стояло на «Do you want to proceed?», команда с &)
+RAZR_VOPROS = re.compile(r'Do you want to (?:proceed|make this edit|create|overwrite|run|allow)[^\n]{0,80}\?', re.I)
+RAZR_PUNKT = re.compile(r'^[\s│]*(?:❯\s*)?1\.\s+Yes')
+RAMKA = re.compile(r'[│╭╮╰╯─┌┐└┘]')
+
+
+def razreshenie(tail):
+    """Запрос разрешения Claude Code («Do you want to proceed?» + «1. Yes …») в последних строках окна → текст запрашиваемой команды/правки (без рамок, до 300 знаков) или None.
+    Слова «Do you want to» в прозе «● …» без пункта «1. Yes» — не запрос."""
+    stroki = [x for x in tail if x.strip()]
+    for i in range(len(stroki) - 1, -1, -1):
+        if RAZR_VOPROS.search(stroki[i]) and not stroki[i].lstrip().startswith('● ') and any(RAZR_PUNKT.match(x) for x in stroki[i + 1:i + 5]):
+            kom = []
+            for x in reversed(stroki[:i]):
+                if x.lstrip().startswith(('● ', '✻ ', '❯ ')) or set(x.strip()) <= set('─━ '):
+                    break
+                x = RAMKA.sub(' ', x).strip()
+                if x:
+                    kom.append(x)
+                if len(kom) >= 6:
+                    break
+            return ' ⏎ '.join(reversed(kom))[:300] or '(текст запроса не виден)'
+    return None
+
+
+def zhdut_razresheniya(stroki, sost, teper):
+    """Окно на запросе разрешения дольше RAZR_MIN мин (по обходам: тот же запрос виден и в прошлый раз) → строка директору с текстом команды; сами НЕ нажимаем — решает человек.
+    Первое появление — только запоминаем. Окно ушло с запроса — память сбрасывается. → [(ключ, строка)]."""
+    rows = []
+    for s in stroki:
+        k = f'razr {s["mashina"]} {s["okno"]}'
+        kom = s.get('razr_t')
+        if s['vid'] != 'dialog' or kom is None:
+            sost.pop(k, None)
+            continue
+        e = sost.get(k)
+        if not isinstance(e, dict) or e.get('sig') != kom:
+            sost[k] = dict(sig=kom, t=teper)
+            continue
+        mins = int((teper - float(e.get('t', teper))) // 60)
+        if mins < RAZR_MIN:
+            continue
+        z = f' ({s["z"]})' if s.get('z') else ''
+        rows.append((f'dir razr {s["mashina"]} {s["okno"]}',
+                     f'❗ окно {s["mashina"]} {s["okno"]}{z}: ждёт разрешения Claude Code уже {mins} мин («Do you want to proceed?»), команда: «{kom}» — сам не нажимаю, решает человек'))
+    return rows
+
+
 def vvod_nabran(stroki, prompt_e=None):
     """Последняя строка ввода «❯ …» (под ней нет вывода ● / ✻) содержит набранный текст. Есть строка с escape-кодами (prompt_e) — решает она: серая подсказка не ввод."""
     if prompt_e:
@@ -397,7 +445,7 @@ def sobrat(mashina, vyvod):
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(razr_t=razreshenie(o['tail']) if vid == 'dialog' else None, vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -926,7 +974,8 @@ def main(argv=None):
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
     vv_rows = neotpravlennyj_vvod(stroki, zapusk, sost, teper)
-    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
+    rz_rows = zhdut_razresheniya(stroki, sost, teper)
+    stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + rz_rows + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
     zapisat_pinki(sost)
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)

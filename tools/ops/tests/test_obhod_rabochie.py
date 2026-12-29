@@ -1316,3 +1316,60 @@ def test_silnyj_zapomnennyj_starshe_12_chasov_ne_deistvuet_i_reestr_snova_vedet(
     a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')
     O.kesh_vedushchih([a13], VED7, {}, sost, 1_000_000 + 13 * 3600)
     assert O.adresat(a13, VED7)[0] == '6' and sost['ved algor a13']['src'] == 'sl'
+
+
+# ───────────── Z180-n33: запрос разрешения Claude Code дольше 2 мин (директор, a10) ─────────────
+RAZR_A10 = ['● Запускаю прогон в фоне', ' Bash command', '', '   nohup ssh cpu1 python3 /home/azureuser/proba.py > /tmp/p.log 2>&1 &', '   Фоновый прогон на cpu1', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don\'t ask again for nohup commands in /home/pakar', '   3. No, and tell Claude what to do differently (esc)', '', '  ⏵⏵ accept edits on (shift+tab to cycle)']
+
+
+def test_razreshenie_tekst_komandy_iz_zaprosa_a_proza_i_ramki():
+    assert O.razreshenie(RAZR_A10) == 'Bash command ⏎ nohup ssh cpu1 python3 /home/azureuser/proba.py > /tmp/p.log 2>&1 & ⏎ Фоновый прогон на cpu1'
+    ramka = ['╭────────────╮', '│ Bash command │', '│   git push origin main │', '╰────────────╯', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']
+    assert O.razreshenie(ramka) == 'Bash command ⏎ git push origin main'
+    assert O.razreshenie(['● Do you want to proceed? — спросил я владельца', '❯ 1. Yes был ответ', '❯ ']) is None      # проза
+    assert O.razreshenie(['Do you want to proceed?', 'и всё']) is None      # нет пункта «1. Yes»
+    assert O.razreshenie(IDLE) is None
+    assert O.razreshenie(['Do you want to make this edit to a.py?', ' ❯ 1. Yes', '   2. No']) == '(текст запроса не виден)'
+
+
+def test_sostoyanie_zapros_razresheniya_eto_dialog_a_razr_t_zapisyvaetsya_v_stroku_okna():
+    assert O.sostoyanie(RAZR_A10, '23:10')[0] == 'dialog'
+    out = vyvod('23:10', okno('work', 'remlab-a10', RAZR_A10, z='[рабочий a10 №3 от c2] Z286'))
+    s = O.sobrat('algor', out)[0]
+    assert s['vid'] == 'dialog' and s['razr_t'].startswith('Bash command ⏎ nohup ssh cpu1')
+
+
+def _dlg(razr='Bash command ⏎ nohup x &'):
+    s = stroka('algor', 'work:remlab-a10', n='3', z='Z286')
+    s.update(vid='dialog', minuty=None, razr_t=razr)
+    return s
+
+
+def test_zhdut_razresheniya_pervyj_raz_zapominaem_2_min_stroka_direktoru_s_tekstom_komandy():
+    sost = {}
+    assert O.zhdut_razresheniya([_dlg()], sost, 1e6) == []
+    assert O.zhdut_razresheniya([_dlg()], sost, 1e6 + 100) == []      # меньше 2 мин
+    r = O.zhdut_razresheniya([_dlg()], sost, 1e6 + 130)
+    assert len(r) == 1 and r[0][0] == 'dir razr algor work:remlab-a10'
+    assert r[0][1] == '❗ окно algor work:remlab-a10 (Z286): ждёт разрешения Claude Code уже 2 мин («Do you want to proceed?»), команда: «Bash command ⏎ nohup x &» — сам не нажимаю, решает человек'
+    assert O.zhdut_razresheniya([_dlg('другая команда')], sost, 1e6 + 400) == []      # другой запрос — отсчёт заново
+    assert O.zhdut_razresheniya([_dlg('другая команда')], sost, 1e6 + 400 + 125)[0][1].count('уже 2 мин') == 1
+
+
+def test_zhdut_razresheniya_okno_ushlo_pamyat_sbrasyvaetsya_dialog_bez_zaprosa_ne_zhdet_cheloveka():
+    sost = {}
+    O.zhdut_razresheniya([_dlg()], sost, 1e6)
+    assert 'razr algor work:remlab-a10' in sost
+    O.zhdut_razresheniya([stroka('algor', 'work:remlab-a10', n='3')], sost, 1e6 + 60)
+    assert 'razr algor work:remlab-a10' not in sost
+    d = _dlg(None)      # «Enter to confirm» без запроса разрешения — не наш случай
+    O.zhdut_razresheniya([d], sost, 1e6)
+    assert O.zhdut_razresheniya([d], sost, 1e6 + 500) == [] and not sost
+
+
+def test_main_zapros_razresheniya_stroka_direktoru_i_nichego_oknu(tmp_path, monkeypatch, capsys):
+    import time
+    okna = [okno('work', 'remlab-a10', RAZR_A10, z='[рабочий a10 №3 от c2] Z286')]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'razr algor work:remlab-a10': {'sig': O.razreshenie(RAZR_A10), 't': time.time() - 400}})
+    assert any('ИИ-директор' in k and 'ждёт разрешения Claude Code' in k and 'nohup ssh cpu1' in k for m, k in calls)
+    assert not any('remlab-a10' in k and ('send-keys' in k or 'Enter' in k) and 'ИИ-директор' not in k for m, k in calls)      # окну ничего не жмём и не пишем
