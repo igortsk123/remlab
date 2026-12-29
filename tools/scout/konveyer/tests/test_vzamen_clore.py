@@ -87,7 +87,8 @@ def test_clore_tozhe_bez_mashiny_zhdet_resursa(tmp_path):
 
 
 def test_bez_zameny_suho_clore_ploshchadka_i_drugaya_prichina(tmp_path):
-    for dop, suho in (({'koshelek_clore': 5.0, 'vzamen_clore': True}, True), ({'koshelek_clore': 5.0, 'vzamen_clore': True, 'ploshchadka': 'clore'}, False), ({'zapusk': object(), 'vzamen_clore': True}, False)):
+    for dop, suho in (({'koshelek_clore': 5.0, 'vzamen_clore': True, 'stroka_direktoru': [].append}, True), ({'koshelek_clore': 5.0, 'vzamen_clore': True, 'ploshchadka': 'clore', 'stroka_direktoru': [].append}, False),
+                      ({'zapusk': object(), 'vzamen_clore': True, 'stroka_direktoru': [].append}, False)):
         vyzovy = []
         _progon(tmp_path, _paket(vyzovy), dop, suho=suho)
         assert len(vyzovy) == 1, dop
@@ -175,9 +176,10 @@ def test_zamena_po_umolchaniyu_vyklyuchena_clore_ne_zovyom(tmp_path, monkeypatch
     monkeypatch.setattr(VZ, 'koshelek_usd', lambda dop: obrashcheniya.append('koshelek') or 99.0)     # ни кошелёк, ни Clore не трогаются
     monkeypatch.setattr(VZ, 'soobschit', lambda dop, s: obrashcheniya.append('direktor') or '')
     vyzovy = []
-    out, log = _progon(tmp_path, _paket(vyzovy), {'koshelek_clore': 99.0, **dop_dop})
+    stroki = []
+    out, log = _progon(tmp_path, _paket(vyzovy), {'koshelek_clore': 99.0, 'stroka_direktoru': stroki.append, **dop_dop})
     assert vyzovy == [('salad', [N1, N2], False)]                         # f_paket (а за ним clore_driver) вызван один раз — на Salad
-    assert obrashcheniya == [] and 'Clore' not in log
+    assert obrashcheniya == [] and stroki == [] and 'Clore' not in log
     assert out[N1].status == 'ne_provereno' and PM.zhdet_li(out[N1].prichina) and not out[N1].chisla.get('vzamen')   # без машины — ждёт Salad
     assert not os.path.exists(os.path.join(str(tmp_path), VZ.ZHURNAL))
 
@@ -186,8 +188,9 @@ def test_koshelek_po_umolchaniyu_ne_chitaetsya_realnyj_api_clore_ne_zovyom(tmp_p
     """Ни ключа замены, ни `koshelek_clore` в dop: настоящий clore_api не импортируется и не вызывается."""
     monkeypatch.setitem(sys.modules, 'clore_api', None)                      # import clore_api → ImportError: любое обращение к API Clore падает
     vyzovy = []
-    out, _ = _progon(tmp_path, _paket(vyzovy), {})
-    assert [v[0] for v in vyzovy] == ['salad'] and PM.zhdet_li(out[N1].prichina)
+    stroki = []
+    out, _ = _progon(tmp_path, _paket(vyzovy), {'stroka_direktoru': stroki.append})
+    assert [v[0] for v in vyzovy] == ['salad'] and PM.zhdet_li(out[N1].prichina) and stroki == []
 
 
 def test_kluch_vzamen_clore_dop_z203_bez_clore_i_zamena_vkluchaetsya_tolko_true(tmp_path):
@@ -195,3 +198,22 @@ def test_kluch_vzamen_clore_dop_z203_bez_clore_i_zamena_vkluchaetsya_tolko_true(
     vyzovy, stroki = [], []
     _progon(tmp_path, _paket(vyzovy), _dop(5.0, stroki))                      # с true — прежнее поведение
     assert [v[0] for v in vyzovy] == ['salad', 'clore']
+
+
+# ───────────── страж: в тестах настоящий отправитель директору недостижим ─────────────
+def test_strazh_realnyj_otpravitel_direktoru_nedostizhim(otpravitel_direktoru_vyzovy):
+    assert getattr(sys.modules['puls'], 'ZAGLUSHKA_TESTA', False)            # `import puls` в тесте даёт заглушку, не tools/direktor/puls.py
+    for k in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_TOKEN', 'BOT_TOKEN', 'TMUX', 'TMUX_PANE'):
+        assert k not in os.environ
+    otvet = VZ.soobschit({}, '❓ пополнить кошелёк Clore: тест')               # без заглушки в dop — идёт в `puls`, т.е. в заглушку
+    assert 'недостижим' in otvet and len(otpravitel_direktoru_vyzovy) == 1
+    otpravitel_direktoru_vyzovy.clear()                                        # этот тест вызов ожидал — без этого страж упал бы на выходе
+    stroki = []
+    assert VZ.soobschit({'stroka_direktoru': stroki.append}, 'x') == '' and stroki == ['x'] and not otpravitel_direktoru_vyzovy
+
+
+def test_strazh_storozh_pachki_bez_zaglushki_ne_dostaet_do_okna(otpravitel_direktoru_vyzovy):
+    from tools.scout.konveyer import storozh_pachki as SP
+    assert 'недостижим' in SP._soobschit_direktoru('тест')
+    assert otpravitel_direktoru_vyzovy == ['тест']
+    otpravitel_direktoru_vyzovy.clear()

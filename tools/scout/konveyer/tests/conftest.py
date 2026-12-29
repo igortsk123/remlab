@@ -1,6 +1,8 @@
 """Тесты конвейера не берут боевые замки по списку и не встают в общую очередь heavy-slot (`zamok.py`, `pamyat.py`): своя папка замков, память выключена.
 На всю сессию, а не на тест: прогоны в модульных фикстурах (`test_kodom.py`) идут раньше фикстур теста. Проверки самой памяти включают её у себя (`test_zashchita_progona.py`).И своя копия правил партии: тесты не пишут в боевой счёт денег, не зовут git ради «это main?» и не обходят боевые папки страницы; кто проверяет эти правила — ставит свои."""
 import json
+import os
+import sys
 
 import pytest
 
@@ -33,3 +35,35 @@ def disk_polon(tmp_path, monkeypatch):
         monkeypatch.setenv(k, v)
     for k in ('HEAVY_SLOT_HELD', 'DISK_GUARD'):
         monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _realnyj_otpravitel_direktoru_nedostizhim(monkeypatch):
+    """Тесты конвейера НИКОГДА не вставляют строку в окно директора (`puls.stroka_direktoru` → tmux → настоящая тревога, 29.12 18:07: тест без заглушки
+    прислал «❓ пополнить кошелёк Clore»). Модуль `puls` на время теста подменён: он ничего не отправляет, а тест, который до него дошёл
+    (`vzamen_clore.soobschit` / `storozh_pachki` без своей заглушки в dop/аргументе), падает на выходе — заглушку ставит сам тест (`dop['stroka_direktoru']`).
+    Тест, который проверяет сам страж, забирает вызовы себе: `otpravitel_direktoru_vyzovy.clear()`."""
+    vyzovy = []
+    direktor = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), 'direktor')   # tools/direktor
+    monkeypatch.syspath_prepend(direktor)
+    sys.modules.pop('puls', None)
+    import puls as nastoyashchij
+    nastoyashchaya = nastoyashchij.stroka_direktoru
+
+    def stroka_direktoru(stroka='', *a, **k):
+        if k.get('run') is not None:             # тест сам подставил запуск (проверка вставки puls на пустышке) — настоящего tmux нет
+            return nastoyashchaya(stroka, *a, **k)
+        vyzovy.append(str(stroka)[:80])
+        return 'в тесте реальный отправитель директору недостижим'
+    monkeypatch.setattr(nastoyashchij, 'stroka_direktoru', stroka_direktoru)
+    monkeypatch.setattr(nastoyashchij, 'ZAGLUSHKA_TESTA', True, raising=False)
+    monkeypatch.setitem(sys.modules, 'puls', nastoyashchij)
+    for k in ('TELEGRAM_BOT_TOKEN', 'TELEGRAM_TOKEN', 'BOT_TOKEN', 'TMUX', 'TMUX_PANE'):          # ни токена бота, ни родного tmux у отправителя нет, даже если подмену обойдут
+        monkeypatch.delenv(k, raising=False)
+    yield vyzovy
+    assert not vyzovy, f'тест дошёл до отправки директору без своей заглушки (dop["stroka_direktoru"]): {vyzovy}'
+
+
+@pytest.fixture
+def otpravitel_direktoru_vyzovy(_realnyj_otpravitel_direktoru_nedostizhim):
+    return _realnyj_otpravitel_direktoru_nedostizhim
