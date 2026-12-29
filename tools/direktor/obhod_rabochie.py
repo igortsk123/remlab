@@ -255,6 +255,40 @@ def opros(zapusk_vyvod):
     return stroki, oshibki
 
 
+WAIT = re.compile(r'(жду|ждёт|ждем|ждём|не дождал|очеред|heavy-slot|prepush|досчит|прогон .* идёт|проверк)', re.I)      # как у старого скрипта (владелец 10.12 TG 5012/5014/5016)
+WFILE = '~/.local/state/remlab/zhdet-proverok.json'
+ZHDET_MIN = 30
+
+
+def zhdet_proverok(stroki, sost, teper):
+    """Сколько минут подряд у окна одна и та же последняя строка про ожидание проверок. Проставляет s['wait'] (мин; None — не ждёт); → новое состояние {окно: {last, t}}."""
+    novoe = {}
+    for s in stroki:
+        s['wait'] = None
+        if s['last'] and WAIT.search(s['last']):
+            kluch = f'{s["mashina"]} {s["okno"]}'
+            nach = sost.get(kluch, {}).get('t', teper) if sost.get(kluch, {}).get('last') == s['last'] else teper
+            novoe[kluch] = {'last': s['last'], 't': nach}
+            s['wait'] = int((teper - nach) // 60)
+    return novoe
+
+
+def chitat_zhdet():
+    try:
+        return json.load(open(os.path.expanduser(WFILE), encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def zapisat_zhdet(d):
+    try:
+        put = os.path.expanduser(WFILE)
+        os.makedirs(os.path.dirname(put), exist_ok=True)
+        json.dump(d, open(put, 'w', encoding='utf-8'), ensure_ascii=False)
+    except OSError:
+        pass
+
+
 def podpis(s):
     vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин', 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
            'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
@@ -273,6 +307,12 @@ def pechat(stroki, oshibki, itogi, pech=print):
     for s, adr, itog in sorted(itogi, key=lambda x: -(x[0]['minuty'] or 0)):
         ved = f'№{adr[0]} {adr[2]}' if adr else 'ведущий не определён'
         pech(f'❗ {s["mashina"]} {s["okno"]}' + (f' ({s["z"]})' if s['z'] else '') + f' → {ved} → {s["minuty"]} мин → {itog}')
+    zhdut = [s for s in stroki if (s.get('wait') or 0) >= ZHDET_MIN]
+    pech(f'=== ЖДЁТ ПРОВЕРОК ≥ {ZHDET_MIN} МИН (одна и та же строка про ожидание; параллельно — следующая часть задачи) ===')
+    if not zhdut:
+        pech('нет таких окон')
+    for s in sorted(zhdut, key=lambda x: -x['wait']):
+        pech(f'❗ {s["mashina"]} {s["okno"]} — ждёт проверок {s["wait"]} мин — {s["last"]}')
     pech('=== ВСЕ окна remlab ===')
     for s in sorted(stroki, key=lambda x: (x['mashina'], x['okno'])):
         flag = '❗' if s['vid'] in ('vstavka', 'dialog', 'zhdet') or (s['vid'] == 'prostoj' and s['minuty'] >= PORIG_MIN) else ' '
@@ -292,16 +332,18 @@ def main(argv=None):
         return rc, out
 
     stroki, oshibki = opros(zapusk_vyvod)
+    teper = datetime.datetime.now().timestamp()
+    zapisat_zhdet(zhdet_proverok(stroki, chitat_zhdet(), teper))
     if '--json' in argv:        # для obhod-sobytie (кроме него вызова нет): окна как есть, без пинков; who — «машина имя-окна», как у старого скрипта
         print(json.dumps(dict(rows=[dict(who=f'{s["mashina"]} {s["okno"].split(":", 1)[-1]}', st=podpis(s) if s['vid'] != 'zhdet' else 'ждёт ввода', last=s['last'],
-                                        wait=None, fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
+                                        wait=s.get('wait'), fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
         return 0
     itogi = []
     spisok = prostoi(stroki)
     if bez_pinkov:
         itogi = [(s, adresat(s, vedushchie()), 'не пинали (--bez-pinkov)') for s in spisok]
     else:
-        itogi = razoslat(spisok, vedushchie(), lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], datetime.datetime.now().timestamp())
+        itogi = razoslat(spisok, vedushchie(), lambda m, k, v: napr.zapusk(m, k, v, taimaut=60)[0], teper)
     pechat(stroki, oshibki, itogi)
     return 0
 

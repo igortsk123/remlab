@@ -249,5 +249,27 @@ def test_json_dlya_obhod_sobytie_kak_u_starogo_skripta(monkeypatch, capsys):
     r = {x['who']: x for x in d['rows']}
     assert set(r) == {'algor remlab-a1', 'algor remlab-a2'}
     assert r['algor remlab-a1']['st'] == 'простаивает 25 мин' and r['algor remlab-a2']['st'] == 'занят'
-    assert set(r['algor remlab-a1']) == {'who', 'st', 'last', 'wait', 'fon'} and r['algor remlab-a1']['wait'] is None
+    assert set(r['algor remlab-a1']) == {'who', 'st', 'last', 'wait', 'fon'} and r['algor remlab-a1']['wait'] is None and r['algor remlab-a2']['wait'] is None
     assert r['algor remlab-a1']['fon'] is True and r['algor remlab-a2']['fon'] is False
+
+
+def test_zhdet_proverok_schitaetsya_po_odnoj_i_toj_zhe_stroke():
+    s = lambda last: [dict(mashina='algor', okno='work:remlab-a1', last=last), dict(mashina='algor', okno='work:remlab-a2', last='● Правлю код')]
+    st1 = s('● Жду результат prepush на cpu1')
+    sost = O.zhdet_proverok(st1, {}, 1000.0)
+    assert st1[0]['wait'] == 0 and st1[1]['wait'] is None and list(sost) == ['algor work:remlab-a1']      # не ждущее окно в состояние не пишем
+    st2 = s('● Жду результат prepush на cpu1')
+    sost = O.zhdet_proverok(st2, sost, 1000.0 + 31 * 60)
+    assert st2[0]['wait'] == 31
+    st3 = s('● Жду очередь heavy-slot')                                                                  # строка другая — счёт заново
+    O.zhdet_proverok(st3, sost, 1000.0 + 40 * 60)
+    assert st3[0]['wait'] == 0
+
+
+def test_pechat_pokazyvaet_zhdet_proverok_ot_30_min():
+    out = []
+    a = dict(mashina='algor', okno='work:remlab-a1', vid='zanyat', minuty=None, last='● Жду prepush', z='', napravlenie=None, wait=45)
+    b = dict(mashina='algor', okno='work:remlab-a2', vid='zanyat', minuty=None, last='● Жду prepush', z='', napravlenie=None, wait=29)
+    O.pechat([a, b], [], [], out.append)
+    txt = chr(10).join(out)
+    assert 'ждёт проверок 45 мин' in txt and 'ждёт проверок 29 мин' not in txt
