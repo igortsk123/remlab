@@ -4,12 +4,11 @@
 // Зачем: «где каталог не обновился или сжался» видно сразу — красное число и статус; «сколько моделей есть» — по магазинам.
 
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
-import { Failed, Freshness, Loading, PageHead, Pill, StampText, Stats, useLoad } from "@/components/admin/magaziny/bits";
+import { Failed, Freshness, Loading, PageHead, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { STATUS_COLOR, num, shopHref, stampOf } from "@/components/admin/magaziny/model";
-import type { Magazin, MagaziniOtvet } from "@/contracts/magaziny";
+import { num, shopHref, stampOf } from "@/components/admin/magaziny/model";
+import type { MagaziniOtvet } from "@/contracts/magaziny";
 
-const feedsText = (m: Magazin): string | null => (m.fidov > 1 ? `${m.fidov} фида` : null);
 
 export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
   const { itogo, magaziny } = data;
@@ -34,8 +33,10 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
                 <Table.Header>
                   <Table.Head id="shop" isRowHeader label="Магазин" />
                   <Table.Head id="n" label="Товаров" className="text-right" />
+                  <Table.Head id="akt" label="Активных" className="text-right" />
+                  <Table.Head id="nal" label="В наличии" className="text-right" />
                   <Table.Head id="model" label="Модель есть" className="text-right" />
-                  <Table.Head id="at" label="Обновлён" />
+                  <Table.Head id="at" label="Запуск" />
                   <Table.Head id="st" label="Статус" />
                 </Table.Header>
                 <Table.Body items={magaziny}>
@@ -43,12 +44,13 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
                     <Table.Row id={m.id} href={shopHref(m.id)}>
                       <Table.Cell className="text-sm font-semibold text-primary">
                         <Table.CellLink href={shopHref(m.id)}>{m.domain}</Table.CellLink>
-                        {feedsText(m) && <div className="text-xs font-normal text-tertiary">{feedsText(m)}</div>}
                       </Table.Cell>
                       <Table.Cell className="text-right tabular-nums">{num(m.tovarov)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{num(m.aktivnyh)}</Table.Cell>
+                      <Table.Cell className="text-right tabular-nums">{m.v_nalichii === null ? <span className="text-xs font-semibold text-quaternary">нет данных</span> : num(m.v_nalichii)}</Table.Cell>
                       <Table.Cell className="text-right tabular-nums">{num(m.model_est)}</Table.Cell>
-                      <Table.Cell><StampText stamp={stampOf(m.obnovlen)} /></Table.Cell>
-                      <Table.Cell><Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill></Table.Cell>
+                      <Table.Cell>{m.obnovlen ? <StampText stamp={stampOf(m.obnovlen)} /> : <span className="text-xs text-tertiary">нет успеха</span>}</Table.Cell>
+                      <Table.Cell><StatusPills m={m} /></Table.Cell>
                     </Table.Row>
                   )}
                 </Table.Body>
@@ -62,11 +64,11 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
               <RowCard key={m.id} href={shopHref(m.id)} label={`${m.domain}: ${m.status}`} className="gap-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-primary">{m.domain}</span>
-                  <Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill>
+                  <StatusPills m={m} />
                 </div>
                 <p className="flex items-center justify-between gap-2 text-xs text-tertiary">
                   <span>{num(m.tovarov)} · модель есть {num(m.model_est)}</span>
-                  <StampText stamp={stampOf(m.obnovlen)} />
+                  {m.obnovlen ? <StampText stamp={stampOf(m.obnovlen)} /> : <span className="text-xs text-tertiary">нет успеха</span>}
                 </p>
               </RowCard>
             ))}

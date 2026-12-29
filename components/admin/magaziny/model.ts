@@ -66,6 +66,14 @@ export function stampOf(iso: string | null, now: Date = new Date()): Stamp {
 }
 
 /** «Снимок на 06:10» (сегодня) или «28.12 11:38» (раньше), Лондон; нет — «—». */
+/** «запуск 29.12, 11:38» — время последнего успешного обновления (макет v5); нет — «не запускался». */
+export function runStamp(iso: string | null): string {
+  if (!iso) return "не запускался";
+  const d = new Date(iso);
+  const [, m, day] = ymd.format(d).split("-");
+  return `запуск ${day}.${m}, ${hm.format(d)}`;
+}
+
 export function snapshotTime(iso: string | null, now: Date = new Date()): string {
   if (!iso) return "—";
   const d = new Date(iso);

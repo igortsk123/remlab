@@ -156,8 +156,9 @@ export function ProductPage({ shopMid, domain, t }: { shopMid: number; domain: s
           <div className="flex flex-wrap items-center gap-2">
             <Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill>
             <Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill>
-            {note && <Pill color={t.sostoyanie === "model_est" ? "gray" : "error"}>{note}</Pill>}
+            {note && t.sostoyanie !== "model_est" && <Pill color="error">{note}</Pill>}
           </div>
+          {note && t.sostoyanie === "model_est" && <p className="flex items-center gap-2 rounded-xl bg-secondary px-4 py-3 text-sm text-secondary"><span aria-hidden className="size-2 shrink-0 rounded-full bg-utility-neutral-500" /><span><strong className="font-semibold text-primary">Замечание:</strong> {note}</span></p>}
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
           <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
             {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}

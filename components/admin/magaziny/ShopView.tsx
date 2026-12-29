@@ -6,10 +6,10 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
-import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, Stats, useLoad } from "@/components/admin/magaziny/bits";
+import { ExternalButton, Failed, Freshness, Loading, PageHead, Pill, StampText, StatusPills, Stats, useLoad } from "@/components/admin/magaziny/bits";
 import { ProductsList } from "@/components/admin/magaziny/ProductsList";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { ITOG_COLOR, ITOG_LABEL, STATUS_COLOR, SHOPS_HREF, feedHref, feedName, num, numOrNone, safeUrl, stampOf } from "@/components/admin/magaziny/model";
+import { ITOG_COLOR, ITOG_LABEL, SHOPS_HREF, feedHref, feedName, num, numOrNone, runStamp, safeUrl, stampOf } from "@/components/admin/magaziny/model";
 import type { FidyOtvet, Magazin, MagaziniOtvet, Svezhest } from "@/contracts/magaziny";
 
 export type ShopTab = "tovary" | "fidy";
@@ -67,7 +67,7 @@ export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialF
     <div className="flex flex-col gap-6">
       <PageHead
         back="Магазины" backHref={SHOPS_HREF} title={shop.domain}
-        tags={<Pill color={STATUS_COLOR[shop.status]}>{shop.status}</Pill>}
+        tags={<><StatusPills m={shop} /><Pill color="gray">{runStamp(shop.obnovlen)}</Pill></>}
         action={site ? <ExternalButton href={site}>Сайт</ExternalButton> : undefined}
       />
       <Freshness iso={svezhest.fidy} staleAfterH={svezhest.fidy_stale_after_h} now={now} />
@@ -75,8 +75,12 @@ export function ShopPage({ shop, feeds, tab, onTab, api, svezhest, now, initialF
         { label: "Товаров", value: num(shop.tovarov) },
         { label: "Активных", value: num(shop.aktivnyh) },
         { label: "В наличии", value: numOrNone(shop.v_nalichii) },
-        { label: "Модель есть", value: num(shop.model_est) },
-        { label: "Не годен", value: num(shop.ne_godny) },
+      ]} />
+      <Stats items={[
+        { label: "Модель есть", value: num(shop.sostoyaniya.model_est) },
+        { label: "Годен", value: num(shop.sostoyaniya.goden) },
+        { label: "Не годен", value: num(shop.sostoyaniya.ne_goden) },
+        { label: "Не нужна", value: num(shop.sostoyaniya.ne_nuzhna) },
       ]} />
       <Tabs selectedKey={tab} onSelectionChange={(k) => onTab(k as ShopTab)}>
         <TabList type="underline" size="md" items={[{ id: "tovary", label: "Товары", badge: num(shop.tovarov) }, { id: "fidy", label: "Фиды", badge: shop.fidov }]} aria-label="Разделы магазина" />

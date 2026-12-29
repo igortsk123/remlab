@@ -145,7 +145,8 @@ describe("«Магазины»: список", () => {
     for (const m of shops.magaziny) expect(h).toContain(`href="/admin/magaziny/${m.id}"`);
     expect(h).toContain("Карантин");
     expect(h).toContain("Давно не обновлялся");
-    expect(h).toContain("2 фида");
+    expect(h).not.toContain("2 фида"); // у divan.ru один фид (c3), «2 фида» из примера макета не рисуем
+    for (const x of ["Активных", "В наличии", "Запуск", "Пусто", "нет данных"]) expect(h).toContain(x);
     expect(h).toContain("data-row-link");
   });
   it("сумма «Модель есть» по магазинам сходится с итогом, «Требуют внимания» = карантин + давно не обновлялся", () => {
@@ -282,9 +283,9 @@ describe("магазин: шапка, числа, вкладки", () => {
     expect(h).toContain('rel="noopener noreferrer"');
     expect(h).toContain('href="/admin/magaziny"');
   });
-  it("пять чисел: товаров, активных, в наличии, модель есть, не годен; наличие у hoff.ru — «нет данных», не 0", () => {
+  it("две строки чисел: товаров · активных · в наличии и модель есть · годен · не годен · не нужна; наличие у hoff.ru — «нет данных», не 0", () => {
     const h = page("tovary");
-    for (const x of ["Товаров", "Активных", "В наличии", "Модель есть", "Не годен", "23 009", "16 774", "7 356", "нет данных"]) expect(h).toContain(x);
+    for (const x of ["Товаров", "Активных", "В наличии", "Модель есть", "Годен", "Не годен", "Не нужна", "23\u00a0009", "16\u00a0774", "7\u00a0356", "15\u00a0653", "запуск ", "нет данных"]) expect(h).toContain(x);
     expect(h).not.toContain("В 3D");
   });
   it("«Не годен» без акцента — красного числа нет", () => {
@@ -440,7 +441,10 @@ describe("карточка товара", () => {
     const m = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items.find((t) => t.sostoyanie === "model_est")!.id)!;
     expect(m.sostoyanie).toBe("model_est");
     expect(m.prichina).toBeNull();
-    expect(html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: m }))).toContain("Модель есть");
+    const p = html(createElement(ProductPage, { shopMid: 102, domain: "tvoydom.ru", t: { ...m, zamechanie: "сейчас нет в наличии" } }));
+    expect(p).toContain("Модель есть");
+    expect(p).toContain("Замечание:");
+    expect(p).toContain("сейчас нет в наличии");
   });
 });
 

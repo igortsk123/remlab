@@ -9,8 +9,8 @@ import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Pill } from "@/components/lk/upload-bits";
 import { cx } from "@/utils/cx";
-import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
-import type { StadiyaStatus } from "@/contracts/magaziny";
+import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, STATUS_COLOR, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
+import type { Magazin, StadiyaStatus } from "@/contracts/magaziny";
 
 export { Pill };
 
@@ -160,4 +160,15 @@ export function Freshness({ iso, staleAfterH, now }: { iso: string | null; stale
 
 export function ShopLink({ href, children }: { href: string; children: ReactNode }) {
   return <Link href={href} className="text-brand-secondary hover:underline">{children}</Link>;
+}
+
+/** Статус магазина тегом; «Пусто» — вторым тегом, когда активных нет, а статус другой (h-f-l.ru: «Давно не обновлялся» + «Пусто», макет v5, c3 §5). */
+export function StatusPills({ m }: { m: Pick<Magazin, "status" | "aktivnyh" | "tovarov"> }) {
+  const pusto = m.status !== "Пусто" && m.aktivnyh === 0;
+  return (
+    <span className="flex flex-wrap gap-1">
+      <Pill color={STATUS_COLOR[m.status]}>{m.status}</Pill>
+      {pusto && <Pill color="gray">Пусто</Pill>}
+    </span>
+  );
 }
