@@ -11,7 +11,7 @@ import { ProgressBarBase } from "@/components/base/progress-indicators/progress-
 import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
-import { Table, TableCard } from "@/components/application/table/table";
+import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { Dropdown } from "@/components/base/dropdown/dropdown";
 import type { PartnerItem } from "@/lib/admin/partners";
 import { STATUS_LABEL, num, type PartnerStatus } from "@/lib/admin/partners-view";
@@ -80,6 +80,9 @@ function RowMenu({ p, up = false, onAccess, onEdit, onPredely, onStop }: { p: Pa
 }
 
 type Props = { onAdd?: () => void; onEdit?: (p: PartnerItem) => void; onAccess?: (p: PartnerItem) => void; onPredely?: (p: PartnerItem) => void; onStop?: (p: PartnerItem) => void; reloadKey?: number; notice?: string | null };
+
+/** Страница партнёра — куда ведут строка и карточка (Z177-n54 п.6); «…» остаётся быстрым путём. */
+const partnerHref = (p: PartnerItem) => `/admin/partners/${encodeURIComponent(p.id)}`;
 
 export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloadKey = 0, notice = null }: Props) {
   const [items, setItems] = useState<PartnerItem[] | null>(null);
@@ -213,7 +216,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
               </Table.Header>
               <Table.Body items={shown}>
                 {(p) => (
-                  <Table.Row id={p.id}>
+                  <Table.Row id={p.id} href={partnerHref(p)}>
                     <Table.Cell className="font-semibold text-primary">
                       <span className="block max-w-48 truncate" title={p.name}>{p.name}</span>
                       {p.request && <span className="mt-1 block"><RequestBadge p={p} /></span>}
@@ -242,7 +245,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
         {filters}
         {none && <p className="text-sm text-tertiary">Ничего не найдено — измените название или пакет.</p>}
         {shown.map((p) => (
-          <section key={p.id} aria-label={p.name} className="card flex flex-col gap-2">
+          <RowCard key={p.id} label={p.name} href={partnerHref(p)}>
             <div className="flex items-center justify-between gap-3">
               <div role="heading" aria-level={2} className="min-w-0 text-md font-semibold text-primary [overflow-wrap:anywhere]" data-testid="partner-card-name">{p.name}</div>
               <span className="shrink-0" data-testid="partner-card-status"><StatusBadge status={p.status} /></span>
@@ -270,7 +273,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
                 <RowMenu p={p} up onPredely={onPredely} onStop={onStop} />
               </div>
             )}
-          </section>
+          </RowCard>
         ))}
       </div>
       </div>

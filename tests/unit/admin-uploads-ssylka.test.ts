@@ -69,8 +69,9 @@ describe("страница «Все загрузки»", () => {
     expect(view).toContain('{copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}');
     expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(1); // неактивная кнопка карточки без ключа
     expect(view).toMatch(/className="mt-2 flex flex-col gap-2"/); // на телефоне кнопки одна под другой, не за краем карточки
-    expect(view).toContain("onAction={hrefFor ?");
-    expect(view).toContain("router.push(hrefFor(u))");
+    // Z177-n54 п.6: переход — общим `Table.Row href` и `RowCard href` (было onAction + router.push в странице)
+    expect(view).toContain("<Table.Row id={u.id} href={hrefFor ? hrefFor(u) : undefined}>");
+    expect(view).toContain("<RowCard key={u.id} label={`Загрузка ${u.short}`} href={hrefFor ? hrefFor(u) : undefined}>");
   });
 
   it("ключ агента в списке не светится: ни в данных строки, ни в разметке, ни в запросе списка", () => {

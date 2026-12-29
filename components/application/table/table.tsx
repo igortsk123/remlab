@@ -2,6 +2,7 @@
 
 import type { ComponentPropsWithRef, HTMLAttributes, ReactNode, Ref, TdHTMLAttributes, ThHTMLAttributes } from "react";
 import { createContext, isValidElement, useContext } from "react";
+import Link from "next/link";
 import { ArrowDown, ChevronSelectorVertical, Copy01, Edit01, HelpCircle, Trash01 } from "@untitledui/icons";
 import type {
     CellProps as AriaCellProps,
@@ -240,14 +241,21 @@ const TableRow = <T extends object>({ columns, children, className, highlightSel
     const { selectionBehavior } = useTableOptions();
 
     const size = sizeProp ?? context.size;
+    // Правило «строка-переход» (Z177-n54 п.6, правила интерфейса n57 А/Б): строка с `href` открывается целиком — рука, наведение `bg-secondary`,
+    // нажатие `bg-brand-secondary`, фокус-кольцо, Enter/пробел; Ctrl/⌘-клик — новая вкладка (RouterProvider в `components/Providers.tsx`).
+    // Строка без перехода не подсвечивается и без руки. Кнопки дизайн-системы в строке переход не запускают (press не всплывает); простая ссылка — `Table.CellLink`.
+    // Страницы пишут только `href`: `onAction` и `cursor-pointer` у `Table.Row` в страницах ловит тест `tests/unit/z177-n54-stroka-perehod.test.ts`.
+    const opens = props.href !== undefined || props.onAction !== undefined;
 
     return (
         <AriaRow
             {...props}
             className={(state) =>
                 cx(
-                    "relative outline-focus-ring transition-colors after:pointer-events-none hover:bg-secondary focus-visible:outline-2 focus-visible:-outline-offset-2",
+                    "relative outline-focus-ring transition-colors after:pointer-events-none focus-visible:outline-2 focus-visible:-outline-offset-2",
                     size === "sm" ? "h-14" : "h-18",
+                    opens && "cursor-pointer",
+                    opens && (state.isPressed ? "bg-brand-secondary" : state.isHovered && "bg-secondary"),
                     highlightSelectedRow && "selected:bg-secondary",
 
                     // Row border—using an "after" pseudo-element to avoid the border taking up space.
@@ -305,6 +313,39 @@ const TableCell = ({ className, children, size: sizeProp, ...props }: TableCellP
 };
 TableCell.displayName = "TableCell";
 
+/** Ссылка в ячейке строки-перехода (номер загрузки, имя партнёра): открывает свой адрес, строку не запускает — нет двойного перехода;
+ *  средней кнопкой и Ctrl/⌘ — новая вкладка, как у обычной ссылки. */
+const TableCellLink = ({ className, onClick, onPointerDown, onKeyDown, ...props }: ComponentPropsWithRef<typeof Link>) => (
+    <Link
+        {...props}
+        className={cx("font-medium text-brand-secondary outline-focus-ring hover:underline focus-visible:outline-2", className)}
+        onPointerDown={(e) => { e.stopPropagation(); onPointerDown?.(e); }}
+        onClick={(e) => { e.stopPropagation(); onClick?.(e); }}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); onKeyDown?.(e); }}
+    />
+);
+TableCellLink.displayName = "TableCellLink";
+
+/** Карточка строки на телефоне (вместо строки таблицы). С `href` вся карточка — ссылка (растянутая на карточку, средняя кнопка работает),
+ *  наведение/нажатие/фокус — те же токены, что у `Table.Row`; кнопки и ссылки внутри — поверх и переход не запускают. Без `href` — без руки и подсветки.
+ *  Вид — как у `.card`, но утилитами: класс `.card` вне слоёв перебил бы подсветку наведения. */
+const RowCard = ({ href, label, className, children, ...props }: Omit<HTMLAttributes<HTMLElement>, "onClick"> & { href?: string; label: string }) => (
+    <section
+        {...props}
+        aria-label={label}
+        className={cx(
+            "relative flex flex-col gap-2 rounded-2xl border border-secondary bg-primary p-5 shadow-xs",
+            href &&
+                "cursor-pointer transition-colors hover:bg-secondary has-[[data-row-link]:active]:bg-brand-secondary has-[[data-row-link]:focus-visible]:outline-2 has-[[data-row-link]:focus-visible]:-outline-offset-2 has-[[data-row-link]:focus-visible]:outline-focus-ring [&_a:not([data-row-link])]:relative [&_a:not([data-row-link])]:z-1 [&_button]:relative [&_button]:z-1",
+            className,
+        )}
+    >
+        {href && <Link data-row-link href={href} aria-label={label} className="absolute inset-0 rounded-[inherit] outline-hidden" />}
+        {children}
+    </section>
+);
+RowCard.displayName = "RowCard";
+
 const TableCard = {
     Root: TableCardRoot,
     Header: TableCardHeader,
@@ -316,11 +357,13 @@ const Table = TableRoot as typeof TableRoot & {
     Head: typeof TableHead;
     Header: typeof TableHeader;
     Row: typeof TableRow;
+    CellLink: typeof TableCellLink;
 };
 Table.Body = AriaTableBody;
 Table.Cell = TableCell;
 Table.Head = TableHead;
 Table.Header = TableHeader;
 Table.Row = TableRow;
+Table.CellLink = TableCellLink;
 
-export { Table, TableCard };
+export { RowCard, Table, TableCard };

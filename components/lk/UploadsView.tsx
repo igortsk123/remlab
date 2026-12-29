@@ -6,7 +6,6 @@
 // «Ссылка» копирует в буфер ссылку агента с ключом (запросом по клику, ключа в списке нет); у тестового партнёра в строке метка «тест». Админ видит все прогоны всех партнёров (Z144, TG 6004).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Check, Copy01, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
@@ -15,7 +14,7 @@ import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
-import { Table, TableCard } from "@/components/application/table/table";
+import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
@@ -101,7 +100,6 @@ export function UploadsView({ cardBase }: Props) {
   const [copiedId, setCopiedId] = useState<string | null>(null);                         // на самой кнопке 2 с — «Скопировано» / галочка
   const [manual, setManual] = useState<{ short: string; url: string } | null>(null);
   const noticeT = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const router = useRouter();
   const seq = useRef(0);
 
   const say = (n: { text: string; bad: boolean }) => {
@@ -118,9 +116,6 @@ export function UploadsView({ cardBase }: Props) {
       say({ text: `Ссылка агента ${u.short} скопирована — вставьте её в адресную строку.`, bad: false });
     } else if (res.manual) setManual({ short: u.short, url: res.manual });
     else say({ text: res.message, bad: true });
-  };
-  const openRow = (u: UploadItem) => {
-    if (hrefFor) router.push(hrefFor(u));
   };
 
   const load = useCallback(async (q: UploadsQuery) => {
@@ -309,7 +304,7 @@ export function UploadsView({ cardBase }: Props) {
                   </Table.Header>
                   <Table.Body items={data.items} dependencies={[copiedId]}>{/* строки кэшируются: без этого галочка «скопировано» на ПК не появлялась (Z177-n47 ч.6, как в «Заданиях») */}
                     {(u) => (
-                      <Table.Row id={u.id} onAction={hrefFor ? () => openRow(u) : undefined} className={hrefFor ? "cursor-pointer" : undefined}>
+                      <Table.Row id={u.id} href={hrefFor ? hrefFor(u) : undefined}>
                         <Table.Cell className="min-w-[5.5rem] text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
                         <Table.Cell className="px-3 text-secondary"><PartnerCell u={u} /></Table.Cell>
                         <Table.Cell className="px-2 text-secondary">{dash(u.author)}</Table.Cell>
@@ -347,7 +342,7 @@ export function UploadsView({ cardBase }: Props) {
           {filters}
           {none && <div className="card">{empty}</div>}
           {data.items.map((u) => (
-            <section key={u.id} aria-label={`Загрузка ${u.short}`} className={`card flex flex-col gap-2 ${hrefFor ? "cursor-pointer" : ""}`} onClick={() => openRow(u)}>
+            <RowCard key={u.id} label={`Загрузка ${u.short}`} href={hrefFor ? hrefFor(u) : undefined}>
               <div className="flex items-center justify-between gap-3">
                 <div role="heading" aria-level={2} className="text-md font-semibold text-primary">{u.short}</div>
                 <Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill>
@@ -364,7 +359,7 @@ export function UploadsView({ cardBase }: Props) {
               {u.keyId && <Row k="ID ключа" v={u.keyId} />}
               <Row k="IP загрузки" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
-              <div className="mt-2 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className="mt-2 flex flex-col gap-2">
                 {u.linkKey === false ? (
                   <>
                     <Button size="md" color="secondary" iconLeading={Copy01} className="w-full" isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`}>Скопировать ссылку агента</Button>
@@ -375,13 +370,8 @@ export function UploadsView({ cardBase }: Props) {
                     {copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}
                   </Button>
                 )}
-                {hrefFor && (
-                  <Button size="md" color="secondary" className="w-full" href={hrefFor(u)}>
-                    Подробнее
-                  </Button>
-                )}
               </div>
-            </section>
+            </RowCard>
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
           <Button size="md" color="secondary" href={exportHref} download isDisabled={data.total === 0} className="w-full">

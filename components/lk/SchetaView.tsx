@@ -9,7 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { ACT_BTN, ACT_CELL, ACT_ROW } from "@/components/lk/table-actions";
 import { Badge } from "@/components/base/badges/badges";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
-import { Table, TableCard } from "@/components/application/table/table";
+import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { PayDialog } from "@/components/lk/NachisleniyaDialogs";
 import { UpdDialog } from "@/components/lk/UpdDialog";
 import { IssueInvoiceDialog, adminInvoiceUrl } from "@/components/lk/IssueInvoiceDialog";
@@ -34,6 +34,9 @@ function State({ i }: { i: InvoiceRow }) {
   if (i.state === "replaced") return <Badge type="pill-color" size="sm" color="gray">{i.replacedBy ? `заменён № ${i.replacedBy}` : "заменён"}</Badge>;
   return <Badge type="pill-color" size="sm" color="warning">ждёт оплаты</Badge>;
 }
+
+/** Строка счёта открывает страницу партнёра (Z177-n54 п.6: «как их ссылка сейчас» — имя партнёра вело туда же). */
+const partnerHref = (i: InvoiceRow) => `/admin/partners/${encodeURIComponent(i.partnerId)}`;
 
 export function SchetaView() {
   const [filter, setFilter] = useState<InvoiceFilter>("open");
@@ -128,10 +131,10 @@ export function SchetaView() {
                   </Table.Header>
                   <Table.Body items={items}>
                     {(i: InvoiceRow) => (
-                      <Table.Row id={String(i.id)}>
+                      <Table.Row id={String(i.id)} href={partnerHref(i)}>
                         <Table.Cell className="font-semibold text-primary">{i.nomer}</Table.Cell>
                         <Table.Cell className="px-3 text-primary">
-                          <a href={`/admin/partners/${encodeURIComponent(i.partnerId)}`} className="font-semibold hover:underline">{i.partnerName}</a>
+                          <Table.CellLink href={partnerHref(i)} className="font-semibold text-primary">{i.partnerName}</Table.CellLink>
                           <span className="block text-sm text-tertiary">{num(i.qty)} планировок</span>
                         </Table.Cell>
                         <Table.Cell className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-primary">{rubles(i.sum)}</Table.Cell>
@@ -147,19 +150,19 @@ export function SchetaView() {
                 </Table>
               </TableCard.Root>
             </div>
-            <div className="flex flex-col gap-3 md:hidden">
+            <div className="flex flex-col gap-4 md:hidden">
               {items.map((i) => (
-                <section key={i.id} aria-label={`Счёт № ${i.nomer}`} className="card flex flex-col gap-2">
+                <RowCard key={i.id} label={`Счёт № ${i.nomer}`} href={partnerHref(i)}>
                   <div className="flex items-center justify-between gap-3">
                     <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Счёт № {i.nomer}</div>
                     <State i={i} />
                   </div>
-                  <a href={`/admin/partners/${encodeURIComponent(i.partnerId)}`} className="text-sm font-semibold text-primary">{i.partnerName}</a>
+                  <div className="text-sm font-semibold text-primary">{i.partnerName}</div>
                   <p className="text-sm text-tertiary">{num(i.qty)} планировок · {rubles(i.sum)} · выставлен {day(i.at)}{i.byAdmin ? " администратором" : ""}{i.state === "paid" && i.payNo ? ` · платёжка № ${i.payNo}` : ""}</p>
                   {i.state === "paid" ? <div className="flex flex-wrap items-center gap-2"><UpdState i={i} /></div> : null}
                   {paidBtn(i, true)}
                   {updBtn(i, true)}
-                </section>
+                </RowCard>
               ))}
             </div>
           </>

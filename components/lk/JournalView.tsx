@@ -11,7 +11,7 @@ import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
-import { Table, TableCard } from "@/components/application/table/table";
+import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import { num } from "@/lib/admin/partners-view";
 import { FREE_PROBE, fmtDateTime } from "@/lib/admin/uploads-view";
 import { DEFAULT_JOURNAL, JOURNAL_PER_PAGE, VIEW_LABEL, journalParams, type JournalItem, type JournalQuery, type JournalResult, type ViewAction } from "@/lib/admin/card-view";
@@ -109,8 +109,12 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
     </div>
   );
 
-  const jobCell = (i: JournalItem) =>
-    i.jobId && i.short ? (hrefFor ? <a className="font-medium text-brand-secondary hover:underline" href={hrefFor(i.jobId)}>{i.short}</a> : i.short) : "—";
+  // Строка с загрузкой открывается целиком (Z177-n54 п.6, владелец TG 472–474); «Весь список» и «Свободная проба» без загрузки — без перехода.
+  const rowHref = (i: JournalItem) => (i.jobId && hrefFor ? hrefFor(i.jobId) : undefined);
+  const jobCell = (i: JournalItem) => {
+    const h = rowHref(i);
+    return i.jobId && i.short ? (h ? <Table.CellLink href={h}>{i.short}</Table.CellLink> : i.short) : "—";
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -152,7 +156,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
                   </Table.Header>
                   <Table.Body items={data.items}>
                     {(i) => (
-                      <Table.Row id={i.id}>
+                      <Table.Row id={i.id} href={rowHref(i)}>
                         <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(i.at)}</Table.Cell>
                         <Table.Cell>Владелец</Table.Cell>
                         <Table.Cell>{what(i)}</Table.Cell>
@@ -173,13 +177,13 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
           {filters}
           {none && <div className="card">{empty}</div>}
           {data.items.map((i) => (
-            <section key={i.id} className="card flex flex-col gap-1">
+            <RowCard key={i.id} href={rowHref(i)} label={i.short ? `${what(i)}: загрузка ${i.short}` : what(i)} className="gap-1">
               <div className="text-sm font-semibold text-primary">{what(i)}</div>
               <p className="text-xs text-tertiary">{fmtDateTime(i.at)} · Владелец</p>
               <p className="text-xs text-tertiary">
-                {i.jobId ? <>Загрузка <span className="font-mono">{jobCell(i)}</span> · {i.partnerName ?? FREE_PROBE}</> : "Весь список"}
+                {i.jobId ? <>Загрузка <span className="font-mono">{i.short ?? "—"}</span> · {i.partnerName ?? FREE_PROBE}</> : "Весь список"}
               </p>
-            </section>
+            </RowCard>
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
         </div>
