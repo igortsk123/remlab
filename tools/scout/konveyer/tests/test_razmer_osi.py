@@ -13,7 +13,9 @@ from tools.scout.konveyer import kontrakt as K
 from tools.scout.konveyer import razmer_osi as RO
 from tools.scout.konveyer import shag_forma_post as FP
 from tools.scout.konveyer import shag_gen as G
+from tools.scout.konveyer import razmery_istochniki as RI
 from tools.scout.konveyer import splyushch as SP
+from tools.scout.konveyer import vhod_mcp as VM
 
 NOMER = '112923:10588882839817258224'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -296,3 +298,37 @@ def test_formula_nigde_ne_vklyuchena():
         with open(os.path.join(HERE, '..', f), encoding='utf-8') as fh:
             dop = json.load(fh).get('dop') or {}
         assert 'razmery_osi' not in json.dumps(dop.get('forma') or {}), f
+
+
+# ── Z269: источник размеров (dims_source) во входе прогона ──────────────────────────────────────────────────────
+def _db_istochnikov(sql):
+    assert 'from products' in sql and "'112923:1'" in sql
+    return [['112923:1', 'scrape'], ['112923:2', 'prior:3 prior:1'], ['112923:3', '']]
+
+
+def test_istochnik_razmerov_iz_products():
+    assert RI.istochnik_razmerov(['112923:1', '112923:2', '112923:3'], db=_db_istochnikov) == {'112923:1': 'scrape', '112923:2': 'prior:3 prior:1'}
+    assert RI.istochnik_razmerov(['abc', 'x:y'], db=lambda s: pytest.fail('базу без верных номеров не трогаем')) == {}
+
+
+def test_vhod_dopisyvaet_istochnik_tolko_pri_vklyuchennoj_formule():
+    nomera = ['112923:1', '112923:2', '112923:3']
+    vyklyuchena = {'kartochki': {'112923:1': {'name': 'диван'}}}
+    assert VM.dopisat_istochnik(vyklyuchena, nomera, db=lambda s: pytest.fail('выключено — базу не читаем')) == 0
+    assert vyklyuchena == {'kartochki': {'112923:1': {'name': 'диван'}}}                 # вход прогона прежний: отпечатки шагов не меняются
+    vklyuchena = {'forma': {'razmery_osi': vkl()}, 'kartochki': {'112923:1': {'name': 'диван'}, '112923:2': {'dims_source': 'param:4'}}}
+    assert VM.dopisat_istochnik(vklyuchena, nomera, db=_db_istochnikov) == 1
+    k = vklyuchena['kartochki']
+    assert k['112923:1'] == {'name': 'диван', 'dims_source': 'scrape'}
+    assert k['112923:2']['dims_source'] == 'param:4'                                     # вписанное руками не затираем
+    assert '112923:3' not in k                                                           # пустой источник — записи нет
+
+
+def test_istochnik_iz_vhoda_dohodit_do_podgonki_glubiny():
+    """Сквозь шаг: с dims_source из входа глубина подгоняется, из типа — нет (то, ради чего правка)."""
+    dop = {'forma': {'razmery_osi': vkl()}, 'kartochki': {'112923:1': {}, '112923:2': {}}}
+    VM.dopisat_istochnik(dop, ['112923:1', '112923:2'], db=_db_istochnikov)
+    ro = RO.iz_nastroek(dop['forma'])
+    assert RO.glubina_iz_tipa(dop['kartochki']['112923:1']['dims_source'], ro) is False
+    assert RO.glubina_iz_tipa(dop['kartochki']['112923:2']['dims_source'], ro) is True
+    assert RO.glubina_iz_tipa(None, ro) is True                                          # без вписанного источника — как раньше: не подгоняем

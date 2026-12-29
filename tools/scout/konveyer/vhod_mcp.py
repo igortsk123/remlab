@@ -420,6 +420,24 @@ def _linkovat(src: str, dst: str) -> None:
         shutil.copyfile(src, dst)
 
 
+def dopisat_istochnik(dop: dict, nomera: list, db=None) -> int:
+    """Z269: формула размеров включена (`dop.forma.razmery_osi` или файл правил) → в `dop.kartochki[номер].dims_source` вписать `products.dims_source`,
+    иначе шаг «форма» считает источник неизвестным и глубину не подгоняет. Выключена — dop не меняем (отпечатки шагов те же). Уже записанное вручную не затираем.
+    → сколько номеров дополнено."""
+    from . import razmer_osi as RO
+    from . import razmery_istochniki as RI
+    if not RO.vkl(RO.iz_nastroek((dop.get('forma') or {}))):
+        return 0
+    n_dop = 0
+    kart = dop.setdefault('kartochki', {})
+    for n, ds in RI.istochnik_razmerov(nomera, db).items():
+        k = kart.setdefault(n, {})
+        if not k.get('dims_source'):
+            k['dims_source'] = ds
+            n_dop += 1
+    return n_dop
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--spisok', required=True)
@@ -442,6 +460,9 @@ def main(argv=None) -> int:
         if SCOUT not in sys.path:
             sys.path.insert(0, SCOUT)
         dop['razmery_vtoraya'] = RI.vtoraya_tablica(nomera)             # база не ответила — прогон падает, а не теряет размер молча
+    if SCOUT not in sys.path:
+        sys.path.insert(0, SCOUT)
+    dopisat_istochnik(dop, nomera)                                      # Z269: только при включённой формуле размеров; иначе вход прежний
     if a.razmery_stranicy:
         dop['razmery_stranicy'] = json.load(open(a.razmery_stranicy, encoding='utf-8'))
     if not a.bez_stranic:                                              # З5: страницу магазина код читает сам тем, кому не хватило мер после второй таблицы и MCP

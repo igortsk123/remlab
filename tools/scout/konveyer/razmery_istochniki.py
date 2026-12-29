@@ -220,3 +220,16 @@ def vtoraya_tablica(nomera: list, db=None) -> dict:
         db = DL.db
     sql = "select shop_mid::text||':'||external_id::text, w_cm, d_cm, h_cm from room_catalog where shop_mid::text||':'||external_id::text in (" + ','.join(f"'{n}'" for n in spisok) + ')'
     return {r[0]: {x: _mera(v) for x, v in zip(OSI, r[1:4])} for r in db(sql)}
+
+
+def istochnik_razmerov(nomera: list, db=None) -> dict:
+    """`products.dims_source` по номерам «магазин:товар» → {номер: строка источника}; пустой источник в ответ не идёт.
+    Нужен формуле размеров (Z267/Z269): подгонять глубину можно только когда она не из среднего по типу (`prior…`). Сбой базы — исключением, как у `vtoraya_tablica`."""
+    spisok = [n for n in nomera if re.fullmatch(r'\d+:\d+', n)]
+    if not spisok:
+        return {}
+    if db is None:
+        import dimless as DL
+        db = DL.db
+    sql = "select shop_mid::text||':'||external_id::text, coalesce(dims_source,'') from products where shop_mid::text||':'||external_id::text in (" + ','.join(f"'{n}'" for n in spisok) + ')'
+    return {r[0]: str(r[1]) for r in db(sql) if r[1]}
