@@ -515,9 +515,16 @@ def prinyato_udalyonno(n):
 
 
 def prinyatye(mashina, n):
-    """→ (множество принятых №, связь есть)."""
-    rc, out, _ = zapusk(mashina, f'cut -f1 {prinyato_udalyonno(n)} 2>/dev/null; true', taimaut=60)
-    return (set(out.split()) if rc == 0 else set()), rc == 0
+    """→ (множество принятых №, связь есть). Отметку napr-prinyal пишет та машина, где команду ЗАПУСТИЛИ: ведущие гоняют проектные команды через r, то есть на pakardev,
+    а не на своей машине (проверка 7 тем 29.12: все 7 приняли за 5–26 с, а отправитель видел «не подтверждён»). Поэтому смотрим на машину ведущего И на pakardev;
+    № сообщения в направлении сквозной, отметки разных машин не спутаются. «Связь есть» — по машине ведущего, как раньше."""
+    est, svyaz = set(), False
+    for m in ([mashina] if mashina == 'pakardev' else [mashina, 'pakardev']):
+        rc, out, _ = zapusk(m, f'cut -f1 {prinyato_udalyonno(n)} 2>/dev/null; true', taimaut=60)
+        if rc == 0:
+            est |= set(out.split())
+            svyaz = svyaz or m == mashina
+    return est, svyaz
 
 
 def prinyato_li(mashina, n, k, zhdat):
