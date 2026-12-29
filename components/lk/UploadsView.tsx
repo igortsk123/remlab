@@ -62,6 +62,7 @@ function PartnerCell({ u }: { u: UploadItem }) {
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {partnerOf(u)}
       {u.isTest && <Badge type="modern" color="gray" size="sm">тест</Badge>}
+      {u.readTag && <Badge type="modern" color="warning" size="sm">{u.readTag}</Badge>}
     </span>
   );
 }
