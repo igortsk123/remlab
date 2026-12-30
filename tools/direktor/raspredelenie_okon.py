@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Z180-f3-pul-okon (f3a расчёт потребности + f3b распределение --suho): общий пул окон рабочих — «мягкий минимум» (a16; владелец TG 1090/1094/1096; Astra
+T-20261230-astra-n1-pul2/otvet.md, r13 №1 11:2x; схема — remlab-logs/T-20261230-z180f3/otchet-a16-pul.md, раздел «ПОПРАВКА»).
+
+Что считает (чистые функции, без записи куда-либо):
+  потребность направления N = min(минимум_N + добавки, число независимых частей работы), где части = готовые+возвращённые+взятые Z направления;
+  минимум по умолчанию 2 (исключения по направлениям в конфиге); добавка — на КАЖДУЮ приоритетную задачу (prioritet 1 → +3, 2 → +2, остальные 0); слоты одной задачи
+  «Z», «Z.2», «Z.3» — одна задача (добавка один раз по самому срочному слоту), но каждый слот — отдельная часть.
+Распределение (вариант А, мягкий): круг 1 — каждому направлению довести до минимума (по одному окну по очереди, срочные первыми); круг 2 — добавки по одному окну
+  на приоритетную задачу за круг (по срочности). Откуда окно: свои свободные окна направления → общий резерв (окно без определённого ведущего) → свободные СВЕРХ нужды
+  других направлений → временно свободные у направлений без работы → «нужно новое окно» (только строка-просьба, окна не запускаются). Занятое окно не отбираем.
+  В пул не входят: окна ведущих, пропускаемые машины, окна с взятой в очереди задачей, не простаивающие (<порога), машины без данных о ресурсах или ниже порогов.
+Конфиг — YAML (читается через try import yaml; нет модуля/файла/битый — fail-closed: плана нет, прежняя выдача obhod_rabochie работает как раньше).
+Стыковки с obhod_rabochie / ochered_rabochih нет (отдельный шаг после трёх проверочных обходов). Запуск только `--suho`: ничего не берёт, не шлёт, не пишет."""
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+
+try:
+    import yaml
+except ImportError:      # нет модуля (venv обхода/cpu1) — fail-closed, см. chitat_konfig
+    yaml = None
+
+KONFIG = '~/.local/state/remlab/raspredelenie-okon.yaml'      # на router (директор правит); переопределяется RASPREDELENIE_KONFIG
+NAPR = tuple(str(i) for i in range(1, 8))
+OTKRYTYE = ('gotova', 'vozvrashchena', 'vzyata')      # части работы: готовые к выдаче и уже выполняемые
+GOTOVYE = ('gotova', 'vozvrashchena')
+SLOT = re.compile(r'\.\d+$')
+
+UMOLCHANIE = dict(minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, imena={})
+
+
+def kto_norm(s):
+    k = str(s or '').strip().lower().rsplit(':', 1)[-1]
+    return k[7:] if k.startswith('remlab-') else k
+
+
+def baza(z):
+    """«Z180-f3-x.2» → «Z180-f3-x»: слоты одной приоритетной задачи — одна задача."""
+    return SLOT.sub('', str(z or ''))
+
+
+def napr_str(n):
+    s = str(n).strip() if n is not None else ''
+    return s if s in NAPR else None
+
+
+# ── конфиг ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _chislo(v, lo, hi, imya):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+        raise ValueError(f'{imya}: нужно число {lo}…{hi}, а не {v!r}')
+    return v
+
+
+def proverit_konfig(d):
+    """dict из YAML → нормальный конфиг (ключи направлений — строки '1'…'7'); ValueError с причиной — чужая структура не принимается."""
+    if not isinstance(d, dict):
+        raise ValueError('корень конфига — не словарь')
+    k = json.loads(json.dumps(UMOLCHANIE))
+    nezn = set(d) - {'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'imena'}
+    if nezn:
+        raise ValueError('неизвестные ключи: ' + ', '.join(sorted(map(str, nezn))))
+    if 'minimum' in d:
+        k['minimum'] = int(_chislo(d['minimum'], 0, 10, 'minimum'))
+    for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120)):
+        if nm in d:
+            k[nm] = _chislo(d[nm], lo, hi, nm)
+    if 'iskljucheniya' in d:
+        if not isinstance(d['iskljucheniya'], dict):
+            raise ValueError('iskljucheniya: нужен словарь направление → минимум')
+        k['iskljucheniya'] = {}
+        for n, v in d['iskljucheniya'].items():
+            if napr_str(n) is None:
+                raise ValueError(f'iskljucheniya: направление {n!r} — бывает 1–7')
+            k['iskljucheniya'][napr_str(n)] = int(_chislo(v, 0, 10, f'iskljucheniya[{n}]'))
+    if 'dobavka' in d:
+        if not isinstance(d['dobavka'], dict):
+            raise ValueError('dobavka: нужен словарь приоритет → добавка')
+        k['dobavka'] = {}
+        for p, v in d['dobavka'].items():
+            k['dobavka'][int(_chislo(p, 1, 9, f'dobavka: приоритет {p!r}'))] = int(_chislo(v, 0, 10, f'dobavka[{p}]'))
+    else:
+        k['dobavka'] = {int(p): v for p, v in k['dobavka'].items()}
+    if 'poroga' in d:
+        if not isinstance(d['poroga'], dict) or set(d['poroga']) - set(k['poroga']):
+            raise ValueError('poroga: допустимы ozu_gb, okno5ch_pct, nedelya_pusto_pct')
+        for nm, v in d['poroga'].items():
+            k['poroga'][nm] = _chislo(v, 0, 1000 if nm == 'ozu_gb' else 100, f'poroga.{nm}')
+    if 'imena' in d:
+        if not isinstance(d['imena'], dict):
+            raise ValueError('imena: нужен словарь направление → имя')
+        k['imena'] = {napr_str(n): str(v) for n, v in d['imena'].items() if napr_str(n)}
+    return k
+
+
+def chitat_konfig(put=None):
+    """→ (конфиг | None, причина). None = fail-closed: нет модуля yaml, нет файла, не читается, не разбирается, не проходит проверку."""
+    if yaml is None:
+        return None, 'нет модуля yaml на этой машине'
+    p = os.path.expanduser(put or os.environ.get('RASPREDELENIE_KONFIG') or KONFIG)
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = yaml.safe_load(f)
+    except OSError as e:
+        return None, f'файл конфига не читается ({e.strerror or e})'
+    except yaml.YAMLError as e:
+        return None, f'конфиг не разбирается ({str(e).splitlines()[0] if str(e) else "YAML"})'
+    try:
+        return proverit_konfig(d), ''
+    except (ValueError, TypeError) as e:
+        return None, f'конфиг не принят: {e}'
+
+
+# ── f3a: потребность ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def razobrat_zadachi(zadachi):
+    """→ (по направлениям {'1':[строка…]}, без_направления [Z]); строки без направления 1–7 не выдаются никогда (направление обязательно при создании Z)."""
+    po, bez = {n: [] for n in NAPR}, []
+    for r in zadachi:
+        n = napr_str(r.get('napr'))
+        if n is None:
+            if r.get('sost') in OTKRYTYE:
+                bez.append(str(r.get('z')))
+            continue
+        if r.get('sost') in OTKRYTYE:
+            po[n].append(r)
+    return po, bez
+
+
+def potrebnost(zadachi, konf):
+    """f3a. → {'1': dict(minimum, gotovo, vzyato, chasti, prioritetnye [(базовая Z, prioritet, добавка)], dobavka_max, dobavka, potrebnost, nuzhno_min, nuzhno_dob)}."""
+    po, _ = razobrat_zadachi(zadachi)
+    out = {}
+    for n in NAPR:
+        rows = po[n]
+        mn = konf['iskljucheniya'].get(n, konf['minimum'])
+        gotovo = sum(1 for r in rows if r['sost'] in GOTOVYE)
+        vzyato = sum(1 for r in rows if r['sost'] == 'vzyata')
+        chasti = len(rows)
+        luchshij = {}      # базовая Z → самый срочный prioritet среди её открытых слотов
+        for r in rows:
+            b, p = baza(r['z']), int(r.get('prioritet') or 5)
+            luchshij[b] = min(p, luchshij.get(b, 99))
+        prior = sorted(((b, p, konf['dobavka'].get(p, 0)) for b, p in luchshij.items() if konf['dobavka'].get(p, 0) > 0), key=lambda t: (t[1], t[0]))
+        dmax = sum(t[2] for t in prior)
+        potr = min(mn + dmax, chasti)
+        nuzhno_min = max(0, min(mn, chasti) - vzyato)
+        nuzhno_dob = max(0, potr - vzyato) - nuzhno_min
+        out[n] = dict(napr=n, minimum=mn, gotovo=gotovo, vzyato=vzyato, chasti=chasti, prioritetnye=prior, dobavka_max=dmax, dobavka=potr - min(mn, chasti), potrebnost=potr,
+                      nuzhno_min=nuzhno_min, nuzhno_dob=nuzhno_dob)
+    return out
+
+
+# ── f3b: распределение (сухо) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def razobrat_limity(tekst):
+    """Вывод `limity-mashin` → {машина: dict(nedelya_pct, ozu_gb, okno5ch_pct|None)}; строка не разобралась — машины нет (fail-closed для неё)."""
+    res = {}
+    for ln in str(tekst or '').splitlines():
+        m = re.match(r'^\s*(\w+)\s+(\d+(?:[.,]\d+)?)\s*%', ln)
+        o = re.search(r'ОЗУ своб\s+(\d+(?:[.,]\d+)?)\s*ГБ', ln)
+        if not (m and o):
+            continue
+        w = re.search(r'окно\s*5\s*ч\D{0,6}(\d+(?:[.,]\d+)?)\s*%', ln)
+        f = lambda s: float(s.replace(',', '.'))  # noqa: E731
+        res[m.group(1)] = dict(nedelya_pct=f(m.group(2)), ozu_gb=f(o.group(1)), okno5ch_pct=f(w.group(1)) if w else None)
+    return res
+
+
+def mashina_godna(r, konf):
+    """→ причина отказа или ''. Нет данных — отказ; нет только окна 5 ч в источнике — не проверяется (отмечено в сводке)."""
+    if not r:
+        return 'нет данных о ресурсах машины'
+    p = konf['poroga']
+    if r['nedelya_pct'] >= p['nedelya_pusto_pct']:
+        return f'неделя {r["nedelya_pct"]:g} % ≥ {p["nedelya_pusto_pct"]:g}'
+    if r['ozu_gb'] < p['ozu_gb']:
+        return f'ОЗУ своб {r["ozu_gb"]:g} ГБ < {p["ozu_gb"]:g}'
+    if r.get('okno5ch_pct') is not None and r['okno5ch_pct'] >= p['okno5ch_pct']:
+        return f'окно 5 ч {r["okno5ch_pct"]:g} % ≥ {p["okno5ch_pct"]:g}'
+    return ''
+
+
+def svobodnye(stroki, zadachi, ved, resursy, konf, propusk=(), zanyato=()):
+    """Окна пула. → (годные [dict(mashina, okno, kto, napr|None, minuty, ozu)], отсев [(окно, причина)])."""
+    okna_ved = {(m, o) for m, o in (ved or {}).values()}
+    vzyaty = {kto_norm(r.get('ispolnitel')) for r in zadachi if r.get('sost') == 'vzyata' and r.get('ispolnitel')} | {kto_norm(x) for x in zanyato}
+    gody, otsev = [], []
+    for s in stroki:
+        nm = f'{s["mashina"]} {s["okno"]}'
+        kto = kto_norm(s['okno'])
+        if (s['mashina'], s['okno']) in okna_ved:
+            otsev.append((nm, 'окно ведущего'))
+        elif s['mashina'] in propusk:
+            otsev.append((nm, 'машина в пропуске'))
+        elif s.get('vid') != 'prostoj' or s.get('minuty') is None or s['minuty'] < konf['prostoj_min']:
+            otsev.append((nm, 'не простаивает ≥ порога'))
+        elif kto in vzyaty:
+            otsev.append((nm, 'за окном взятая задача очереди или ХОД'))
+        elif mashina_godna(resursy.get(s['mashina']), konf):
+            otsev.append((nm, mashina_godna(resursy.get(s['mashina']), konf)))
+        else:
+            gody.append(dict(mashina=s['mashina'], okno=s['okno'], kto=kto, napr=napr_str(s.get('napravlenie')), minuty=s['minuty'], ozu=resursy[s['mashina']]['ozu_gb'],
+                             zapas=100 - resursy[s['mashina']]['nedelya_pct']))
+    return gody, otsev
+
+
+def _klyuch_okna(o):
+    return (-o['ozu'], -o['zapas'], o['mashina'], o['okno'])      # больше ОЗУ, потом больше запаса недели, потом стабильный порядок
+
+
+def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
+    """f3b. Чистая функция → dict(ok, tablica {N: потребность+…}, naznacheniya [dict(okno, napr, z, istochnik, pochemu, raund)], prosba [(N, сколько)], otsev, bez_napravleniya, prostoj)."""
+    if konf is None:
+        return dict(ok=False, tablica={}, naznacheniya=[], prosba=[], otsev=[], bez_napravleniya=[], prostoj={})
+    po, bez = razobrat_zadachi(zadachi)
+    tab = potrebnost(zadachi, konf)
+    gody, otsev = svobodnye(stroki, zadachi, ved, resursy, konf, propusk, zanyato)
+    ostalos = {n: sorted([r for r in po[n] if r['sost'] in GOTOVYE], key=lambda r: (int(r.get('prioritet') or 5), r.get('id') or 0)) for n in NAPR}
+    nazn, svobodno = [], list(gody)
+    nuzhno = {n: dict(min=tab[n]['nuzhno_min'], dob=tab[n]['nuzhno_dob']) for n in NAPR}
+
+    srochn = {n: (min([int(r.get('prioritet') or 5) for r in po[n]] or [99]), min([r.get('sozd_t') or 0 for r in po[n] if r['sost'] in GOTOVYE] or [0]), n) for n in NAPR}
+
+    def srochnost(n):      # срочность направления постоянна в круге: самый срочный приоритет его открытых задач, затем давность самой старой готовой, затем номер
+        return srochn[n]
+
+    def zhdut(n):
+        return len(ostalos[n]) > 0
+
+    def zarezervirovano(n):      # свои свободные окна n нужны самому n, пока у него нехватка
+        return nuzhno[n]['min'] + nuzhno[n]['dob'] if zhdut(n) else 0
+
+    def vybrat(n):
+        """→ (окно, источник, пояснение) для направления n или None (нужно новое окно)."""
+        svoi = sorted((o for o in svobodno if o['napr'] == n), key=_klyuch_okna)
+        if svoi:
+            return svoi[0], 'свое', f'свободное окно самого направления {n}'
+        rez = sorted((o for o in svobodno if o['napr'] is None), key=_klyuch_okna)
+        if rez:
+            return rez[0], 'резерв', 'окно без определённого ведущего — наравне со всеми'
+        for istochnik, uslovie, pojasn in (('сверх', lambda m: zhdut(m), 'сверх нужды направления {m}'), ('из минимума', lambda m: not zhdut(m), 'у направления {m} нет готовой работы — окно временно свободно')):
+            ch = []
+            for o in svobodno:
+                m = o['napr']
+                if m is None or m == n or not uslovie(m):
+                    continue
+                if istochnik == 'сверх':
+                    zan = sum(1 for x in svobodno if x['napr'] == m)
+                    sverh = zan - zarezervirovano(m)      # свободных окон m больше, чем нужно самому m
+                    if sverh <= 0:
+                        continue
+                ch.append(o)
+            if ch:
+                o = sorted(ch, key=_klyuch_okna)[0]
+                return o, istochnik, pojasn.format(m=o['napr'])
+        return None
+
+    def vydat(n, raund):
+        w = vybrat(n)
+        if w is None:
+            return False
+        o, ist, poch = w
+        z = ostalos[n].pop(0)
+        svobodno.remove(o)
+        nazn.append(dict(okno=f'{o["mashina"]} {o["okno"]}', kto=o['kto'], napr=n, z=z['z'], istochnik=ist, pochemu=poch, raund=raund, ozu=o['ozu'], bylo_napr=o['napr']))
+        return True
+
+    nehvataet = {n: 0 for n in NAPR}
+    # круг 1 — минимумы по Astra high: при нехватке СНАЧАЛА по одному окну каждому направлению с работой (у кого окон сейчас меньше), затем вторые по срочности и ожиданию;
+    # шаг за шагом: выбираем направление с наименьшим числом окон (взятые + уже назначенные в этом круге), среди равных — срочнее и давнее
+    naznacheno = {n: 0 for n in NAPR}
+    while True:
+        kand = [n for n in NAPR if nuzhno[n]['min'] > 0 and zhdut(n)]
+        if not kand:
+            break
+        n = min(kand, key=lambda x: (tab[x]['vzyato'] + naznacheno[x],) + srochnost(x))
+        if vydat(n, 1):
+            nuzhno[n]['min'] -= 1
+            naznacheno[n] += 1
+        else:      # окон под это направление больше нет — нехватка; остальные направления пробуем дальше (у них может быть свой источник — своё окно)
+            nehvataet[n] += nuzhno[n]['min']
+            nuzhno[n]['min'] = 0
+    # круг 2 — добавки: по одному окну на приоритетную задачу за круг, срочные первыми
+    ocher = sorted(((p, b, n) for n in NAPR for (b, p, _d) in tab[n]['prioritetnye']), key=lambda t: (t[0], t[1]))
+    for p, b, n in ocher:
+        if nuzhno[n]['dob'] > 0 and zhdut(n):
+            if vydat(n, 2):
+                nuzhno[n]['dob'] -= 1
+    for n in NAPR:      # недодано на добавки (по одному окну на задачу за круг и/или нет окон) — нехватка; при нехватке окон режется сперва добавка приоритета 2, потом 1 (порядок очереди выше)
+        nehvataet[n] += nuzhno[n]['dob']
+    # устранимый простой: свободное годное окно осталось, а готовая работа ждёт (где-то ещё есть готовые Z) — минуты окна
+    gotovo_est = any(ostalos[n] for n in NAPR)
+    prostoj = {}
+    for o in svobodno:
+        k = o['napr'] or '—'
+        prostoj[k] = prostoj.get(k, 0) + (o['minuty'] if gotovo_est else 0)
+    prosba = [(n, nehvataet[n]) for n in NAPR if nehvataet[n] > 0]
+    for n in NAPR:
+        tab[n]['nehvataet'] = nehvataet[n]
+        tab[n]['prostoj_min'] = prostoj.get(n, 0)
+    return dict(ok=True, tablica=tab, naznacheniya=nazn, prosba=prosba, otsev=otsev, bez_napravleniya=bez, prostoj=prostoj, svobodno_ostalos=[f'{o["mashina"]} {o["okno"]}' for o in svobodno])
+
+
+def stroka(d, konf=None):
+    """«№N имя · минимум M · сейчас S · приоритетных P · добавка +D из Dmax · не хватает X · устранимый простой T мин» (строка владельцу/ХОД)."""
+    imya = (konf or {}).get('imena', {}).get(d['napr'], '')
+    return (f'№{d["napr"]}{" " + imya if imya else ""} · минимум {d["minimum"]} · сейчас {d["vzyato"]} · приоритетных {len(d["prioritetnye"])} · '
+            f'добавка +{d["dobavka"]} из {d["dobavka_max"]} · не хватает {d.get("nehvataet", 0)} · устранимый простой {d.get("prostoj_min", 0)} мин')
+
+
+def pechat(res, konf, pech=print):
+    if not res['ok']:
+        pech('конфиг не принят — новой выдачи нет, прежняя выдача (obhod_rabochie) работает как раньше')
+        return
+    for n in NAPR:
+        pech(stroka(res['tablica'][n], konf))
+    pech('— распределение (СУХО, ничего не назначено и не отправлено) —')
+    for a in res['naznacheniya']:
+        pech(f'{a["okno"]} ← {a["z"]} (направление {a["napr"]}; круг {a["raund"]}; {a["istochnik"]}: {a["pochemu"]}; ОЗУ своб {a["ozu"]:g} ГБ)')
+    if not res['naznacheniya']:
+        pech('выдавать некому или нечего')
+    for n, k in res['prosba']:
+        pech(f'нужно новое окно: направление {n} · {k} (запускает человек/директор, код окон не запускает)')
+    for nm, p in res['otsev']:
+        pech(f'вне пула: {nm} — {p}')
+    for z in res['bez_napravleniya']:
+        pech(f'не выдаю: {z} — нет направления 1–7')
+
+
+VKL = '~/.local/state/remlab/vydacha-pul.txt'      # включает реальную выдачу пула директор (позже, после 3 проверочных обходов); возврат к прежней выдаче — одна команда: printf off > файл
+
+
+def pul_vkluchen(put=None):
+    """True только если файл есть и в нём слово «on»; нет файла / «off» / что угодно другое — прежняя выдача (fail-closed). Сейчас код нигде не вызывается."""
+    try:
+        with open(os.path.expanduser(put or VKL), encoding='utf-8') as f:
+            return f.read().split()[:1] == ['on']
+    except OSError:
+        return False
+
+
+# ── CLI: только --suho; ничего не пишет ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def chitat_ochered(put):
+    """Очередь — только чтение (sqlite mode=ro): ни схемы, ни журнала не создаёт."""
+    c = sqlite3.connect('file:' + os.path.abspath(os.path.expanduser(put)) + '?mode=ro', uri=True, timeout=10)
+    c.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena','vzyata')")]
+    finally:
+        c.close()
+
+
+def main(argv=None, pech=print):
+    ap = argparse.ArgumentParser(description='Общий пул окон — потребность и распределение. Только --suho (ничего не назначает).')
+    ap.add_argument('--suho', action='store_true', help='обязателен: показать, кому какое окно было бы выдано')
+    ap.add_argument('--ochered', required=True, help='файл очереди (sqlite) — читается только на чтение')
+    ap.add_argument('--okna', required=True, help='JSON: строки окон как у obhod_rabochie.sobrat (mashina, okno, vid, minuty, napravlenie)')
+    ap.add_argument('--limity', required=True, help='текст вывода limity-mashin')
+    ap.add_argument('--konfig')
+    ap.add_argument('--ved', help='JSON {"1": ["машина","сессия:окно"], …} — окна ведущих (исключаются)')
+    ap.add_argument('--propusk', default='', help='машины через запятую')
+    a = ap.parse_args(argv)
+    if not a.suho:
+        pech('только --suho: боевой режим не подключён (стыковка с выдачей — отдельным шагом)')
+        return 2
+    konf, pochemu = chitat_konfig(a.konfig)
+    if konf is None:
+        pech(f'конфиг не принят: {pochemu}')
+    with open(a.okna, encoding='utf-8') as f:
+        stroki = json.load(f)
+    with open(a.limity, encoding='utf-8') as f:
+        res_m = razobrat_limity(f.read())
+    ved = {}
+    if a.ved:
+        with open(a.ved, encoding='utf-8') as f:
+            ved = {k: tuple(v) for k, v in json.load(f).items()}
+    res = raspredelit(chitat_ochered(a.ochered), stroki, ved, res_m, konf, propusk=tuple(x for x in a.propusk.split(',') if x))
+    pechat(res, konf, pech)
+    return 0 if res['ok'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
