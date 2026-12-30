@@ -65,7 +65,10 @@ describe("Z177-n43: выключатель LK_API_PROVERKA", () => {
   it("каркас: по умолчанию пункта нет; макеты кабинета и «Админ» спрашивают ту же функцию", () => {
     const read = (f: string) => readFileSync(path.join(process.cwd(), f), "utf8");
     expect(read("components/lk/Shell.tsx")).toMatch(/apiProverka = false/);
-    for (const f of ["app/lk/(kabinet)/layout.tsx", "app/admin/(kabinet)/layout.tsx"]) expect(read(f), f).toMatch(/apiProverka=\{lkApiProverkaOn\(\)\}/);
+    expect(read("app/lk/(kabinet)/layout.tsx")).toMatch(/apiProverka=\{lkApiProverkaOn\(\)\}/);
+    // «Админ» берёт пропсы каркаса из одного места — lib/admin/ramka.ts (его же берёт рамка страниц /lab, Z177-q24)
+    expect(read("app/admin/(kabinet)/layout.tsx")).toMatch(/<LkShell area="admin" \{\.\.\.adminRamka\(\)\}>/);
+    expect(read("lib/admin/ramka.ts")).toMatch(/apiProverka: lkApiProverkaOn\(\)/);
     for (const f of ["app/lk/api-proverka/page.tsx", "lib/lk/api-proverka.ts"]) expect(read(f), f).toMatch(/lkApiProverkaOn\(\)/);
   });
 
