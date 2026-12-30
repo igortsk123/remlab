@@ -38,6 +38,12 @@ describe.skipIf(!URL)("использование: журнал (real postgres)"
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
+    // Z177-q72: задание без партнёра пишет дневную строку с пустым partner_id — её по префиксу не поймать, а dayFacts суммирует по всем партнёрам
+    // (usage-admin-db после этого файла видел «9 вместо 3»). Берём ключи (день по Лондону, событие, канал, тест) только из СВОИХ событий — до их удаления.
+    await pg`delete from usage_daily d using (
+        select distinct (at at time zone 'Europe/London')::date as day, event, coalesce(channel, '') as channel, is_test from usage_events
+        where job_id like ${P + "%"} and coalesce(partner_id, '') = '') e
+      where d.partner_id = '' and d.day = e.day and d.event = e.event and d.channel = e.channel and d.is_test = e.is_test`;
     await pg`delete from usage_events where job_id like ${P + "%"} or partner_id like ${P + "%"}`;
     await pg`delete from usage_daily where partner_id like ${P + "%"}`;
     await pg`delete from partner_limit_ledger where partner_id like ${P + "%"}`;

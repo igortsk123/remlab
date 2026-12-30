@@ -42,6 +42,8 @@ describe.skipIf(!URL)("использование: отчёт владельца
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
+    // Z177-q72: сводка по дням (dayFacts) суммирует ВСЕ партнёры, в том числе пустой partner_id от других *-db файлов (usage-db) — на пустой базе их нет
+    await pg`delete from usage_daily where partner_id = '' and day >= current_date - 16`;
     await pg`delete from usage_events where job_id like ${P + "%"} or partner_id like ${P + "%"}`;
     await pg`delete from usage_daily where partner_id like ${P + "%"}`;
     await pg`delete from partner_limit_ledger where partner_id like ${P + "%"}`;
