@@ -94,7 +94,9 @@ img.preview { width: 100%; border-radius: var(--radius); border: 1px solid var(-
   display: flex; flex-direction: column; gap: 10px;
 }
 .site-header-group { display: flex; flex-direction: column; gap: 10px; width: 100%; }
-.site-header-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.site-header-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+/* Z177-q53: на телефоне кнопки масштаба 44×44 — ряд «зум + Моя лаборатория» не влезает рядом с брендом на 375: переносится на вторую строку, вправо. */
+@media (max-width: 700px) { .header-controls { margin-left: auto; } }
 
 /* Десктоп: бренд + полоса кнопок = один блок по ширине содержимого, центрирован целиком
    (бренд ровно на левом крае первой кнопки). Зум и «Моя лаборатория» — к правому краю шапки.

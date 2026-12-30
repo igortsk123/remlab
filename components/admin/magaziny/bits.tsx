@@ -33,7 +33,7 @@ export function Stats({ items, className }: { items: { label: string; value: str
       {items.map((s, i) => (
         <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary", i % 2 === 1 && noBl, i >= 2 && "border-t border-secondary", i >= 2 && noBt, i > 0 && bl, items.length % 2 === 1 && i === items.length - 1 && "col-span-2", items.length % 2 === 1 && i === items.length - 1 && span1))}>
           <dt className="text-sm text-tertiary">{s.label}</dt>
-          <dd className={cx(NUMBER_START.test(s.value) ? "text-display-xs" : "text-md", "font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
+          <dd className={cx(NUMBER_START.test(s.value) ? "text-display-xs" : "whitespace-nowrap text-sm", "font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
           {s.note && <dd className="text-xs text-tertiary" data-testid="stat-note">{s.note}</dd>}
         </div>
       ))}
