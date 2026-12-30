@@ -1107,6 +1107,11 @@ def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_di
                 meta = dict(meta2, slot_wait=meta['slot_wait'] + meta2['slot_wait'])
                 fl.append('area_rerun')
     T['slot_wait'] = meta['slot_wait']
+    try:
+        import zamer_stadij
+        zamer_stadij.zapisat_ozhidanie(workdir, 'heavy-slot-walls', meta['slot_wait'])      # Z183-zamer2: очередь тяжёлых перед стенами
+    except Exception:  # noqa: BLE001
+        pass
     T['walls'] = time.time() - t1 - meta['slot_wait']
     t2 = time.time()
     stage('export')

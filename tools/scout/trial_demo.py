@@ -69,6 +69,19 @@ class TrialPathError(RuntimeError):
     pass
 
 
+def _zamer_ozhidanie(label: str, info) -> None:
+    """Z183-zamer2: сколько стояли в очереди тяжёлых — строкой `ozhidanie:heavy-slot-<стадия>` в zamer.jsonl задания (папка — `ZAMER_DIR`, её ставит `conveyor._stage`; нет — молча). Ничего не меняет в ходе стадии."""
+    try:
+        if os.environ.get('ZAMER_DIR'):
+            fp = os.path.abspath(os.path.join(HERE, '..', 'floorplan'))
+            if fp not in sys.path:
+                sys.path.append(fp)
+            import zamer_stadij
+            zamer_stadij.zapisat_ozhidanie_env('heavy-slot-' + '-'.join(str(label).split('-')[:2]), (info or {}).get('waited_s'))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @contextlib.contextmanager
 def machine_slot(label: str):
     """ТЯЖЁЛЫЙ ШАГ — ЧЕРЕЗ ОБЩУЮ ОЧЕРЕДЬ МАШИНЫ (`tools/ops/heavy_slot.py`): подбор и расстановка съедают память так же, как
@@ -78,6 +91,7 @@ def machine_slot(label: str):
         sys.path.insert(0, ops)
     import heavy_slot as HS
     with HS.heavy_slot(label, min_gb=SLOT_MIN_GB, timeout=SLOT_TIMEOUT_S, cmd=f'trial_demo {label}') as info:
+        _zamer_ozhidanie(label, info)
         yield info
 
 

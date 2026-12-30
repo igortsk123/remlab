@@ -10,6 +10,9 @@
   • `konveyer` — процессы конвейера (`pipeline`, `living`, `bedrooms`, `bundle-<n>-<метка>` — сборка версии тура с ракурсами): пишет `conveyor._stage` в `zamer.jsonl`;
   • `shagi`    — секунды шагов чтения плана (подписи, таблица, агент, толщина, проёмы…) из строки `[try_etazhi] время шагов: {…}` в `pipeline.log` (были и раньше; ВЛОЖЕНЫ в stage);
   • `zhurnal`  — старые задания без `zamer.jsonl`: строка `conveyor <id>: итог: …, время {…}` из ЖУРНАЛА ВОРКЕРА (`--zhurnal`) — living_s, bedrooms_s, v1_s, fon_s, total_s;
+  • `ozhidanie` — ОЖИДАНИЕ, не работа (Z183-zamer2): очередь тяжёлых `heavy-slot-agent` / `heavy-slot-walls` / `heavy-slot-trial-living|bedroom` (строки `ozhidanie:*` пишут try_etazhi, pipeline и
+                  `trial_demo.machine_slot` через `ZAMER_DIR`), ожидание фона (`ozhidanie_fona` из «времени шагов»), очередь задания на сервере (`--api`: queued → старт первой стадии);
+                  итог «работа / ожидание / всего» — строкой в конце таблицы и медианой по N заданиям;
   • `server`   — ответ `GET /api/trial/<id>` (`--api файл.json`): `stages=[{stage, at}]` — момент старта стадии на сервере, конец стадии = старт следующей.
 Доля — от общего времени задания: сумма по попыткам (для каждой папки `aN-…` — размах от первого начала до последнего конца её записей); разрыв без записей дольше PAUZA_FAZ_S (120 с — человек
 жмёт «Далее» между фазами komnaty и build в одной папке) в «всего» НЕ входит и показывается строкой «пауза … — не считается»; паузы между попытками тоже не считаются. Нет `zamer.jsonl` — от
@@ -42,9 +45,13 @@ PAPKA_POPYTKI = re.compile(r'^[aro]\d+-')                    # aN-ЧЧММСС (
 JID_POPYTKA = re.compile(r'^a\d+-\d{6}$')
 VREMYA_SHAGOV = re.compile(r'время шагов:\s*(\{.*\})\s*$')
 ITOG_ZHURNALA = re.compile(r'conveyor\s+(\S+):\s+итог:.*?время\s+(\{.*?\})')
-GRUPPY = ('stage', 'konveyer', 'shagi', 'zhurnal', 'server')
+GRUPPY = ('stage', 'konveyer', 'shagi', 'zhurnal', 'server', 'ozhidanie')
 GRUPPA_TEXT = {'stage': 'стадии воркера (смена `stage`)', 'konveyer': 'процессы конвейера', 'shagi': 'шаги чтения плана (pipeline.log, вложены в стадии)',
-               'zhurnal': 'итог конвейера из журнала воркера (старые задания)', 'server': 'стадии на сервере (GET /api/trial/<id>, старт → старт)'}
+               'zhurnal': 'итог конвейера из журнала воркера (старые задания)', 'server': 'стадии на сервере (GET /api/trial/<id>, старт → старт)',
+               'ozhidanie': 'ОЖИДАНИЕ (не работа): очередь тяжёлых, ждём фон, очередь задания на сервере'}
+# Z183-zamer2: шаги чтения плана из «время шагов», которые на самом деле ожидание (нет `ozhidanie:*` в zamer.jsonl — берём отсюда, старые задания тоже)
+OZHIDANIE_IZ_SHAGOV = {'slot_wait': 'heavy-slot (очередь тяжёлых)', 'ozhidanie_fona': 'фон (ждём мебель по ответу нейросети)'}
+OCHERED_SERVER = 'ochered-zadaniya (сервер: queued → старт)'
 
 
 # ── запись (зовут воркер и конвейер) ───────────────────────────────────────────────────────────────────────────────────
@@ -78,6 +85,25 @@ def _dopisat(papka, rec: dict) -> None:
         os.write(fd, data)
     finally:
         os.close(fd)
+
+
+def zapisat_ozhidanie(papka, chto: str, waited_s, konec: float | None = None) -> None:
+    """Z183-zamer2: ожидание, которое только что кончилось (очередь тяжёлых и т. п.): строка `ozhidanie:<что>` с началом = конец − waited_s. Меньше 0,05 с — не пишем (шум). Не бросает."""
+    try:
+        w = float(waited_s or 0.0)
+        if w < 0.05:
+            return
+        konec = time.time() if konec is None else float(konec)
+        zapisat(papka, f'ozhidanie:{chto}', konec - w, konec)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def zapisat_ozhidanie_env(chto: str, waited_s) -> None:
+    """То же для дочернего процесса конвейера: папка задания — из `ZAMER_DIR` (ставит `conveyor._stage`); нет переменной — ничего."""
+    d = os.environ.get('ZAMER_DIR')
+    if d:
+        zapisat_ozhidanie(d, chto, waited_s)
 
 
 # ── чтение ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -225,18 +251,25 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
     for r in recs:
         name = str(r['stadiya'])
         g, _, short = name.partition(':')
-        if g not in ('stage', 'konveyer') or not short:
+        if g not in ('stage', 'konveyer', 'ozhidanie') or not short:
             g, short = 'konveyer', name
         add(g, short, r['sek'])
         if r.get('otkryta'):
             otkrytye.append((f'{g}:{short}', r['sek']))
     obshchee = None
+    iz_zamera = False
     if recs:
         vsego, pauza_faz, pauza_popytok = razmah(recs)
         if any(isinstance(r.get('nachalo'), (int, float)) and isinstance(r.get('konec'), (int, float)) for r in recs):
             obshchee = vsego
-    for k, v in chitat_shagi(papka).items():
+            iz_zamera = True
+    shagi = chitat_shagi(papka)
+    for k, v in shagi.items():
         add('shagi', k, v)
+    for k, nm in OZHIDANIE_IZ_SHAGOV.items():                 # ожидание из «времени шагов»: слот — только если нет своих строк `ozhidanie:heavy-slot*` (иначе двойной счёт), фон — всегда
+        if shagi.get(k) and not (k == 'slot_wait' and any(g == 'ozhidanie' and n.startswith('heavy-slot') for g, n in stroki)):
+            add('ozhidanie', nm, shagi[k])
+    ochered = 0.0
     if zhurnal and not any(g == 'konveyer' for g, _ in stroki):          # старые задания: конвейер только строкой журнала воркера
         for k, v in chitat_zhurnal(zhurnal, os.path.basename(os.path.normpath(papka))).items():
             if k in NE_SHAGI:                                       # total_s — итог процесса, не слагаемое: идёт в «всего», а не строкой
@@ -247,13 +280,23 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
         rows, total = chitat_api(api)
         for name, sek in rows:
             add('server', name, sek)
+        if rows and rows[0][0] == 'queued' and rows[0][1] > 0:     # очередь задания на сервере: createdAt → старт первой стадии воркера
+            ochered = rows[0][1]
+            add('ozhidanie', OCHERED_SERVER, ochered)
         if obshchee is None:
             obshchee = total
+        elif iz_zamera and ochered:
+            obshchee = round(obshchee + ochered, 1)                # время воркера + очередь до него (в zamer.jsonl её нет: воркер createdAt не знает)
     if obshchee is None and zh_total:
         obshchee = zh_total
     if obshchee is None and any(g == 'stage' for g, _ in stroki):
         obshchee = round(sum(v for (g, _), v in stroki.items() if g == 'stage'), 1)
-    return {'imya': os.path.basename(os.path.normpath(papka)) or papka, 'obshchee': obshchee, 'stroki': stroki,
+    ozh = round(sum(v for (g, _), v in stroki.items() if g == 'ozhidanie'), 1)
+    itog = None
+    if obshchee:
+        ozh = min(ozh, obshchee)
+        itog = {'rabota': round(obshchee - ozh, 1), 'ozhidanie': ozh, 'vsego': obshchee}
+    return {'imya': os.path.basename(os.path.normpath(papka)) or papka, 'obshchee': obshchee, 'stroki': stroki, 'itog': itog,
             'pauza_faz': pauza_faz, 'pauza_popytok': pauza_popytok, 'otkrytye': otkrytye}
 
 
@@ -280,6 +323,9 @@ def tablica(s: dict) -> str:
             out.append(f'    {n:<{w}} | {v:>8.1f} | {_dolya(v, s["obshchee"]):>6}')
     if not any(x.startswith('  [') for x in out):
         out.append('  записей нет (ни zamer.jsonl, ни «время шагов» в pipeline.log)')
+    t = s.get('itog')
+    if t:
+        out.append(f'  ИТОГО: работа {t["rabota"]:.1f} с ({_dolya(t["rabota"], t["vsego"])}) / ожидание {t["ozhidanie"]:.1f} с ({_dolya(t["ozhidanie"], t["vsego"])}) / всего {t["vsego"]:.1f} с')
     return '\n'.join(out)
 
 
@@ -294,6 +340,11 @@ def mediana(svody: list) -> str:
                 dol.setdefault(key, []).append(100.0 * v / s['obshchee'])
     tot = [s['obshchee'] for s in svody if s['obshchee']]
     out = [f'Медиана по {len(svody)} заданиям' + (f': всего {statistics.median(tot):.1f} с (n={len(tot)})' if tot else '')]
+    it = [s['itog'] for s in svody if s.get('itog')]
+    if it:
+        m = {k: statistics.median(x[k] for x in it) for k in ('rabota', 'ozhidanie', 'vsego')}
+        dol = {k: statistics.median(100.0 * x[k] / x['vsego'] for x in it) for k in ('rabota', 'ozhidanie')}         # медиана ДОЛЕЙ по заданиям (медианы секунд в сумме доли не дают)
+        out.append(f'  ИТОГО (медиана, n={len(it)}): работа {m["rabota"]:.1f} с ({dol["rabota"]:.0f} %) / ожидание {m["ozhidanie"]:.1f} с ({dol["ozhidanie"]:.0f} %) / всего {m["vsego"]:.1f} с')
     for g in GRUPPY:
         rows = sorted(((n, vs) for (gg, n), vs in sek.items() if gg == g), key=lambda x: -statistics.median(x[1]))
         if not rows:
@@ -331,7 +382,7 @@ def main(argv=None) -> int:
             print(f'ошибка чтения: {e}', file=sys.stderr)
             return 2
     if a.json:
-        print(json.dumps([{'imya': s['imya'], 'obshchee': s['obshchee'], 'pauza_faz': s['pauza_faz'], 'pauza_popytok': s['pauza_popytok'], 'otkrytye': s['otkrytye'],
+        print(json.dumps([{'imya': s['imya'], 'obshchee': s['obshchee'], 'itog': s.get('itog'), 'pauza_faz': s['pauza_faz'], 'pauza_popytok': s['pauza_popytok'], 'otkrytye': s['otkrytye'],
                            'stroki': {f'{g}:{n}': v for (g, n), v in s['stroki'].items()}} for s in svody], ensure_ascii=False, indent=1))
         return 0
     for s in svody:

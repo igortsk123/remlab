@@ -138,7 +138,7 @@ class Conveyor:
         t_zamer, rc, why = time.time(), None, 'isklyuchenie'
         self._zamer_nachalo(name, t_zamer)
         try:
-            rc, why = self.w.run_child(cmd, self.wd / f'{name}.log', timeout, self.hb, env={**self._env(), 'TRIAL_STAGE_TIMEOUT_S': f'{timeout:g}'})
+            rc, why = self.w.run_child(cmd, self.wd / f'{name}.log', timeout, self.hb, env={**self._env(), 'TRIAL_STAGE_TIMEOUT_S': f'{timeout:g}', 'ZAMER_DIR': str(self.wd)})   # ZAMER_DIR — дочерний процесс пишет ожидание в папку задания (Z183-zamer2)
         finally:                                                      # исключение из run_child — строка всё равно пишется (З3, цикл 1)
             self._zamer(name, t_zamer, rc, why)
         if why in ('lost', 'stop'):
