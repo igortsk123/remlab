@@ -130,8 +130,9 @@ def foto_zhivoe(url: str, urlopen=None, timeout: int = 20) -> tuple[bool, str]:
     """Фото живое: первые 1024 байта отдаются (200/206), тип `image/*`, тело не пустое. → (да/нет, причина). Платного вызова нет — обычный GET магазина."""
     if not url:
         return False, 'нет адреса фото'
-    req = urllib.request.Request(url, headers={'Range': 'bytes=0-1023', 'User-Agent': 'remlab-proba'})
+    u = 'https:' + url if url.startswith('//') else url      # как боевой путь (golden_label._image_b64): фиды дают адрес без схемы («//imgng.gdeslon.ru/…») — Z1664, первый запуск упал на нём до вызовов
     try:
+        req = urllib.request.Request(u, headers={'Range': 'bytes=0-1023', 'User-Agent': 'remlab-proba'})
         with (urlopen or urllib.request.urlopen)(req, timeout=timeout) as r:
             kod = getattr(r, 'status', None) or r.getcode()
             tip = (r.headers.get('Content-Type') or '').lower()

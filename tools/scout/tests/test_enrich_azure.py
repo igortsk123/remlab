@@ -581,3 +581,16 @@ def test_itog_porog_8_iz_10_po_kazhdomu_polyu():
     assert any('ВЫПОЛНЕН' in x and 'не меньше 8 из 10' in x for x in PR.itog(stroki(8)))
     assert any('НЕ выполнен' in x for x in PR.itog(stroki(7)))      # 7 из 10 — мало; порог по каждому полю, не по среднему
     assert any('меньше 10 — вывод слабый' in x for x in PR.itog(stroki(5, 5)))
+
+
+def test_foto_zhivoe_adres_bez_skhemy_kak_v_boevom_puti_i_musor_ne_valit_probu():
+    """Z1664: первый запуск упал на «//imgng.gdeslon.ru/…» (ValueError: unknown url type) ДО вызовов Azure. Боевой путь (golden_label._image_b64) дописывает «https:»."""
+    zapr = []
+
+    def ok(req, timeout=0):
+        zapr.append(req.full_url)
+        return Foto()
+    assert PR.foto_zhivoe('//imgng.gdeslon.ru/commodities/1/big.jpg', ok) == (True, '')
+    assert zapr == ['https://imgng.gdeslon.ru/commodities/1/big.jpg']
+    assert PR.foto_zhivoe('не адрес', ok) == (False, 'фото не открывается: ValueError')      # мусор — пропуск товара, не падение пробы
+    assert len(zapr) == 1
