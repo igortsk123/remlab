@@ -348,6 +348,91 @@ def otkat_posterov(s, vyvod=print) -> int:
     return 0
 
 
+# ───────────────────────── сценарии: строки партий стенда ─────────────────────────
+# Страница /lab/mesh-audit номер партии берёт из НУМЕРАЦИИ карточек реестра (20 на страницу, 200 на партию), а «на сервере» считает по `mesh_audit_batches.batch` активной партии
+# (`MeshAuditBatchBar.isServed`). На стенде реестр — только карточки партии 3 (≈200) → это «партия 1 из 1», а активная строка помечена «партия 3» → плашка «3D-моделей этой партии
+# на сервере нет» (хотя у карточек модели есть — по sku). Поэтому активной строке стенда ставим номер 1. Висящая `requested` («Партия 1 готовится») — публикатора на стенде нет: гасим (`failed`).
+
+NOMER_STEND = 1
+SQL_PARTII = "select concat_ws('#', id, batch, token, status, coalesce(error, '-')) from mesh_audit_batches order by id"
+
+
+def razobrat_partii(text: str) -> list[dict]:
+    out = []
+    for ln in text.splitlines():
+        if not ln.strip():
+            continue
+        p = ln.split("#", 4)
+        if len(p) != 5 or not p[0].isdigit() or not p[1].isdigit() or not M.token_ok(p[2]):
+            raise Otkaz(f"не разобрал строку партии стенда: {ln[:80]!r}")
+        out.append({"id": int(p[0]), "batch": int(p[1]), "token": p[2], "status": p[3], "error": p[4]})
+    return out
+
+
+def sql_partiya(token: str, nomer: int) -> str:
+    if not M.token_ok(token) or not isinstance(nomer, int) or not 1 <= nomer <= 99:
+        raise ValueError("sql_partiya: токен/номер")
+    return ("begin;\n"
+            "update mesh_audit_batches set status = 'failed', error = 'стенд: публикатора нет', updated_at = now() where status in ('requested', 'uploading', 'verifying');\n"
+            f"update mesh_audit_batches set batch = {nomer}, updated_at = now() where token = '{token}' and status = 'active';\n"
+            "commit;\n")
+
+
+def sql_partiya_nazad(token: str, nomer: int) -> str:
+    if not M.token_ok(token) or not isinstance(nomer, int) or not 1 <= nomer <= 99:
+        raise ValueError("sql_partiya_nazad: токен/номер")
+    return f"update mesh_audit_batches set batch = {nomer}, updated_at = now() where token = '{token}' and status = 'active';\n"
+
+
+def _aktivnaya_stenda(s) -> dict:
+    rows = razobrat_partii(s.psql(SQL_PARTII))
+    act = [r for r in rows if r["status"] == "active"]
+    if len(act) != 1:
+        raise Otkaz(f"в базе стенда активных партий {len(act)} (нужна ровно одна) — сперва лист моделей")
+    return act[0]
+
+
+def _opisat_partii(rows: list[dict], vyvod) -> None:
+    for r in rows:
+        vyvod(f"  id {r['id']}: партия {r['batch']}, токен {r['token']}, статус {r['status']}" + ("" if r["error"] == "-" else f", ошибка: {r['error'][:60]}"))
+
+
+def proba_partii(s, vyvod=print) -> int:
+    rows = razobrat_partii(s.psql(SQL_PARTII))
+    vyvod(f"партий в базе стенда: {len(rows)}")
+    _opisat_partii(rows, vyvod)
+    a = _aktivnaya_stenda(s)
+    visit = [r for r in rows if r["status"] in ("requested", "uploading", "verifying")]
+    n_items = _stend_count(s, "mesh_audit_items")
+    vyvod(f"карточек в реестре стенда: {n_items} → страниц {max(1, -(-n_items // 20))}, партий по нумерации {max(1, -(-n_items // 200))}")
+    vyvod(f"будет: активная {a['token']} партия {a['batch']} → {NOMER_STEND}; висящих requested/uploading/verifying → failed: {len(visit)}")
+    vyvod("ПРОБА: ничего не записано")
+    return 0
+
+
+def vypolnit_partii(s, vyvod=print) -> int:
+    a = _aktivnaya_stenda(s)
+    s.psql(sql_partiya(a["token"], NOMER_STEND))
+    rows = razobrat_partii(s.psql(SQL_PARTII))
+    now = [r for r in rows if r["token"] == a["token"]][0]
+    if now["batch"] != NOMER_STEND or now["status"] != "active":
+        raise Otkaz(f"после записи партия {a['token']}: {now}")
+    left = [r for r in rows if r["status"] in ("requested", "uploading", "verifying")]
+    if left:
+        raise Otkaz(f"после записи остались висящие партии: {left}")
+    vyvod(f"партия {a['token']}: номер {a['batch']} → {NOMER_STEND}, висящие погашены")
+    _opisat_partii(rows, vyvod)
+    vyvod(f"ГОТОВО: партии. Откат: partiya otkat --nomer {a['batch']} (погашенные requested не возвращаются — они мусор)")
+    return 0
+
+
+def otkat_partii(s, nomer: int, vyvod=print) -> int:
+    a = _aktivnaya_stenda(s)
+    s.psql(sql_partiya_nazad(a["token"], nomer))
+    vyvod(f"партия {a['token']}: номер {a['batch']} → {nomer}")
+    return 0
+
+
 # ───────────────────────── самопроверка ─────────────────────────
 
 def _selftest() -> int:
@@ -373,6 +458,8 @@ def _selftest() -> int:
     chk(imena_postera("posters", ["/test/mesh-audit/posters/a-1.png", "/test/mesh-audit/posters/../x.png", "/test/mesh-audit/posters-hd/a.png", "https://h/test/mesh-audit/posters/b.webp", ""])
         == (["a-1.png", "b.webp"], 2), "имена постеров")
     chk(deletable_postery("/s/test/mesh-audit/posters", "/s") and not deletable_postery("/s/test/mesh-audit", "/s") and not deletable_postery("/s/test/mesh-audit/releases", "/s"), "deletable")
+    chk("failed" in sql_partiya(T, 1) and f"token = '{T}'" in sql_partiya(T, 1) and "delete" not in sql_partiya(T, 1), "sql партии")
+    chk(razobrat_partii(f"1#3#{T}#active#-\n2#1#fedcba9876543210#requested#-\n")[1]["status"] == "requested", "разбор партий")
     print("selftest: " + ("ОК" if not bad else f"ОШИБКИ: {bad}"))
     return 0 if not bad else 1
 
@@ -381,9 +468,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="grupa")
-    for nm in ("tablicy", "postery"):
+    for nm in ("tablicy", "postery", "partiya"):
         p = sub.add_parser(nm)
         p.add_argument("rezhim", choices=("proba", "vypolnit", "otkat"))
+        p.add_argument("--nomer", type=int, default=3, help="для partiya otkat: прежний номер партии")
         p.add_argument("--token")
         p.add_argument("--tolko-prod", action="store_true")
         p.add_argument("--zameni", action="store_true")
@@ -395,6 +483,8 @@ def main(argv=None) -> int:
         ap.error("нужно: tablicy|postery proba|vypolnit|otkat или --selftest")
     try:
         s = SredaD()
+        if a.grupa == "partiya":
+            return proba_partii(s) if a.rezhim == "proba" else vypolnit_partii(s) if a.rezhim == "vypolnit" else otkat_partii(s, a.nomer)
         if a.grupa == "tablicy":
             return proba_tablic(s, a.token, a.tolko_prod, a.bez_tekstov) if a.rezhim == "proba" else vypolnit_tablic(s, a.token, a.zameni, a.bez_tekstov) if a.rezhim == "vypolnit" else otkat_tablic(s)
         return proba_posterov(s, a.token, a.tolko_prod) if a.rezhim == "proba" else vypolnit_posterov(s, a.token) if a.rezhim == "vypolnit" else otkat_posterov(s)

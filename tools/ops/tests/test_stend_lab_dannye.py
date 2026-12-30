@@ -190,3 +190,25 @@ def test_prod_whitelist_rejects_everything_else():
 def test_sql_vstavit_refuses_end_of_copy_marker_in_data():
     with pytest.raises(M.Otkaz):
         D.sql_vstavit([("mesh_audit_notes", ["id", "body"], "1\tx\n\\.\n2\ty\n")], False)
+
+
+def test_partiya_proba_writes_nothing_and_vypolnit_one_transaction():
+    s = Fake()
+    state = {"rows": [f"1#3#{TOK}#active#-", "2#1#fedcba9876543210#requested#-"]}
+    orig = s.psql
+
+    def psql(sql):
+        if sql == D.SQL_PARTII:
+            return "\n".join(state["rows"]) + "\n"
+        if sql == "select count(*) from mesh_audit_items":
+            return "200\n"
+        if sql.startswith("begin;") and "failed" in sql:
+            state["rows"] = [f"1#1#{TOK}#active#-", "2#1#fedcba9876543210#failed#x"]
+            s.sql.append(sql)
+            return ""
+        return orig(sql)
+    s.psql = psql
+    rc, out = run(D.proba_partii, s)
+    assert rc == 0 and "партия 3 → 1" in out and "failed: 1" in out and s.sql == []
+    rc, out = run(D.vypolnit_partii, s)
+    assert rc == 0 and len(s.sql) == 1 and s.sql[0].count("begin;") == 1 and "delete" not in s.sql[0] and "номер 3 → 1" in out
