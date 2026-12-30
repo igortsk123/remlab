@@ -1736,3 +1736,61 @@ def test_gate_off_nastoyashchij_caddy_bez_klyucha(caddy_bez_klyucha):
 def test_gate_on_po_umolchaniyu_nastoyashchij_caddy_ne_pomenyalsya(caddy):
     st, h, _ = caddy.ask("GET", "/try")
     assert st == 403 and "x-test-gate" not in h
+
+
+# ── Z177-n54щ: страницы проверки конвейера (/lab/*) на стенде идут к приложению; в боевом файле их нет ──────────────────────────────────────────────────
+LAB_OTKRYTO = ["/lab/mesh-audit", "/lab/mesh-check", "/lab/cutout-check", "/lab/z44-nekorrektnye", "/lab/mesh-audit/x",
+               "/api/lab/mesh-audit/marks", "/api/lab/cutout-check/marks", "/api/lab/mesh-review/tasks", "/api/lab/z44-nekorrektnye/1"]
+LAB_ZAKRYTO = ["/lab", "/lab/", "/lab/mesh-review", "/lab/mesh-auditX", "/api/lab/count", "/api/lab/review", "/api/lab/demo-modeli/marks", "/api/lab/mesh-auditX/x", "/api/lab"]
+
+
+def test_render_lab_proverka_only_in_stand_file_before_catch_all():
+    prod = (ROOT / "caddy" / "Caddyfile.rem-lab").read_text(encoding="utf-8")
+    assert "lab_proverka" not in prod and "/lab/mesh-audit" not in "\n".join(l for l in prod.splitlines() if not l.lstrip().startswith("#")), "боевой файл не тронут"
+    out = R.render()
+    assert out.count("\n\t@lab_proverka {\n") == 1 and "handle @lab_proverka {" in out
+    assert R.LAB_STEND + R.KONEC_BLOKA in out and out.rindex(R.KONEC_BLOKA) > out.index("handle @lab_proverka"), "сразу перед последним «всё остальное — закрыто»"
+    assert out.index("import test_gate") < out.index("@lab_proverka"), "после ворот (ворота — сниппет сайта)"
+    m = re.search(r"@lab_proverka \{\n\t\tpath ([^\n]+)\n\t\tnot header Next-Action \*\n\t\}", out)
+    assert m, "матчер: пути и запрет серверных действий"
+    paths = m.group(1).split()
+    for p in ("/lab", "/lab/", "/api/lab/count", "/api/lab/review", "/api/lab/*", "/lab/*", "/api/lab/demo-modeli/*", "/lab/mesh-review", "/lab/mesh-review/*"):
+        assert p not in paths, f"не открываем: {p}"
+    assert all(re.fullmatch(r"/(api/)?lab/(mesh-audit|mesh-check|cutout-check|mesh-review|z44-nekorrektnye)(/\*)?", p) for p in paths), paths
+
+
+def test_render_without_lab_block_if_prod_catch_all_changes(monkeypatch):
+    # если боевой файл поменяет последний обработчик, рендер падает с понятным текстом, а не молча теряет «закрыто»
+    monkeypatch.setattr(R, "KONEC_BLOKA", "\thandle {\n\t\trespond \"нет такого\" 404\n\t}\n")
+    with pytest.raises(AssertionError, match="последнего"):
+        R.render()
+
+
+@needs_caddy
+def test_lab_proverka_reaches_app_behind_gate_only(caddy):
+    for p in LAB_OTKRYTO:
+        st, _, body = caddy.ask("GET", p)
+        assert st == 403 and "UP:" not in body, f"без ссылки закрыто: {p}"
+        st, _, body = caddy.ask("GET", p, headers=COOKIE)
+        assert st == 200 and body.startswith(f"UP:app GET {p}"), f"со ссылкой доходит до приложения: {p} ({st})"
+    st, _, body = caddy.ask("POST", "/api/lab/mesh-audit/decisions", headers=COOKIE, body=b"{}")
+    assert st == 200 and body.startswith("UP:app POST /api/lab/mesh-audit/decisions")
+    for p in LAB_ZAKRYTO:
+        st, _, body = caddy.ask("GET", p, headers=COOKIE)
+        assert st == 404 and "UP:" not in body, f"остаётся закрытым: {p} ({st})"
+    st, _, body = caddy.ask("POST", "/lab/mesh-audit", headers={**COOKIE, "Next-Action": "a" * 40}, body=b"{}")
+    assert st == 404 and "UP:" not in body, "серверные действия не пускаем"
+
+
+@needs_caddy
+def test_lab_proverka_gate_off_reaches_app_without_key_closed_stays_closed(caddy_bez_klyucha):
+    # режим TEST_GATE=off (a10, Z177-n88) × пропуск /lab* (Z177-n54щ): работают вместе, независимо
+    c = caddy_bez_klyucha
+    for p in LAB_OTKRYTO:
+        st, _, body = c.ask("GET", p)
+        assert st == 200 and body.startswith(f"UP:app GET {p}"), f"без ключа доходит до приложения: {p} ({st})"
+    for p in LAB_ZAKRYTO:
+        st, _, body = c.ask("GET", p)
+        assert st == 404 and "UP:" not in body, f"остаётся закрытым и при gate=off: {p} ({st})"
+    st, _, body = c.ask("POST", "/lab/mesh-audit", headers={"Next-Action": "a" * 40}, body=b"{}")
+    assert st == 404 and "UP:" not in body, "серверные действия не пускаем и при gate=off"

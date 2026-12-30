@@ -16,6 +16,9 @@
      «Нет доступа» (сайт открыт тому, кто дошёл до порта; порт закрыт ufw до адресов владельца), CSP, 421 на чужой Host и всё остальное — как есть; в ответах заголовок
      `X-Test-Gate: off` (по нему e2e/stend/zakryto.pk.ts знает, что 403 без ссылки ждать не надо). Значение: `--gate`, иначе env TEST_GATE, иначе ключ TEST_GATE в
      `$TEST_ENV_DIR/stend.env` (читается ТОЛЬКО этот ключ); всё, кроме точного `off`, — `on` (отказ в сторону закрытого). Функция `render()` чистая: по умолчанию `on`.
+  9. страницы проверки конвейера (Z177-n54щ): `/lab/{mesh-audit,mesh-check,cutout-check,z44-nekorrektnye}` и их ручки `/api/lab/{mesh-audit,cutout-check,mesh-review,z44-nekorrektnye}/*` идут к приложению
+     (на проде и в боевом файле они — 404, Д2). Без этого флаг `LAB_OPEN_FOR_ADMIN=1` (открывает их вошедшему админу) на стенде ничего бы не открыл. Само приложение по-прежнему решает, кого пускать
+     (`reviewerOk`: админ при флаге или кука проверяющего; машинные ручки — Bearer); публичные `/api/lab/count`, `/api/lab/review` и страница `/lab` остаются 404. Боевой `caddy/Caddyfile.rem-lab` не тронут.
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -64,6 +67,26 @@ STARYJ_TRY = (
 )
 
 # ворота личной ссылки (А6, Г1): ключ в адресе → кука → редирект без ключа; без куки — 403 на всё; срок — {$TEST_ACCESS_EXPIRES} (секунды Unix)
+# Последний обработчик основного имени в боевом файле: «всё остальное — закрыто»
+KONEC_BLOKA = "\thandle {\n\t\trespond \"Не найдено\" 404\n\t}\n"
+
+# Страницы проверки конвейера на стенде (Z177-n54щ): те четыре страницы, куда ведут пункты «Каталога» меню «Админ», и ручки, которые эти страницы зовут. Не открываем: `/lab`, `/api/lab/count`,
+# `/api/lab/review`, `/api/lab/demo-modeli/*`, `/lab/mesh-review` (вход ключом). `Next-Action` не пускаем — серверных действий у страниц нет.
+LAB_STEND = """\t# проверка конвейера (только стенд, Z177-n54щ): решает приложение (`reviewerOk`), здесь — только дорога до него
+\t@lab_proverka {
+\t\tpath /lab/mesh-audit /lab/mesh-audit/* /lab/mesh-check /lab/mesh-check/* /lab/cutout-check /lab/cutout-check/* /lab/z44-nekorrektnye /lab/z44-nekorrektnye/* /api/lab/mesh-audit/* /api/lab/cutout-check/* /api/lab/mesh-review/* /api/lab/z44-nekorrektnye/*
+\t\tnot header Next-Action *
+\t}
+\thandle @lab_proverka {
+\t\trequest_body {
+\t\t\tmax_size 1MB
+\t\t}
+\t\treverse_proxy remlab-app:3000 {
+\t\t\timport retry_restart
+\t\t}
+\t}
+"""
+
 GATE = """(test_gate) {
 	@gate_link {
 		query k={$TEST_ACCESS_TOKEN}
@@ -153,6 +176,9 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     # `redir` исполняется раньше любых `handle` и открыл бы корень мимо ворот: делаем его обычным обработчиком — после ворот
     assert "\tredir / /try 302\n" in body, "в блоке основного имени нет `redir / /try 302` — проверить Д1"
     body = body.replace("\tredir / /try 302\n", "\t@kornevoj path /\n\thandle @kornevoj {\n\t\tredir * /try 302\n\t}\n")
+    # страницы проверки конвейера — только на стенде (Z177-n54щ): ПЕРЕД последним «всё остальное — закрыто»; в боевом файле их нет
+    assert body.count(KONEC_BLOKA) == 1, "в блоке основного имени нет единственного последнего `handle { respond 404 }` — проверить Д1"
+    body = body.replace(KONEC_BLOKA, LAB_STEND + KONEC_BLOKA)
     pat = r"reverse_proxy draft:8099 \{\n\t+import retry_restart\n\t+\}"
     body = re.sub(pat, "import draft_stub", body)
     sn, n = [], 0
