@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import type { CheckFilter } from "@/lib/mesh-audit/repo-check";
-import type { SectionCount } from "@/lib/mesh-audit/sections";
+import { allCount, type SectionCount } from "@/lib/mesh-audit/sections";
 
 export function checkHref(s: string, f: CheckFilter, p = 1): string {
   return `?s=${s}${f === "all" ? "" : `&f=${f}`}${p > 1 ? `&p=${p}` : ""}`;
@@ -15,7 +15,7 @@ const FILTERS: readonly [CheckFilter, string][] = [
   ["bad", "брак"],
 ];
 
-export function MeshCheckTop({ counts }: { counts: readonly SectionCount[] }) {
+export function MeshCheckTop({ counts, seen, total: all }: { counts: readonly SectionCount[]; seen?: number; total?: number }) {
   const total = counts.reduce((a, c) => a + c.total, 0);
   const checked = counts.reduce((a, c) => a + c.checked, 0);
   const pct = total ? Math.round((checked / total) * 100) : 0;
@@ -25,6 +25,7 @@ export function MeshCheckTop({ counts }: { counts: readonly SectionCount[] }) {
         <h1 className="text-lg font-semibold text-primary">Проверка мешей</h1>
         <span className="text-sm text-tertiary">
           проверено {checked} из {total} · {pct} %
+          {seen !== undefined && <span data-testid="mesh-seen"> · просмотрено {seen} из {all ?? total}</span>}
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-tertiary" aria-hidden="true">
@@ -37,7 +38,7 @@ export function MeshCheckTop({ counts }: { counts: readonly SectionCount[] }) {
 export function MeshCheckTabs({ counts, section }: { counts: readonly SectionCount[]; section: string }) {
   return (
     <nav aria-label="Разделы" style={{ top: "var(--site-header-h, 56px)" }} className="sticky z-10 -mx-4 flex gap-1.5 overflow-x-auto bg-secondary px-4 py-2 lg:flex-wrap lg:overflow-visible">
-      {counts.map((c) => {
+      {[allCount(counts), ...counts].map((c) => {
         const on = c.key === section;
         const done = c.checked === c.total;
         return (

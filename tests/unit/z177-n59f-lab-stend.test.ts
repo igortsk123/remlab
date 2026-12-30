@@ -57,8 +57,8 @@ describe("доступ /lab/* (reviewerOk)", () => {
 
 describe("меню: подсказка про ключ проверяющего", () => {
   const items = (labOpen?: boolean) => adminSectionsFor({ labOpen }).find((s) => s.title === "Каталог")!.items.filter((i) => i.href.startsWith("/lab/"));
-  it("по умолчанию (прод) — подсказка у всех трёх", () => {
-    expect(items()).toHaveLength(3);
+  it("по умолчанию (прод) — подсказка у обеих (Приёмка мешей слита в Проверку, Z177-q32)", () => {
+    expect(items()).toHaveLength(2);
     for (const i of items()) expect(i.hint).toBe("откроется с вашим ключом проверяющего");
     expect(katalogExternalFor()).toBe(KATALOG_EXTERNAL);
   });

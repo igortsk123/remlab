@@ -3,7 +3,7 @@
 
 import type { ComponentType, SVGProps } from "react";
 import type { Perm } from "@/lib/access/roles";
-import { BookOpen01, Building07, CheckVerified02, ClockRewind, CodeSnippet02, Cube01, Eye, File05, Key01, List, Repeat01, Scissors01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
+import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Cube01, Eye, File05, Key01, List, Repeat01, Scissors01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = {
@@ -61,7 +61,6 @@ export const isActive = (pathname: string, href: string): boolean => pathname ==
 /** Страницы конвейера со своим входом: ссылки в новой вкладке (c2 №3, правка 8 по сверке c3); единый вход — позже. */
 const KEY_HINT = "откроется с вашим ключом проверяющего";
 export const KATALOG_EXTERNAL: MenuItem[] = [
-  { href: "/lab/mesh-audit", label: "Приёмка мешей", icon: CheckVerified02, external: true, hint: KEY_HINT },
   { href: "/lab/mesh-check", label: "Проверка мешей", icon: Cube01, external: true, hint: KEY_HINT },
   { href: "/lab/cutout-check", label: "Проверка вырезок", icon: Scissors01, external: true, hint: KEY_HINT },
 ];

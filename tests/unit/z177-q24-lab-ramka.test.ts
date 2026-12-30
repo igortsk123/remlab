@@ -27,7 +27,7 @@ import { SiteChrome } from "@/components/SiteChrome";
 
 (globalThis as { React?: unknown }).React = React; // JSX компонентов в vitest — классический (React.createElement)
 const read = (p: string) => readFileSync(p, "utf8");
-const STRANICY = ["mesh-audit", "mesh-check", "cutout-check"] as const;
+const STRANICY = ["mesh-check", "cutout-check"] as const; // mesh-audit с Z177-q32 — переход на mesh-check (страницы входа там нет)
 
 beforeEach(() => {
   jar.reviewer = undefined;
@@ -122,7 +122,7 @@ describe("корень страниц (LabKoren): один <main> на стра�
     expect(LAB_RAMKA_CSS).toContain("@media (min-width:768px){[data-lab-koren] h1,[data-lab-koren] h1>span:first-child{font-size:var(--text-display-sm)");
   });
   it("страницы и доски рисуют корень через LabKoren, своего <main> под данными нет", () => {
-    for (const f of ["app/lab/mesh-audit/page.tsx", "components/lab/MeshCheckBoard.tsx", "components/lab/CutoutCheckBoard.tsx"]) {
+    for (const f of ["components/lab/MeshCheckBoard.tsx", "components/lab/CutoutCheckBoard.tsx"]) {
       const s = read(f);
       expect(s, f).toContain("<LabKoren className=");
       expect(s, f).not.toContain("<main className=\"mx-auto flex max-w-6xl");
@@ -135,7 +135,7 @@ describe("корень страниц (LabKoren): один <main> на стра�
 describe("меню и полоса телефона", () => {
   const katalog = (labOpen: boolean) => adminSectionsFor({ labOpen }).find((s) => s.title === "Каталог")!.items;
   it("с флагом: «Каталог» = Магазины + три страницы, обычные ссылки внутри Админа", () => {
-    expect(katalog(true).map((i) => i.label)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
+    expect(katalog(true).map((i) => i.label)).toEqual(["Магазины", "Проверка мешей", "Проверка вырезок"]);
     for (const i of katalogExternalFor(true)) expect([i.external, i.hint, i.lab]).toEqual([undefined, undefined, true]);
   });
   it("без флага (прод): новая вкладка и подсказка про ключ — как было", () => {
@@ -151,7 +151,7 @@ describe("меню и полоса телефона", () => {
     nav.path = "/lab/mesh-check";
     const html = shell(LAB_RAMKA_STRIP);
     expect(strip(html)).toContain(">Каталог:</span>");
-    expect(chips(html)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
+    expect(chips(html)).toEqual(["Магазины", "Проверка мешей", "Проверка вырезок"]);
     expect(strip(html)).toMatch(/aria-current="page"[^>]*>Проверка мешей</);
     // в боковом меню ПК пункт тоже подсвечен и открывается в той же вкладке
     const side = html.slice(html.indexOf('aria-label="Разделы кабинета"'));
@@ -165,7 +165,7 @@ describe("меню и полоса телефона", () => {
     expect(strip(html)).not.toContain("Каталог:");
     expect(chips(html)).toContain("Партнёры");
     expect(chips(html)).toContain("Магазины");
-    for (const l of ["Приёмка мешей", "Проверка мешей", "Проверка вырезок"]) expect(chips(html)).not.toContain(l);
+    for (const l of ["Проверка мешей", "Проверка вырезок"]) expect(chips(html)).not.toContain(l);
   });
   it("элемент рамки — React-элемент, а не строка (страница рендерится внутри)", async () => {
     vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");

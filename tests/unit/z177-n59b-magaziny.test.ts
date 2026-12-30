@@ -41,14 +41,14 @@ describe("меню «Админ»: Каталог → Магазины", () => {
   it("секции: «Админ», «Каталог» (Магазины + три страницы конвейера), справка; все пункты на месте, без повторов", () => {
     const s = adminSectionsFor();
     expect(s.map((x) => x.title)).toEqual(["Админ", "Каталог", undefined]);
-    expect(s[1]?.items.map((i) => i.label)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
+    expect(s[1]?.items.map((i) => i.label)).toEqual(["Магазины", "Проверка мешей", "Проверка вырезок"]);
     const flat = s.flatMap((x) => x.items.map((i) => i.href));
     expect(flat.sort()).toEqual([...adminItemsFor().map((i) => i.href), ...KATALOG_EXTERNAL.map((i) => i.href)].sort());
     expect(new Set(flat).size).toBe(flat.length);
     expect(adminSectionsFor({ apiProverka: true }).flatMap((x) => x.items).map((i) => i.href)).toContain("/lk/api-proverka");   // по адресу, не по подписи: подпись пункта меняют (n67б: «Проверка подключения»)
   });
   it("три страницы конвейера: адреса /lab/*, новая вкладка, подпись про ключ проверяющего; не встроены", () => {
-    expect(KATALOG_EXTERNAL.map((i) => i.href)).toEqual(["/lab/mesh-audit", "/lab/mesh-check", "/lab/cutout-check"]);
+    expect(KATALOG_EXTERNAL.map((i) => i.href)).toEqual(["/lab/mesh-check", "/lab/cutout-check"]);
     for (const i of KATALOG_EXTERNAL) {
       expect(i.external).toBe(true);
       expect(i.hint).toBe("откроется с вашим ключом проверяющего");

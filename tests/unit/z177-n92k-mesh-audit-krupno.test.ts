@@ -18,7 +18,7 @@ const html = (modelUrl: string | null, o: Partial<AuditItemView> = {}): string =
 
 describe("Z177-n92к: /lab/mesh-audit — один меш в ряд, крупно, крутится", () => {
   it("страница: одна колонка на всех ширинах (нет sm:grid-cols-2 / lg:grid-cols-4)", () => {
-    const src = readFileSync("app/lab/mesh-audit/page.tsx", "utf8");
+    const src = readFileSync("components/lab/MeshCheckBoard.tsx", "utf8"); // Z177-q32: список — на единой странице
     expect(src).toContain('grid grid-cols-1 gap-6');
     expect(src).not.toMatch(/sm:grid-cols-2|lg:grid-cols-4|md:grid-cols-/);
   });

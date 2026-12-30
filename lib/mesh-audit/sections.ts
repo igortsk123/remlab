@@ -26,6 +26,9 @@ export const SECTIONS: readonly Section[] = [
 ];
 
 export const OTHER_SECTION = "other";
+/** Z177-q32: сплошной список по номеру #N (бывшая страница «Приёмка мешей»): раздел без фильтра по роли, ссылки /lab/mesh-audit?page=N ведут сюда. */
+export const ALL_SECTION = "all";
+export const ALL_TITLE = "Все товары";
 
 const BY_ROLE: ReadonlyMap<string, string> = new Map(SECTIONS.flatMap((s) => s.roles.map((r) => [r, s.key] as const)));
 
@@ -35,6 +38,7 @@ export function sectionOf(role: string | null | undefined): string {
 
 /** Роли раздела для SQL-фильтра; у «Без типа» — null: фильтр «роль не из известных или пустая». */
 export function rolesOf(key: string): readonly string[] | null {
+  if (key === ALL_SECTION) return null;
   const s = SECTIONS.find((x) => x.key === key);
   return !s || s.key === OTHER_SECTION ? null : s.roles;
 }
@@ -43,6 +47,11 @@ export const KNOWN_ROLES: readonly string[] = SECTIONS.flatMap((s) => s.roles);
 
 export function sectionByKey(key: string | undefined): Section | undefined {
   return SECTIONS.find((s) => s.key === key);
+}
+
+/** Раздел из ?s=: известный тип товара (если в нём есть карточки) или «все товары». */
+export function validSection(key: string | undefined, counts: readonly SectionCount[]): string | undefined {
+  return key === ALL_SECTION || (sectionByKey(key) && counts.some((c) => c.key === key)) ? key : undefined;
 }
 
 export interface SectionCount {
@@ -63,6 +72,11 @@ export function countSections(rows: readonly { role: string | null; checked: boo
     acc.set(k, a);
   }
   return SECTIONS.filter((s) => acc.has(s.key)).map((s) => ({ key: s.key, title: s.title, ...acc.get(s.key)! }));
+}
+
+/** Строка «Все товары» над разделами: сумма по всем типам. */
+export function allCount(counts: readonly SectionCount[]): SectionCount {
+  return { key: ALL_SECTION, title: ALL_TITLE, total: counts.reduce((a, c) => a + c.total, 0), checked: counts.reduce((a, c) => a + c.checked, 0) };
 }
 
 /** Куда открыть страницу без выбора: первый раздел, где есть непроверенные («продолжить с места»); всё проверено — первый. */

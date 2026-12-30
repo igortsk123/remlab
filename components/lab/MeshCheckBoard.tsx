@@ -4,10 +4,10 @@
 // счётчики живут в состоянии вкладки: нажатие сразу меняет «проверено N из M», без перезагрузки страницы.
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { isChecked } from "@/lib/mesh-audit/marks";
 import type { CheckFilter } from "@/lib/mesh-audit/repo-check";
-import type { SectionCount } from "@/lib/mesh-audit/sections";
+import { ALL_SECTION, allCount, sectionOf, type SectionCount } from "@/lib/mesh-audit/sections";
 import type { AuditItemView } from "@/lib/mesh-audit/types";
 import { MeshCheckCard, type ZoomWhich } from "./MeshCheckCard";
 import { checkHref, MeshCheckFilter, MeshCheckTabs, MeshCheckTop } from "./MeshCheckNav";
@@ -22,6 +22,13 @@ interface Props {
   page: number;
   pages: number;
   modelUrls: Record<number, string | null>;
+  /** Номер первой карточки страницы в её списке («#N»): (страница − 1) × 20 + 1. */
+  firstRank: number;
+  /** «Просмотрено X» (страница открыта → карточки помечены, решение 05.09) и «всего»; без них цифра не показывается. */
+  seen?: number;
+  seenTotal?: number;
+  /** Плашка партии 3D (только в разделе «Все товары»: партия = 10 страниц сплошного списка) или подсказка в разделах. */
+  batchBar?: ReactNode;
 }
 
 const EMPTY: Record<CheckFilter, string> = {
@@ -30,7 +37,7 @@ const EMPTY: Record<CheckFilter, string> = {
   bad: "Брака в этом разделе нет.",
 };
 
-export function MeshCheckBoard({ items: initial, counts: initialCounts, section, filter, page, pages, modelUrls }: Props) {
+export function MeshCheckBoard({ items: initial, counts: initialCounts, section, filter, page, pages, modelUrls, firstRank, seen, seenTotal, batchBar }: Props) {
   const [items, setItems] = useState(initial);
   const [counts, setCounts] = useState(initialCounts);
   const [zoom, setZoom] = useState<{ i: number; which: ZoomWhich } | null>(null);
@@ -39,10 +46,12 @@ export function MeshCheckBoard({ items: initial, counts: initialCounts, section,
     (it: AuditItemView) => {
       const old = items.find((x) => x.id === it.id);
       const d = old ? Number(isChecked(it)) - Number(isChecked(old)) : 0;
-      if (d) setCounts((cs) => cs.map((c) => (c.key === section ? { ...c, checked: c.checked + d } : c)));
+      // счётчик — у раздела карточки по её роли (в «Все товары» карточки разных типов)
+      const key = sectionOf(it.role);
+      if (d) setCounts((cs) => cs.map((c) => (c.key === key ? { ...c, checked: c.checked + d } : c)));
       setItems((prev) => prev.map((x) => (x.id === it.id ? it : x)));
     },
-    [items, section],
+    [items],
   );
   const onNav = useCallback((step: -1 | 1) => setZoom((z) => (z ? { ...z, i: Math.min(items.length - 1, Math.max(0, z.i + step)) } : z)), [items.length]);
   const onClose = useCallback(() => setZoom(null), []);
@@ -50,15 +59,23 @@ export function MeshCheckBoard({ items: initial, counts: initialCounts, section,
 
   return (
     <LabKoren className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5">
-      <MeshCheckTop counts={counts} />
+      <MeshCheckTop counts={counts} seen={seen} total={seenTotal} />
       <MeshCheckTabs counts={counts} section={section} />
-      <MeshCheckFilter count={counts.find((c) => c.key === section)} section={section} filter={filter} />
+      <MeshCheckFilter count={section === ALL_SECTION ? allCount(counts) : counts.find((c) => c.key === section)} section={section} filter={filter} />
+      {batchBar}
       {items.length === 0 ? (
         <p className="py-10 text-center text-sm text-tertiary">{EMPTY[filter]}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6" data-testid="mesh-check-list">
           {items.map((it, i) => (
-            <MeshCheckCard key={`${it.id}:${it.generationKey}`} item={it} onChange={onChange} onZoom={(which) => setZoom({ i, which })} />
+            <MeshCheckCard
+              key={`${it.id}:${it.generationKey}`}
+              item={it}
+              rank={firstRank + i}
+              modelUrl={modelUrls[it.id] ?? null}
+              onChange={onChange}
+              onZoom={(which) => setZoom({ i, which })}
+            />
           ))}
         </div>
       )}
