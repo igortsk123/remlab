@@ -664,6 +664,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_chandelier.py   # люстра гостиной: размер по мешу, подвес укорачивается до нормы, следующая — только если не влез корпус (T-20261112-66)
       - if: matrix.part == 1
+        run: python -m pytest tools/scout/tests/test_voronka_noch.py -q -p no:cacheprovider   # Z518-s3: обёртка ночного замера воронки — рубильник ВЫКЛ, три исхода (норма / нет выборки / замер упал), одна строка в ХОД (замер подменён, без базы и сети)
+      - if: matrix.part == 1
         run: python tools/scout/tests/test_demo_dopusk.py   # на /demo только допущенное глазом (товар + sha модели); нет списка — выкладки нет
       - if: matrix.part == 1
         run: python tools/scout/tests/test_demo_glaz.py   # страница «ждут глаза» для /demo
