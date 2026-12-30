@@ -30,7 +30,11 @@
   }
   function now() { return Date.now(); }
   function seconds() { return Math.floor((active + (since ? now() - since : 0)) / 1000); }
-  function pulseNow() { send("pulse", { activeSec: seconds() }); }
+  // Накопленные секунды живут и в sessionStorage рядом с `rlu_sid`: тур сам перезагружается при новой версии задания, а сервер принимает пульс только если секунд больше записанного —
+  // без этого время «второго захода» терялось бы (замечание a15 к s1, п. 1)
+  function saveAct() { try { w.sessionStorage.setItem("rlu_act", String(seconds())); } catch { /* нет хранилища — считаем в памяти */ } }
+  function loadAct() { try { var n = parseInt(w.sessionStorage.getItem("rlu_act") || "", 10); return n > 0 && n < 86400 ? n * 1000 : 0; } catch { return 0; } }
+  function pulseNow() { send("pulse", { activeSec: seconds() }); saveAct(); }
   function visible() { return !w.document.visibilityState || w.document.visibilityState === "visible"; }
   function host(href) { try { return new URL(href, w.location.href).hostname.toLowerCase(); } catch { return ""; } }
 
@@ -40,6 +44,7 @@
       cfg = { job: o.job, k: o.k || "", agent: !!o.agent, preview: !!o.preview, buyerUrl: o.buyerUrl || "/api/usage/buyer", agentUrl: o.agentUrl || "/api/usage/agent", net: o.net || null };
       if (cfg.preview || cfg.agent) return;
       sid = getSid();
+      active = loadAct();
       send("open", { lang: ((w.document.documentElement.lang || "") + "").slice(0, 5) || undefined });
       since = visible() ? now() : 0;
       w.document.addEventListener("visibilitychange", function () {

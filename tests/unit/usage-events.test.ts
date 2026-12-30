@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentIn, buyerIn, buyerTrackOn, recordAgent, recordBuyer } from "@/lib/usage/buyer";
 import { dedupOf, usageEvent, usageStats } from "@/lib/usage/emit";
@@ -190,7 +190,7 @@ describe("маяк beacon.js (в песочнице без браузера)", (
       navigator: { sendBeacon: (url: string, blob: Blob) => { sent.push({ url, body: JSON.parse((blob as unknown as { _t: string })._t) }); return true; } },
       addEventListener: (t: string, f: (e: unknown) => void) => { (listeners[t] ??= []).push(f); }, setInterval: (f: () => void) => { timers.push(f); return 1; },
     };
-    const ctx = vm.createContext({ ...w, window: w, Blob: class { _t: string; constructor(p: string[]) { this._t = p.join(""); } }, URL });
+    const ctx = vm.createContext({ ...w, window: w, Date, Blob: class { _t: string; constructor(p: string[]) { this._t = p.join(""); } }, URL });
     vm.runInContext(readFileSync(path.join(process.cwd(), "components/usage/beacon.js"), "utf8"), ctx);
     const api = ((w as { RemlabUsage?: Api }).RemlabUsage ?? (ctx as { RemlabUsage: Api }).RemlabUsage);
     api.init(opts);
@@ -210,6 +210,37 @@ describe("маяк beacon.js (в песочнице без браузера)", (
     expect(JSON.stringify(r.sent)).not.toContain("secret");
     r.api.room("kitchen");
     expect(r.sent.at(-1)!.body).toMatchObject({ ev: "room", room: "kitchen" });
+  });
+
+  describe("активные секунды и перезагрузка страницы (Z149-s1, замечание a15 п. 1)", () => {
+    afterEach(() => { vi.useRealTimers(); });
+    const at = (sec: number) => vi.setSystemTime(new Date(T0.getTime() + sec * 1000));
+
+    it("накопленное время хранится в sessionStorage и продолжается после перезагрузки (та же вкладка)", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      at(0);
+      const session: Record<string, string> = {};
+      const a = run({ job: JOB }, session);
+      at(42);
+      a.timers[0]!();
+      expect(a.sent.at(-1)!.body).toMatchObject({ ev: "pulse", activeSec: 42 });
+      expect(session.rlu_act).toBe("42");
+      at(50);                                   // страница перезагрузилась: новая страница, та же вкладка (тот же session)
+      const b = run({ job: JOB }, session);
+      at(60);
+      b.timers[0]!();
+      expect(b.sent.at(-1)!.body).toMatchObject({ ev: "pulse", activeSec: 52 });   // 42 прежних + 10 новых
+    });
+
+    it("новая вкладка и мусор в хранилище — счёт с нуля", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      for (const bad of [undefined, "", "abc", "-5", "999999"]) {
+        at(0);
+        const c = run({ job: JOB }, bad === undefined ? {} : { rlu_sid: "abcdefgh12345", rlu_act: bad });
+        c.timers[0]!();
+        expect(c.sent.at(-1)!.body).toMatchObject({ ev: "pulse", activeSec: 0 });
+      }
+    });
   });
 
   it("просмотр агентом или владельцем (preview) и неверный номер задания — ничего не шлёт", () => {
