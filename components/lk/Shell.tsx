@@ -21,7 +21,8 @@ export type ShellAccount = { name: string; hint: string; /** Права воше
 // Пункты ЛК партнёра (`LK_ITEMS`) — для области "lk": партнёр видит только свои разделы, раздела «Админ» у него нет.
 type Props = { area: "admin" | "lk"; account: ShellAccount; exitAction: string; children: ReactNode; /** Компания остановлена: в меню только пункты `readOnlyOk` («Задания», «Отчёт»). */ readOnly?: boolean;
   /** Пункт «Проверка подключения» (только тест-сайт): сервер передаёт `lkApiProverkaOn()` (`lib/lk/api-proverka-on.ts`); по умолчанию — нет. */ apiProverka?: boolean;
-  /** Страницы /lab/* открыты вошедшему администратору без ключа проверяющего (только тест-сайт): сервер передаёт `labOpenForAdmin()` (`lib/lab/otkryt-adminu.ts`); по умолчанию — нет, подсказка про ключ остаётся. */ labOpen?: boolean };
+  /** Страницы /lab/* открыты вошедшему администратору без ключа проверяющего (только тест-сайт): сервер передаёт `labOpenForAdmin()` (`lib/lab/otkryt-adminu.ts`); по умолчанию — нет, подсказка про ключ остаётся. */ labOpen?: boolean;
+  /** Полоса телефона — только эта группа меню, с подписью «Название:» (страницы `/lab/*` внутри Админа, Z177-q24, макет n56ю); не задано — все свои пункты, как было. */ stripSection?: string };
 
 const sectionsOf = (area: Props["area"], perms: Perm[] | undefined, readOnly: boolean, apiProverka: boolean, labOpen: boolean): MenuSection[] =>
   area === "admin" ? adminSectionsFor({ apiProverka, labOpen }) : [{ items: lkItemsFor(perms ?? [], readOnly, { apiProverka }) }];
@@ -112,7 +113,7 @@ function Account({ account, exitAction }: { account: ShellAccount; exitAction: s
   );
 }
 
-export function LkShell({ area, account, exitAction, children, readOnly = false, apiProverka = false, labOpen = false }: Props) {
+export function LkShell({ area, account, exitAction, children, readOnly = false, apiProverka = false, labOpen = false, stripSection }: Props) {
   const sections = sectionsOf(area, account.perms, readOnly, apiProverka, labOpen);
   const pathname = usePathname();
   // Телефон: полоса разделов листается вбок — текущий раздел ставим в середину видимой части (иначе он за краем и не видно, что полоса листается)
@@ -123,8 +124,10 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
     if (nav && on) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);
   }, [pathname]);
   const [open, setOpen] = useState(false);
-  // Ряд чипов на телефоне — только свои страницы кабинета; внешние (`/lab/*`) — в выезжающем меню
-  const flat = sections.flatMap((s) => s.items).filter((it) => !it.external);
+  // Ряд чипов на телефоне — только свои страницы кабинета; внешние и `/lab/*` — в выезжающем меню (на `/admin/*` полоса прежняя).
+  // На страницах `/lab/*` внутри Админа — только их группа («Каталог: Магазины · Приёмка мешей · …»), чтобы рядом были соседние страницы.
+  const stripSec = stripSection ? sections.find((s) => s.title === stripSection) : undefined;
+  const flat = stripSec ? stripSec.items.filter((it) => !it.external) : sections.flatMap((s) => s.items).filter((it) => !it.external && !it.lab);
   return (
     <div className="min-h-screen bg-secondary text-primary md:flex">
       {/* ПК: боковое меню */}
@@ -149,6 +152,7 @@ export function LkShell({ area, account, exitAction, children, readOnly = false,
           <ExitForm action={exitAction} className="text-fg-brand-secondary" />
         </div>
         <nav ref={strip} aria-label="Разделы" className="flex gap-2 overflow-x-auto border-b border-secondary bg-primary px-4 py-3">
+          {stripSec && <span className="flex shrink-0 items-center text-sm font-semibold text-tertiary">{stripSec.title}:</span>}
           {flat.map((it) => {
             const on = isActive(pathname, it.href);
             return (

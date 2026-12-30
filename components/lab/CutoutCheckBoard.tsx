@@ -10,6 +10,7 @@ import type { CutoutItemView, RoleCount } from "@/lib/cutout-check/types";
 import { CutoutCheckCard, type ZoomTarget } from "./CutoutCheckCard";
 import { checkHref, CutoutCheckFilter, CutoutCheckTabs, CutoutCheckTop } from "./CutoutCheckNav";
 import { CutoutCheckZoom } from "./CutoutCheckZoom";
+import { LabKoren } from "./LabKoren";
 
 interface Props {
   run: string;
@@ -55,7 +56,7 @@ export function CutoutCheckBoard({ run, items: initial, roles: r0, all: a0, role
   const close = useCallback(() => setZoom(null), []);
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3">
+    <LabKoren className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3">
       {/* сквозная шапка сайта на этой рабочей странице не нужна: на телефоне она съедает пол-экрана над карточкой */}
       <style>{".site-header{display:none}:root{--site-header-h:0px}"}</style>
       <CutoutCheckTop all={all} run={run} />
@@ -90,6 +91,6 @@ export function CutoutCheckBoard({ run, items: initial, roles: r0, all: a0, role
         </nav>
       )}
       {zoom && <CutoutCheckZoom target={zoom} onClose={close} />}
-    </main>
+    </LabKoren>
   );
 }

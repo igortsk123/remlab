@@ -5,8 +5,7 @@
 
 import { createHmac } from "node:crypto";
 import { cookies, headers } from "next/headers";
-import { isAdminSession } from "@/lib/admin/auth";
-import { labOpenForAdmin } from "@/lib/lab/otkryt-adminu";
+import { labVAdminke } from "@/lib/lab/v-adminke";
 import { safeEqual } from "@/lib/safe-equal";
 
 export const COOKIE_NAME = "mesh_review";
@@ -30,7 +29,7 @@ export function loginOk(candidate: string): boolean {
  *  Только на тест-сайте с `LAB_OPEN_FOR_ADMIN=1` (`lib/lab/otkryt-adminu.ts`) пускает и вошедшего администратора (кука «Админ», та же проверка, что у страниц /admin) —
  *  без отдельного ключа проверяющего. Флаг не задан (прод) — только кука проверяющего, как раньше. Без входа не пускает ни там, ни там. */
 export async function reviewerOk(): Promise<boolean> {
-  if (labOpenForAdmin() && (await isAdminSession())) return true;
+  if (await labVAdminke()) return true;
   const expected = cookieValue();
   if (!expected) return false;
   const got = (await cookies()).get(COOKIE_NAME)?.value ?? "";

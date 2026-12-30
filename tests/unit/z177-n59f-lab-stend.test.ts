@@ -62,15 +62,21 @@ describe("меню: подсказка про ключ проверяющего"
     for (const i of items()) expect(i.hint).toBe("откроется с вашим ключом проверяющего");
     expect(katalogExternalFor()).toBe(KATALOG_EXTERNAL);
   });
-  it("с флагом — подсказки нет, адреса, новая вкладка и порядок те же", () => {
+  // Z177-q24 (владелец TG 1169/1170): с флагом страницы открываются ВНУТРИ рамки «Админ» — та же вкладка, пункт подсвечен (было: новая вкладка)
+  it("с флагом — подсказки нет, адреса и порядок те же, открываются внутри Админа", () => {
     expect(items(true).map((i) => i.href)).toEqual(KATALOG_EXTERNAL.map((i) => i.href));
     for (const i of items(true)) {
       expect(i.hint).toBeUndefined();
-      expect(i.external).toBe(true);
+      expect(i.external).toBeUndefined();
+      expect(i.lab).toBe(true);
     }
   });
   it("KATALOG_EXTERNAL не изменён флагом", () => {
     katalogExternalFor(true);
-    for (const i of KATALOG_EXTERNAL) expect(i.hint).toBe("откроется с вашим ключом проверяющего");
+    for (const i of KATALOG_EXTERNAL) {
+      expect(i.hint).toBe("откроется с вашим ключом проверяющего");
+      expect(i.external).toBe(true);
+      expect(i.lab).toBeUndefined();
+    }
   });
 });

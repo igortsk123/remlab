@@ -12,6 +12,7 @@ import type { AuditItemView } from "@/lib/mesh-audit/types";
 import { MeshCheckCard, type ZoomWhich } from "./MeshCheckCard";
 import { checkHref, MeshCheckFilter, MeshCheckTabs, MeshCheckTop } from "./MeshCheckNav";
 import { MeshCheckZoom } from "./MeshCheckZoom";
+import { LabKoren } from "./LabKoren";
 
 interface Props {
   items: AuditItemView[];
@@ -48,7 +49,7 @@ export function MeshCheckBoard({ items: initial, counts: initialCounts, section,
   const cur = zoom ? items[zoom.i] : undefined;
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5">
+    <LabKoren className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5">
       <MeshCheckTop counts={counts} />
       <MeshCheckTabs counts={counts} section={section} />
       <MeshCheckFilter count={counts.find((c) => c.key === section)} section={section} filter={filter} />
@@ -89,6 +90,6 @@ export function MeshCheckBoard({ items: initial, counts: initialCounts, section,
           onChange={onChange}
         />
       )}
-    </main>
+    </LabKoren>
   );
 }

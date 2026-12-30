@@ -1,0 +1,175 @@
+// Z177-q24 (владелец TG 1169/1170, макет n56ю «/lab внутри Админа»): страницы конвейера /lab/mesh-audit, /lab/mesh-check, /lab/cutout-check — внутри рамки «Админ»
+// (меню слева, группа «Каталог»; на телефоне — шапка и полоса «Каталог») ТОЛЬКО для вошедшего админа на тест-сайте с LAB_OPEN_FOR_ADMIN=1.
+// По ключу проверяющего (без админа), на проде и без входа — прежний вид без меню. Функции страниц не меняются: меняется только рамка вокруг.
+import { existsSync, readFileSync } from "node:fs";
+import React, { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const jar = vi.hoisted(() => ({ reviewer: undefined as string | undefined }));
+const admin = vi.hoisted(() => ({ on: false }));
+const nav = vi.hoisted(() => ({ path: "/lab/mesh-check" }));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (n: string) => (n === "mesh_review" && jar.reviewer ? { value: jar.reviewer } : undefined) }),
+  headers: async () => new Headers(),
+}));
+vi.mock("@/lib/admin/auth", () => ({ isAdminSession: async () => admin.on }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.path }));
+
+import { labVAdminke } from "@/lib/lab/v-adminke";
+import { reviewerOk } from "@/lib/mesh-review/auth";
+import { adminSectionsFor, katalogExternalFor } from "@/components/lk/menu";
+import { LkShell } from "@/components/lk/Shell";
+import { LAB_RAMKA_CSS, LAB_RAMKA_STRIP, LabRamka } from "@/components/lab/LabRamka";
+import { LAB_KOREN_V_RAMKE, LabKoren, LabRamkaFlag } from "@/components/lab/LabKoren";
+import { SiteChrome } from "@/components/SiteChrome";
+
+(globalThis as { React?: unknown }).React = React; // JSX компонентов в vitest — классический (React.createElement)
+const read = (p: string) => readFileSync(p, "utf8");
+const STRANICY = ["mesh-audit", "mesh-check", "cutout-check"] as const;
+
+beforeEach(() => {
+  jar.reviewer = undefined;
+  admin.on = false;
+  nav.path = "/lab/mesh-check";
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("когда рамка «Админ» есть (labVAdminke — одно условие)", () => {
+  it("флаг 1 и вошёл админ — есть", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    admin.on = true;
+    expect(await labVAdminke()).toBe(true);
+  });
+  it("флаг 1, админа нет — нет; флаг не задан (прод) и админ вошёл — нет", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    expect(await labVAdminke()).toBe(false);
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "");
+    admin.on = true;
+    expect(await labVAdminke()).toBe(false);
+  });
+  it("вход по ключу проверяющего без админа — страница открыта, но рамки нет (прежний вид)", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    vi.stubEnv("MESH_REVIEW_SECRET", "s".repeat(32));
+    const { cookieValue } = await import("@/lib/mesh-review/auth");
+    jar.reviewer = cookieValue() ?? undefined;
+    expect(jar.reviewer).toBeTruthy();
+    expect(await reviewerOk()).toBe(true);
+    expect(await labVAdminke()).toBe(false);
+  });
+  it("доступ спрашивает ту же функцию, своё условие не повторяет", () => {
+    const auth = read("lib/mesh-review/auth.ts");
+    expect(auth).toContain("await labVAdminke()");
+    expect(auth).not.toMatch(/labOpenForAdmin\(\)\s*&&/);
+  });
+});
+
+describe("рамка страниц /lab (LabRamka)", () => {
+  const kids = createElement("p", null, "страница");
+  it("без админа — страница как есть, без каркаса и без стиля", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    const el = await LabRamka({ children: kids });
+    const html = renderToStaticMarkup(el);
+    expect(html).toBe("<p>страница</p>");
+  });
+  it("админ при флаге — каркас «Админ», полоса «Каталог», общая шапка сайта спрятана", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    admin.on = true;
+    const el = (await LabRamka({ children: kids })) as ReactElement<{ children: ReactNode[] }>;
+    const [style, shell] = el.props.children as [ReactElement<Record<string, unknown>>, ReactElement<Record<string, unknown>>];
+    expect(el.props).toMatchObject({ "data-celi44": true, className: "contents" });
+    expect(style.props.children).toBe(LAB_RAMKA_CSS);
+    expect(shell.type).toBe(LkShell);
+    expect(shell.props).toMatchObject({ area: "admin", exitAction: "/admin/exit", labOpen: true, stripSection: LAB_RAMKA_STRIP });
+    const inner = shell.props.children as ReactElement<{ children: ReactNode }>;
+    expect(inner.type).toBe(LabRamkaFlag);
+    expect(inner.props.children).toBe(kids);
+  });
+  it("стиль рамки прячет метку общей шапки и ставит отступ липких разделов", () => {
+    expect(LAB_RAMKA_CSS).toContain("[data-site-chrome]{display:none}");
+    expect(LAB_RAMKA_CSS).toContain(":root{--site-header-h:0px!important}"); // SiteHeader пишет высоту в style корня — без !important разделы уйдут под шапку
+    expect(LAB_RAMKA_CSS).toContain("(max-width:767px){:root{--site-header-h:130px!important}}");
+  });
+  it("общая шапка, подвал и плашка cookie — под меткой data-site-chrome (кроме /lk и /admin, где их нет)", () => {
+    nav.path = "/lab/mesh-audit";
+    expect(renderToStaticMarkup(createElement(SiteChrome, null, createElement("header", null, "ш")))).toBe('<div data-site-chrome="true" class="contents"><header>ш</header></div>');
+    nav.path = "/admin/partners";
+    expect(renderToStaticMarkup(createElement(SiteChrome, null, createElement("header", null, "ш")))).toBe("");
+  });
+  it("у каждой из трёх страниц своя раскладка с рамкой; /lab, mesh-review, z44 — без неё", () => {
+    for (const s of STRANICY) expect(read(`app/lab/${s}/layout.tsx`), s).toContain("<LabRamka>{children}</LabRamka>");
+    for (const s of ["app/lab/layout.tsx", "app/lab/mesh-review/layout.tsx", "app/lab/z44-nekorrektnye/layout.tsx"]) expect(existsSync(s), s).toBe(false);
+  });
+  it("пропсы каркаса — одно место на Админ и /lab", () => {
+    expect(read("app/admin/(kabinet)/layout.tsx")).toContain("{...adminRamka()}");
+    expect(read("components/lab/LabRamka.tsx")).toContain("{...adminRamka()}");
+    for (const f of ["app/admin/(kabinet)/layout.tsx", "components/lab/LabRamka.tsx"]) expect(read(f), f).not.toContain("вход по ключу владельца");
+  });
+});
+
+describe("корень страниц (LabKoren): один <main> на странице", () => {
+  const kids = createElement("h1", null, "Приёмка мешей");
+  it("вне рамки — прежний <main> с прежними классами", () => {
+    expect(renderToStaticMarkup(createElement(LabKoren, { className: "mx-auto flex max-w-6xl", children: kids }))).toBe('<main class="mx-auto flex max-w-6xl"><h1>Приёмка мешей</h1></main>');
+  });
+  it("в рамке — <div> без полей и ширины (их даёт каркас), заголовок крупнее", () => {
+    const html = renderToStaticMarkup(createElement(LabRamkaFlag, { children: createElement(LabKoren, { className: "mx-auto flex max-w-6xl", children: kids }) })).replaceAll("&amp;", "&").replaceAll("&gt;", ">");
+    expect(html).toBe(`<div data-lab-koren="true" class="${LAB_KOREN_V_RAMKE}"><h1>Приёмка мешей</h1></div>`);
+    expect(html).not.toContain("<main");
+    // заголовок крупнее — стилем рамки по метке (утилиты с [&_h1] сборка не собрала — видно на кадре вырезок)
+    expect(LAB_RAMKA_CSS).toContain("[data-lab-koren] h1,[data-lab-koren] h1>span:first-child{font-size:var(--text-display-xs)");
+    expect(LAB_RAMKA_CSS).toContain("@media (min-width:768px){[data-lab-koren] h1,[data-lab-koren] h1>span:first-child{font-size:var(--text-display-sm)");
+  });
+  it("страницы и доски рисуют корень через LabKoren, своего <main> под данными нет", () => {
+    for (const f of ["app/lab/mesh-audit/page.tsx", "components/lab/MeshCheckBoard.tsx", "components/lab/CutoutCheckBoard.tsx"]) {
+      const s = read(f);
+      expect(s, f).toContain("<LabKoren className=");
+      expect(s, f).not.toContain("<main className=\"mx-auto flex max-w-6xl");
+    }
+    // форма входа — только вне рамки (в рамке админ уже вошёл), её <main> прежний
+    for (const s of STRANICY) expect(read(`app/lab/${s}/page.tsx`), s).toContain('<main className="mx-auto max-w-5xl px-4">');
+  });
+});
+
+describe("меню и полоса телефона", () => {
+  const katalog = (labOpen: boolean) => adminSectionsFor({ labOpen }).find((s) => s.title === "Каталог")!.items;
+  it("с флагом: «Каталог» = Магазины + три страницы, обычные ссылки внутри Админа", () => {
+    expect(katalog(true).map((i) => i.label)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
+    for (const i of katalogExternalFor(true)) expect([i.external, i.hint, i.lab]).toEqual([undefined, undefined, true]);
+  });
+  it("без флага (прод): новая вкладка и подсказка про ключ — как было", () => {
+    for (const i of katalogExternalFor(false)) expect([i.external, i.hint, i.lab]).toEqual([true, "откроется с вашим ключом проверяющего", undefined]);
+  });
+
+  const shell = (stripSection?: string) =>
+    renderToStaticMarkup(createElement(LkShell, { area: "admin", account: { name: "Владелец", hint: "х" }, exitAction: "/admin/exit", labOpen: true, stripSection, children: createElement("p", null, "с") }));
+  const strip = (html: string) => html.slice(html.indexOf('aria-label="Разделы"'), html.indexOf("</nav>", html.indexOf('aria-label="Разделы"')));
+  const chips = (html: string) => [...strip(html).matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => m[1]);
+
+  it("на /lab/* полоса — подпись «Каталог:» и четыре ссылки группы, текущая подсвечена", () => {
+    nav.path = "/lab/mesh-check";
+    const html = shell(LAB_RAMKA_STRIP);
+    expect(strip(html)).toContain(">Каталог:</span>");
+    expect(chips(html)).toEqual(["Магазины", "Приёмка мешей", "Проверка мешей", "Проверка вырезок"]);
+    expect(strip(html)).toMatch(/aria-current="page"[^>]*>Проверка мешей</);
+    // в боковом меню ПК пункт тоже подсвечен и открывается в той же вкладке
+    const side = html.slice(html.indexOf('aria-label="Разделы кабинета"'));
+    const a = side.match(/<a [^>]*href="\/lab\/mesh-check"[^>]*>/)?.[0] ?? "";
+    expect(a).toContain('aria-current="page"');
+    expect(a).not.toContain("target=");
+  });
+  it("на /admin/* полоса прежняя: свои пункты кабинета, страниц /lab и подписи нет", () => {
+    nav.path = "/admin/magaziny";
+    const html = shell();
+    expect(strip(html)).not.toContain("Каталог:");
+    expect(chips(html)).toContain("Партнёры");
+    expect(chips(html)).toContain("Магазины");
+    for (const l of ["Приёмка мешей", "Проверка мешей", "Проверка вырезок"]) expect(chips(html)).not.toContain(l);
+  });
+  it("элемент рамки — React-элемент, а не строка (страница рендерится внутри)", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    admin.on = true;
+    expect(isValidElement(await LabRamka({ children: null }))).toBe(true);
+  });
+});

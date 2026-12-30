@@ -1,4 +1,5 @@
 import Script from "next/script";
+import { LabKoren } from "@/components/lab/LabKoren";
 import { MeshAuditBatchBar } from "@/components/lab/MeshAuditBatchBar";
 import { MeshAuditCard } from "@/components/lab/MeshAuditCard";
 import { MeshAuditLogin } from "@/components/lab/MeshAuditLogin";
@@ -43,7 +44,7 @@ export default async function MeshAuditPage({ searchParams }: { searchParams: Pr
   };
 
   return (
-    <main className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
+    <LabKoren className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-6">
       <Script src="/vendor/model-viewer.min.js" type="module" strategy="afterInteractive" />
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-lg font-semibold text-primary">Приёмка мешей</h1>
@@ -71,6 +72,6 @@ export default async function MeshAuditPage({ searchParams }: { searchParams: Pr
       )}
       <MeshAuditPager page={page} pages={pages} />
       <MeshAuditSeen itemIds={views.map((v) => v.id)} />
-    </main>
+    </LabKoren>
   );
 }

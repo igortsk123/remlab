@@ -16,6 +16,9 @@ export type MenuItem = {
   external?: boolean;
   /** Подпись под названием (у внешних: чем откроется). */
   hint?: string;
+  /** Страница конвейера `/lab/*`, открытая внутри рамки «Админ» (Z177-q24): обычная ссылка с подсветкой; в общую полосу телефона на `/admin/*` не идёт
+   *  (там полоса прежняя), на самих `/lab/*` — полоса группы «Каталог» (`LkShell stripSection`). */
+  lab?: boolean;
 };
 export type MenuSection = { title?: string; items: MenuItem[] };
 
@@ -63,12 +66,14 @@ export const KATALOG_EXTERNAL: MenuItem[] = [
   { href: "/lab/cutout-check", label: "Проверка вырезок", icon: Scissors01, external: true, hint: KEY_HINT },
 ];
 
-/** Страницы конвейера для меню: на тест-сайте с `LAB_OPEN_FOR_ADMIN=1` (`lib/lab/otkryt-adminu.ts`, решает сервер) они открываются вошедшему администратору без ключа —
- *  подсказки «откроется с вашим ключом проверяющего» нет. Не включено (прод, по умолчанию) — те же `KATALOG_EXTERNAL` с подсказкой. */
+/** Страницы конвейера для меню: на тест-сайте с `LAB_OPEN_FOR_ADMIN=1` (`lib/lab/otkryt-adminu.ts`, решает сервер) они открываются вошедшему администратору без ключа
+ *  ВНУТРИ рамки «Админ» (Z177-q24, владелец TG 1169/1170): та же вкладка, пункт подсвечен, подсказки про ключ нет. Не включено (прод, по умолчанию) —
+ *  те же `KATALOG_EXTERNAL`: новая вкладка и подсказка «откроется с вашим ключом проверяющего». */
 export const katalogExternalFor = (labOpen = false): MenuItem[] => (labOpen
   ? KATALOG_EXTERNAL.map((i) => {
-      const c = { ...i };
+      const c: MenuItem = { ...i, lab: true };
       delete c.hint;
+      delete c.external;
       return c;
     })
   : KATALOG_EXTERNAL);

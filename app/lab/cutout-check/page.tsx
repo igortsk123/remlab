@@ -1,4 +1,5 @@
 import { CutoutCheckBoard } from "@/components/lab/CutoutCheckBoard";
+import { LabKoren } from "@/components/lab/LabKoren";
 import { MeshAuditLogin } from "@/components/lab/MeshAuditLogin";
 import { MeshCheckReviewer } from "@/components/lab/MeshCheckReviewer";
 import { currentRun, listPage, roleCounts, toView } from "@/lib/cutout-check/repo-items";
@@ -24,9 +25,9 @@ export default async function CutoutCheckPage({ searchParams }: { searchParams: 
   const run = await currentRun();
   if (!run) {
     return (
-      <main className="mx-auto max-w-5xl px-4 py-10 text-center text-sm text-tertiary">
-        Вырезок для проверки пока нет. / No cutouts to check yet.
-      </main>
+      <LabKoren className="mx-auto max-w-5xl px-4 py-10 text-center text-sm text-tertiary">
+        <p className="text-center text-sm text-tertiary">Вырезок для проверки пока нет. / No cutouts to check yet.</p>
+      </LabKoren>
     );
   }
   const sp = await searchParams;
