@@ -4,6 +4,8 @@
 Что делает: берёт список sid с ПРОДА (`/test/mesh-pilot10/mesh-index.json`, один GET; либо `--ids-file`) и для каждого
   • `<стенд>/mesh-pilot10/<sid>/model.glb` ← галерея `~/scout-scenes/mesh-pilot-gallery/<sid>/model.glb` (нет — с прода по HTTPS);
   • `<стенд>/rt/<sid>-lite.glb` ← `~/scout-scenes/flat3d-rt/<sid>-lite.glb` (нет — с прода); `--rt-polnye` добавляет и `<sid>.glb`.
+Симлинки (30.12, приёмка a1): под root путь записи (mesh-pilot10, <sid>, rt) открывается по дескрипторам без единого симлинка — симлинк/не папка → ОТКАЗ-СИМЛИНК, ни записи, ни chown;
+  chown — только папок, созданных этим запуском (mkdir без exist_ok), существующим владелец не меняется; временный файл O_EXCL|O_NOFOLLOW, права/владелец по дескриптору; симлинк на месте файла = «есть».
 Правила: файл на стенде уже есть — НЕ трогаем (сверка размера, с `--polnaya-sverka` и sha256: совпало — «есть», разошлось — строка РАСХОЖДЕНИЕ в журнал, правки нет); ничего не удаляем
   и не переписываем; новое пишется во временный файл рядом и «подшивается» ссылкой (на стенде не бывает половинного файла и перезаписи), права 0644, владелец — как у корня стенда
   (под root — chown на него; под remlab-test он и есть); нет источника ни на pakardev, ни на проде — строка НЕТ-НИГДЕ в журнал (не ошибка; `--tur-spisok` — те из них,
@@ -24,13 +26,14 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 import urllib.error
 import urllib.request
 
 SID = re.compile(r'^\d+_\d+$')
-PROD = os.environ.get('MESH_HTTP_ROOT', 'https://remont-lab.online').rstrip('/')
+PROD = os.environ.get('MESH_HTTP_ROOT', 'https://rem-lab.online').rstrip('/')
 GALLERY = os.path.expanduser(os.environ.get('RT_GALLERY', '~/scout-scenes/mesh-pilot-gallery'))
 RT_DIR = os.path.expanduser(os.environ.get('RT_OUT', '~/scout-scenes/flat3d-rt'))
 STEND = os.environ.get('STEND_ROOT', '/mnt/test-sreda/stend/test')
@@ -59,6 +62,14 @@ def http_head(url: str, timeout: int = 60) -> int:
         return int(r.headers.get('Content-Length') or 0)
 
 
+class TeloBolshe(OSError):
+    """Тело ответа прода больше потолка (Content-Length соврал или не пришёл): отказ по ЭТОМУ файлу, не сбой прода (серию сбоев не копим)."""
+
+
+class Simlink(OSError):
+    """На пути записи (mesh-pilot10, <sid>, rt) оказался симлинк или не папка: под root по нему не пишем и не chown-им (Z183-sinhr, приёмка a1 30.12)."""
+
+
 def http_stream(url: str, fobj, limit: int, timeout: int = 120) -> int:
     """GET тела с прода кусками прямо в открытый файл; больше `limit` байт — обрыв (исключение). Возвращает записанное число байт."""
     req = urllib.request.Request(url, headers={'User-Agent': 'remlab-stend-dosinhr'})
@@ -70,7 +81,7 @@ def http_stream(url: str, fobj, limit: int, timeout: int = 120) -> int:
                 break
             n += len(chunk)
             if n > limit:
-                raise OSError(f'тело больше {limit} Б — оборвано')
+                raise TeloBolshe(f'тело больше {limit} Б — оборвано')
             fobj.write(chunk)
     return n
 
@@ -112,6 +123,13 @@ def sids_local(gallery: str, rt_dir: str) -> list:
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def sha_fobj(f) -> str:
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(CHUNK), b''):
+        h.update(chunk)
+    return h.hexdigest()
 
 
 def sha_file(path: str) -> str:
@@ -258,6 +276,9 @@ class Sync:
     def one(self, sid, dest, local, url, plan):
         """Один файл. plan — список (dest, размер, писатель(f), откуда); запись — только если не proba. В памяти файлы не держим."""
         local_ok = os.path.isfile(local) and os.path.getsize(local) > MIN_GLB
+        if os.path.islink(dest):                                # симлинк на месте файла — «есть»: не разыменовываем (ни размер, ни sha), не пишем
+            self.c['est'] += 1
+            return
         if os.path.lexists(dest):
             if local_ok:
                 have_n, src_n = os.path.getsize(dest), os.path.getsize(local)
@@ -299,35 +320,84 @@ class Sync:
             return
         plan.append((dest, n, writer, frm))
 
+    def _papka_fd(self, dest) -> int:
+        """Открыть папку назначения ПО ДЕСКРИПТОРАМ, ни разу не пройдя симлинк: корень стенда (его задаёт админ) → mesh-pilot10 → <sid> | rt.
+        Симлинк или не папка на любом уровне — Simlink (ничего не пишем и не chown-им). Недостающий уровень создаём mkdir БЕЗ exist_ok и только его
+        (под root — fchown на владельца корня стенда); существующие папки не chown-им никогда — их владельца не меняем."""
+        rel = os.path.relpath(os.path.dirname(dest), self.stend).split(os.sep)
+        fd = os.open(self.stend, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in rel:
+                try:
+                    st = os.stat(part, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    st = None
+                if st is not None and not stat.S_ISDIR(st.st_mode):
+                    raise Simlink(f'«{part}» — {"симлинк" if stat.S_ISLNK(st.st_mode) else "не папка"}')
+                sozdana = st is None
+                if sozdana:
+                    os.mkdir(part, 0o755, dir_fd=fd)                  # без exist_ok: чужое, появившееся между проверкой и mkdir, — FileExistsError → отказ
+                try:
+                    nfd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                except OSError as e:                                  # подменили симлинком между проверкой и открытием
+                    raise Simlink(f'«{part}» подменена: {e!r}') from e
+                if sozdana and self.uid is not None:
+                    os.fchown(nfd, self.uid, self.gid)
+                os.close(fd)
+                fd = nfd
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
     def zapisat(self, dest, writer, frm):
-        os.makedirs(os.path.dirname(dest), mode=0o755, exist_ok=True)
-        if self.uid is not None:
-            try:
-                os.chown(os.path.dirname(dest), self.uid, self.gid)
-            except OSError:
-                pass
-        tmp = os.path.join(os.path.dirname(dest), f'.dosinhr-{os.getpid()}.tmp')
         iz_proda = frm.startswith(self.prod)
         try:
-            with open(tmp, 'wb') as f:
+            dfd = self._papka_fd(dest)
+        except Simlink as e:
+            self.c['otkaz'] += 1
+            self._line('ОТКАЗ-СИМЛИНК', dest, f'{e} — запись и chown не делаются')
+            return
+        except OSError as e:
+            self.c['otkaz'] += 1
+            self._line('ОТКАЗ', dest, f'папка назначения: {e!r}'[:200])
+            return
+        name = os.path.basename(dest)
+        tmp = f'.dosinhr-{os.getpid()}-{os.urandom(4).hex()}.tmp'
+        tmp_est = False
+        try:
+            # временный файл: O_EXCL + O_NOFOLLOW (подложенный симлинк/файл не откроется), права и владелец — по дескриптору
+            fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+            tmp_est = True
+            with os.fdopen(fd, 'w+b') as f:
                 writer(f)                                       # локальный файл копируется, прод — стримом; в памяти ничего не копится
-            n = os.path.getsize(tmp)
-            with open(tmp, 'rb') as f:
+                f.flush()
+                n = os.fstat(f.fileno()).st_size
+                f.seek(0)
                 head = f.read(4)
-            if not (MIN_GLB < n <= self.max_b and head == b'glTF'):
-                self.c['otkaz'] += 1
-                self._line('ОТКАЗ', dest, f'получено не GLB / пусто / больше потолка ({n} Б) из {frm}')
-                return
-            os.chmod(tmp, 0o644)
-            if self.uid is not None:
-                os.chown(tmp, self.uid, self.gid)
-            if os.path.lexists(dest):                           # гонка: кто-то положил раньше — не затираем
+                if not (MIN_GLB < n <= self.max_b and head == b'glTF'):
+                    self.c['otkaz'] += 1
+                    self._line('ОТКАЗ', dest, f'получено не GLB / пусто / больше потолка ({n} Б) из {frm}')
+                    return
+                os.fchmod(f.fileno(), 0o644)
+                if self.uid is not None:
+                    os.fchown(f.fileno(), self.uid, self.gid)
+                f.seek(0)
+                digest = sha_fobj(f)[:10]
+            try:
+                os.stat(name, dir_fd=dfd, follow_symlinks=False)  # есть — в том числе симлинк на месте dest — не трогаем
                 self.c['est'] += 1
                 return
-            os.link(tmp, dest)                                  # link не перезаписывает существующий
-            digest = sha_file(tmp)[:10]
-        except FileExistsError:
-            self.c['est'] += 1
+            except FileNotFoundError:
+                pass
+            try:
+                os.link(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)   # link не перезаписывает существующий
+            except FileExistsError:
+                self.c['est'] += 1
+                return
+        except TeloBolshe as e:                                 # Content-Length соврал: отказ по файлу, прод не виноват — сбои не копим
+            self.c['otkaz'] += 1
+            self._line('ОТКАЗ', dest, f'тело больше потолка ({self.max_b // (1024 * 1024)} МБ): {e}'[:200])
             return
         except Exception as e:  # noqa: BLE001 — сеть/диск: файл пропущен, остальные продолжаются
             self.c['otkaz'] += 1
@@ -337,8 +407,12 @@ class Sync:
             self._line('ОТКАЗ', dest, f'запись: {e!r}'[:200])
             return
         finally:
-            if os.path.lexists(tmp):
-                os.unlink(tmp)                                  # только наш временный файл
+            if tmp_est:
+                try:
+                    os.unlink(tmp, dir_fd=dfd)                  # только наш временный файл
+                except FileNotFoundError:
+                    pass
+            os.close(dfd)
         if iz_proda:
             self.sboev = 0
             if self.pamyat:

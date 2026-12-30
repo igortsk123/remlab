@@ -9,6 +9,7 @@ Type=oneshot
 User=root
 Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
 Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+Environment=MESH_HTTP_ROOT=https://rem-lab.online
 # отрицательная память «на проде нет» — /var/lib/remlab-stend-dosinhr/net-nigde.json (создаёт systemd)
 StateDirectory=remlab-stend-dosinhr
 Environment=STEND_PAMYAT=/var/lib/remlab-stend-dosinhr/net-nigde.json

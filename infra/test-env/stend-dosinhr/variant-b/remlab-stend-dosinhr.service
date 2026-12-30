@@ -8,6 +8,7 @@ Type=oneshot
 User=remlab-test
 Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
 Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+Environment=MESH_HTTP_ROOT=https://rem-lab.online
 StateDirectory=remlab-stend-dosinhr
 Environment=STEND_PAMYAT=/var/lib/remlab-stend-dosinhr/net-nigde.json
 ExecStart=/usr/bin/python3 -B /opt/remlab-stend-dosinhr/stend_dosinhr.py --max-gb 3 --zhurnal /var/lib/remlab-stend-dosinhr/zhurnal.log

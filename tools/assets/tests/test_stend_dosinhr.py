@@ -296,5 +296,177 @@ if os.path.isdir(ud):
     ok('юниты: таймер зовёт lokalno-службу, .path — службу по запросу',
        'Unit=remlab-stend-dosinhr-lokalno.service' in tim and 'Unit=remlab-stend-dosinhr.service' in pth, tim + pth)
 
+# --- ЦИКЛ 2 (приёмка a1, 30.12): под root не идём по симлинкам и не chown-им чужое; переполнение тела — не сбой прода ---
+CHOWNS = []          # запись вызовов вместо настоящего chown (настоящий не зовём): ('chown'|'fchown', uid, gid)
+_real = (os.chown, os.fchown)
+os.chown = lambda *a, **k: CHOWNS.append(('chown',) + tuple(a[1:3]))
+os.fchown = lambda fd, u, g: CHOWNS.append(('fchown', u, g))
+
+
+def sync2(st, **kw):
+    """Sync на отдельном стенде st; uid/gid заданы, как будто запуск под root (chown подменён записью вызовов)."""
+    logs.clear()
+    del CHOWNS[:]
+    s = S.Sync(st, gallery=gal, rt_dir=rt, prod='http://prod', head=fake_head, stream=fake_stream, log=logs.append, sleep=lambda x: None, pause=0, **kw)
+    s.uid = s.gid = 4242
+    return s
+
+
+def mk_stend(name):
+    p = os.path.join(root, name)
+    os.makedirs(p)
+    return p
+
+
+victim = os.path.join(root, 'chuzhoe')               # «root-овые» папки, куда remlab-test хотел бы утянуть запись
+os.makedirs(victim)
+
+
+def tree(p):
+    return sorted(os.path.relpath(os.path.join(d, f), p) for d, ds, fs in os.walk(p) for f in fs + ds)
+
+
+# 1. симлинк вместо папки sid
+put(os.path.join(gal, '91_1', 'model.glb'), glb(b'S'))
+st = mk_stend('st-sim-sid')
+os.makedirs(os.path.join(st, 'mesh-pilot10'))
+os.symlink(victim, os.path.join(st, 'mesh-pilot10', '91_1'))
+s = sync2(st)
+rc = s.run(['91_1'])
+ok('симлинк вместо <sid>/ → ОТКАЗ-СИМЛИНК, 0 записей, 0 chown, чужая папка пуста',
+   any('ОТКАЗ-СИМЛИНК' in x for x in logs) and not tree(victim) and not CHOWNS and s.c['dobavleno'] == 0 and rc == 1, '\n'.join(logs) + str((tree(victim), CHOWNS)))
+# 1б. то же, симлинк «в никуда» (dangling): по нему ничего не создаётся
+st = mk_stend('st-sim-dangling')
+os.makedirs(os.path.join(st, 'mesh-pilot10'))
+os.symlink(os.path.join(victim, 'net-takoj'), os.path.join(st, 'mesh-pilot10', '91_1'))
+s = sync2(st)
+s.run(['91_1'])
+ok('симлинк в никуда вместо <sid>/ → отказ, по нему ничего не создано', any('ОТКАЗ-СИМЛИНК' in x for x in logs) and not tree(victim) and not CHOWNS, str(tree(victim)))
+# 2. симлинк вместо rt/
+put(os.path.join(rt, '91_2-lite.glb'), glb(b'L'))
+st = mk_stend('st-sim-rt')
+os.symlink(victim, os.path.join(st, 'rt'))
+s = sync2(st)
+s.run(['91_2'])
+ok('симлинк вместо rt/ → ОТКАЗ-СИМЛИНК, 0 записей, 0 chown', any('ОТКАЗ-СИМЛИНК' in x and '-lite.glb' in x for x in logs) and not tree(victim) and not CHOWNS, '\n'.join(logs) + str(tree(victim)))
+# 3. симлинк вместо самого mesh-pilot10 (корень модели)
+put(os.path.join(gal, '91_3', 'model.glb'), glb(b'R'))
+st = mk_stend('st-sim-root')
+os.symlink(victim, os.path.join(st, 'mesh-pilot10'))
+s = sync2(st)
+s.run(['91_3'])
+ok('симлинк вместо mesh-pilot10/ → ОТКАЗ-СИМЛИНК, 0 записей, 0 chown', any('ОТКАЗ-СИМЛИНК' in x for x in logs) and not tree(victim) and not CHOWNS, '\n'.join(logs) + str(tree(victim)))
+# 4. симлинк на месте самого файла: «есть», не пишем, не следуем
+secret = os.path.join(victim, 'sekret.bin')
+open(secret, 'wb').write(b'SECRET')
+st = mk_stend('st-sim-dest')
+os.makedirs(os.path.join(st, 'rt'))
+os.symlink(secret, os.path.join(st, 'rt', '91_2-lite.glb'))
+s = sync2(st)
+rc = s.run(['91_2'])
+ok('симлинк на месте файла → «есть», не пишем и не chown-им, цель цела',
+   os.path.islink(os.path.join(st, 'rt', '91_2-lite.glb')) and open(secret, 'rb').read() == b'SECRET' and s.c['dobavleno'] == 0 and s.c['est'] == 1 and s.c['rashozhdenie'] == 0 and not CHOWNS and not any('ОТКАЗ' in x for x in logs),
+   '\n'.join(logs) + str(CHOWNS))
+# 5. обычный путь работает как раньше; chown — только созданных папок и своего файла, существующие папки не трогаем
+put(os.path.join(gal, '91_4', 'model.glb'), glb(b'N'))
+put(os.path.join(rt, '91_4-lite.glb'), glb(b'n'))
+st = mk_stend('st-ok')
+os.makedirs(os.path.join(st, 'rt'))                  # rt/ уже есть (чужой владелец) — её не chown-им
+s = sync2(st)
+rc = s.run(['91_4'])
+modes = [stat.S_IMODE(os.stat(os.path.join(st, *p)).st_mode) for p in (('mesh-pilot10', '91_4', 'model.glb'), ('rt', '91_4-lite.glb'))]
+ok('обычный путь: оба файла добавлены, 0644, код 0', rc == 0 and s.c['dobavleno'] == 2 and modes == [0o644, 0o644]
+   and open(os.path.join(st, 'rt', '91_4-lite.glb'), 'rb').read() == glb(b'n') and not any(f.startswith('.dosinhr') for d, _, fs in os.walk(st) for f in fs), '\n'.join(logs) + str(modes))
+ok('chown: mesh-pilot10 и <sid> (созданы запуском) + 2 файла = 4 вызова fchown; существующий rt/ не тронут; настоящий chown не звали',
+   CHOWNS == [('fchown', 4242, 4242)] * 4, str(CHOWNS))
+# 6. повторный запуск: папки уже есть — ни одного chown
+s = sync2(st)
+rc = s.run(['91_4'])
+ok('повтор: всё есть → 0 записей, 0 chown', rc == 0 and s.c['dobavleno'] == 0 and s.c['est'] == 2 and not CHOWNS, str(CHOWNS))
+# 7. без root (uid не задан) chown вообще не зовётся, симлинки отвергаются так же
+st = mk_stend('st-nonroot')
+os.makedirs(os.path.join(st, 'mesh-pilot10'))
+os.symlink(victim, os.path.join(st, 'mesh-pilot10', '91_1'))
+s = sync2(st)
+s.uid = s.gid = None
+s.run(['91_1'])
+ok('не root: симлинк отвергается так же, chown не зовётся', any('ОТКАЗ-СИМЛИНК' in x for x in logs) and tree(victim) == ['sekret.bin'] and not CHOWNS, str(tree(victim)))
+os.chown, os.fchown = _real
+
+# 7б. подложенный временный файл (симлинк на месте имени tmp): O_EXCL|O_NOFOLLOW — не открывается, цель цела, файл не добавлен
+_ur = os.urandom
+os.urandom = lambda n: b'\0' * n
+st = mk_stend('st-tmp-sim')
+os.makedirs(os.path.join(st, 'rt'))
+os.symlink(secret, os.path.join(st, 'rt', f'.dosinhr-{os.getpid()}-00000000.tmp'))
+s = sync2(st)
+s.uid = s.gid = None
+s.run(['91_2'])
+os.urandom = _ur
+ok('подложенный tmp-симлинк: запись через него не идёт (O_EXCL|O_NOFOLLOW), цель цела, файл не добавлен',
+   open(secret, 'rb').read() == b'SECRET' and not os.path.exists(os.path.join(st, 'rt', '91_2-lite.glb')) and any('ОТКАЗ' in x for x in logs), '\n'.join(logs))
+
+# 8. тело больше потолка (Content-Length соврал) — отдельная строка, это не сбой прода: счётчик сбоев не растёт, прод не останавливается
+for i in range(7):
+    PROD_FILES[f'http://prod/rt/92_{i}-lite.glb'] = glb(b'B')
+
+
+def fake_stream_big(url, f, limit, timeout=120):
+    EVENTS.append('S:' + url)
+    f.write(b'glTF' + b'z' * 100)
+    raise S.TeloBolshe(f'тело больше {limit} Б — оборвано')
+
+
+st = mk_stend('st-big')
+s = S.Sync(st, gallery=gal, rt_dir=rt, prod='http://prod', head=fake_head, stream=fake_stream_big, log=logs.append, sleep=lambda x: None, pause=0)
+logs.clear()
+rc = s.run([f'92_{i}' for i in range(7)])
+ok('переполнение тела: 7 отказов «тело больше потолка», сбоев прода 0, серия не копится, прод не остановлен, остатков нет',
+   s.c['otkaz'] == 7 and s.sboev == 0 and not s.prod_stop and s.c['sboj_proda'] == 0 and rc == 1
+   and sum('тело больше потолка' in x for x in logs) == 7 and not tree(os.path.join(st, 'rt')) , '\n'.join(logs[:3]) + str(s.c))
+PROD_FILES['http://prod/rt/93_1-lite.glb'] = glb(b'C')
+STREAM_FAIL.add('http://prod/rt/93_1-lite.glb')                                           # обычный обрыв сети по-прежнему считается сбоем прода
+st = mk_stend('st-obryv')
+s = S.Sync(st, gallery=gal, rt_dir=rt, prod='http://prod', head=fake_head, stream=fake_stream, log=logs.append, sleep=lambda x: None, pause=0)
+s.run(['93_1'])
+ok('контроль: обычный обрыв потока (не переполнение) — по-прежнему сбой прода в серию', s.sboev == 1, str(s.sboev))
+
+
+class _Resp:
+    def __init__(self, n):
+        self.n = n
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, k):
+        k = min(k, self.n)
+        self.n -= k
+        return b'q' * k
+
+
+_uo = S.urllib.request.urlopen
+S.urllib.request.urlopen = lambda req, timeout=0: _Resp(300000)
+try:
+    sink = io.BytesIO()
+    try:
+        S.http_stream('http://prod/x', sink, 100000)
+        got = None
+    except Exception as e:  # noqa: BLE001
+        got = e
+finally:
+    S.urllib.request.urlopen = _uo
+ok('http_stream: тело сверх потолка → TeloBolshe (не обычный OSError сети)', isinstance(got, S.TeloBolshe), repr(got))
+
+# 9. запасной адрес прода и юниты
+src = open(os.path.join(HERE, '..', 'stend_dosinhr.py'), encoding='utf-8').read()
+ok("прод по умолчанию — rem-lab.online (ADR-0571)", "'MESH_HTTP_ROOT', 'https://rem-lab.online'" in src and 'remont-lab.online' not in src.split('PROD = ')[1].split('\n')[0])
+if os.path.isdir(ud):
+    for fn in ('remlab-stend-dosinhr.service', 'remlab-stend-dosinhr-lokalno.service', 'variant-b/remlab-stend-dosinhr.service', 'variant-b/remlab-stend-dosinhr-lokalno.service'):
+        ok(f'юнит {fn}: MESH_HTTP_ROOT=https://rem-lab.online', 'Environment=MESH_HTTP_ROOT=https://rem-lab.online' in open(os.path.join(ud, fn), encoding='utf-8').read())
+
 print('FAIL: ' + ', '.join(FAILS) if FAILS else 'ВСЁ ЗЕЛЁНОЕ')
 sys.exit(1 if FAILS else 0)
