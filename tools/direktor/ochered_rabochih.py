@@ -148,6 +148,17 @@ def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
     return dict(_zadacha(c, z))
 
 
+PRIEMKA_RE = re.compile(r'-priemka\d*$')      # Z180-ochered-s3: «<Z>-priemka» — задача приёмки, её создаёт обход (priemka_zadachami.py)
+
+
+def avtor_priemki(c, z):
+    """Для задачи приёмки «<Z>-priemka[N]» — окно, СДАВШЕЕ <Z> (ему свою приёмку брать нельзя); для остальных и если исполнителя не видно — None."""
+    if not PRIEMKA_RE.search(str(z)):
+        return None
+    r = c.execute('SELECT ispolnitel FROM zadachi WHERE z=?', (PRIEMKA_RE.sub('', str(z)),)).fetchone()
+    return kto_norm(r['ispolnitel']) if r and r['ispolnitel'] else None
+
+
 METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
 
 
@@ -164,7 +175,8 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
         svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
         if svoi:
             raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
-        r = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id LIMIT 1", (int(napr),)).fetchone()
+        kand = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id", (int(napr),)).fetchall()
+        r = next((x for x in kand if avtor_priemki(c, x['z']) != kto), None)      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
         if not r:
             return None
         n = _vzyat_stroku(c, kto, r['id'], t)
@@ -196,6 +208,8 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
         r = _zadacha(c, z)
         if r['sost'] not in ('gotova', 'vozvrashchena'):
             return None
+        if avtor_priemki(c, r['z']) == kto:
+            return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)

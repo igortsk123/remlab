@@ -234,17 +234,18 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def zarezervirovano(n):      # свои свободные окна n нужны самому n, пока у него нехватка
         return nuzhno[n]['min'] + nuzhno[n]['dob'] if zhdut(n) else 0
 
-    def vybrat(n):
-        """→ (окно, источник, пояснение) для направления n или None (нужно новое окно)."""
-        svoi = sorted((o for o in svobodno if o['napr'] == n), key=_klyuch_okna)
+    def vybrat(n, ne=None):
+        """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3)."""
+        sv = [o for o in svobodno if not ne or kto_norm(o['kto']) != ne]
+        svoi = sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
-        rez = sorted((o for o in svobodno if o['napr'] is None), key=_klyuch_okna)
+        rez = sorted((o for o in sv if o['napr'] is None), key=_klyuch_okna)
         if rez:
             return rez[0], 'резерв', 'окно без определённого ведущего — наравне со всеми'
         for istochnik, uslovie, pojasn in (('сверх', lambda m: zhdut(m), 'сверх нужды направления {m}'), ('из минимума', lambda m: not zhdut(m), 'у направления {m} нет готовой работы — окно временно свободно')):
             ch = []
-            for o in svobodno:
+            for o in sv:
                 m = o['napr']
                 if m is None or m == n or not uslovie(m):
                     continue
@@ -260,11 +261,14 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
         return None
 
     def vydat(n, raund):
-        w = vybrat(n)
-        if w is None:
+        for i, zz in enumerate(ostalos[n]):      # первая задача, которую есть кому дать (приёмку своей сдачи окно не получает)
+            w = vybrat(n, zz.get('ne_okno'))
+            if w is not None:
+                break
+        else:
             return False
         o, ist, poch = w
-        z = ostalos[n].pop(0)
+        z = ostalos[n].pop(i)
         svobodno.remove(o)
         nazn.append(dict(okno=f'{o["mashina"]} {o["okno"]}', kto=o['kto'], napr=n, z=z['z'], istochnik=ist, pochemu=poch, raund=raund, ozu=o['ozu'], bylo_napr=o['napr']))
         return True

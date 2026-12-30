@@ -74,7 +74,15 @@ class BezZamka:
 
 def otkrytye(c):
     """Открытые задачи очереди как словари (для raspredelit): готовые, возвращённые, взятые."""
-    return [dict(r) for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena','vzyata') ORDER BY id")]
+    rows = [dict(r) for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena','vzyata') ORDER BY id")]
+    for r in rows:      # Z180-ochered-s3: приёмка задачи не уходит окну, которое её сдало
+        r['ne_okno'] = Q_avtor(c, r['z'])
+    return rows
+
+
+def Q_avtor(c, z):
+    import ochered_rabochih as Q
+    return Q.avtor_priemki(c, z)
 
 
 def resursy_mashin(zapusk_vyvod):
