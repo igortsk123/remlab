@@ -153,7 +153,7 @@ export function PartnerPage({ partnerId }: { partnerId: string }) {
     { t: "scheta", name: "Счета и подписка", now: pay.invoices > 0 ? <Badge type="pill-color" size="sm" color="warning">{pay.invoices} к оплате</Badge> : sub ? `${num(sub.qty ?? 0)} в месяц` : "—" },
     { t: "dogovor", name: "Договор", now: contract || <Badge type="pill-color" size="sm" color="gray">нет</Badge> },
     { t: "dostup", name: "Доступ и сотрудники", now: access ? staffLine(access.staff) : p.phone ? (p.hasCode ? "телефон · код выдан" : "телефон · кода нет") : <Badge type="pill-color" size="sm" color="gray">телефона нет</Badge> },
-    { t: "api", name: "Подключение сайта", now: predely ? `${keysLine(predely.activeKeys)} · загрузок сразу ${num(predely.now.concurrent)}` : "—" },
+    { t: "api", name: "Подключение сайта", now: predely ? `${keysLine(predely.activeKeys)} · одновременно до ${num(predely.now.concurrent)} загрузок` : "—" },
     { t: "zagruzki", name: "Загрузки", now: uploads30 === null ? "—" : `${num(uploads30)} за 30 дн.` },
     { t: "zhurnal", name: "Журнал", now: "кто что менял и кто открывал загрузки" },
   ];
