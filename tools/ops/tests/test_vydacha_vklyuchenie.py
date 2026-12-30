@@ -236,7 +236,6 @@ def test_v2_otkat_ne_otzyvaet_vydannoe_i_vozvrat_vklyucheniya_ne_razdvaivaet(tmp
     assert sost_z(c) == {'Z700': 'vzyata'} and len(Q.spisok(c)) == 1 and kto_z(c, 'Z700') == 'a9'
 
 
-@pytest.mark.xfail(reason="НАХОДКА c6: bez_vydachi считает по ХОД, прочитанному ДО выдачи этого круга — окно с только что выданной задачей попадает в «стоят без ВЫДАЧИ»; чинит r13/r14 (исключить окна из vyd_rows с itog «выдана»), потом снять метку", strict=False)
 def test_v2_posle_vydachi_v_stroke_direktoru_bez_vydachi_net_etogo_okna(tmp_path, monkeypatch, capsys):
     """Окно ТОЛЬКО ЧТО получило задачу в этом же круге — строки «стоит без ВЫДАЧИ» про него быть не должно (иначе директор получает ложную тревогу рядом с настоящей ВЫДАЧЕЙ)."""
     c = ochered(tmp_path)

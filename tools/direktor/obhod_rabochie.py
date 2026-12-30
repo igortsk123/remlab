@@ -892,13 +892,14 @@ def minuta_londona(teper):
     return d.hour * 60 + d.minute
 
 
-def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=()):
+def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=(), vydany=()):
     """Z180-n36 (директор 30.12): окна, стоящие дольше porog мин, про которые с начала простоя в ХОД нет строки с «ВЫДАЧА» и названием окна → ОДНА строка директору со списком
     по ведущим (не по окну); у направления, где очередь задач пуста (pustye), — пометка «очередь пуста» (Z180-n36, пункт 3). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
     if not hod_tekst:
         return None
     okna_ved = {(m, ok) for m, ok in ved.values()}
-    kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] > porog and (s['mashina'], s['okno']) not in okna_ved]
+    kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] > porog and (s['mashina'], s['okno']) not in okna_ved
+            and f'{s["mashina"]} {s["okno"]}' not in vydany]      # vydany — окна, которым ВЫДАЧА ушла в этом круге (ХОД читали до неё)
     if not kand:
         return None
     seichas = minuta_londona(teper)
@@ -1365,7 +1366,7 @@ def main(argv=None):
     if gc:
         dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)
     pustye = {str(r['napr']) for r in vyd_rows if r.get('pusta')}
-    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye)
+    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')})
     if bv:
         dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
     zapisat_pinki(sost)
