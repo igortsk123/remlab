@@ -779,6 +779,9 @@ def test_cfg_from_env():
     assert c.furnish is True and c.living_timeout_s == 1800.0 and c.bundle_max_bytes == 8 * 1024 * 1024
     c = wk.Cfg.from_env({'TRIAL_FURNISH': '0', 'TRIAL_SCENES_ROOT': '/tmp/s', 'TRIAL_LIVING_TIMEOUT_S': '30'})
     assert c.furnish is False and str(c.scenes_root) == '/tmp/s' and c.living_timeout_s == 30.0
+    assert wk.Cfg.from_env({}).bundle_timeout_s == 180.0                                      # без переменной — прежние 180 с
+    assert wk.Cfg.from_env({'TRIAL_BUNDLE_TIMEOUT_S': '600'}).bundle_timeout_s == 600.0       # стенд: 600 с окружением, не правкой кода
+    assert wk.Cfg.from_env({'TRIAL_BUNDLE_TIMEOUT_S': 'мусор'}).bundle_timeout_s == 180.0     # мусор — прежнее, воркер не падает
 
 
 # ───────────────────────── конвейер после стен (conveyor.py, T-20261109-23) ─────────────────────────

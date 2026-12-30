@@ -246,6 +246,7 @@ class Cfg:
                    fon_mebel=fon_rule('mebel_srazu') and (lane == 'try' or partner_mebel), partner_mebel=partner_mebel, fon_kamery=fon_rule('kamery_iz_proshloj'),
                    scenes_root=Path(env.get('TRIAL_SCENES_ROOT') or '~/scout-scenes/trial').expanduser(),
                    living_timeout_s=f('TRIAL_LIVING_TIMEOUT_S', 1800.0), bedroom_timeout_s=f('TRIAL_BEDROOM_TIMEOUT_S', 1800.0),
+                   bundle_timeout_s=f('TRIAL_BUNDLE_TIMEOUT_S', 180.0),          # Z183-sinhr п.5: стенд правил sed 180→600 — теперь окружением
                    cards=env.get('TRIAL_CARDS', '1') != '0')
 
     @property
