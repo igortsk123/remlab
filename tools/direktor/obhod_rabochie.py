@@ -966,9 +966,17 @@ def zapisat_snimok(stroki, ved, hod):
         return 0
 
 
+def zagolovok_progona(now=None):
+    """Z180-n33 1т (Н3, r14): первая строка каждого прогона — «[ЧЧ:ММ] обход» по Лондону из часов машины (hod_vremya.seychas, не из агента): в obhod-rabochie.log (cron >>) прогоны без времени не привязать к кругу."""
+    import hod_vremya
+    return f'[{(hod_vremya._aware(now) if now else hod_vremya.seychas()).strftime("%H:%M")}] обход'
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     bez_pinkov = '--bez-pinkov' in argv
+    if '--json' not in argv and '--snimok' not in argv:      # --json читает obhod-sobytie как чистый JSON; --snimok — «сухой» круг фазы 3
+        print(zagolovok_progona(), flush=True)      # до опроса: время — старт прогона, а не конец (опрос 4 машин до 1–2 мин)
     sys.path.insert(0, PROEKT + '/tools/direktor/napravleniya')
     import napr
 

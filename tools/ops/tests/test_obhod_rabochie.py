@@ -1610,3 +1610,32 @@ def test_lestnica_sostoyanie_bez_polya_t_staroe_povedenie_bez_oshibki_r14_n1():
     s['ekran'] = 'bbb'
     sost = {f'lest {s["mashina"]} {s["okno"]}': {'sig': 'aaa', 'm': 12, 'ep_t': 1e6 - 720, 'r1_t': 1e6 - 720}}      # состояние до 1п: замера t нет
     assert O.lestnica([s], VED7, {}, zapusk, 1e6 + 600, sost)[0]['min'] == 0
+
+
+def test_1t_zagolovok_progona_format_i_london_a_ne_utc():
+    import datetime as dt
+    assert O.zagolovok_progona(dt.datetime(2026, 12, 30, 3, 9, 41, tzinfo=dt.timezone.utc)) == '[03:09] обход'      # зима: Лондон = UTC
+    assert O.zagolovok_progona(dt.datetime(2026, 7, 1, 23, 30, tzinfo=dt.timezone.utc)) == '[00:30] обход'      # лето: BST, час вперёд и день уже другой — не часы UTC
+    assert re.fullmatch(r'\[\d{2}:\d{2}\] обход', O.zagolovok_progona())      # без аргумента — часы машины через hod_vremya, не от агента
+
+
+def test_1t_zagolovok_beretsya_iz_hod_vremya_seychas(tmp_path, monkeypatch, capsys):
+    import datetime as dt
+    import hod_vremya
+    monkeypatch.setattr(hod_vremya, 'seychas', lambda: dt.datetime(2026, 12, 30, 4, 7, tzinfo=hod_vremya.LONDON))
+    txt, _ = _main_bez_pinkov(tmp_path, monkeypatch, capsys, (0, '', ''))
+    assert txt.splitlines()[0] == '[04:07] обход'      # первая строка прогона — до таблицы и до строк про простой
+    assert 'work:remlab-a14' in txt
+
+
+def test_1t_json_i_snimok_bez_zagolovka(tmp_path, monkeypatch, capsys):
+    out = vyvod('18:05', okno('work', 'remlab-a1', BUSY, z='[рабочий a1 algor] Z1'))
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, out, ''))
+    assert O.main(['--json']) == 0
+    txt = capsys.readouterr().out
+    assert not txt.startswith('[') and json.loads(txt)['rows']      # obhod-sobytie читает весь вывод как JSON
+    O.main(['--snimok'])
+    assert not re.match(r'\[\d{2}:\d{2}\] обход$', capsys.readouterr().out.splitlines()[0])
