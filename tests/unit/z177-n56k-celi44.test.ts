@@ -58,6 +58,16 @@ describe("цель ≥ 44 px на телефоне — общее правило
     }
   });
 
+  it("ссылки внутри текста не трогаем (директор 30.12): у строчных ссылок в абзацах правила нет", () => {
+    // Отдельно стоящие ссылки (файл договора, «Просмотр» в журнале) правило получают по месту — их список открыт.
+    // Строчные <a>/<Link> внутри предложения (Как завести, Документация API, окно УПД, письмо на входе, «Все счета») — исключение WCAG 2.5.8.
+    for (const f of ["components/lk/ZavestiPartneraView.tsx", "components/partner-docs/ApiDocs.tsx", "components/lk/UpdDialog.tsx", "components/lk/LoginForm.tsx", "components/lk/PartnerPage.tsx"]) {
+      expect(read(f), f).not.toMatch(/CELI44|celi44/);
+    }
+    // само правило — только под меткой кабинета и только телефон: на публичных страницах (без data-celi44) не действует
+    expect(read("app/layout.tsx")).not.toMatch(/data-celi44|CELI44/);
+  });
+
   it("Button любого размера и вида несёт классы цели", async () => {
     const { Button } = await import("@/components/base/buttons/button");
     for (const size of ["sm", "md", "lg"] as const) {
