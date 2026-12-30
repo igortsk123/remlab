@@ -23,7 +23,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 
@@ -203,11 +202,24 @@ class SredaD(M.Sreda):
         """Файл в `<стенд>/test/mesh-audit/foto/` (только проверенное имя); от root — владелец remlab-test."""
         if dest != dest_foto(self.stend) or not (FOTO_NAME_RE.match(name) or name == "_karta.tsv"):
             raise Otkaz(f"ОТКАЗ: запись фото вне каталога foto: {dest}/{name}")
+        if os.path.islink(dest):
+            raise Otkaz(f"ОТКАЗ: {dest} — ссылка, не пишу")
         path = f"{dest}/{name}"
-        with open(path, "wb") as f:
+        # Каталог принадлежит remlab-test, имена предсказуемы (sha1 адреса): подложенная ссылка/жёсткая ссылка не должна увести запись от root на чужой файл.
+        # Прежнее имя снимаем (unlink убирает только имя, не цель), создаём заново O_EXCL|O_NOFOLLOW; владельца меняем по дескриптору, не по пути.
+        if os.path.lexists(path):
+            os.unlink(path)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        except OSError as e:
+            raise Otkaz(f"ОТКАЗ: не создаю {path}: {e.strerror}")
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
-        if self.root:
-            shutil.chown(path, user=M.STEND_USER)
+            f.flush()
+            if self.root:
+                import pwd
+                pw = pwd.getpwnam(M.STEND_USER)
+                os.fchown(f.fileno(), pw.pw_uid, pw.pw_gid)
 
     def chitat_karta(self, dest: str) -> str:
         if dest != dest_foto(self.stend):
@@ -547,6 +559,8 @@ def otkat_foto(s, vyvod=print) -> int:
     if pairs:
         s.psql(sql_foto_nazad(pairs))
         vyvod(f"адреса фото возвращены: {len(pairs)}")
+    if dest != dest_foto(s.stend) or os.path.islink(dest):
+        raise Otkaz(f"ОТКАЗ: снимать нечего или не тот каталог: {dest}")
     if s.est(dest):
         s.stend_run(["rm", "-rf", "--", dest])
         vyvod(f"каталог снят: {dest}")

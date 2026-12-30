@@ -281,3 +281,61 @@ def test_foto_proba_reports_hosts_and_writes_nothing(monkeypatch):
     monkeypatch.setattr(D, "skachat", lambda u: (b"\xff\xd8\xff", ""))
     rc, out = run(D.proba_foto, s)
     assert rc == 0 and "внешних https: 2" in out and "хост cdn.a: 2" in out and "прочих (относительные и др.): 1" in out and s.sql == []
+
+
+def _foto_sreda(tmp_path):
+    s = Fake()
+    s.stend = str(tmp_path / "stend")
+    dest = D.dest_foto(s.stend)
+    Path(dest).mkdir(parents=True)
+    return s, dest
+
+
+def test_zapisat_foto_ne_idet_po_podlozhennoj_ssylke(tmp_path):
+    s, dest = _foto_sreda(tmp_path)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("ВАЖНОЕ")
+    name = "a" * 40 + ".jpg"
+    (Path(dest) / name).symlink_to(victim)                      # remlab-test подложил ссылку на чужой файл
+    s.zapisat_foto(dest, name, b"\xff\xd8\xff\xe0data")
+    assert victim.read_text() == "ВАЖНОЕ"                         # цель не тронута
+    assert not (Path(dest) / name).is_symlink() and (Path(dest) / name).read_bytes() == b"\xff\xd8\xff\xe0data"
+
+
+def test_zapisat_foto_ne_idet_po_zhestkoj_ssylke(tmp_path):
+    s, dest = _foto_sreda(tmp_path)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("ВАЖНОЕ")
+    name = "b" * 40 + ".png"
+    import os
+    os.link(victim, Path(dest) / name)
+    s.zapisat_foto(dest, name, b"\x89PNG\r\n\x1a\nxx")
+    assert victim.read_text() == "ВАЖНОЕ"
+
+
+def test_zapisat_foto_otkaz_esli_katalog_ssylka_ili_ne_to_imya(tmp_path):
+    s = Fake()
+    s.stend = str(tmp_path / "stend")
+    real = tmp_path / "real"
+    real.mkdir()
+    dest = D.dest_foto(s.stend)
+    Path(dest).parent.mkdir(parents=True)
+    Path(dest).symlink_to(real)
+    with pytest.raises(D.Otkaz):
+        s.zapisat_foto(dest, "c" * 40 + ".jpg", b"x")
+    assert list(real.iterdir()) == []
+    with pytest.raises(D.Otkaz):
+        s.zapisat_foto(dest, "../evil.jpg", b"x")
+
+
+def test_otkat_foto_ne_snimaet_ssylku(tmp_path):
+    s = Fake()
+    s.stend = str(tmp_path / "stend")
+    real = tmp_path / "real"
+    real.mkdir()
+    dest = D.dest_foto(s.stend)
+    Path(dest).parent.mkdir(parents=True)
+    Path(dest).symlink_to(real)
+    s.chitat_karta = lambda d: ""
+    with pytest.raises(D.Otkaz):
+        D.otkat_foto(s, vyvod=lambda *_: None)
