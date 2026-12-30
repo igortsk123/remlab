@@ -810,7 +810,7 @@ def test_brauzer_berjot_metriku_iz_vypuska():
 
 # ── кабинет на стенде (Z144/Z148): имена входа «Админ» по телефону и бота кабинета — постоянные «только на стенде», не «на одну ночь» (29.12: красный Г1 из-за 5 имён) ──
 
-KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET", "LK_API_PROVERKA", "LAB_OPEN_FOR_ADMIN"]
+KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET", "LK_API_PROVERKA", "LAB_OPEN_FOR_ADMIN", "STEND_SOSTOYANIE"]
 
 
 def test_imena_kabineta_stenda_postoyannoe_isklyuchenie_bez_sroka():
@@ -847,6 +847,20 @@ def test_lab_open_for_admin_dojdet_do_prilozheniya_stenda_i_est_list_sudo():
     for nuzhno in ("LAB_OPEN_FOR_ADMIN=1", "stend.sh obnovit app", "stend.env", "## Проверить", "## Включить", "## Откатить", "LAB_OPEN_FOR_ADMIN=/"):
         assert nuzhno in md, nuzhno
     assert " rm " not in md and "rm -" not in md
+
+
+def test_stend_sostoyanie_dojdet_do_prilozheniya_stenda_i_est_list_proba_vypolnit_otkat():
+    """Z177-q56: сторож стенда (q25) видит «пусто» только при `STEND_SOSTOYANIE=1` в окружении app; без строки `STEND_SOSTOYANIE=${STEND_SOSTOYANIE:-}` в compose стенда имя из stend.env
+    до приложения не дойдёт, а на проде имя не задаётся. Рядом — лист для директора с режимами proba (по умолчанию, ничего не меняет) / vypolnit / otkat, без rm и без прода."""
+    c = (TE / "compose.yml").read_text(encoding="utf-8")
+    assert "      - STEND_SOSTOYANIE=${STEND_SOSTOYANIE:-}\n" in c
+    assert c.count("STEND_SOSTOYANIE=") == 1
+    assert "STEND_SOSTOYANIE" not in (TE.parents[1] / "docker-compose.yml").read_text(encoding="utf-8"), "на проде имя не задаётся"
+    sh = TE / "stend-sostoyanie-sudo.sh"
+    t = sh.read_text(encoding="utf-8")
+    assert os.access(sh, os.X_OK), "бит исполнения как у соседних листов"
+    for nuzhno in ('MODE="${1:-proba}"', "proba|vypolnit|otkat", "obnovit app", "STEND_SOSTOYANIE=1", "sudo bash infra/test-env/stend-sostoyanie-sudo.sh"):
+        assert nuzhno in t, nuzhno
 
 
 def test_vremennoe_11_imen_compose_30_12_zeleno_do_sroka_krasno_posle():

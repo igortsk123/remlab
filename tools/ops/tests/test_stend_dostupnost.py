@@ -144,3 +144,41 @@ def test_main_пишет_в_ход_пустое_и_молчит_без_смен�
     assert len(hod.read_text(encoding="utf-8")) == n
     assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=188, shops=2)) == 0
     assert "ОТКРЫЛСЯ" in hod.read_text(encoding="utf-8").splitlines()[-1]
+
+
+# ---- Z177-q56: после включения STEND_SOSTOYANIE=1 сторож пишет сами числа (не только «с данными») ----
+
+def test_chisla_слова_и_пусто_когда_нечего_показать():
+    assert S.chisla(_zdorove(labItems=188, shops=2)) == "карточек приёмки мешей 188, магазинов Каталога 2"
+    assert S.chisla(_zdorove(labItems=0, shops=0)) == "карточек приёмки мешей 0, магазинов Каталога 0"
+    assert S.chisla(_zdorove(labItems=-1, shops=3)) == "магазинов Каталога 3"          # «не читается» числом не показываем
+    assert S.chisla(_zdorove(labItems="7", shops=True)) == ""                          # мусор не выдаём за число
+    assert S.chisla({"ok": True}) == "" and S.chisla(None) == ""                       # сигнал выключен / не открылось
+
+
+def test_stroka_открылся_содержит_число_карточек_и_магазинов():
+    zam = [("/", "302", 0.1), ("/api/health", "200", 0.1)]
+    s, bedy = S.stroka(zam, ["пусто: карточек приёмки мешей 0"], "15:00", [], "карточек приёмки мешей 188, магазинов Каталога 2")
+    assert bedy == [] and "данные: карточек приёмки мешей 188, магазинов Каталога 2" in s and "ОТКРЫЛСЯ" in s
+    s0, _ = S.stroka(zam, ["x"], "15:00", [])                                           # без чисел — как раньше, без «данные:»
+    assert "данные:" not in s0 and "с данными" in s0
+
+
+def test_main_пишет_числа_в_ход_и_в_журнал(tmp_path):
+    hod, sost, zh = tmp_path / "hod.txt", tmp_path / "s.json", tmp_path / "zh.log"
+    args = ["--hod", str(hod), "--sostoyanie", str(sost), "--baza", "https://x", "--zhurnal", str(zh)]
+    ok = lambda url: ("200", 0.0)
+    assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=188, shops=2)) == 0
+    assert "данные: карточек приёмки мешей 188, магазинов Каталога 2" in hod.read_text(encoding="utf-8")
+    assert zh.read_text(encoding="utf-8").rstrip().endswith("| карточек приёмки мешей 188, магазинов Каталога 2")
+    assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=190, shops=2)) == 0   # числа сменились, беды нет — в ХОД не шумим
+    assert len(hod.read_text(encoding="utf-8").splitlines()) == 1
+    assert "190" in zh.read_text(encoding="utf-8").splitlines()[-1]                                            # а в журнале — каждый замер
+
+
+def test_main_health_не_открылся_числа_не_пишет(tmp_path):
+    hod, sost, zh = tmp_path / "hod.txt", tmp_path / "s.json", tmp_path / "zh.log"
+    args = ["--hod", str(hod), "--sostoyanie", str(sost), "--baza", "https://x", "--zhurnal", str(zh)]
+    kody = lambda url: ("503", 0.0) if url.endswith("/api/health") else ("200", 0.0)
+    S.main(args, zapros_fn=kody, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=188, shops=2))
+    assert "|" not in zh.read_text(encoding="utf-8") and "данные:" not in hod.read_text(encoding="utf-8")

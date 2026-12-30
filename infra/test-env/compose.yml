@@ -177,6 +177,10 @@ services:
       # и убирает подсказку про ключ в меню; пусто = как на проде (нужна кука проверяющего; на проде имя не задано). Включает директор строкой в stend.env + `stend.sh obnovit app`;
       # откат — пустое значение и тот же `obnovit app` (лист `stend-lab-open-sudo.md`).
       - LAB_OPEN_FOR_ADMIN=${LAB_OPEN_FOR_ADMIN:-}
+      # STEND_SOSTOYANIE (Z177-q25/q56) — только тест-сайт: `1` добавляет в GET /api/health блок `stend` с двумя числами (карточек приёмки мешей, магазинов Каталога; без имён и ключей),
+      # по ним сторож стенда видит «пусто» и пишет сами числа; пусто = блока нет (сторож скажет «нет сигнала»; на проде имя не задано). Включает директор строкой в stend.env +
+      # `stend.sh obnovit app`; откат — пустое значение и тот же `obnovit app` (лист `stend-sostoyanie-sudo.md`).
+      - STEND_SOSTOYANIE=${STEND_SOSTOYANIE:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN (по умолчанию пусто; Z130 — только на время проверки, см. выше), PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces

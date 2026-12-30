@@ -97,11 +97,24 @@ def pustoe(zdorove: dict | None, kod_health: str) -> list[str]:
     return out
 
 
+def chisla(zdorove: dict | None) -> str:
+    """Z177-q56: числа данных стенда словами — «карточек приёмки мешей 188, магазинов Каталога 2». Нет блока, не число или -1 («не читается») — пусто (беду называет `pustoe`)."""
+    s = zdorove.get("stend") if isinstance(zdorove, dict) else None
+    if not isinstance(s, dict):
+        return ""
+    chasti = []
+    for pole, imya in (("labItems", "карточек приёмки мешей"), ("shops", "магазинов Каталога")):
+        v = s.get(pole)
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            chasti.append(f"{imya} {v}")
+    return ", ".join(chasti)
+
+
 def zamer(baza: str = BAZA, puti=PUTI, zapros_fn=zapros) -> list[tuple[str, str, float]]:
     return [(p, *zapros_fn(baza.rstrip("/") + p)) for p in puti]
 
 
-def stroka(zam, prosh: list[str], vremya: str, pusto: list[str] | None = None) -> tuple[str | None, list[str]]:
+def stroka(zam, prosh: list[str], vremya: str, pusto: list[str] | None = None, chisla_dannyh: str = "") -> tuple[str | None, list[str]]:
     """→ (строка для ХОД или None, если состояние не сменилось; новое состояние — список бед: «путь код» и «пусто: …»)."""
     kody = [f"{p} {k}" for p, k, _ in zam if beda(k)]
     bedy = kody + list(pusto or [])
@@ -112,7 +125,8 @@ def stroka(zam, prosh: list[str], vremya: str, pusto: list[str] | None = None) -
     if bedy:
         return f"[{vremya}] a1 → {KOMU} · ❗ СТЕНД ПУСТОЙ ИЛИ НЕ ВИДНО ДАННЫХ: {'; '.join(bedy)} {vremya} (без ключа, сторож Z177-q25)", bedy
     vse = ", ".join(f"{p} {k}" for p, k, _ in zam)
-    return f"[{vremya}] a1 → {KOMU} · ✅ СТЕНД ОТКРЫЛСЯ без ключа и с данными: {vse} {vremya} (сторож Z177-n83э, q25)", bedy
+    dannye = f"; данные: {chisla_dannyh}" if chisla_dannyh else ""
+    return f"[{vremya}] a1 → {KOMU} · ✅ СТЕНД ОТКРЫЛСЯ без ключа и с данными: {vse}{dannye} {vremya} (сторож Z177-n83э, q25)", bedy
 
 
 def main(argv=None, zapros_fn=zapros, seychas=None, zdorove_fn=chitat_zdorove) -> int:
@@ -132,11 +146,13 @@ def main(argv=None, zapros_fn=zapros, seychas=None, zdorove_fn=chitat_zdorove) -
         prosh = None                            # первого замера ещё не было: любой итог — смена состояния
     zam = zamer(a.baza, PUTI, zapros_fn)
     kod_h = next((k for p, k, _ in zam if p == "/api/health"), "нет связи")
-    pusto = pustoe(zdorove_fn(a.baza), kod_h)
-    s, bedy = stroka(zam, prosh if isinstance(prosh, list) else None, vremya, pusto)
+    zd = zdorove_fn(a.baza)
+    pusto = pustoe(zd, kod_h)
+    chis = "" if beda(kod_h) else chisla(zd)
+    s, bedy = stroka(zam, prosh if isinstance(prosh, list) else None, vremya, pusto, chis)
     if a.zhurnal:
         with a.zhurnal.open("a", encoding="utf-8") as f:
-            f.write(vremya + " " + " ".join(f"{p}={k}/{dt:.1f}s" for p, k, dt in zam) + "\n")
+            f.write(vremya + " " + " ".join(f"{p}={k}/{dt:.1f}s" for p, k, dt in zam) + (f" | {chis}" if chis else "") + "\n")
     if s:
         with a.hod.open("a", encoding="utf-8") as f:
             f.write(s + "\n")
