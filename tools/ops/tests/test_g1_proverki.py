@@ -452,7 +452,7 @@ def test_nabor_brauzera_pod_stend_tolko_try():
     s = (root / "e2e" / "stend" / "stranicy.stend.ts").read_text()
     assert 'STRANICY = ["/", "/try", "/demo/", "/privacy"]' in s, "/calc на новом проде нет"
     z = (root / "e2e" / "stend" / "zakryto.pk.ts").read_text()
-    testov = z.count("\ntest(") + 3 * z.count('for (const put of ["/calc", "/rooms", "/lab"])')
+    testov = z.count("\ntest(") + 2 * z.count('for (const put of ["/calc", "/rooms"])')
     assert testov == 7 and G.BRAUZER_MIN == 4 * 2 + testov, "BRAUZER_MIN = все тесты набора (Я2): 4 страницы × 2 + 7 на ПК"
 
 
