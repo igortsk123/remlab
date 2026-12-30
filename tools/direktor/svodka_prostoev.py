@@ -39,6 +39,12 @@ def klassifikatsiya(stroki, zadachi, ved, hod, hod_tekst, c, Q, teper, propusk=(
     """→ [dict(okno, kto, minuty, klass 'ustranimyj'|'pusto'|'bez_napr'|'zanyato', napr|None)] по простаивающим не-ведущим окнам."""
     okna_ved = {(m, o) for m, o in (ved or {}).values()}
     vzyaty = {R.kto_norm(r.get('ispolnitel')) for r in zadachi if r.get('sost') == 'vzyata' and r.get('ispolnitel')}
+    # Z180-ochered-s8: выдача обходом без ответа окна ≥10 мин — окно не «занято», а простаивает (иначе выдача «в пустоту» пряталась из простоев и меры)
+    bez_otv = O.vydachi_bez_otveta(c, Q, hod_tekst, teper)
+    for kto_b, zs in bez_otv.items():
+        svoi = {r['z'] for r in zadachi if r.get('sost') == 'vzyata' and R.kto_norm(r.get('ispolnitel')) == kto_b}
+        if svoi and svoi <= {x['z'] for x in zs}:      # все взятые окном задачи — без ответа (есть и живая взятая — окно занято по-настоящему)
+            vzyaty.discard(kto_b)
     gotovo, gotova_s = {}, {}      # готовых по направлению; самая ранняя минута, с которой готовая работа уже ждёт
     posledn = {z: t for z, t in c.execute('SELECT z, MAX(t) FROM sobytiya GROUP BY z')}      # возврат/освобождение делает задачу готовой заново
     for r in zadachi:
@@ -56,6 +62,10 @@ def klassifikatsiya(stroki, zadachi, ved, hod, hod_tekst, c, Q, teper, propusk=(
         nm = f'{s["mashina"]} {s["okno"]}'
         if R.kto_norm(kto) in vzyaty:
             out.append(dict(okno=nm, kto=kto, minuty=s['minuty'], klass='zanyato', napr=None))
+            continue
+        bo = bez_otv.get(R.kto_norm(kto))
+        if bo:      # выдача без ответа: простой по направлению задачи, которую окно не начало
+            out.append(dict(okno=nm, kto=kto, minuty=s['minuty'], klass='bez_otveta', napr=str(bo[0]['napr']), z=bo[0]['z']))
             continue
         napr, src, _p = O.napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
         if napr is None:
@@ -84,6 +94,9 @@ def zamer(sp, okna, teper):
             sp['mx'][o['napr']] = max(sp['mx'].get(o['napr'], 0.0), zhdet)
         elif o['klass'] == 'pusto':
             sp['pust'][o['napr']] = sp['pust'].get(o['napr'], 0.0) + dw
+        elif o['klass'] == 'bez_otveta':
+            bo = sp.setdefault('bo', {})
+            bo[o['napr']] = bo.get(o['napr'], 0.0) + dw
         elif o['klass'] == 'bez_napr':
             sp['bez'] = sp.get('bez', 0.0) + dw
         else:
@@ -99,26 +112,29 @@ def zamer(sp, okna, teper):
 def stroka_hod(sp, tablica, konf=None, chasov_min=None):
     """Строка в ХОД: по направлению «№N минимум · работают · приоритетных · добавка · простой мин (устранимый … · пустая очередь …)» + итог."""
     chasti = []
-    ust_vsego = pust_vsego = 0.0
+    ust_vsego = pust_vsego = bo_vsego = 0.0
     for n in NAPR:
         t = tablica[n]
         u, p = sp['ust'].get(n, 0.0), sp['pust'].get(n, 0.0)
+        b = sp.get('bo', {}).get(n, 0.0)      # Z180-ochered-s8: выдача без ответа окна — простой, не «занято»
         ust_vsego += u
         pust_vsego += p
+        bo_vsego += b
         mx = sp['mx'].get(n, 0.0)
         ocher = ' · очередь пуста' if t['chasti'] == 0 else ''
         chasti.append(f'№{n} минимум {t["minimum"]} · работают {t["vzyato"]} · приоритетных {len(t["prioritetnye"])} · добавка +{t["dobavka"]} из {t["dobavka_max"]} · '
-                      f'простой {u + p:.0f} мин (устранимый {u:.0f}{f", ждал до {mx:.0f}" if mx else ""})' + ocher)
+                      f'простой {u + p + b:.0f} мин (устранимый {u:.0f}{f", ждал до {mx:.0f}" if mx else ""}{f", без ответа на выдачу {b:.0f}" if b else ""})' + ocher)
     mx_vsego = max(list(sp['mx'].values()) or [0.0])
     cel = f'❗ цель ≤{SP_CEL_MIN} мин НЕ достигнута' if mx_vsego > SP_CEL_MIN else f'цель ≤{SP_CEL_MIN} мин достигнута'
     chas = (sp['tlast'] - sp['t0']) / 60.0
     return (f'ПРОСТОИ по направлениям за {chas:.0f} мин (замеров: {sp["zamerov"]}; минуты окон): ' + '; '.join(chasti) + f'. Устранимый простой всего {ust_vsego:.0f} мин '
             f'(готовая задача ждала при свободном подходящем окне; дольше всего {mx_vsego:.0f} мин, {cel}); пустая очередь отдельно {pust_vsego:.0f} мин; '
-            f'без направления {sp.get("bez", 0.0):.0f} мин; заняты задачей (не простой) {sp.get("zan", 0.0):.0f} мин.')
+            f'без направления {sp.get("bez", 0.0):.0f} мин; заняты задачей (не простой) {sp.get("zan", 0.0):.0f} мин.'
+            + (f' ❗ Окна не ответили на выдачу (задача взята обходом, окно не приступило ≥{O.VYDACHA_OTVET_MIN} мин — это простой, не «занято»): {bo_vsego:.0f} мин.' if bo_vsego else ''))
 
 
 def pechat_okon(okna):
-    nazv = dict(ustranimyj='устранимый простой', pusto='пустая очередь', bez_napr='без направления', zanyato='занято задачей')
+    nazv = dict(ustranimyj='устранимый простой', pusto='пустая очередь', bez_napr='без направления', zanyato='занято задачей', bez_otveta='без ответа на выдачу')
     return [f'  {o["okno"]} · простой {o["minuty"]} мин · {nazv[o["klass"]]}' + (f' · №{o["napr"]}' if o['napr'] else '') for o in okna]
 
 

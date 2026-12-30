@@ -104,7 +104,7 @@ def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf):
         if s.get('vid') != 'prostoj' or s.get('minuty') is None or s['minuty'] < O.VYDACHA_MIN or (s['mashina'], s['okno']) in okna_ved or s['mashina'] in propusk:
             continue      # не кандидат вообще (отсев с причиной ведёт raspredelit)
         kto = O.korotkoe(s['okno'])
-        if teper - float(sost.get(f'vyd {s["mashina"]} {s["okno"]}', 0) or 0) < O.VYDACHA_OKNU_MIN * 60 or O.hod_pro_okno(hod_tekst, kto, teper) or O.zhdu_do(hod_tekst, kto, teper):
+        if O.vydacha_derzhit(sost, f'vyd {s["mashina"]} {s["okno"]}', kto, hod_tekst, teper, c) or O.zhdu_do(hod_tekst, kto, teper):      # Z180-ochered-s8: после быстрой сдачи замок 15 мин не действует
             continue
         napr, src, pochemu = O.napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
         if napr is None or src not in ('sil', 'история'):      # шапка в панели или собственная история окна; слабый/спорный адрес — как в прежней выдаче, не выдаём

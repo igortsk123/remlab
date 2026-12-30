@@ -895,14 +895,14 @@ def minuta_londona(teper):
     return d.hour * 60 + d.minute
 
 
-def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=(), vydany=()):
+def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=(), vydany=(), bez_otveta=()):
     """Z180-n36 (директор 30.12): окна, стоящие дольше porog мин, про которые с начала простоя в ХОД нет строки с «ВЫДАЧА» и названием окна → ОДНА строка директору со списком
     по ведущим (не по окну); у направления, где очередь задач пуста (pustye), — пометка «очередь пуста» (Z180-n36, пункт 3). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
     if not hod_tekst:
         return None
     okna_ved = {(m, ok) for m, ok in ved.values()}
-    kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] > porog and (s['mashina'], s['okno']) not in okna_ved
-            and f'{s["mashina"]} {s["okno"]}' not in vydany]      # vydany — окна, которым ВЫДАЧА ушла в этом круге (ХОД читали до неё)
+    kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and (s['minuty'] > porog or f'{s["mashina"]} {s["okno"]}' in bez_otveta) and (s['mashina'], s['okno']) not in okna_ved
+            and f'{s["mashina"]} {s["okno"]}' not in vydany]      # vydany — окна, которым ВЫДАЧА ушла в этом круге (ХОД читали до неё); bez_otveta (Z180-ochered-s8) — выдача ≥10 мин назад, окно не ответило: строка ВЫДАЧА его не оправдывает
     if not kand:
         return None
     seichas = minuta_londona(teper)
@@ -917,14 +917,16 @@ def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pusty
         if zhdu_do(hod_tekst, korotkoe(s['okno']), teper):      # окно честно написало «ЖДУ … до ЧЧ:ММ» — не стоит «без выдачи», а ждёт
             continue
         rx = re.compile(r'(?<![\w-])' + re.escape(korotkoe(s['okno'])) + r'(?![\w-])')
-        if not any((seichas - t) % 1440 <= s['minuty'] + 2 and rx.search(ln) for t, ln in vydachi):
+        if f'{s["mashina"]} {s["okno"]}' in bez_otveta:
+            bez.append(dict(s, bez_otveta=True))      # ВЫДАЧА была, но «приступил» нет — это не «выдано», а выдача впустую
+        elif not any((seichas - t) % 1440 <= s['minuty'] + 2 and rx.search(ln) for t, ln in vydachi):
             bez.append(s)
     if not bez:
         return None
     po_ved = {}
     for s in sorted(bez, key=lambda x: -x['minuty']):
         a = adresat(s, ved, hod)
-        po_ved.setdefault(f'№{a[0]}' if a else 'ведущий не определён', []).append(f'{korotkoe(s["okno"])} {s["minuty"]} мин')
+        po_ved.setdefault(f'№{a[0]}' if a else 'ведущий не определён', []).append(f'{korotkoe(s["okno"])} {s["minuty"]} мин' + (' (окно не ответило на выдачу)' if s.get('bez_otveta') else ''))      # слова «ВЫДАЧА» рядом с именем окна тут быть не должно: bez_vydachi прочтёт свою же строку из ХОД как выдачу
     spisok = '; '.join(f'{k}' + (' (очередь пуста)' if k[1:] in {str(p) for p in pustye} else '') + ': ' + ', '.join(v) for k, v in sorted(po_ved.items()))
     return ('dir bez-vydachi', f'❗ {len(bez)} окон стоят дольше {porog} мин без ВЫДАЧИ в ХОД — {spisok}; ведущие не раздают: дайте задачи из плана или погасите окна')
 
@@ -950,7 +952,83 @@ HOD_SDAL = re.compile(r'\b(?:СДАЛ[АИ]?|СДАН[АОЫ]?|ГОТОВО)\b',
 HOD_Z = re.compile(r'\bZ\d+[\w-]*', re.I)
 
 
-def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
+VYDACHA_OTVET_MIN = 10      # Z180-ochered-s8: выдача обходом без ответа окна (ни шага/«жду»/сдачи в очереди, ни своей строки в ХОД) ≥10 мин — окно считается простаивающим, а не «занятым»
+
+
+def posledn_sdacha_okna(c, kto, teper, minut=VYDACHA_HOD_MIN):
+    """Z180-ochered-s8: время (epoch) последней СДАЧИ задачи окном kto за последние minut мин (событие «sdana» в очереди) или None. Ничего не пишет; сбой чтения — None (держим как раньше)."""
+    if c is None:
+        return None
+    try:
+        import ochered_rabochih as Q
+        for r in c.execute("SELECT t, kto FROM sobytiya WHERE dejstvie='sdana' AND t>=? ORDER BY id DESC", (int(teper) - minut * 60,)):
+            if Q.kto_norm(r['kto']) == Q.kto_norm(kto):
+                return int(r['t'])
+    except Exception:      # noqa: BLE001
+        return None
+    return None
+
+
+def vydacha_derzhit(sost, k, kto, hod_tekst, teper, c=None):
+    """Z180-ochered-s8 (дыра 6): рано ли ещё выдавать окну. Замок «не чаще раза в VYDACHA_OKNU_MIN» (sost[k]) и 15-минутное «про окно в ХОД» (hod_pro_okno) НЕ действуют после БЫСТРОЙ СДАЧИ:
+    окно сдало задачу (sdana в очереди) позже выдачи — оно свободно, держать его незачем. Строки ХОД «ВЗЯЛ/ВЫДАЧА» старше этой сдачи не считаются, новые — считаются. → True — не трогать."""
+    t_vyd = float(sost.get(k, 0) or 0)
+    t_sd = posledn_sdacha_okna(c, kto, teper)
+    zamok = teper - t_vyd < VYDACHA_OKNU_MIN * 60 and not (t_sd is not None and t_sd >= t_vyd)
+    if zamok:
+        return True
+    ne_ranshe = None if t_sd is None else (teper - t_sd) / 60.0
+    return hod_pro_okno(hod_tekst, kto, teper, ne_ranshe_min=ne_ranshe)
+
+
+def okno_pisalo_posle(hod_tekst, kto, teper, minut):
+    """Есть ли в ХОД за последние minut мин строка, автор которой — окно kto (признак «приступил»: ВЗЯЛ, ЖДУ, шаг, вопрос — любая своя строка)."""
+    seichas = minuta_londona(teper)
+    for ln in (hod_tekst or '').splitlines():
+        m = HOD_VREMYA.match(ln.strip())
+        if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
+            continue
+        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', ln.strip()[m.end():])
+        if avtor and avtor.group(1).lower() == kto.lower():
+            return True
+    return False
+
+
+def vydachi_bez_otveta(c, Q, hod_tekst, teper, minut=VYDACHA_OTVET_MIN):
+    """Z180-ochered-s8 (дыры 3, 5): → {kto: [dict(z, napr, minut)]} — задачи, ВЗЯТЫЕ ОБХОДОМ (метка выдачи) за окном, у которых последнее событие — эта выдача старше minut мин, и окно за это время
+    не написало в ХОД ни строки (нет «приступил»). Такое окно — не «занято», а простаивает: вызывающие считают его в простоях и мере, директору — в списке «без выдачи». Очередь только читаем; сбой — {}."""
+    out = {}
+    if c is None or Q is None:
+        return out
+    try:
+        for r in c.execute("SELECT z, napr, ispolnitel FROM zadachi WHERE sost='vzyata' AND COALESCE(zhdet_prichina,'')='' ORDER BY id"):
+            kto = Q.kto_norm(r['ispolnitel'])
+            ev = c.execute("SELECT t, kto, dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+            if not ev or ev['dejstvie'] != 'vzyata' or (ev['tekst'] or '') != Q.METKA_VYDACHA or Q.kto_norm(ev['kto']) != kto:
+                continue
+            prosh = (int(teper) - int(ev['t'])) // 60
+            if prosh < minut or okno_pisalo_posle(hod_tekst, kto, teper, min(prosh + 1, 24 * 60 - 1)):
+                continue
+            out.setdefault(kto, []).append(dict(z=r['z'], napr=int(r['napr']), minut=int(prosh)))
+    except Exception:      # noqa: BLE001
+        return {}
+    return out
+
+
+def okna_bez_otveta(stroki, hod_tekst, teper):
+    """Z180-ochered-s8: {«машина окно»} простаивающих окон, которым обход выдал задачу ≥VYDACHA_OTVET_MIN мин назад, а они не ответили (см. vydachi_bez_otveta). Очередь только на чтение;
+    не router / очередь не открылась / сбой — пусто (тревога по-старому)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna() or not hod_tekst:
+            return set()
+        po = vydachi_bez_otveta(Q.otkryt_chtenie(), Q, hod_tekst, teper)
+        return {f'{s["mashina"]} {s["okno"]}' for s in stroki if s.get('vid') == 'prostoj' and Q.kto_norm(korotkoe(s['okno'])) in po}
+    except Exception:      # noqa: BLE001
+        return set()
+
+
+def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN, ne_ranshe_min=None):
     """Есть ли в ХОД за последние minut мин строка с «ВЫДАЧА» или «ВЗЯЛ» и именем окна (целым словом).
     Z180-f2 (ретро выдачи 09:23–10:25: 12 кругов простоя из 57 подавлены зря): строка ВЗЯЛ/ВЫДАЧА больше не держит окно, если ПОСЛЕ неё само окно (автор строки)
     написало СДАЛ/СДАНО/СДАН/ГОТОВО про ту же Z (в строке ВЗЯЛ нет Z — про любую); ВЗЯЛ другой Z и СДАЛ без Z или с другой Z — держат, как раньше."""
@@ -961,6 +1039,8 @@ def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
         m = HOD_VREMYA.match(ln.strip())
         if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
             continue
+        if ne_ranshe_min is not None and (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > ne_ranshe_min + 1:
+            continue      # строка старше быстрой сдачи окна (Z180-ochered-s8) — окно с тех пор свободно
         up = ln.upper()
         if ('ВЫДАЧА' in up or 'ВЗЯЛ' in up) and rx.search(ln):
             aktivnye.append({z.upper() for z in HOD_Z.findall(ln)})
@@ -1147,7 +1227,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             continue
         kto = korotkoe(s['okno'])
         k = f'vyd {s["mashina"]} {s["okno"]}'
-        if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper) or zhdu_do(hod_tekst, kto, teper):
+        if vydacha_derzhit(sost, k, kto, hod_tekst, teper, c) or zhdu_do(hod_tekst, kto, teper):      # Z180-ochered-s8: после быстрой сдачи замок 15 мин не действует
             continue
         kv = f'vzy {s["mashina"]} {s["okno"]}'
         if pauza_vzyata(sost, kv, teper, Q, c, kto):
@@ -1825,7 +1905,7 @@ def main(argv=None):
         print(f'выдача (сухо): окон к выдаче {len(vr)}' + (f' — ОШИБКА {osh}' if osh else '') + ('' if vr or osh else ' (нет окон ≥ 10 мин без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин или очередь недоступна на этой машине)'))
         for r in vr:
             print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
-        bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')})
+        bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
         print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
         vz_rows, vz_osh = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper, suho=True)      # Z180-f3-vozvrat-zavisshih: проба, очередь только на чтение
         pr_rows, pr_osh = modul_priemki().priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved))      # Z180-ochered-s3: проба, очередь только на чтение
@@ -1945,7 +2025,7 @@ def main(argv=None):
     if gc:
         dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)
     pustye = {str(r['napr']) for r in vyd_rows if r.get('pusta')}
-    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')})
+    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
     if bv:
         dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
     zapisat_pinki(sost)
