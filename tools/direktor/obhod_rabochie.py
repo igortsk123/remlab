@@ -2154,6 +2154,22 @@ def modul_zhdet():
     return zhdet_po_sobytiyu
 
 
+def modul_mesto():
+    """Z180-ochered-s19: место на дисках всех машин — отдельный модуль mesto_mashin.py (лениво, как соседи)."""
+    import mesto_mashin
+    return mesto_mashin
+
+
+def mesto_mashin_obhoda(zapusk4, stroki, sost, teper, suho, pisat_dir, bot, pech=print):
+    """Z180-ochered-s19: строка «место: …» в каждый обход; < 5 ГБ — ❗ директору в ХОД, < 2 ГБ — ещё владельцу ботом; любой сбой — строка ошибки, обход идёт.
+    zapusk4(машина, команда) → (код, вывод) с таймаутом 4 с; pisat_dir([(ключ, текст)], раз_в_мин); bot(текст) → ушло ли. В сухом режиме ничего не пишет и не шлёт."""
+    try:
+        for ln in modul_mesto().obhod(zapusk4, stroki, sost, teper, suho, pisat_dir, bot):
+            pech(ln)
+    except Exception as e:      # диск — подсказка, не причина ронять обход
+        pech(f'место: ОШИБКА {type(e).__name__}: {e} — обход продолжается')
+
+
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     """❗ директору — строкой в ХОД (pakardev); одну и ту же — не чаще раза в raz_min мин. → [(строка, итог)]."""
     itogi = []
@@ -2361,6 +2377,14 @@ def main(argv=None):
         rc, out, _ = napr.zapusk(m, kom, vhod, taimaut=90)
         return rc, out
 
+    def zapusk4(m, kom):      # Z180-ochered-s19: df по машинам — таймаут 4 с, чтобы обход не стал дольше
+        rc, out, _ = napr.zapusk(m, kom, '', taimaut=modul_mesto().TAIMAUT)
+        return rc, out
+
+    def bot_vladelcu(tekst):      # Z180-ochered-s19: владельцу — тем же napr-bot-send на router, что napr-otvet (тема 1)
+        rc, _, _ = napr.zapusk('router', f'python3 "$HOME/.local/bin/napr-bot-send" --napr 1 --metka {shlex.quote("💾 Место на диске")} --tema 1', tekst, taimaut=30)
+        return rc == 0
+
     teper = datetime.datetime.now().timestamp()
     sost_du = sostoyanie_pinkov()
     nuzhno = tuple(m for m in MASHINY if teper - sost_du.get(f'du {m}', 0) >= DU_RAZ_MIN * 60)
@@ -2490,6 +2514,7 @@ def main(argv=None):
             print(f'простой с задачей (сухо): {r["okno"]} {", ".join(r["z"])} (№{r["napr"]}) — {r["itog"]}')
         if ps_oshibka:
             print(f'простой с задачей: проба не удалась — {ps_oshibka}')
+        mesto_mashin_obhoda(zapusk4, stroki, {}, teper, True, None, None)      # Z180-ochered-s19: проба — диски читает по-настоящему, ничего не пишет и не шлёт
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -2634,6 +2659,7 @@ def main(argv=None):
     bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
     if bv:
         dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
+    mesto_mashin_obhoda(zapusk4, stroki, sost, teper, False, lambda pary, raz: pisat_direktoru(pary, zapusk, sost, teper, raz_min=raz), bot_vladelcu)      # Z180-ochered-s19: место на дисках всех машин
     zapisat_pinki(sost)
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)
     return 0

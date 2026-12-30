@@ -414,6 +414,7 @@ def test_chitat_hod_nedostupen_ne_padaet():
 
 
 def _main_bez_pinkov(tmp_path, monkeypatch, capsys, hod_otvet):
+    monkeypatch.setattr(O, 'mesto_mashin_obhoda', lambda *a, **k: None)      # Z180-ochered-s19: df по машинам здесь не при чём (считаем обращения к pakardev) — свой тест ниже
     monkeypatch.setattr(O, 'MASHINY', ('algor',))
     monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
     monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
@@ -445,7 +446,29 @@ def test_main_hod_nedostupen_obhod_ne_padaet(tmp_path, monkeypatch, capsys):
     assert 'work:remlab-a2 → №2' in txt
 
 
+def test_main_pechataet_stroku_mesto_df_v_kazhdyj_obhod_i_suho_ne_pishet(tmp_path, monkeypatch, capsys):
+    """Z180-ochered-s19: в каждый обход — «место: …»; проба --bez-pinkov читает df по-настоящему (подставной транспорт), но состояния не пишет."""
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'modul_sbornoj', lambda: types.SimpleNamespace(sbornaya_obhoda=lambda *a, **k: (None, None), pechat_adresatov=lambda r: []))
+    df = '@@@ /\n/dev/sda1 100000000 99000000 1500000 99% /\n'
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append((m, taimaut))
+        return (0, df, '') if 'df -Pk' in k else (0, vyvod('18:05', okno('work', 'remlab-a14', BUSY)), '')
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main(['--bez-pinkov']) == 0
+    txt = capsys.readouterr().out
+    assert 'место: router 1.4 ❗❗ · common 1.4 ❗❗ · algor 1.4 ❗❗ · pakardev / 1.4 ❗❗' in txt      # 1 500 000 КБ = 1,43 ГБ; строка в сухом режиме печатается
+    assert any(t == 4 for m, t in calls if m == 'router')      # df — с таймаутом 4 с
+    st = tmp_path / 'st.json'
+    assert 'mesto-zamer' not in (st.read_text(encoding='utf-8') if st.exists() else '')      # сухой режим замер в состояние не пишет (память о ведущих — прежнее исключение)
+
+
 def test_main_hod_ne_zaprashivaetsya_esli_nikto_ne_stoit(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'mesto_mashin_obhoda', lambda *a, **k: None)      # Z180-ochered-s19: см. _main_bez_pinkov
     monkeypatch.setattr(O, 'MASHINY', ('algor',))
     monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
     monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
