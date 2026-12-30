@@ -289,7 +289,7 @@ SVG это тот же чертёж картинкой (`image/svg+xml`, без 
 
 | `type` | Когда приходит | Что в `data` |
 |---|---|---|
-| `plan.ready` | Планировка готова | `planId`, `externalRef`, `status: "ready"`, `furniture` (`true` с мебелью, `false` без мебели и планировка возвращена, `null` отметки нет) |
+| `plan.ready` | Планировка готова | `planId`, `externalRef`, `status: "ready"`, `furniture` (`true` с мебелью, планировка списана; `false` без мебели, планировка возвращена; `null` мебель в туре не подтверждена, планировка тоже возвращена) |
 | `plan.failed` | Не получилось | `planId`, `externalRef`, `status` (`failed` или `expired`), `reason`: `not_plan` (нет планировки), `expired`, `cancelled`, `error` (наш сбой) |
 | `limit.low` | При вашем среднем расходе за 30 дней остатка хватит менее чем на 14 суток (потом — менее чем на 3 суток); по одному на порог после пополнения | `remaining`, `lastTopup`, `thresholdDays` (14 или 3), `perDay` (расход в сутки) |
 | `limit.exhausted` | Лимит кончился | `remaining: 0`, `lastTopup` |

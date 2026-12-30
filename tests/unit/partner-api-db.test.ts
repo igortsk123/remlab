@@ -1258,6 +1258,42 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     }
   });
 
+  it("Z152-n3: суточный потолок сайта (TRIAL_DAILY_CAP) партнёров не режет и в счёт людей не входит; предел партнёра — только остаток пакета и очередь", async () => {
+    const key = await partner("p-n3cap", 30);
+    const prev = process.env.TRIAL_DAILY_CAP;
+    process.env.TRIAL_DAILY_CAP = "1";
+    try {
+      for (let i = 0; i < 4; i++) expect((await post(key, `c${i}`, png(7000 + i))).status, `c${i}`).toBe(201);
+      expect(await L.create.admissionPrecheck(process.env)).toBe("ok");                   // людям потолок сайта не занят заданиями партнёров
+      expect((await limit(key)).remaining).toBe(26);                                      // 4 резерва, отказов нет
+    } finally {
+      if (prev === undefined) delete process.env.TRIAL_DAILY_CAP; else process.env.TRIAL_DAILY_CAP = prev;
+    }
+  });
+
+  it("Z152-n3 (рубильники, шаг 7): только TRY_LOGIN=1 — ручки v1 404, но обвязка партнёров работает: claim несёт partner, расчёт пишет charge, допуск людей не считает партнёров", async () => {
+    const key = await partner("p-n3tl", 5);
+    const id = ((await (await post(key, "t1", png(7100))).json()) as { id: string }).id;
+    const prevQ = process.env.TRIAL_QUEUE_MAX;
+    delete process.env.PARTNER_API;
+    process.env.TRY_LOGIN = "1";
+    try {
+      expect((await post(key, "t2", png(7101))).status).toBe(404);                         // ручки v1 — только PARTNER_API=1
+      expect((await get(key, id)).status).toBe(404);
+      process.env.TRIAL_QUEUE_MAX = "1";
+      expect(await L.create.admissionPrecheck(process.env)).toBe("ok");                    // задание партнёра людям место не занимает
+      const c = await L.repo.claim("papi-n3-tl", "partner");
+      expect(c && c.id).toBe(id);
+      expect(c && "partner" in c).toBe(true);                                              // своя очередь воркера включена одним TRY_LOGIN
+      expect(await L.repo.acceptResult({ id: c!.id, attempt: c!.attempt, leaseToken: c!.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "f".repeat(64))).toBe("ok");
+      expect(await ledger(id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);   // расчёт при одном TRY_LOGIN=1 есть
+    } finally {
+      process.env.PARTNER_API = "1";
+      delete process.env.TRY_LOGIN;
+      if (prevQ === undefined) delete process.env.TRIAL_QUEUE_MAX; else process.env.TRIAL_QUEUE_MAX = prevQ;
+    }
+  });
+
   it("дыра 6: сутки потолка — по Москве", () => {
     expect(L.limit.mskDayStart(new Date("2026-12-25T20:59:59Z")).toISOString()).toBe("2026-12-24T21:00:00.000Z");   // 23:59 по Москве — ещё 25-е
     expect(L.limit.mskDayStart(new Date("2026-12-25T21:00:00Z")).toISOString()).toBe("2026-12-25T21:00:00.000Z");   // полночь по Москве — уже 26-е
