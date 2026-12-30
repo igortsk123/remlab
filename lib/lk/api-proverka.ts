@@ -56,8 +56,14 @@ async function partnerExists(id: string): Promise<boolean> {
 }
 
 /** Компании для выбора владельцем (название, id; остановленные — с пометкой). */
-export async function proverkaPartners(): Promise<{ id: string; name: string; stopped: boolean }[]> {
-  return rows<{ id: string; name: string; stopped: boolean }>(sql`select id, name, stopped from partners order by stopped, name, id limit 500`);
+export async function proverkaPartners(): Promise<{ id: string; name: string; stopped: boolean; mode: "test" | "live" }[]> {
+  return rows<{ id: string; name: string; stopped: boolean; mode: "test" | "live" }>(sql`select id, name, stopped, case when mode = 'live' then 'live' else 'test' end as mode from partners order by stopped, name, id limit 500`);
+}
+
+/** Режим компании (`partners.mode`): от него зависит, тратит ли проверка настоящие планировки. Компании нет — null: метки режима на странице не будет, обещаний про деньги тоже. */
+export async function proverkaModeOf(id: string): Promise<"test" | "live" | null> {
+  const [p] = await rows<{ mode: string }>(sql`select mode from partners where id = ${id}`);
+  return p ? (p.mode === "live" ? "live" : "test") : null;
 }
 
 // ── служебный ключ: только в памяти процесса ──────────────────────────────────────────────────────────────────────────────────────────

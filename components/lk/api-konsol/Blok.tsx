@@ -6,12 +6,14 @@ export type Raw = { status: number; body: unknown };
 export type Answer = { text: string; bad?: boolean; raw: Raw };
 
 /** Шапка: заголовок, подпись и метка «Тест-сайт» (тексты — `api-konsol-teksty.md` § 1). */
-export function Shapka() {
+export function Shapka({ mode, companyName }: { mode?: "test" | "live"; companyName?: string }) {
   return (
     <div>
       <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Проверка подключения</div>
-      <p className="mt-2 text-md text-tertiary">Только на тест-сайте. Кнопки идут через настоящий API — как запросы с сайта партнёра, но без ключей и терминала.</p>
-      <p className="mt-2 text-sm font-medium text-success-primary" data-testid="proverka-sreda">Тест-сайт · тестовые планировки, настоящие деньги не тратятся</p>
+      <p className="mt-2 text-md text-tertiary">Запросы идут через настоящий API — так же, как с сайта партнёра.</p>
+      <p className="mt-2 text-sm font-medium text-secondary" data-testid="proverka-sreda">Тест-сайт</p>
+      {mode === "test" && <p className="mt-1 text-sm font-medium text-success-primary" data-testid="proverka-rezhim">Тест-сайт · тестовые планировки, настоящие деньги не тратятся</p>}
+      {mode === "live" && <p className="mt-1 text-sm font-medium text-error-primary" data-testid="proverka-rezhim">Рабочий API{companyName ? ` · компания «${companyName}»` : ""} · планировки списываются по-настоящему</p>}
     </div>
   );
 }

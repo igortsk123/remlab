@@ -4,7 +4,7 @@ import { LkShell } from "@/components/lk/Shell";
 import { isAdminSession } from "@/lib/admin/auth";
 import { lkApiProverkaOn } from "@/lib/lk/api-proverka-on";
 import { labOpenForAdmin } from "@/lib/lab/otkryt-adminu";
-import { proverkaPartners } from "@/lib/lk/api-proverka";
+import { proverkaModeOf, proverkaPartners } from "@/lib/lk/api-proverka";
 import { partnerSession } from "@/lib/lk/auth";
 import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 
@@ -27,7 +27,7 @@ export default async function ApiProverkaPage({ searchParams }: { searchParams: 
     if (p.staffRole !== "admin") redirect(homeOfPartner(p));
     return (
       <LkShell area="lk" account={{ name: p.name, hint: p.stopped ? "работа остановлена" : "кабинет партнёра", perms: permsOfPartner(p) }} exitAction="/lk/exit" readOnly={p.stopped} apiProverka>
-        <ApiProverkaView appUrl={appUrl} company={{ id: p.id, name: p.name }} />
+        <ApiProverkaView appUrl={appUrl} company={{ id: p.id, name: p.name, mode: (await proverkaModeOf(p.id)) ?? undefined }} />
       </LkShell>
     );
   }

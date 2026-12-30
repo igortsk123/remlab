@@ -1,7 +1,8 @@
 "use client";
 
 // Блок «Ключ» консоли «Проверка API» (Z177-q15, шаг У1; макет d1 кадры 01/02/08, тексты `api-konsol-teksty.md` § 1).
-// Ключ — только в состоянии, которое держит родитель (`value`): нигде не сохраняем. Стираем: кнопка «Очистить ключ», 15 минут без действий, уход со страницы.
+// Ключ — только в состоянии, которое держит родитель (`value`): нигде не сохраняем. Стираем: «Очистить», 15 минут без действий, уход со страницы.
+// Поле — обычное текстовое, а не `type=password`: на пароль браузер предложит «сохранить» и ключ уйдёт в его менеджер паролей. Точки — видом (`text-security`).
 // «Свой ключ» включается флагом `ownKeyReady` (см. `OWN_KEY_READY`): пока запросы со своим ключом не подключены, пункт серый с объяснением, а не «работает» на словах.
 
 import { useEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
 }) {
   const [notice, setNotice] = useState("");
   const [pasted, setPasted] = useState(false);
+  const [shown, setShown] = useState(false);
   const last = useRef(Date.now());
   const clear = useRef(onChange);
   clear.current = onChange;
@@ -27,7 +29,7 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
     last.current = Date.now();
     const touch = () => { last.current = Date.now(); };
     const timer = window.setInterval(() => {
-      if (Date.now() - last.current >= KEY_IDLE_MS) { clear.current(""); setNotice("Мы стёрли ключ: вы долго не нажимали кнопки. Вставьте его снова."); }
+      if (Date.now() - last.current >= KEY_IDLE_MS) { clear.current(""); setShown(false); setNotice("Мы стёрли ключ: вы долго не нажимали кнопки. Вставьте его снова."); }
     }, 30_000);
     const leave = () => clear.current("");
     for (const e of ["pointerdown", "keydown"]) window.addEventListener(e, touch);
@@ -54,14 +56,19 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
       </RadioGroup>
       {source === "own" && ownKeyReady && (
         <div className="flex flex-col gap-2">
-          <Input label="Ключ" size="md" type="password" autoComplete="off" value={value} isInvalid={st === "bad"} data-testid="proverka-klyuch-pole"
-            placeholder="Вставьте ключ целиком: rl_test_… или rl_live_…"
-            onChange={(v) => { const c = cleanPaste(v); setPasted(c !== v.trim()); setNotice(""); onChange(c); }}
-            hint={st === "bad" ? "Это не похоже на ключ. Ключ начинается с rl_test_ или rl_live_ и не содержит пробелов." : undefined} />
-          {pasted && st !== "empty" && <p className="text-sm text-tertiary">Убрали лишние пробелы и кавычки.</p>}
-          <div>
-            <Button size="md" color="secondary" className="w-full sm:w-auto" isDisabled={value === ""} onPress={() => { onChange(""); setPasted(false); setNotice("Ключ стёрт. Вставьте новый, когда понадобится."); }}>Очистить ключ</Button>
+          <div className="relative" data-testid="proverka-klyuch-ryad">
+            <Input aria-label="Ключ" size="md" type="text" autoComplete="off" value={value} isInvalid={st === "bad"} data-testid="proverka-klyuch-pole"
+              spellCheck="false"
+              inputClassName={`pr-44 ${shown ? "" : "[-webkit-text-security:disc]"}`}
+              placeholder="Вставьте ключ целиком: rl_test_… или rl_live_…"
+              onChange={(v) => { const c = cleanPaste(v); setPasted(c !== v.trim()); setNotice(""); onChange(c); }} />
+            <div className="absolute inset-y-0 right-1 flex items-center gap-1">
+              <Button size="sm" color="tertiary" isDisabled={value === ""} aria-pressed={shown} onPress={() => setShown((s) => !s)}>{shown ? "Скрыть" : "Показать"}</Button>
+              <Button size="sm" color="tertiary" aria-label="Очистить ключ" isDisabled={value === ""} onPress={() => { onChange(""); setShown(false); setPasted(false); setNotice("Ключ стёрт. Вставьте новый, когда понадобится."); }}>Очистить</Button>
+            </div>
           </div>
+          {st === "bad" && <p className="text-sm text-error-primary">Это не похоже на ключ. Ключ начинается с rl_test_ или rl_live_ и не содержит пробелов.</p>}
+          {pasted && st !== "empty" && <p className="text-sm text-tertiary">Убрали лишние пробелы и кавычки.</p>}
           <p className="text-sm text-tertiary">Ключ нигде не сохраняется: он живёт только на этой странице. Обновили страницу или ушли — вставьте заново. Через 15 минут без действий мы сами его сотрём.</p>
         </div>
       )}

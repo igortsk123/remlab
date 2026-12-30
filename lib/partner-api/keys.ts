@@ -6,9 +6,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { rows } from "@/lib/trial/sql";
 import { predelyOf, type PredelyRow } from "@/lib/partner-api/predely";
+import { KEY_RE } from "@/lib/partner-api/key-format";
 
 export const API_SCOPE = "api";
-export const KEY_RE = /^rl_(live|test)_[A-Za-z0-9_-]{43}$/;
+export { KEY_RE };
 
 /** `concurrent` — сколько запросов партнёра принимаем разом, `rate10` — порог «за 10 минут» (null — выключен): пределы партнёра, `lib/partner-api/predely.ts`. */
 export type ApiPartner = { partnerId: string; mode: "test" | "live"; speed: "online" | "queue"; keyKind: "live" | "test"; concurrent: number; rate10: number | null; /** По какому ключу принято (для отчёта по ключам); из кабинета — null. */ keyHash: string | null };

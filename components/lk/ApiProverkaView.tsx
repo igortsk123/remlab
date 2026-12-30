@@ -16,7 +16,7 @@ import { OWN_KEY_READY } from "@/lib/lk/api-proverka-klyuch";
 import { limitText } from "@/lib/lk/api-proverka-text";
 import { FILE_DAMAGED } from "@/lib/trial/steps";
 
-type Company = { id: string; name: string; stopped?: boolean };
+type Company = { id: string; name: string; stopped?: boolean; mode?: "test" | "live" };
 type Recent = { id: string; ref: string };
 
 const STATUS_RU: Record<string, string> = { queued: "В очереди", running: "Строится", ready: "Готово", expired: "Срок хранения вышел" };
@@ -138,7 +138,7 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
-      <Shapka />
+      <Shapka mode={chosen?.mode} companyName={chosen?.name} />
 
       {companies && (
         <NativeSelect label="Проверять от имени компании" size="md" data-testid="proverka-company" value={pick} selectClassName="w-full min-w-0 truncate pr-9"
