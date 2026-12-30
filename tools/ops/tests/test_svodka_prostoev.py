@@ -16,13 +16,20 @@ VED7 = {'1': ('router', 'рабочие:r13'), '2': ('algor', 'work:remlab-a2'),
         '5': ('router', 'рабочие:r12'), '6': ('common', 'common:remlab-c3'), '7': ('algor', 'work:remlab-a5')}
 KONF = R.proverit_konfig({})
 T0 = 1_800_000_000.0
+PK_PORA = SP.pk_pora
 
 
 @pytest.fixture(autouse=True)
 def mir(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path / 'dom'))
     monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
+    monkeypatch.setattr(SP, 'pk_pora', lambda *a, **k: False)      # суточная строка (Z180-f3-pokazatel) не мешает старым тестам; её тесты возвращают настоящую (фикстура pk_nastoyashchij)
     return tmp_path
+
+
+@pytest.fixture
+def pk_nastoyashchij(mir, monkeypatch):
+    monkeypatch.setattr(SP, 'pk_pora', PK_PORA)
 
 
 def okno_s(n_okna, n='3', mins=12, mashina='algor', vid='prostoj'):
@@ -303,3 +310,215 @@ def test_pechat_okon_pokazyvaet_klass_i_napravlenie(mir):
     zadachi(c, 3, 'Z500')
     ln = SP.pechat_okon(klass(c, [okno_s(1)]))
     assert ln == ['  algor work:remlab-a1 · простой 12 мин · устранимый простой · №3']
+
+
+# ───────────── Z180-f3-pokazatel: суточный показатель ожидания ─────────────
+def _london(chas, minuta=0, den=30):
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return float(_dt.datetime(2026, 12, den, chas, minuta, tzinfo=ZoneInfo('Europe/London')).timestamp())
+
+
+def pz(h):
+    """Только суточные строки показателя из записей в ХОД (почасовые «ПРОСТОИ» не в счёт)."""
+    return [v for _m, _k, v in h.calls if v.startswith('ПОКАЗАТЕЛЬ')]
+
+
+def _krug(c, sost, hod, t, stroki, **kw):
+    """Один обход: свод простоев (с показателем) на настоящей очереди."""
+    return SP.svodka_prostoev(stroki, VED7, {}, '', hod, sost, t, Q=Q, c=c, konf=KONF, **kw)
+
+
+@pytest.fixture
+def pul_on(mir, pk_nastoyashchij, monkeypatch):
+    f = mir / 'pul.txt'
+    f.write_text('on\n', encoding='utf-8')
+    monkeypatch.setattr(R, 'VKL', str(f))
+    return f
+
+
+def _sutki(c, sost, hod, nach, kol, shag_min=5, stroki_f=None):
+    """kol обходов подряд с шагом shag_min; окно a1 свободно, у направления 3 лежит готовая задача."""
+    res = None
+    for i in range(kol):
+        t = nach + i * shag_min * 60
+        res = _krug(c, sost, hod, t, stroki_f(i) if stroki_f else [okno_s(1, mins=3 + i * shag_min)])
+    return res
+
+
+def test_pokazatel_cel_dostignuta_kogda_okno_zanyato_srazu(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(6, 0)))
+    sost, hod = {}, Hod()
+    for i in range(6):      # окно стоит ≤ 4 мин, потом его занимают: ожидание не больше цели
+        _krug(c, sost, hod, _london(6, 0) + i * 300, [okno_s(1, mins=4)] if i % 2 == 0 else [okno_s(1, vid='rabotaet', mins=0)])
+    r = _krug(c, sost, hod, _london(7, 5), [okno_s(1, vid='rabotaet', mins=0)])
+    p = r['pokazatel']
+    assert p['zapisano'] and p['oshibka'] is None and len(pz(hod)) == 1
+    assert 'ПОКАЗАТЕЛЬ ожидания за сутки' in pz(hod)[0] and 'цель ≤5 мин достигнута' in pz(hod)[0] and 'НЕ' not in pz(hod)[0]
+
+
+def test_pokazatel_cel_ne_dostignuta_okno_zhdalo_dolgo_i_schitayutsya_sluchai(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(5, 0)))
+    sost, hod = {}, Hod()
+    t = _london(5, 30)
+    for i in range(5):      # окно свободно 30..50 мин при готовой работе направления 3 — один случай, максимум ≈ 50 мин
+        _krug(c, sost, hod, t + i * 300, [okno_s(1, mins=30 + i * 5)])
+    r = _krug(c, sost, hod, _london(7, 1), [okno_s(1, vid='rabotaet', mins=0)])
+    tx = pz(hod)[0]
+    assert r['pokazatel']['zapisano'] and '❗ цель ≤5 мин НЕ достигнута (случаев 1)' in tx and '№3 дольше всего' in tx and 'остальные направления — без ожидания' in tx
+
+
+def test_pokazatel_dva_otdelnyh_sluchaya_za_sutki(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    for t0 in (_london(2, 0), _london(4, 0)):      # два простоя по 10+ мин, между ними окно работало
+        for i in range(3):
+            _krug(c, sost, hod, t0 + i * 300, [okno_s(1, mins=8 + i * 5)])
+        _krug(c, sost, hod, t0 + 20 * 60, [okno_s(1, vid='rabotaet', mins=0)])
+    _krug(c, sost, hod, _london(7, 0), [okno_s(1, vid='rabotaet', mins=0)])
+    assert 'случаев 2' in pz(hod)[0]
+
+
+def test_pokazatel_v_stroke_net_slov_vydachi_i_nomerov_z(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(5, 0)))
+    sost, hod = {}, Hod()
+    for i in range(4):
+        _krug(c, sost, hod, _london(5, 30) + i * 300, [okno_s(1, mins=30 + i * 5)])
+    tx = _krug(c, sost, hod, _london(7, 0), [okno_s(1, mins=60)])['pokazatel']['stroka']
+    for tx_ in (tx, SP.pk_stroka(SP.pk_novoe(1.0), pul=False), SP.pk_stroka(SP.pk_novoe(1.0))):
+        assert not re.search(r'\b(ВЗЯЛ|ВЫДАЧА|СДАЛ|СДАНА|ЖДУ|ГОТОВО)\b', tx_, re.I) and not re.search(r'\bZ\d', tx_)
+        assert not O.hod_pro_okno('[07:00] ' + tx_ + '\n', 'a1', 1_000_000.0)
+
+
+def test_pokazatel_raz_v_sutki_i_tolko_posle_semi_utra(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    for t in (_london(6, 55), _london(6, 59)):
+        assert not _krug(c, sost, hod, t, [okno_s(1, mins=5)])['pokazatel']['zapisano']      # до 07:00 — копим
+    assert pz(hod) == []
+    assert _krug(c, sost, hod, _london(7, 0), [okno_s(1, mins=5)])['pokazatel']['zapisano'] and len(pz(hod)) == 1
+    for t in (_london(7, 5), _london(12, 0), _london(23, 55)):      # в тот же день — тишина
+        assert not _krug(c, sost, hod, t, [okno_s(1, mins=5)])['pokazatel']['zapisano']
+    assert len(pz(hod)) == 1
+    assert _krug(c, sost, hod, _london(7, 0, den=31), [okno_s(1, mins=5)])['pokazatel']['zapisano'] and len(pz(hod)) == 2      # на следующие сутки — снова
+
+
+def test_pokazatel_schet_zanovo_posle_zapisi(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    for i in range(4):
+        _krug(c, sost, hod, _london(5, 0) + i * 300, [okno_s(1, mins=20 + i * 5)])
+    _krug(c, sost, hod, _london(7, 0), [okno_s(1, mins=60)])
+    assert sost['pk']['mx'] == {} and sost['pk']['zamerov'] == 0 and sost['pk']['pechat'] == '2026-12-30'
+
+
+def test_pokazatel_pul_vykl_stroka_pul_vykl_bez_cifr_i_bez_schyota(mir, pk_nastoyashchij, monkeypatch):
+    monkeypatch.setattr(R, 'VKL', str(mir / 'net-pul.txt'))      # файла нет — пул выключен
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    _krug(c, sost, hod, _london(6, 0), [okno_s(1, mins=50)])
+    assert sost['pk']['zamerov'] == 0 and sost['pk']['mx'] == {}
+    r = _krug(c, sost, hod, _london(7, 0), [okno_s(1, mins=50)])
+    assert r['pokazatel']['zapisano'] and 'пул окон выкл' in pz(hod)[0] and 'дольше всего' not in pz(hod)[0]
+
+
+def test_pokazatel_zapis_v_hod_ne_udalas_schetchiki_sohranyayutsya_i_povtor(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost = {}
+    plohoj, horoshij = Hod(rc=1), Hod()
+    for i in range(3):
+        _krug(c, sost, plohoj, _london(6, 30) + i * 300, [okno_s(1, mins=30)])
+    r = _krug(c, sost, plohoj, _london(7, 0), [okno_s(1, mins=30)])
+    assert not r['pokazatel']['zapisano'] and 'запись в ХОД не удалась' in r['pokazatel']['oshibka'] and sost['pk']['zamerov'] == 4
+    r = _krug(c, sost, horoshij, _london(7, 5), [okno_s(1, mins=30)])
+    assert r['pokazatel']['zapisano'] and len(pz(horoshij)) == 1
+
+
+def test_pokazatel_sboj_ne_valit_pochasovuyu_stroku_i_obhod(mir, pul_on, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    monkeypatch.setattr(SP, 'pk_zamer', lambda *a, **k: (_ for _ in ()).throw(ValueError('сломан')))
+    sost = {}
+    r = _krug(c, sost, Hod(), _london(7, 0), [okno_s(1, mins=30)])
+    assert 'ValueError' in r['pokazatel']['oshibka'] and r['stroka'].startswith('ПРОСТОИ') and r['oshibka'] is None
+
+
+def test_pokazatel_isklyuchenie_pri_zapisi_v_hod_ne_lomaet_obhod(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost = {}
+    r = _krug(c, sost, lambda *a: (_ for _ in ()).throw(OSError('нет связи')), _london(7, 0), [okno_s(1, mins=30)])
+    assert 'OSError' in r['pokazatel']['oshibka'] and not r['pokazatel']['zapisano'] and r['stroka'].startswith('ПРОСТОИ')
+
+
+def test_pokazatel_suho_nichego_ne_pishet_i_sostoyanie_ne_menyaet(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    for i in range(3):
+        _krug(c, sost, hod, _london(6, 0) + i * 300, [okno_s(1, mins=30)])
+    import copy
+    do = copy.deepcopy(sost)
+    r = _krug(c, sost, hod, _london(7, 30), [okno_s(1, mins=30)], suho=True)
+    assert r['pokazatel']['stroka'].startswith('ПОКАЗАТЕЛЬ') and not r['pokazatel']['zapisano'] and pz(hod) == [] and sost == do
+
+
+def test_pokazatel_porcheny_klyuch_nachinaet_zanovo_no_pomnit_den_pechati(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    hod = Hod()
+    sost = {'pk': {'chto-to': 1}}
+    assert _krug(c, sost, hod, _london(7, 0), [okno_s(1, mins=30)])['pokazatel']['zapisano']
+    sost = {'pk': dict(SP.pk_novoe(_london(1, 0), '2026-12-30'))}
+    assert not _krug(c, sost, hod, _london(8, 0), [okno_s(1, mins=30)])['pokazatel']['zapisano']
+
+
+def test_pokazatel_podklyuchenie_v_obhode_pechat_i_suho_proba(mir):
+    src = open(O.__file__, encoding='utf-8').read()
+    assert "sp_res['pokazatel']['zapisano']" in src and "print('показатель (сухо): '" in src
+
+
+def test_pokazatel_korotkoe_ozhidanie_dayot_nol_sluchaev_i_maksimum_ne_umenshaetsya(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    for i in range(3):      # длинное ожидание ≈ 20 мин
+        _krug(c, sost, hod, _london(2, 0) + i * 300, [okno_s(1, mins=15 + i * 5)])
+    _krug(c, sost, hod, _london(2, 20), [okno_s(1, vid='rabotaet', mins=0)])
+    _krug(c, sost, hod, _london(3, 0), [okno_s(1, mins=3)])      # потом короткое, 3 мин
+    tx = _krug(c, sost, hod, _london(7, 0), [okno_s(1, vid='rabotaet', mins=0)])['pokazatel']['stroka']
+    assert 'случаев дольше цели 1' in tx and re.search(r'дольше всего (2\d) мин, случаев', tx)      # максимум — от длинного, не от последнего короткого
+
+
+def test_pokazatel_korotkoe_ozhidanie_sluchaev_net(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    _krug(c, sost, hod, _london(3, 0), [okno_s(1, mins=3)])
+    tx = _krug(c, sost, hod, _london(7, 0), [okno_s(1, vid='rabotaet', mins=0)])['pokazatel']['stroka']
+    assert 'случаев дольше цели 0' in tx and 'достигнута' in tx and 'НЕ' not in tx
+
+
+def test_pokazatel_rovno_5_minut_dostignuto_a_bolshe_net(mir, pul_on):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=int(_london(1, 0)))
+    sost, hod = {}, Hod()
+    _krug(c, sost, hod, _london(3, 0), [okno_s(1, mins=5)])
+    assert 'цель ≤5 мин достигнута' in _krug(c, sost, hod, _london(7, 0), [okno_s(1, vid='rabotaet', mins=0)])['pokazatel']['stroka']
+    zadachi(c, 3, 'Z501', gotova_t=int(_london(1, 0)))
+    sost = {}
+    _krug(c, sost, hod, _london(3, 0, den=31), [okno_s(1, mins=6)])
+    assert '❗ цель ≤5 мин НЕ достигнута (случаев 1)' in _krug(c, sost, hod, _london(7, 0, den=31), [okno_s(1, vid='rabotaet', mins=0)])['pokazatel']['stroka']
+
+
+def test_pokazatel_pechat_v_obhode_zapisi_pokazatelya():
+    src = open(O.__file__, encoding='utf-8').read()
+    assert "print('показатель: суточная строка записана в ХОД')" in src and "print(f'показатель: {sp_res[\"pokazatel\"][\"oshibka\"]}')" in src

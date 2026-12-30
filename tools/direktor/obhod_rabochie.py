@@ -1970,6 +1970,8 @@ def main(argv=None):
             for ln in modul_svodki().pechat_okon(sp_res['okna']):
                 print(ln)
             print('простои (сухо): строка в ХОД была бы: ' + sp_res['stroka'])
+            pz = sp_res.get('pokazatel') or {}
+            print('показатель (сухо): ' + (pz.get('oshibka') or pz.get('stroka') or 'нет данных'))
         gc = git_config_strazh(zapusk_vyvod)
         print(gc[1] if gc else 'общий git config pakardev: чисто')
         return 0
@@ -2043,6 +2045,11 @@ def main(argv=None):
         print('простои: строка за час записана в ХОД')
     if sp_res and sp_res['oshibka']:
         print(f'простои: {sp_res["oshibka"]}')
+    if sp_res and sp_res.get('pokazatel'):      # Z180-f3-pokazatel: суточная строка (после 07:00 по Лондону, раз в сутки)
+        if sp_res['pokazatel']['zapisano']:
+            print('показатель: суточная строка записана в ХОД')
+        if sp_res['pokazatel']['oshibka']:
+            print(f'показатель: {sp_res["pokazatel"]["oshibka"]}')
     if sp_osh:
         print(f'простои: ОШИБКА {sp_osh} — обход продолжается')
     zd_rows, zd_oshibka = z_dvazhdy_obhoda(hod_tekst, ved, hod, teper)

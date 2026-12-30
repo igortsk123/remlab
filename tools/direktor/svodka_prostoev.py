@@ -11,7 +11,11 @@ SP_DT_MAX_MIN — пропущенные обходы не додумываем,
 Дольше всего окно ждёт при готовой работе — «ждёт до N мин» (since по окну, сбрасывается, когда окно занято или готовых нет); N > 5 — в строке ❗ «цель ≤ 5 мин не достигнута».
 ОЗУ и лимит машин здесь не проверяются (это решает пул при выдаче); машина в `pinok-propusk.txt` в простой не идёт.
 Состояние — ключ `sp` в состоянии обхода (pinki.json); печать — раз в SP_PECHAT_MIN после первого замера; при сбое записи в ХОД счётчики сохраняются до следующего обхода.
---suho / suho=True: считает на копии состояния и возвращает строку, ничего не пишет."""
+--suho / suho=True: считает на копии состояния и возвращает строку, ничего не пишет.
+
+Z180-f3-pokazatel: СУТОЧНЫЙ показатель — раз в сутки (первый обход после 07:00 по Лондону) ещё одна строка в ХОД «ПОКАЗАТЕЛЬ ожидания за сутки: по направлениям — дольше всего ждала готовая
+задача при свободном подходящем окне, число случаев дольше цели ≤5 мин; цель достигнута / не достигнута». Копится каждый обход в ключе `pk` состояния (не из текста ХОД; ключ `sp` каждый час
+обнуляется, `pk` — только после печати). Пока пул окон выключен (`vydacha-pul.txt` не «on») — строка «пул выкл» без цифр. Сбой показателя не мешает почасовой строке и обходу."""
 import copy
 import os
 import sys
@@ -25,10 +29,93 @@ SP_PECHAT_MIN = 55          # строка в ХОД не чаще раза в 5
 SP_CEL_MIN = 5              # цель: готовая задача не ждёт свободного подходящего окна дольше 5 мин
 HOD_ZAPIS_KOM = 'bash ~/igor/remlab/tools/direktor/bin/hod-zapis'      # на pakardev; текст — со стандартного ввода, метку времени ставит сам инструмент
 NAPR = R.NAPR
+PK_CHAS = 7                 # суточная строка — первый обход после 07:00 по Лондону
 
 
 def novoe(teper):
     return dict(t0=teper, tlast=teper, zamerov=0, ust={}, pust={}, bez=0, zan=0, ozhid={}, mx={})
+
+
+def pk_novoe(teper, pechat=None):
+    return dict(t0=teper, tlast=teper, zamerov=0, mx={}, sluchaev={}, ep={}, pechat=pechat)
+
+
+def pk_zamer(pk, okna, sp, teper):
+    """К суточным счётчикам: дольше всего ожидание по направлению и число СЛУЧАЕВ (окно ждёт готовую задачу дольше цели; окно занято или готовых нет — случай кончился). `sp` — уже после zamer()."""
+    ep = pk.setdefault('ep', {})
+    zhivye = {o['okno'] for o in okna if o['klass'] == 'ustranimyj'}
+    for k in [k for k in ep if k not in zhivye]:
+        del ep[k]      # окно заняли или готовой работы не осталось — случай закончился
+    for o in okna:
+        if o['klass'] != 'ustranimyj':
+            continue
+        zhdet = (teper - sp['ozhid'].get(o['okno'], teper)) / 60.0
+        e = ep.get(o['okno'])
+        e = ep.setdefault(o['okno'], dict(sch=False))
+        pk['mx'][o['napr']] = max(pk['mx'].get(o['napr'], 0.0), zhdet)
+        if zhdet > SP_CEL_MIN and not e['sch']:
+            e['sch'] = True
+            pk['sluchaev'][o['napr']] = pk['sluchaev'].get(o['napr'], 0) + 1
+    pk['tlast'] = teper
+    pk['zamerov'] = pk.get('zamerov', 0) + 1
+    return pk
+
+
+def pk_stroka(pk, pul=True):
+    """Строка в ХОД. Без слов, которые читает выдача/автосдача, и без номеров задач (только номера направлений)."""
+    if not pul:
+        return f'ПОКАЗАТЕЛЬ ожидания за сутки: пул окон выкл — считается после включения пула (цель ≤{SP_CEL_MIN} мин).'
+    chasti = [f'№{n} дольше всего {pk["mx"][n]:.0f} мин, случаев дольше цели {pk["sluchaev"].get(n, 0)}' for n in NAPR if pk['mx'].get(n)]
+    vse = sum(pk['sluchaev'].values())
+    mx = max(list(pk['mx'].values()) or [0.0])
+    cel = f'❗ цель ≤{SP_CEL_MIN} мин НЕ достигнута (случаев {vse})' if mx > SP_CEL_MIN else f'цель ≤{SP_CEL_MIN} мин достигнута'
+    return (f'ПОКАЗАТЕЛЬ ожидания за сутки (за {(pk["tlast"] - pk["t0"]) / 60.0:.0f} мин, замеров {pk["zamerov"]}; готовая задача при свободном подходящем окне): '
+            + ('; '.join(chasti) + '; остальные направления — без ожидания' if chasti else 'ожидания не было ни в одном направлении') + f'. Дольше всего {mx:.0f} мин — {cel}.')
+
+
+def pk_pora(teper, pk):
+    """True — пора печатать: после 07:00 по Лондону и сегодня ещё не печатали."""
+    import datetime
+    from zoneinfo import ZoneInfo
+    d = datetime.datetime.fromtimestamp(teper, ZoneInfo('Europe/London'))
+    return d.hour >= PK_CHAS and pk.get('pechat') != d.strftime('%Y-%m-%d')
+
+
+def pk_den(teper):
+    import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.fromtimestamp(teper, ZoneInfo('Europe/London')).strftime('%Y-%m-%d')
+
+
+def pokazatel(sost, okna, sp, zapusk_vyvod, teper, suho=False, pul=None):
+    """Суточный показатель за один обход: копит и (раз в сутки после 07:00) пишет строку в ХОД. → dict(stroka, zapisano, oshibka). Любой сбой — в oshibka, не исключение."""
+    res = dict(stroka=None, zapisano=False, oshibka=None)
+    try:
+        pul = R.pul_vkluchen() if pul is None else pul
+        pk = sost.get('pk')
+        if not isinstance(pk, dict) or not all(k in pk for k in ('t0', 'tlast', 'zamerov', 'mx', 'sluchaev', 'ep')):
+            pk = pk_novoe(teper, (pk or {}).get('pechat') if isinstance(pk, dict) else None)
+        if suho:
+            pk = copy.deepcopy(pk)      # проба ничего не пишет
+        else:
+            sost['pk'] = pk
+        if pul:
+            pk_zamer(pk, okna, sp, teper)
+        res['stroka'] = pk_stroka(pk, pul)
+        if suho or not pk_pora(teper, pk):
+            return res
+        try:
+            rc, out = zapusk_vyvod('pakardev', HOD_ZAPIS_KOM, res['stroka'])
+        except Exception as e:      # noqa: BLE001
+            rc, out = 1, f'{type(e).__name__}: {e}'
+        if rc != 0:
+            res['oshibka'] = f'суточный показатель: запись в ХОД не удалась (rc={rc}), счётчики сохранены: {str(out)[:120]}'
+            return res
+        sost['pk'] = pk_novoe(teper, pk_den(teper))      # сутки записаны — счёт заново
+        res['zapisano'] = True
+    except Exception as e:      # noqa: BLE001
+        res['oshibka'] = f'суточный показатель: {type(e).__name__}: {e}'[:200]
+    return res
 
 
 def _kto(okno):
@@ -156,6 +243,7 @@ def svodka_prostoev(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, prop
     tablica = R.potrebnost(zadachi, konf)
     stroka = stroka_hod(sp, tablica, konf)
     res = dict(stroka=stroka, okna=okna, zapisano=False, oshibka=None, sp=sp)
+    res['pokazatel'] = pokazatel(sost, okna, sp, zapusk_vyvod, teper, suho=suho)      # Z180-f3-pokazatel: до почасовой записи — её исход показателю не мешает
     if suho or teper - sp['t0'] < SP_PECHAT_MIN * 60:
         return res
     try:
