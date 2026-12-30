@@ -161,6 +161,6 @@ def svodka_prostoev_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, tepe
         if not Q.dostupna():
             return None, None
         konf, _p = R.chitat_konfig()
-        return svodka_prostoev(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho, Q=Q, c=Q.otkryt(), konf=konf), None
+        return svodka_prostoev(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), konf=konf), None
     except Exception as e:      # noqa: BLE001
         return None, f'{type(e).__name__}: {e}'[:200]

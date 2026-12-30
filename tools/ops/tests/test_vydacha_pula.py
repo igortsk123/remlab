@@ -433,3 +433,86 @@ def test_vzyat_z_v_starroj_baze_bez_indeksa_proveryaet_aktivnuyu_okna(mir):
     with pytest.raises(Q.UzheVzyataError):
         Q.vzyat_z(c, 'a1', 'Z3')
     assert Q.vzyat_z(c, 'a8', 'Z3')['ispolnitel'] == 'a8'
+
+
+# ───────────── Z180-f3-pravki-naznacheniya: сухая проба ничего не пишет в боевую очередь (замечание c7 1) ─────────────
+def staraya_baza(put):
+    d = sqlite3.connect(put)
+    d.executescript(Q.SCHEMA)
+    d.execute("INSERT INTO zadachi (z, napr, sost, ispolnitel, sozd_t) VALUES ('Z1', 5, 'vzyata', 'a9', 1), ('Z2', 5, 'vzyata', 'a9', 2), ('Z3', 3, 'gotova', NULL, 3)")
+    if 'vozvrat' not in {r[1] for r in d.execute('PRAGMA table_info(zadachi)')}:
+        d.execute('ALTER TABLE zadachi ADD COLUMN vozvrat TEXT')
+    d.commit()
+    d.close()
+
+
+def snimok_bazy(put):
+    return {f: open(f, 'rb').read() for f in (put, put + '-wal', put + '-shm') if os.path.exists(f)}
+
+
+def test_otkryt_chtenie_ne_sozdayot_bazu_i_ne_pozvolyaet_pisat(mir):
+    p = str(mir / 'net' / 'q.sqlite')
+    os.makedirs(os.path.dirname(p))
+    with pytest.raises(sqlite3.OperationalError):
+        Q.otkryt_chtenie(p)
+    assert not os.path.exists(p)      # пустую базу не создаёт
+    q2 = str(mir / 'a#b c?' / 'q.sqlite')      # «#», «?» и пробел в пути — адрес-«uri» не ломается (иначе путь обрезается)
+    os.makedirs(os.path.dirname(q2))
+    staraya_baza(q2)
+    c = Q.otkryt_chtenie(q2)
+    assert c.execute('SELECT COUNT(*) FROM zadachi').fetchone()[0] == 3
+    with pytest.raises(sqlite3.OperationalError):
+        c.execute("UPDATE zadachi SET prioritet=1")
+    with pytest.raises(sqlite3.OperationalError):
+        c.execute(Q.INDEKS_OKNO)
+
+
+def test_suhoj_krug_pula_na_boevoj_baze_ne_pishet_ne_stavit_indeks_i_ne_beryot_zamok(mir, monkeypatch):
+    p = os.environ['OCHERED_DB']
+    staraya_baza(p)
+    do = snimok_bazy(p)
+    monkeypatch.setattr(R, 'chitat_konfig', lambda put=None: (KONF, ''))
+    zv = lambda m, k, v='': (0, LIMITY)  # noqa: E731
+    with VP.Zamok() as chuzhoj:      # замок занят кем-то другим — сухая проба всё равно считает и не «съедает» круг
+        assert chuzhoj.vzyat
+        rows, osh = VP.vydacha_pula_obhoda([okno_s(A(1))], VED7, {}, HOD_TIHIJ, lambda *a: 0, zv, {}, _t(7, 30), suho=True)
+    assert osh is None and rows and rows[0]['itog'].startswith('сухо: выдал бы Z3')
+    assert snimok_bazy(p) == do      # байт в байт: ни индекса, ни событий, ни миграций
+    c = Q.otkryt_chtenie(p)
+    assert not Q.indeks_est(c)
+    assert sost_z(c) == {'Z1': 'vzyata', 'Z2': 'vzyata', 'Z3': 'gotova'}
+
+
+def test_suhoj_krug_ne_sozdayot_fajl_zamka(mir, monkeypatch):
+    zamok_fajl = os.environ['ZALIVKA_ZAMOK']
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    assert not os.path.exists(zamok_fajl)
+    krug(c, [okno_s(A(1))], suho=True)
+    assert not os.path.exists(zamok_fajl)
+    krug(c, [okno_s(A(1))], suho=False)
+    assert os.path.exists(zamok_fajl)      # настоящий круг замок берёт
+
+
+def test_suhie_obertki_obhoda_ne_zovut_otkryt_a_nastoyashchie_zovut(mir, monkeypatch):
+    import svodka_prostoev as SP
+    Q.otkryt().close()      # база уже есть (как на боевом router)
+    monkeypatch.setattr(R, 'chitat_konfig', lambda put=None: (KONF, ''))
+    monkeypatch.setattr(O, 'VYDACHA_VKL', str(mir / 'napr.txt'))
+    (mir / 'napr.txt').write_text('3\n', encoding='utf-8')
+    zagolovki = []
+    nastoyashchij = Q.otkryt
+    monkeypatch.setattr(Q, 'otkryt', lambda *a, **k: zagolovki.append(1) or nastoyashchij(*a, **k))
+    zv = lambda m, k, v='': (0, LIMITY)  # noqa: E731
+    zv_sverka = lambda m, k, v='': (0, '')  # noqa: E731
+    st = [okno_s(A(1))]
+    for pul in ('on', 'off'):      # пул включён — тот же запрет; выключен — прежняя выдача
+        (mir / 'pul.txt').write_text(pul + '\n', encoding='utf-8')
+        O.vydacha_obhoda(st, VED7, {}, HOD_TIHIJ, None, {}, _t(7, 30), suho=True, zapusk_vyvod=zv)
+    O.avtosdat_obhoda(HOD_TIHIJ, _t(7, 30), suho=True)
+    O.pustaya_ochered_obhoda(lambda *a: 0, zv_sverka, VED7, {}, _t(7, 30), suho=True)
+    SP.svodka_prostoev_obhoda(st, VED7, {}, HOD_TIHIJ, zv, {}, _t(7, 30), suho=True)
+    assert zagolovki == []      # сухие режимы открывают очередь только на чтение
+    O.avtosdat_obhoda(HOD_TIHIJ, _t(7, 30))
+    SP.svodka_prostoev_obhoda(st, VED7, {}, HOD_TIHIJ, zv, {}, _t(7, 30))
+    assert len(zagolovki) == 2

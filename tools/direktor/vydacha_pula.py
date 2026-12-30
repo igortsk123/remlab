@@ -14,7 +14,10 @@ Fail-closed: нет конфига пула / нет данных о ресур�
   • «уже взята Zn» у окна — пауза окну (pauza_vzyata), строка отказа один раз.
 Красный CI и устаревший файл c1 пул НЕ читает: выдача идёт как обычно, пачки заливки пул не трогает и не пересобирает (проверено тестами — выдача при ci_krasnyj и при старом файле c1
 не двоится и не теряет задачи; сигнал заливки и «очередь c1 не ведётся» — отдельный модуль signal_sbornoj).
---suho (obhod `--vydacha-suho`, suho=True): строки «сухо: выдал бы Z → окно», ничего не берётся, не шлётся и не пишется."""
+--suho (obhod `--vydacha-suho`, suho=True): строки «сухо: выдал бы Z → окно», ничего не берётся, не шлётся и не пишется; очередь открывается ТОЛЬКО ДЛЯ ЧТЕНИЯ
+(ochered_rabochih.otkryt_chtenie: ни индекса, ни схемы), замок заливки не берётся и файл замка не создаётся.
+Откат: выдача — `printf off > ~/.local/state/remlab/vydacha-pul.txt` (прежняя выдача, одна команда); откат КОДА (старый sdat/zhdet без защиты индекса) — сперва снять индекс:
+`sqlite3 /home/common/.local/share/remlab/ochered-rabochih.sqlite 'DROP INDEX IF EXISTS u_okno_aktivnaya'` (данные не трогает; новый otkryt поставит его снова)."""
 import fcntl
 import os
 import sys
@@ -55,6 +58,17 @@ class Zamok:
                 fcntl.flock(self.f, fcntl.LOCK_UN)
         finally:
             self.f.close()
+        return False
+
+
+class BezZamka:
+    """Сухая проба замка не берёт и файл замка не создаёт (замечание c7 1: проба не должна «съедать» круг настоящего обхода)."""
+    vzyat = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
         return False
 
 
@@ -102,7 +116,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
     if not hod_tekst:
         return []      # ХОД не прочитан — не трогаем (как прежняя выдача)
     razresheno = vkl if vkl is not None else O.vydacha_vkl()
-    zam = zamok if zamok is not None else Zamok()
+    zam = zamok if zamok is not None else (BezZamka() if suho else Zamok())
     with zam as zm:
         if not zm.vzyat:
             return [dict(okno='пул окон', napr='?', z=None, itog='замок заливки занят (zalivka.lock) — круг выдачи пропущен', hod=None, pusta=False)]
@@ -179,6 +193,6 @@ def vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost,
             return None, None
         konf, _pochemu = R.chitat_konfig()
         resursy = resursy_mashin(zapusk_vyvod) if zapusk_vyvod else {}
-        return vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=Q.otkryt(), konf=konf, resursy=resursy), None
+        return vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), konf=konf, resursy=resursy), None
     except Exception as e:      # noqa: BLE001
         return None, f'пул: {type(e).__name__}: {e}'[:200]

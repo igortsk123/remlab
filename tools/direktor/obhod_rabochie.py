@@ -1254,7 +1254,7 @@ def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(),
                 print(f'выдача: {osh_p} — выдаю по-старому')
             if rows_p is not None:
                 return rows_p, None
-        return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=Q.otkryt()), None
+        return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt())), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 
@@ -1406,7 +1406,7 @@ def avtosdat_obhoda(hod_tekst, teper, suho=False):
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
-        return avtosdat(hod_tekst, teper, Q, Q.otkryt(), suho=suho), None
+        return avtosdat(hod_tekst, teper, Q, (Q.otkryt_chtenie() if suho else Q.otkryt()), suho=suho), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 
@@ -1514,7 +1514,7 @@ def pustaya_ochered_obhoda(zapusk, zapusk_vyvod, ved, sost, teper, suho=False):
         if rc != 0:
             return [], f'файлы сверки/сводки не прочитаны (код {rc})'
         pct, sverka = razbor_sverki(out)
-        return pustaya_ochered(Q.zapas(Q.otkryt()), pct, sverka, ved, zapusk, sost, teper, suho=suho), None
+        return pustaya_ochered(Q.zapas(Q.otkryt_chtenie() if suho else Q.otkryt()), pct, sverka, ved, zapusk, sost, teper, suho=suho), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 

@@ -1,0 +1,26 @@
+#!/bin/bash
+# Z180-f3-pravki-naznacheniya (замечание c7 3): единая блокировка заливки — тот же замок zalivka.lock, что берёт выдача пула (vydacha_pula.Zamok, flock на круг).
+#   zalivka-zamok КОМАНДА…           замок занят → строка в stderr и код 75, команда НЕ запускается
+#   zalivka-zamok -w СЕК КОМАНДА…    ждать замок до СЕК секунд
+# Замок — файл на ЭТОЙ машине (ZALIVKA_ZAMOK, по умолчанию ~/.local/state/remlab/zalivka.lock): защищает процессы одной машины; код 75 может вернуть и сама команда.
+lock="${ZALIVKA_ZAMOK:-$HOME/.local/state/remlab/zalivka.lock}"
+ozhidanie=0
+if [ "$1" = "-w" ]; then
+  ozhidanie="$2"
+  shift 2
+fi
+if [ $# -lt 1 ]; then
+  echo "usage: zalivka-zamok [-w СЕК] КОМАНДА…" >&2
+  exit 2
+fi
+mkdir -p "$(dirname "$lock")"
+if [ "$ozhidanie" = "0" ]; then
+  flock -n -E 75 "$lock" "$@"
+else
+  flock -w "$ozhidanie" -E 75 "$lock" "$@"
+fi
+rc=$?
+if [ "$rc" -eq 75 ]; then
+  echo "zalivka-zamok: замок заливки занят ($lock) — команда не запущена" >&2
+fi
+exit "$rc"

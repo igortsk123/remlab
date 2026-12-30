@@ -214,6 +214,7 @@ def test_porchenoe_sostoyanie_nachinaet_schyot_zanovo(mir):
 
 
 def test_obhoda_obertka_slovlyvaet_sboi_i_rabotaet_na_vremennoj_baze(mir, monkeypatch):
+    Q.otkryt().close()      # сухая проба открывает очередь только на чтение — база должна уже быть
     r, osh = SP.svodka_prostoev_obhoda([okno_s(1)], VED7, {}, '', Hod(), {}, T0, suho=True)
     assert osh is None and r['stroka'].startswith('ПРОСТОИ')
     monkeypatch.setattr(SP, 'svodka_prostoev', lambda *a, **k: 1 / 0)

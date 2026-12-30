@@ -15,6 +15,7 @@ import socket
 import sqlite3
 import sys
 import time
+from urllib.parse import quote
 
 DB = '/home/common/.local/share/remlab/ochered-rabochih.sqlite'      # абсолютный: у pakar/igortsk на router не должно быть своей пустой базы
 HOST = 'router'
@@ -58,6 +59,17 @@ def put_db():
 def dostupna():
     """Писать в очередь можно только на router (или в явно заданную OCHERED_DB — тесты)."""
     return bool(os.environ.get('OCHERED_DB')) or socket.gethostname() == HOST
+
+
+def otkryt_chtenie(put=None):
+    """Z180-f3-pravki-naznacheniya (замечание c7 1): соединение ТОЛЬКО ДЛЯ ЧТЕНИЯ — для сухих проб на боевой базе. Ничего не создаёт и не мигрирует: ни базы, ни схемы, ни индекса
+    u_okno_aktivnaya; запись упадёт «readonly». Нет базы — OperationalError (проба пишет «очередь недоступна»), а не пустая новая база."""
+    p = put or put_db()
+    c = sqlite3.connect('file:' + quote(p) + '?mode=ro', uri=True, timeout=30, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute('PRAGMA busy_timeout=30000')
+    c.execute('PRAGMA query_only=1')
+    return c
 
 
 def otkryt(put=None):
