@@ -736,13 +736,14 @@ def zhdet_v_prostoj(stroki, sost, teper):
     n = 0
     for s in stroki:
         k = f'zh {s["mashina"]} {s["okno"]}'
-        if s['vid'] != 'zhdet' or not s.get('ekran'):
+        if s['vid'] != 'zhdet':
             if s['vid'] != 'prostoj' or not s.get('zhdet_s'):
                 sost.pop(k, None)
             continue
         z = sost.get(k)
-        if not (isinstance(z, dict) and z.get('sig') == s['ekran'] and z.get('t')):
-            z = {'t': teper, 'sig': s['ekran']}
+        sig = s.get('ekran') or 'bez-ekrana'      # экран из одних монитор/background-строк даёт ekran=None (r14: 0 из 82) — подпись-заглушка, смена на настоящий экран сбросит счёт
+        if not (isinstance(z, dict) and z.get('sig') == sig and z.get('t')):
+            z = {'t': teper, 'sig': sig}
             sost[k] = z
         s['vid'], s['minuty'], s['zhdet_s'] = 'prostoj', int((teper - z['t']) // 60), True
         n += 1

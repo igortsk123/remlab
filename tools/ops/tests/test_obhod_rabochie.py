@@ -1788,13 +1788,18 @@ def test_1ts_zhdet_minuty_ot_pervogo_vida_smena_ekrana_nachinaet_zanovo():
     assert s3['minuty'] == 0 and sost['zh algor work:remlab-a3'] == {'t': 1_000_000 + 9 * 60, 'sig': 'e2'}      # экран изменился — окно шевелилось
 
 
-def test_1ts_zhdet_bez_ekrana_ostaetsya_zhdet_a_rabota_sbrasyvaet_klyuch():
+def test_1ts_zhdet_bez_ekrana_tozhe_prostoj_zaglushka_a_rabota_sbrasyvaet_klyuch():
     sost = {}
     bez = _zh(ekran=None)
-    assert O.zhdet_v_prostoj([bez], sost, 1e6) == 0 and bez['vid'] == 'zhdet' and sost == {}
-    O.zhdet_v_prostoj([_zh()], sost, 1e6)
+    assert O.zhdet_v_prostoj([bez], sost, 1e6) == 1 and bez['vid'] == 'prostoj' and sost['zh algor work:remlab-a3']['sig'] == 'bez-ekrana'      # экран из одной строки «● Task … background» (r14: 0 из 82)
+    bez2 = _zh(ekran=None)
+    O.zhdet_v_prostoj([bez2], sost, 1e6 + 5 * 60)
+    assert bez2['minuty'] == 5      # заглушка не меняется — минуты идут
+    nastoyashchij = _zh(ekran='e9')
+    O.zhdet_v_prostoj([nastoyashchij], sost, 1e6 + 6 * 60)
+    assert nastoyashchij['minuty'] == 0      # появился настоящий экран — окно шевелилось, счёт заново
     zanyat = stroka('algor', 'work:remlab-a3', vid='zanyat', mins=None)
-    O.zhdet_v_prostoj([zanyat], sost, 1e6 + 60)
+    O.zhdet_v_prostoj([zanyat], sost, 1e6 + 7 * 60)
     assert sost == {}      # окно поработало — следующий вид «ждёт ввода» снова с нуля
     s = _zh()
     O.zhdet_v_prostoj([s], sost, 1e6 + 600)
