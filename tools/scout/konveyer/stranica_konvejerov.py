@@ -1319,7 +1319,7 @@ def pisat_schet(papka: str, scheta: dict, vsego: int) -> None:
 
 def stroka_dorog(tovary: dict, reshenie=None, obyavleny: list | None = None) -> str:
     pasporta = [t['pasport'] for t in tovary.values() if t.get('pasport')]
-    return DG.stroka(DG.dorogi(pasporta, reshenie, obyavleny)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
+    return DG.stroka(DG.dorogi(pasporta, reshenie, obyavleny), DG.net_dorogi(pasporta)) if pasporta else 'Дороги: не проверены — прогонов с паспортами нет.'
 
 
 def sobrat(nastrojka: dict, out: str, szhimat: bool = True, tolko_novye: bool = False) -> dict:

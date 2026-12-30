@@ -1235,10 +1235,10 @@ def _vypolnit(nomera: list, kontekst: K.Kontekst, cfg: dict, podmena: dict | Non
                   'tovarov': len(rezultaty), 'itogi': itogi[1], 'po_shagam': po_shagam, 'versiya_koda': kontekst.versiya_koda,
                   'pokraska_ustarela': sum(any(z.get('ustarelo') for z in r['pasport']['shagi']) for r in rezultaty),
                   'proba_ne_s_main': kontekst.dop.get('proba_ne_s_main', ''),
-                  'dorogi': dorogi, 'doroga_oborvana': DG.oborvannye(dorogi),        # «дорога оборвана» (чек-лист приёмки п.12)
+                  'dorogi': dorogi, 'net_dorogi': DG.net_dorogi([r['pasport'] for r in rezultaty]), 'doroga_oborvana': DG.oborvannye(dorogi),        # «дорога оборвана» (чек-лист приёмки п.12)
                   'tovary': {r['nomer']: {'itog': r['itog'], 'prichina': r['prichina'], 'schitano': r['schitano'], 'popytok': r.get('popytok', 0)} for r in rezultaty}}
         P.zapisat_json_atomno(os.path.join(kontekst.papka_progona, 'svodka.json'), svodka)
-        log(DG.stroka(dorogi))
+        log(DG.stroka(dorogi, svodka['net_dorogi']))
         if PM.stroka_ozhidaniya():                                              # ещё раз в хвосте журнала: середину долгого прогона не читают
             log(PM.stroka_ozhidaniya())
     return svodka

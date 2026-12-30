@@ -12,6 +12,7 @@ DOROGI = ('одно фото', 'несколько фото', 'кодом')
 CHASTI = 'части'
 PUT = {'odno': 'одно фото', 'mv': 'несколько фото', 'kod': 'кодом'}      # поле паспорта put.put
 SLEDOM = ('не запускался:', 'нет входа от предыдущих шагов')             # причина не своя, а шагом выше
+NET_DOROGI = {'ne_primenima': 'не применима', 'net_kartochki': 'нет карточки'}  # put.net_dorogi.vid (Z289): модель не нужна / товара нет в products
 KONEC = 'upak'                                                           # шаг прошёл — товар дошёл до модели
 PRICHINA_ZNAKOV = 90
 
@@ -83,6 +84,16 @@ def dorogi(pasporta: list, reshenie=None, obyavleny: list | None = None) -> list
     return out
 
 
+def net_dorogi(pasporta: list) -> dict:
+    """Z406: товары, которым дорога не нужна («N/A: причина», запись Z289 `put.net_dorogi.vid`) → {вид: сколько}. Дорогой не считаются, «дошли» не меняют."""
+    c = Counter()
+    for p in pasporta:
+        n = (p.get('put') or {}).get('net_dorogi')
+        if isinstance(n, dict) and n.get('vid'):
+            c[str(n['vid'])] += 1
+    return dict(c)
+
+
 def oborvannye(spisok: list) -> list[dict]:
     """Плоский список обрывов для сводки прогона: [{doroga, shag, tovarov, iz, prichina}]."""
     return [{'doroga': d['doroga'], 'shag': o['shag'], 'tovarov': o['tovarov'], 'iz': d['tovarov'], 'prichina': o['prichina']} for d in spisok for o in d['obryvy']]
@@ -100,8 +111,8 @@ def vosklicaniya(spisok: list, imena: dict | None = None) -> list[str]:
     return out
 
 
-def stroka(spisok: list) -> str:
-    """Одна строка на конвейер — для страницы и лога."""
+def stroka(spisok: list, net: dict | None = None) -> str:
+    """Одна строка на конвейер — для страницы и лога. `net` — `net_dorogi(паспорта)`: «N/A: причина» отдельной графой, к «дошли» не прибавляется."""
     chasti = []
     for d in spisok:
         if not d['tovarov']:
@@ -113,4 +124,6 @@ def stroka(spisok: list) -> str:
             chasti.append(f'❗ {d["doroga"]} — не дошёл ни один из {d["tovarov"]}')
         else:
             chasti.append(f'{d["doroga"]} — дошли {d["doshlo"]} из {d["tovarov"]}')
+    if net:
+        chasti.append('N/A: ' + ', '.join(f'{NET_DOROGI.get(v, v)} {n}' for v, n in sorted(net.items())))
     return 'Дороги: ' + ' · '.join(chasti)

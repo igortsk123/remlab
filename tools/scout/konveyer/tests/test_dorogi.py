@@ -144,3 +144,28 @@ def test_svodka_i_stranica_berut_reshenie_iz_itogov(tmp_path, monkeypatch):
         html = (tmp_path / 'out' / 'index.html').read_text(encoding='utf-8')
         assert ('несколько фото — ОБОРВАНА на шаге forma' in html) == est_obryv, est_obryv
 
+
+
+def test_net_dorogi_schitaetsya_otdelno_i_doshlo_ne_menyaet():
+    """Z406: запись Z289 `put.net_dorogi` («не применима» / «нет карточки») — отдельной графой «N/A», дорогой не считается."""
+    obychnye = [_p('odno', ('put', 'proshla', ''), ('upak', 'proshla', '')), _p('odno', ('put', 'proshla', ''), ('upak', 'ne_provereno', 'не запускался: …'))]
+    na = [{'put': {'net_dorogi': {'vid': 'ne_primenima', 'prichina': 'ковёр'}}, 'shagi': []},
+          {'put': {'net_dorogi': {'vid': 'ne_primenima', 'prichina': 'картина'}}, 'shagi': [{'imya': 'put', 'status': 'ne_provereno', 'prichina': 'у вырезки нет метки'}]},
+          {'put': {'net_dorogi': {'vid': 'net_kartochki', 'prichina': 'нет в products'}}, 'shagi': []},
+          {'put': {'net_dorogi': 'строка вместо словаря'}, 'shagi': []}, {'put': {}, 'shagi': []}, {'shagi': []}]
+    assert DG.net_dorogi(obychnye) == {}
+    assert DG.net_dorogi(obychnye + na) == {'ne_primenima': 2, 'net_kartochki': 1}
+    do, posle = DG.dorogi(obychnye), DG.dorogi(obychnye + na)
+    assert [(d['doroga'], d['tovarov'], d['doshlo']) for d in do] == [(d['doroga'], d['tovarov'], d['doshlo']) for d in posle]   # счёт дорог не изменился
+    assert DG.vosklicaniya(do) == DG.vosklicaniya(posle)
+
+
+def test_stroka_dorog_pokazyvaet_na_otdelnoj_grafe_i_bez_n_a_ne_menyaetsya():
+    pasporta = [_p('odno', ('put', 'proshla', ''), ('upak', 'proshla', ''))]
+    spisok = DG.dorogi(pasporta)
+    staraya = DG.stroka(spisok)
+    assert DG.stroka(spisok, {}) == staraya and DG.stroka(spisok, None) == staraya      # без N/A — прежний текст до буквы
+    novaya = DG.stroka(spisok, {'ne_primenima': 10, 'net_kartochki': 3})
+    assert novaya == staraya + ' · N/A: не применима 10, нет карточки 3'
+    assert 'дошли 1 из 1' in novaya and '❗' not in novaya                                  # к «дошли» не прибавилось, тревоги нет
+    assert DG.stroka(spisok, {'novyj_vid': 2}).endswith(' · N/A: novyj_vid 2')            # неизвестный вид не теряется
