@@ -108,10 +108,13 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
     if mcp is None:
         return {'reshenie': 'otsev', 'razmery': None, 'prichina': LINE_NET_V_MCP}
     z, ist = {}, {}
+    svoi = card.get('istochnik') if isinstance(card.get('istochnik'), dict) else {}     # меры, найденные не в карточке (страница магазина, чертёж, вторая таблица)
+    pust = not any(_est(mcp.get(x)) for x in OSI)                  # Д5 (Z457/Z478): MCP молчит по ВСЕМ мерам — одна карточка размер не подтверждает («размеры только из данных магазина»)
+    otbr = pust and any(_est(card.get(x)) and x not in svoi for x in OSI)
     for x in OSI:
         if _est(mcp.get(x)):
             z[x], ist[x] = float(mcp[x]), 'mcp'
-        elif _est(card.get(x)):
+        elif _est(card.get(x)) and not (pust and x not in svoi):    # частичный MCP карточка по-прежнему дополняет
             z[x], ist[x] = float(card[x]), 'karta (MCP молчит по этой мере)'
         else:
             z[x] = 0.0
@@ -125,7 +128,8 @@ def reshit(role, card: dict | None, mcp: dict | None, divan: bool) -> dict:
         return {'reshenie': 'tekstil', 'razmery': z, 'prichina': 'текстиль без высоты по природе: 2 из 3, высота — с модели'}
     if DL.mozhno_bez_razmerov(r):
         return {'reshenie': 'ok', 'razmery': z, 'prichina': '', 'pometka': POMETKA_BEZ_RAZMERA}
-    return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не декор — ждёт размера'}
+    return {'reshenie': 'otsev', 'razmery': None, 'prichina': f'{LINE_NET_RAZMEROV}: известно {n} из 3 мер, не декор — ждёт размера'
+            + (' (MCP пуст, одной карточки мало)' if otbr else '')}
 
 
 def _sdelannyj(papka, nomer: str, k: str):

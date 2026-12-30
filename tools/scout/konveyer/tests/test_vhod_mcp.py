@@ -42,8 +42,28 @@ def test_reshit_mcp_glavnee_kartochki_i_dopolnyaet_tolko_molchashchee():
     r = V.reshit('диван', {'sh': 200, 'g': 90, 'v': 80}, {'sh': 205, 'g': 92, 'v': 0}, True)
     assert r['reshenie'] == 'ok' and r['razmery']['sh'] == 205 and r['razmery']['v'] == 80, r
     assert r['razmery']['istochnik'] == {'sh': 'mcp', 'g': 'mcp', 'v': 'karta (MCP молчит по этой мере)'}, r
-    r0 = V.reshit('лампа', {'sh': 58, 'g': 23, 'v': 79}, {}, True)                                  # MCP пуст целиком ≠ отказ: карточка, источник записан
-    assert r0['reshenie'] == 'ok' and set(r0['razmery']['istochnik'].values()) == {'karta (MCP молчит по этой мере)'}, r0
+    r0 = V.reshit('лампа', {'sh': 58, 'g': 23, 'v': 79}, {}, True)                                  # Д5 (Z478): MCP пуст ЦЕЛИКОМ — одна карточка размер не подтверждает
+    assert r0['reshenie'] == 'otsev' and r0['prichina'].startswith(V.LINE_NET_RAZMEROV) and r0['razmery'] is None, r0
+    assert 'MCP пуст' in r0['prichina'], r0
+
+
+def test_reshit_pustoj_chastichnyj_polnyj_mcp_d5():
+    kart = {'sh': 58, 'g': 23, 'v': 79}
+    n = {'sh': 0, 'g': 0, 'v': 0}
+    assert V.reshit('лампа', kart, n, True)['reshenie'] == 'otsev'                                  # нули = пусто, как {}
+    assert V.reshit('стол', kart, {}, True)['reshenie'] == 'otsev'                                  # не только лампа: напольное без подтверждения не входит
+    ch = V.reshit('лампа', kart, {'sh': 60, 'g': 0, 'v': 0}, True)                                   # частичный: MCP главнее, молчащее дополняет карточка (как раньше)
+    assert ch['reshenie'] == 'ok' and ch['razmery']['sh'] == 60 and ch['razmery']['istochnik']['g'] == 'karta (MCP молчит по этой мере)', ch
+    pl = V.reshit('лампа', kart, {'sh': 60, 'g': 25, 'v': 80}, True)                                 # полный: всё из MCP
+    assert pl['reshenie'] == 'ok' and set(pl['razmery']['istochnik'].values()) == {'mcp'}, pl
+    iz = V.reshit('лампа', {**kart, 'istochnik': {'sh': 'чертёж', 'g': 'чертёж', 'v': 'чертёж'}}, {}, True)   # размер найден в данных магазина (страница, чертёж) — годен
+    assert iz['reshenie'] == 'ok' and set(iz['razmery']['istochnik'].values()) == {'чертёж'}, iz
+    mix = V.reshit('лампа', {**kart, 'istochnik': {'sh': 'чертёж'}}, {}, True)                        # подтверждена одна мера — две других карточкой не подтверждены
+    assert mix['reshenie'] == 'otsev', mix
+    dek = V.reshit('подушка', {'sh': 50, 'g': 30, 'v': 0}, {}, True)                                 # декор и так идёт без размеров — с пометкой; карточка размером не становится
+    assert dek['reshenie'] == 'ok' and dek['pometka'] == V.POMETKA_BEZ_RAZMERA and not any(dek['razmery'][x] for x in ('sh', 'g', 'v')), dek
+    assert V.reshit('диван', kart, None, True)['prichina'] == V.LINE_NET_V_MCP                       # нет записи в MCP — прежний отсев
+    assert V.reshit('шкаф', {'sh': 60, 'g': 177, 'v': 220}, None, False)['reshenie'] == 'ok'        # не магазин MCP — как раньше
 
 
 def test_reshit_net_razmerov_v_mcp_ne_vhodit_a_ne_brak_vnutri():
@@ -130,12 +150,13 @@ def test_sobrat_filtr_na_vhode_vyrezka_iz_mcp_i_itog_chislom(set_vyrezki):
     json.dump({ids['tab']: {'role': 'кровать детская', 'name': 'tab', 'image_url': 'https://cdn/x', 'origin': {'method': 'cutout_one'},
                             'input_png_sha256': sha_fayla(os.path.join(sd, '112923_2.rgba.png'))}}, open(os.path.join(sd, 'inputs.json'), 'w'))
     res = V.sobrat(list(ids.values()), dop, mcp, f75, iz, out, sdelannye=sd)
-    assert res['ostalis'] == [ids[x] for x in ('dom', 'tab', 'pil', 'art', 'oth', 'lamp')], res['ostalis']
+    assert res['ostalis'] == [ids[x] for x in ('dom', 'tab', 'pil', 'art', 'oth')], res['ostalis']
+    assert res['otsev'][ids['lamp']].startswith(V.LINE_NET_RAZMEROV) and 'MCP пуст' in res['otsev'][ids['lamp']], res['otsev']     # Д5: MCP пуст, в карточке есть 58×23×79 — не подтверждено
     assert res['otsev'][ids['bed']].startswith(V.LINE_NET_RAZMEROV) and res['otsev'][ids['net']] == V.LINE_NET_V_MCP, res['otsev']
     assert ids['rug'] in res['otsev'] and ids['art'] not in res['otsev'], 'картину делает код — она идёт в прогон без вырезки и размеров входа; ковёр — нет'
     it = res['itog']
     assert it['vhod'] == 9 and it['tekstil'] == 1 and 'kover' not in it and it['kodom'] == [ids['rug'], ids['art']] and it['vyrezka_iz_mcp'] == [ids['tab']], it
-    assert it['ok_iz_mcp'] == 3 and it['razmer_iz_mcp_polnyj'] == 2 and it['razmer_dopolnen_kartoy'] == 1 and it['ok_kartochka_magazin_bez_mcp'] == 1, it
+    assert it['ok_iz_mcp'] == 2 and it['razmer_iz_mcp_polnyj'] == 2 and it['razmer_dopolnen_kartoy'] == 0 and it['ok_kartochka_magazin_bez_mcp'] == 1, it
     assert res['dop']['razmery'][ids['dom']]['sh'] == 100, 'MCP главнее старого значения карточки'
     assert res['dop']['vyrezki'] == out and res['dop']['razmery'][ids['pil']]['v'] == 0.0
     rows = json.load(open(os.path.join(out, 'inputs.json')))
