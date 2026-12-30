@@ -2251,6 +2251,31 @@ def test_n36e_vydacha_obhoda_ne_na_router_molchit_i_ne_otkryvaet_ochered(tmp_pat
     assert O.vydacha_obhoda([stroka('algor', 'work:remlab-a1', mins=12)], VED7, {}, HOD_TIHIJ, None, {}, _t_london(7, 30)) == ([], None)
 
 
+def test_f3_avtosdat_v_main_do_vydachi_i_v_proba_bez_pinkov_sukho(tmp_path, monkeypatch, capsys):
+    poryadok = []
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] a8 Z286 СДАЛ\n')
+    monkeypatch.setattr(O, 'avtosdat_obhoda', lambda hod_tekst, teper, suho=False: poryadok.append(('sdat', suho, hod_tekst)) or ([dict(okno='a8', z='Z286', tekst='сдана по строке ХОД', itog='сдана (на приёмке)')], None))
+    monkeypatch.setattr(O, 'vydacha_obhoda', lambda *a, **k: poryadok.append(('vydacha',)) or ([], None))
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от c2] Z286')]
+    out, _ = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert [p[0] for p in poryadok] == ['sdat', 'vydacha'] and poryadok[0][1] is False and 'СДАЛ' in poryadok[0][2]      # автосдача раньше выдачи: сдавшее окно освобождается в этом же круге
+    assert 'автосдача: a8 Z286 — сдана (на приёмке)' in out
+    poryadok.clear()
+    monkeypatch.setattr(O, 'avtosdat_obhoda', lambda hod_tekst, teper, suho=False: poryadok.append(('sdat', suho)) or ([dict(okno='a8', z='Z286', tekst='сдана по строке ХОД', itog='сухо: сдал бы')], None))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, vyvod('18:05', *okna) if m == 'algor' and k == 'bash -s' else '', ''))
+    assert O.main(['--bez-pinkov']) == 0
+    out2 = capsys.readouterr().out
+    assert poryadok == [('sdat', True)] and 'автосдача (сухо): a8 Z286 — сухо: сдал бы' in out2
+
+
+def test_f3_avtosdat_oshibka_obertki_ne_ronyaet_obhod(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] x\n')
+    monkeypatch.setattr(O, 'avtosdat_obhoda', lambda hod_tekst, teper, suho=False: ([], 'RuntimeError: нет базы'))
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от c2] Z286')]
+    out, _ = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert 'автосдача: ОШИБКА RuntimeError: нет базы — обход продолжается' in out and 'ЛЕСТНИЦА ПРОСТОЯ' in out
+
+
 def test_n36e_main_pustaya_ochered_popadaet_v_stroku_direktoru(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
     monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] x\n')

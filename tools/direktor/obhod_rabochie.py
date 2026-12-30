@@ -1303,6 +1303,86 @@ def z_dvazhdy_obhoda(hod_tekst, ved, hod, teper):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+AVTOSDAT_MIN = 60      # Z180-f3-avtosdat: строки ХОД «СДАЛ Z…» за последний час
+SDAT_SLOVO = re.compile(r'\b(?:СДАЛ[АИ]?|СДАН[АОЫ]?)\b', re.I)
+SDAT_NE = re.compile(r'(?i)\bне\s+(?:\S+\s+)?$')      # «не сдал», «не полностью сдано» — не сдача
+SDAT_CHASTICHNO = re.compile(r'(?i)(?:частичн\w*|часть|подготовк\w*|этап\w*|шаг\w*|черновик\w*|схем\w*)\s+$')      # «ПОДГОТОВКА СДАНА (код — после SHA)» — часть, не вся задача (живая проба 30.12 12:16, a12 Z458)
+SDAT_BLIZKO = 30      # Z и слово сдачи — рядом: не дальше 30 знаков, без «;», скобок и конца предложения между ними («Z415 (взята; замер 12:00). Приёмки q10 сданы» — не сдача Z415)
+
+
+def z_u_slova_sdachi(tek):
+    """Номера Z, которые строка ХОД называет сданными: Z вплотную к СДАЛ/СДАНА/СДАНО/СДАНЫ (до или после), не «не сдал»."""
+    itog = set()
+    for mm in SDAT_SLOVO.finditer(tek):
+        pre = tek[:mm.start()]
+        if SDAT_NE.search(pre) or SDAT_CHASTICHNO.search(pre):
+            continue
+        for mz in HOD_Z.finditer(tek):
+            if mz.end() <= mm.start():
+                gap = tek[mz.end():mm.start()]
+            elif mz.start() >= mm.end():
+                gap = tek[mm.end():mz.start()]
+            else:
+                continue
+            if len(gap) <= SDAT_BLIZKO and not re.search(r'[;()]|\.\s', gap):
+                itog.add('Z' + mz.group(0)[1:])
+    return itog
+
+
+def avtosdat(hod_tekst, teper, Q, c, minut=AVTOSDAT_MIN, suho=False):
+    """Z180-f3-avtosdat (за час «уже взята» ×14: окна сдали в ХОД, а очередь не знала): строка ХОД «<окно> … СДАЛ/СДАНА/СДАНО Zn», где Zn в очереди ВЗЯТА ЭТИМ ЖЕ окном (автор строки) → sdat Zn --kto окно.
+    Чужая Z, Z не взята (на приёмке / принята / готова) — молча; СДАЛ старше последней ВЗЯЛ той же Z (задачу вернули и взяли заново) — не сдача; «не сдал» — не сдача.
+    suho — ничего не пишет, только что сдал бы. → [dict(okno, z, tekst, itog)]; сбой одной сдачи — в itog, остальные идут дальше."""
+    seichas = minuta_londona(teper)
+    rows, videli = [], set()
+    for ln in (hod_tekst or '').splitlines():
+        ln = ln.strip()
+        m = HOD_VREMYA.match(ln)
+        if not m:
+            continue
+        vozr = (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440
+        if vozr > minut:
+            continue
+        tek = ln[m.end():]
+        av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        zs = z_u_slova_sdachi(tek)
+        if not zs:      # есть Z — значит есть и слово: автор строки найден
+            continue
+        kto = Q.kto_norm(av.group(1))
+        for z in sorted(zs):
+            if (kto, z) in videli:
+                continue
+            r = c.execute('SELECT * FROM zadachi WHERE z=?', (z,)).fetchone()
+            if not r or r['sost'] != 'vzyata' or Q.kto_norm(r['ispolnitel']) != kto:
+                continue
+            ev = c.execute("SELECT t FROM sobytiya WHERE z=? AND dejstvie='vzyata' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+            if ev and vozr > (teper - ev['t']) / 60 + 1:      # СДАЛ раньше, чем её взяли заново
+                continue
+            videli.add((kto, z))
+            rez = f'сдана по строке ХОД [{m.group(1)}:{m.group(2)}]: ' + tek.strip()[:200]
+            if suho:
+                itog = 'сухо: сдал бы'
+            else:
+                try:
+                    Q.sdat(c, z, kto, rez, teper=teper)
+                    itog = 'сдана (на приёмке)'
+                except Exception as e:      # noqa: BLE001
+                    itog = f'ОШИБКА {type(e).__name__}: {e}'[:200]
+            rows.append(dict(okno=kto, z=z, tekst=rez, itog=itog))
+    return rows
+
+
+def avtosdat_obhoda(hod_tekst, teper, suho=False):
+    """Обёртка для main: очередь — только на router; любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return avtosdat(hod_tekst, teper, Q, Q.otkryt(), suho=suho), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
 PUSTO_PINOK_MIN = 60       # Z436: повтор пинка ведущему про пустую очередь — не чаще раза в час на направление
 PUSTO_DIR_MIN = 20         # …а если очередь так и пуста через 20 мин после пинка — ❗ директору
 PUSTO_PUNKTOV = 5
@@ -1676,6 +1756,11 @@ def main(argv=None):
         sb_res, sb_osh = modul_sbornoj().sbornaya_obhoda(None, zapusk_vyvod, stroki, ved, hod, copy.deepcopy(sostoyanie_pinkov()), teper, suho=True)      # Z180-f3-avtosbornaya: очередь, возраст, причина, адресаты и тексты — без рассылки и без записи
         if sb_res or sb_osh:
             print('\n'.join(sb_res['stroki'] + modul_sbornoj().pechat_adresatov(sb_res)) if sb_res else f'сборная: проба не удалась — {sb_osh}')
+        sd_rows, sd_oshibka = avtosdat_obhoda(hod_tekst, teper, suho=True)      # Z180-f3-avtosdat: проба, в очередь не пишет
+        for r in sd_rows:
+            print(f'автосдача (сухо): {r["okno"]} {r["z"]} — {r["itog"]}: {r["tekst"]}')
+        if sd_oshibka:
+            print(f'автосдача: проба не удалась — {sd_oshibka}')
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -1696,6 +1781,11 @@ def main(argv=None):
     rz_rows = zhdut_razresheniya(stroki, sost, teper)
     stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + rz_rows + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
+    sd_rows, sd_oshibka = avtosdat_obhoda(hod_tekst, teper)      # Z180-f3-avtosdat: ДО выдачи — сдавшее окно освобождается в этом же круге
+    for r in sd_rows:
+        print(f'автосдача: {r["okno"]} {r["z"]} — {r["itog"]}')
+    if sd_oshibka:
+        print(f'автосдача: ОШИБКА {sd_oshibka} — обход продолжается')
     vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk)
     for r in vyd_rows:
         print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
