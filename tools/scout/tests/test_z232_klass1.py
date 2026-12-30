@@ -60,6 +60,50 @@ def test_ошибка_базы_не_глотается_в_rejected_ids():
         RB.rejected_ids(db)
 
 
+def test_отказ_берётся_после_ранжирования_ревизий_а_не_до():
+    """Z389: `where status='owner_reject'` стоит СНАРУЖИ `distinct on … order by created desc` — берётся именно ПОСЛЕДНЯЯ ревизия.
+    Если бы фильтр стоял внутри, SKU с более новой `failed`/`flat_shape`/`superseded` всё равно считался бы отказанным по старой ревизии."""
+    import re
+    q = RB.rejected_sql()
+    assert re.search(r"from \(select distinct on \(sku\) sku, status from asset_revisions order by sku, created desc\) last_rev where status='owner_reject'", q)
+    inner = q.split('from asset_revisions')[0].rsplit('select distinct on', 1)[1]
+    assert 'where' not in inner and 'owner_reject' not in inner            # внутри ранжирования фильтра по статусу нет
+
+
+def test_брак_на_товаре_держит_sku_независимо_от_ревизий():
+    """Z389: после `owner_reject` пришла новая ревизия (п. 2 SKU не возьмёт) — страховка `products.mesh_status='rejected'`: первая часть
+    запроса читает ТОЛЬКО `products`, к ревизиям не привязана. Поведение на настоящем Postgres — `T-20261230-z389/pg-dokazatelstvo.txt`."""
+    first = RB.rejected_sql().split(' union ')[0]
+    assert "from products where mesh_status='rejected'" in first and 'asset_revisions' not in first
+
+
+def _verdict_sql(monkeypatch, tmp_path, verdict):
+    """Все SQL, которые `mesh_audit_sync.apply_decision` отправил бы в базу на вердикт владельца (база и журнал подменены)."""
+    import mesh_audit_sync as MAS
+    sent = []
+
+    def db(sql, *a, **k):
+        sent.append(sql)
+        return [[str(tmp_path), 'sha16']] if sql.startswith('select path') else []
+    monkeypatch.setattr(MAS, 'db', db)
+    monkeypatch.setattr(MAS, 'journal', lambda *a, **k: None)
+    assert MAS.apply_decision({'id': 7, 'sku': 'm:1', 'generationKey': 'g1', 'verdict': verdict, 'manualAttemptNo': 1}) == 'applied'
+    return '\n'.join(sent)
+
+
+def test_replace_needed_вычитается_намеренно_через_брак_на_товаре(monkeypatch, tmp_path):
+    """Z389 (слово владельца 840): «товар заменить» ставит `products.mesh_status='rejected'` так же, как «переделать» — и поэтому вычитается
+    из сайта. Ревизия при этом `replace_needed`, а п. 2 запроса берёт только `owner_reject` — значит вычитает его именно п. 1 (products).
+    Кто «починит» запрос под один `redo`, уронит этот тест."""
+    redo = _verdict_sql(monkeypatch, tmp_path, 'redo')
+    repl = _verdict_sql(monkeypatch, tmp_path, 'replace_needed')
+    assert "status='owner_reject'" in redo and "mesh_status='rejected'" in redo
+    assert "status='replace_needed'" in repl and "mesh_status='rejected'" in repl and "'owner_reject'" not in repl
+    q = RB.rejected_sql()
+    assert 'replace_needed' not in q                                       # по ревизиям запрос его не ищет …
+    assert "from products where mesh_status='rejected'" in q               # … он вычитается товаром — этого и хотели
+
+
 # ── 3–5. демо: prod_index вычитает список ────────────────────────────────────────────────────────────────────────
 
 def test_забракованная_без_карантина_вычтена_чистая_остаётся(без_сети, monkeypatch, capsys):

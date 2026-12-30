@@ -8,6 +8,12 @@
 // Запуск:  node tools/flat3d/build-catalogue.mjs [--demo <demo-data.json>] [--out data/flat3d/furniture.json] [--rejected data/flat3d/mesh-rejected.json]
 // Перед запуском — свежий список забракованных: ~/venvs/scout/bin/python tools/scout/mesh_rejected_export.py (иначе сборка стоп, Z232).
 // Идемпотентно: один и тот же вход даёт один и тот же выход (сортировка и отбор детерминированы).
+//
+// КТО И КОГДА ЗАПУСКАЕТ (Z389): РУЧНОЙ инструмент. Ни CI, ни deploy.sh, ни cron/служба его не запускают (git grep: `build-catalogue`
+// встречается только в доках, манифесте tools/ops/conveyor-manifest.yml и тестах охраны). Пересобирает `data/flat3d/furniture.json`
+// тот, кто ведёт каталог конфигуратора, — каждый раз ПАРОЙ: сперва `mesh_rejected_export.py` (читает базу, пишет свежий
+// `data/flat3d/mesh-rejected.json`, живёт сутки), потом эта сборка. Выгрузку никто автоматически не запускает: забыли — сборка стоп
+// с понятной ошибкой (так задумано, чтобы забракованная модель не попала в каталог молча).
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";

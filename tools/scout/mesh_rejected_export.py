@@ -7,6 +7,9 @@
 
   ~/venvs/scout/bin/python tools/scout/mesh_rejected_export.py [--out data/flat3d/mesh-rejected.json]
 
+КТО И КОГДА ЗАПУСКАЕТ (Z389): вручную, тот, кто пересобирает каталог, — ПЕРЕД каждым `node tools/flat3d/build-catalogue.mjs` (файл
+живёт сутки). Автоматически его никто не запускает (ни CI, ни deploy.sh, ни cron — git grep), поэтому без этого шага сборка встаёт.
+
 Пишет `data/flat3d/mesh-rejected.json`: {generatedAt (UTC, с временем), count, ids[]}. Сборка каталога читает его и ОСТАНАВЛИВАЕТСЯ, если
 файла нет, он старше суток или битый (Astra): без свежего списка каталог не собирается. Пустой список не пишем — это сбой запроса,
 не «браков нет». Файл — выход сборки, в git не лежит (`.gitignore`). В базу не пишет.

@@ -1105,9 +1105,15 @@ def hard_sql() -> str:
 
 def rejected_sql() -> str:
     """ЕДИНЫЙ список «эту модель на сайт не пускать» (Z232, по Z224 §3 В/Б, слово владельца 840): SKU (через `:`), у которых
-    1) `products.mesh_status='rejected'` — человек забраковал модель;
+    1) `products.mesh_status='rejected'` — человек забраковал модель. Это ставит `mesh_audit_sync.apply_decision` при ОБОИХ вердиктах
+       владельца: `redo` (ревизия → `owner_reject`) и `replace_needed` (ревизия → `replace_needed`, «товар заменить»). Значит
+       `replace_needed` вычитается из сайта НАМЕРЕННО (слово владельца 840: заменяемый товар на сайт не идёт, пока не заменён) —
+       и именно этой частью (по ревизиям он не виден: п. 2 берёт только `owner_reject`). Не «чинить» запрос под один `redo`;
     2) ПОСЛЕДНЯЯ ревизия SKU (`asset_revisions`, по `created`) — `owner_reject`: действующий отказ; отмену вердикта
        (`mesh_audit_sync`) возвращает ревизию в `generated`, а новое поколение даёт более свежую ревизию — отказ перестаёт действовать.
+       Если ПОСЛЕ `owner_reject` пришла более новая ревизия (`failed`/`flat_shape`/`superseded`/`generated`), п. 2 SKU не берёт
+       (отказ уже не последний); тогда SKU держит п. 1, пока `products.mesh_status='rejected'` (страховка). Доказано на настоящем
+       Postgres: `T-20261230-z389/pg-dokazatelstvo.txt`; структура запроса зафиксирована тестом test_z232_klass1.
        Так вычтен и стеллаж Кейн: `products.mesh_status=ready` (пошёл по меш представителя семьи), а ревизия модели — отказ владельца;
     3) `mesh_quarantine` — жёсткая строка (cut/reject, `hard_sql`).
     Один запрос для обоих мест: `prod_index` (демо, комнаты) и выгрузка `mesh_rejected_export.py` → `data/flat3d/mesh-rejected.json`
