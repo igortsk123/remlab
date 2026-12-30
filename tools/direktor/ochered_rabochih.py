@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS sobytiya (id INTEGER PRIMARY KEY AUTOINCREMENT, t INT
 CREATE TABLE IF NOT EXISTS snimki (t INTEGER NOT NULL, mashina TEXT NOT NULL, okno TEXT NOT NULL, napr INTEGER, rol TEXT NOT NULL, vid TEXT NOT NULL, minuty INTEGER);
 CREATE INDEX IF NOT EXISTS i_snimki_t ON snimki (t);
 CREATE INDEX IF NOT EXISTS i_sobytiya_t ON sobytiya (t);
+CREATE TABLE IF NOT EXISTS priemka_proverka (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, z TEXT NOT NULL, versiya INTEGER NOT NULL, proveryayushchij TEXT NOT NULL, vzyata_t INTEGER NOT NULL, priznak_t INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'aktivna', zakryta_t INTEGER, verdikt TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS u_priemka_versiya ON priemka_proverka (z, versiya) WHERE status='aktivna';
+CREATE UNIQUE INDEX IF NOT EXISTS u_priemka_okno ON priemka_proverka (proveryayushchij) WHERE status='aktivna';
 '''
 # Z180-f3-naznachenie (f3c, Astra «закрепление задача↔окно одной операцией SQLite»): у окна не больше одной ВЗЯТОЙ задачи без «жду» — на уровне схемы. Ставится при открытии;
 # если в живой базе уже есть окно с двумя такими (старые данные), индекса нет, а прежняя проверка в vzyat остаётся (indeks_est → False, показывает vydacha-pula).
@@ -506,6 +511,185 @@ def _arg(a, imya, po_umolchaniyu=None):
     return po_umolchaniyu
 
 
+# --- Z180-ochered-s5 (r14): приёмка — отдельная очередь кодом (дыра 1 Astra №2, plan-n1.md п.5) ------------------------------------------------------------------
+# Сданная задача (na_priemke) — предмет приёмки; «версия сдачи» = номер события sdana (вернули и сдали снова — новая версия, старая проверка устарела). Проверяющего закрепляет
+# `vzyat_priemku` одной транзакцией (частичный уникальный индекс: одна активная проверка на версию и одна на окно); автор и все, кто брал задачу, свою не берут; до 10 проверяющих одновременно при
+# хвосте > 10, до 3 при хвосте ≤ 10; сперва сдачи, на которые кто-то ждёт («ждёт: …Z…»), затем старые. 15 мин без признака работы — проверка переназначается. Вердикт — структурированный
+# (14 пунктов review-checklist, SHA, причина возврата): записывается, но задачу НЕ принимает и не возвращает — это делает ведущий (автопринятия по молчанию нет). Сводка вердиктов ведущему
+# и эскалации 10/20 мин — шаг s10 (не здесь). Задачи-приёмки s3 («Z…-priemka») сами предметом приёмки не бывают.
+PRIEMKA_ZA_RAZ_MAX, PRIEMKA_ZA_RAZ_MIN, PRIEMKA_HVOST_BOLSHOJ = 10, 3, 10
+PRIEMKA_BEZ_PRIZNAKOV_MIN = 15
+PUNKTOV_CHEKLISTA = 14
+RE_SHA = re.compile(r'[0-9a-f]{7,40}')
+ITOGI_VERDIKTA = ('PASS', 'CHANGES')
+
+
+def priemka_limit(hvost):
+    """Сколько проверяющих одновременно: хвост приёмки больше 10 — до 10, иначе до 3."""
+    return PRIEMKA_ZA_RAZ_MAX if hvost > PRIEMKA_HVOST_BOLSHOJ else PRIEMKA_ZA_RAZ_MIN
+
+
+def _versiya_sdachi(c, z):
+    r = c.execute("SELECT id, t FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+    return (r['id'], r['t']) if r else (None, None)
+
+
+def _ispolniteli(c, z, ispolnitel=None):
+    """Автор и все, кто брал задачу (в том числе соисполнители, взявшие после возврата): проверять свою работу они не могут."""
+    kto = {kto_norm(r['kto']) for r in c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie IN ('vzyata','sdana','shag','zhdet')", (z,))}
+    if ispolnitel:
+        kto.add(kto_norm(ispolnitel))
+    kto.discard('')
+    return kto
+
+
+def _ozhidaemye(c):
+    """Множество Z, на которые кто-то ждёт: в причине «ждёт» не принятой и не снятой задачи названа эта Z (целое слово)."""
+    prichiny = [r['zhdet_prichina'] for r in c.execute("SELECT zhdet_prichina FROM zadachi WHERE sost NOT IN ('prinyata','snyata') AND COALESCE(zhdet_prichina,'')<>''")]
+    return prichiny
+
+
+def _priemka_uborka(c, teper, suho=False):
+    """Проверки, у которых задача больше не на приёмке или сдана заново (другая версия), — устарели. → число; suho — только считает."""
+    n = 0
+    for p in c.execute("SELECT * FROM priemka_proverka WHERE status='aktivna'").fetchall():
+        z = c.execute('SELECT sost FROM zadachi WHERE z=?', (p['z'],)).fetchone()
+        if z and z['sost'] == 'na_priemke' and _versiya_sdachi(c, p['z'])[0] == p['versiya']:
+            continue
+        n += 1
+        if not suho:
+            c.execute("UPDATE priemka_proverka SET status='ustarela', zakryta_t=? WHERE id=?", (teper, p['id']))
+    return n
+
+
+def priemka_ochered(c, napr=None):
+    """Сданные задачи, ждущие проверки: [dict(z, napr, versiya, sdana_t, ozhidayut, proveryayushchij, ispolniteli)] в порядке выдачи (сперва те, на кого ждут, затем старые). Только чтение."""
+    ozh = _ozhidaemye(c)
+    aktivnye = {(p['z'], p['versiya']): p['proveryayushchij'] for p in c.execute("SELECT z, versiya, proveryayushchij FROM priemka_proverka WHERE status='aktivna'")}
+    zakryty = {(p['z'], p['versiya']) for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='zakryta'")}      # вердикт дан — версия ждёт решения ведущего (prinyat/vernut), не хвост проверки
+    out = []
+    for r in c.execute("SELECT * FROM zadachi WHERE sost='na_priemke' ORDER BY id").fetchall():
+        if eto_priemka(c, r['z']) or (napr is not None and str(r['napr']) != str(napr)):
+            continue
+        ver, t = _versiya_sdachi(c, r['z'])
+        if ver is None or (r['z'], ver) in zakryty:
+            continue
+        zhdut = any(re.search(re.escape(r['z']) + r'(?![\w-])', p) for p in ozh)
+        out.append(dict(z=r['z'], napr=r['napr'], versiya=ver, sdana_t=t, ozhidayut=zhdut, proveryayushchij=aktivnye.get((r['z'], ver)), ispolniteli=_ispolniteli(c, r['z'], r['ispolnitel'])))
+    out.sort(key=lambda x: (not x['ozhidayut'], x['sdana_t'], x['z']))
+    return out
+
+
+def priemka_vybrat(c, kto, napr=None):
+    """Что получил бы проверяющий kto сейчас — БЕЗ записи (для сухих проб и как ядро vzyat_priemku). → dict | None. У окна уже есть активная проверка — UzheVzyataError."""
+    kto = kto_norm(kto)
+    if not kto:
+        raise OcheredError('укажи --kto (своё окно, например a8)')
+    if c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
+        raise UzheVzyataError(f'{kto}: уже проверяет сдачу — сначала вердикт (priemka-verdikt)')
+    spisok = priemka_ochered(c)                       # хвост считается по всем направлениям: проверяющие — общий пул окон
+    aktivno = sum(1 for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='aktivna'"))
+    if aktivno >= priemka_limit(len(spisok)):
+        return None
+    for x in spisok:
+        if x['proveryayushchij'] or kto in x['ispolniteli'] or (napr is not None and str(x['napr']) != str(napr)):
+            continue
+        return x
+    return None
+
+
+def vzyat_priemku(c, kto, napr=None, teper=None):
+    """Закрепить проверяющего за версией сдачи одной транзакцией. → dict сдачи | None (проверять нечего или лимит проверяющих). Двое одну версию не возьмут, одно окно — одну проверку."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        _priemka_uborka(c, t)
+        x = priemka_vybrat(c, kto, napr)
+        if not x:
+            return None
+        c.execute("INSERT INTO priemka_proverka (z, versiya, proveryayushchij, vzyata_t, priznak_t, status) VALUES (?,?,?,?,?, 'aktivna')", (x['z'], x['versiya'], kto_norm(kto), t, t))
+        _log(c, t, x['z'], x['napr'], kto_norm(kto), 'priemka-vzyata', f'версия сдачи {x["versiya"]}')
+    return x
+
+
+def priemka_priznak(c, kto, teper=None):
+    """Признак работы проверяющего (обход видит его в ХОД/панели или он сам отметился): сдвигает отсчёт 15 мин. → True, если у окна есть активная проверка."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        n = c.execute("UPDATE priemka_proverka SET priznak_t=? WHERE status='aktivna' AND proveryayushchij=?", (t, kto_norm(kto))).rowcount
+    return bool(n)
+
+
+def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=False):
+    """Проверки без признаков работы ≥ minut мин (и устаревшие) закрываются — версия снова свободна для другого окна. → [dict(z, kto, minut, prichina)]. suho — только список, ничего не пишет."""
+    t = int(teper if teper is not None else time.time())
+    out = []
+    try:
+        aktivnye = c.execute("SELECT * FROM priemka_proverka WHERE status='aktivna' ORDER BY id").fetchall()
+    except sqlite3.OperationalError:      # таблицы ещё нет (сухая проба на живой базе, открытой только для чтения, до первой записи схемы) — проверять нечего
+        return out
+    for p in aktivnye:
+        z = c.execute('SELECT sost FROM zadachi WHERE z=?', (p['z'],)).fetchone()
+        ustarela = not (z and z['sost'] == 'na_priemke' and _versiya_sdachi(c, p['z'])[0] == p['versiya'])
+        m = int((t - p['priznak_t']) // 60)
+        if not ustarela and m < minut:
+            continue
+        out.append(dict(z=p['z'], kto=p['proveryayushchij'], minut=m, prichina='задача уже не на приёмке или сдана заново' if ustarela else f'{m} мин без признаков работы'))
+        if suho:
+            continue
+        with _Tx(c):
+            c.execute("UPDATE priemka_proverka SET status=?, zakryta_t=? WHERE id=? AND status='aktivna'", ('ustarela' if ustarela else 'perenaznachena', t, p['id']))
+            _log(c, t, p['z'], None, p['proveryayushchij'], 'priemka-perenaznachena', out[-1]['prichina'])
+    return out
+
+
+def _proverit_verdikt(itog, sha, punkty, prichina):
+    itog = str(itog or '').strip().upper()
+    if itog not in ITOGI_VERDIKTA:
+        raise OcheredError(f'итог вердикта: PASS или CHANGES, а не «{itog}»')
+    sha = str(sha or '').strip().lower()
+    if not RE_SHA.fullmatch(sha):
+        raise OcheredError('нужен SHA проверенного коммита (7–40 шестнадцатеричных знаков)')
+    if not isinstance(punkty, dict) or {str(k) for k in punkty} != {str(i) for i in range(1, PUNKTOV_CHEKLISTA + 1)}:
+        raise OcheredError(f'вердикт — все {PUNKTOV_CHEKLISTA} пунктов review-checklist (1…{PUNKTOV_CHEKLISTA}); пустой пункт — «N/A: причина»')
+    ok = {}
+    for k, v in punkty.items():
+        v = str(v).strip()
+        if v.lower() in ('ok', 'netu'):
+            ok[str(k)] = v.lower()
+        elif re.fullmatch(r'(?i)n/a:\s*\S.{2,}', v):
+            ok[str(k)] = v
+        else:
+            raise OcheredError(f'пункт {k}: «ok», «netu» или «N/A: причина» (а не «{v}»)')
+    if itog == 'PASS' and 'netu' in ok.values():
+        raise OcheredError('PASS с пунктом «netu» невозможен — это CHANGES')
+    if itog == 'CHANGES' and not str(prichina or '').strip():
+        raise OcheredError('CHANGES без причины возврата невозможен')
+    return itog, sha, ok, str(prichina or '').strip()
+
+
+def priemka_verdikt(c, z, kto, itog, sha, punkty, prichina='', teper=None):
+    """Структурированный вердикт проверяющего (14 пунктов, SHA, причина возврата). Закрывает проверку; задачу НЕ принимает и не возвращает — это делает ведущий (prinyat / vernut)."""
+    t = int(teper if teper is not None else time.time())
+    itog, sha, punkty, prichina = _proverit_verdikt(itog, sha, punkty, prichina)
+    with _Tx(c):
+        p = c.execute("SELECT * FROM priemka_proverka WHERE z=? AND proveryayushchij=? AND status='aktivna'", (z, kto_norm(kto))).fetchone()
+        if not p:
+            raise OcheredError(f'{z}: у {kto_norm(kto)} нет активной проверки этой задачи (переназначена или не брал)')
+        if _versiya_sdachi(c, z)[0] != p['versiya'] or _zadacha(c, z)['sost'] != 'na_priemke':
+            raise OcheredError(f'{z}: сдача изменилась — проверка устарела, возьми заново (vzyat-priemku)')
+        v = json.dumps(dict(itog=itog, sha=sha, punkty=punkty, prichina=prichina), ensure_ascii=False)
+        c.execute("UPDATE priemka_proverka SET status='zakryta', zakryta_t=?, verdikt=? WHERE id=?", (t, v, p['id']))
+        _log(c, t, z, _zadacha(c, z)['napr'], kto_norm(kto), 'priemka-verdikt', f'{itog} {sha}' + (f' · {prichina}' if prichina else ''))
+    return json.loads(v)
+
+
+def priemka_sostoyanie(c):
+    """Сводка для пробы: хвост, лимит проверяющих, кто что проверяет, что ждёт. Только чтение."""
+    spisok = priemka_ochered(c)
+    return dict(hvost=len(spisok), limit=priemka_limit(len(spisok)), aktivno=sum(1 for x in spisok if x['proveryayushchij']),
+                zhdut=[x['z'] for x in spisok if not x['proveryayushchij']], proveryayut={x['z']: x['proveryayushchij'] for x in spisok if x['proveryayushchij']})
+
+
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
@@ -541,6 +725,24 @@ def main(argv=None):
                 print('нет готовых задач — работу не придумываем; бери первый незакрытый пункт плана направления (ХОД за час)')
                 return 3
             print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
+        elif kom == 'vzyat-priemku':
+            suho = '--suho' in a
+            if suho:
+                a.remove('--suho')
+            napr = _arg(a, '--napr')
+            r = priemka_vybrat(c, kto, napr) if suho else vzyat_priemku(c, kto, napr=napr)
+            if not r:
+                print('нет сдач для проверки (или проверяющих уже достаточно) — работу не придумываем')
+                return 3
+            print(('сухо: получил бы ' if suho else '') + f'{r["z"]}\tнаправление {r["napr"]}\tверсия сдачи {r["versiya"]}' + ('\tна неё ждут другие задачи' if r['ozhidayut'] else ''))
+        elif kom == 'priemka-priznak':
+            print('отмечено' if priemka_priznak(c, kto) else 'у окна нет активной проверки')
+        elif kom == 'priemka-verdikt':
+            itog, sha, prichina, ps = _arg(a, '--itog'), _arg(a, '--sha'), _arg(a, '--prichina', ''), _arg(a, '--punkty', '')
+            punkty = dict(x.split('=', 1) for x in ps.split(';') if '=' in x)      # «1=ok;2=ok;5=N/A: нет тестов;…» — разделитель «;»
+            print(json.dumps(priemka_verdikt(c, a[0], kto, itog, sha, punkty, prichina), ensure_ascii=False))
+        elif kom == 'priemka-spisok':
+            print(json.dumps(priemka_sostoyanie(c), ensure_ascii=False))
         elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):
             z, tekst = a[0], ' '.join(a[1:])
             {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),

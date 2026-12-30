@@ -1,0 +1,265 @@
+"""Z180-ochered-s5 (r14): приёмка — отдельная очередь кодом (vzyat_priemku, лимит проверяющих, автор не берёт, переназначение, структурированный вердикт). Настоящая очередь (SQLite во временной
+папке); живая не трогается."""
+import json
+import os
+import sqlite3
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
+import ochered_rabochih as Q  # noqa: E402
+import priemka_zadachami as PZ  # noqa: E402
+
+T0 = 1_800_000_000
+MIN = 60
+PUNKTY = {str(i): 'ok' for i in range(1, 15)}
+SHA = 'abcdef1234567'
+
+
+@pytest.fixture(autouse=True)
+def mir(tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path / 'dom'))
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
+    monkeypatch.setattr(PZ, 'PRIEMKA_VKL', str(tmp_path / 'priemka.txt'))
+    return tmp_path
+
+
+@pytest.fixture
+def c():
+    return Q.otkryt()
+
+
+def sdana(c, z, kto='a1', napr=3, t=T0):
+    Q.dobavit(c, z, napr, kto='dir', prioritet=3, tekst='бриф', teper=t - 3600)
+    Q.vzyat_z(c, kto, z, teper=t - 1800)
+    Q.sdat(c, z, kto, 'SHA abc123 · отчёт', teper=t)
+
+
+def tail(c, n, t=T0):
+    for i in range(n):
+        sdana(c, f'Z{100 + i}', t=t + i)
+
+
+# --- лимит проверяющих ----------------------------------------------------------------------------------------------------------------------------
+
+def test_limit_zavisit_ot_hvosta():
+    assert Q.priemka_limit(10) == 3 and Q.priemka_limit(11) == 10 and Q.priemka_limit(45) == 10 and Q.priemka_limit(0) == 3
+
+
+def test_hvost_45_do_10_proveryayushchih_kazhdyj_svoyu(c):
+    tail(c, 45)
+    vzyato = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 13)]
+    zs = [x['z'] for x in vzyato if x]
+    assert len(zs) == 10 and vzyato[10] is None and vzyato[11] is None and len(set(zs)) == 10
+    assert zs == [f'Z{100 + i}' for i in range(10)]            # самые старые первыми
+    assert Q.priemka_sostoyanie(c)['aktivno'] == 10
+
+
+def test_hvost_do_10_ne_bolshe_3(c):
+    tail(c, 5)
+    r = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 6)]
+    assert [bool(x) for x in r] == [True, True, True, False, False]
+
+
+# --- кто не берёт --------------------------------------------------------------------------------------------------------------------------------
+
+def test_avtor_svoyu_ne_beryot(c):
+    sdana(c, 'Z900', kto='a5')
+    assert Q.vzyat_priemku(c, 'a5', teper=T0 + 600) is None
+    assert Q.vzyat_priemku(c, 'work:remlab-a5', teper=T0 + 600) is None          # другое написание того же окна
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600)['z'] == 'Z900'
+
+
+def test_soispolnitel_tozhe_ne_beryot(c):
+    sdana(c, 'Z900', kto='a5')
+    Q.vernut(c, 'Z900', 'r13', 'доработать', teper=T0 + 60)
+    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 120)
+    Q.sdat(c, 'Z900', 'a6', 'доработано', teper=T0 + 180)
+    assert Q.vzyat_priemku(c, 'a5', teper=T0 + 600) is None and Q.vzyat_priemku(c, 'a6', teper=T0 + 600) is None
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600)['z'] == 'Z900'
+
+
+def test_odin_proveryayushchij_na_sdachu(c):
+    sdana(c, 'Z900')
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600)['z'] == 'Z900'
+    assert Q.vzyat_priemku(c, 'b2', teper=T0 + 600) is None
+    with pytest.raises(sqlite3.IntegrityError):                               # и на уровне схемы
+        c.execute("INSERT INTO priemka_proverka (z, versiya, proveryayushchij, vzyata_t, priznak_t) VALUES ('Z900', ?, 'b2', 1, 1)", (Q.priemka_ochered(c)[0]['versiya'],))
+
+
+def test_odno_okno_odna_proverka(c):
+    tail(c, 3)
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 600)
+    with pytest.raises(Q.UzheVzyataError):
+        Q.vzyat_priemku(c, 'b1', teper=T0 + 600)
+
+
+def test_pustoj_kto_i_nechego_proveryat(c):
+    with pytest.raises(Q.OcheredError):
+        Q.vzyat_priemku(c, '')
+    assert Q.vzyat_priemku(c, 'b1') is None
+
+
+def test_prinyatye_gotovye_i_priemki_s3_ne_predmet(c):
+    sdana(c, 'Z900')
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 10)
+    Q.dobavit(c, 'Z901', 3, kto='dir', teper=T0)                                   # готова, не сдана
+    Q.dobavit(c, 'Z902-priemka', 3, kto=PZ.KTO, teper=T0 - 3600)                  # задача-приёмка s3 (создана обходом) сама не проверяется
+    Q.vzyat_z(c, 'a2', 'Z902-priemka', teper=T0 - 1800)
+    Q.sdat(c, 'Z902-priemka', 'a2', 'вердикт', teper=T0)
+    sdana(c, 'Z903-priemka', kto='a2')                                             # а человеческая задача с похожим именем (не от обхода) — предмет приёмки
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z903-priemka']
+    Q.prinyat(c, 'Z903-priemka', 'r13', teper=T0 + 10)
+    assert Q.priemka_ochered(c) == [] and Q.vzyat_priemku(c, 'b1', teper=T0 + 600) is None
+
+
+# --- порядок --------------------------------------------------------------------------------------------------------------------------------------
+
+def test_snachala_te_na_kogo_zhdut_potom_starye(c):
+    sdana(c, 'Z910', t=T0)
+    sdana(c, 'Z911', t=T0 + 100)
+    Q.dobavit(c, 'Z920', 3, kto='dir', teper=T0)
+    Q.vzyat_z(c, 'a7', 'Z920', teper=T0 + 5)
+    Q.zhdet(c, 'Z920', 'a7', 'ждёт: Z911 принять', teper=T0 + 6)
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z911', 'Z910']
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600)['z'] == 'Z911'
+
+
+def test_zhdut_na_Z91_ne_srabatyvaet_na_Z911(c):
+    sdana(c, 'Z91', t=T0 + 100)
+    sdana(c, 'Z911', t=T0)
+    Q.dobavit(c, 'Z920', 3, kto='dir', teper=T0)
+    Q.vzyat_z(c, 'a7', 'Z920', teper=T0 + 5)
+    Q.zhdet(c, 'Z920', 'a7', 'ждёт: Z911', teper=T0 + 6)
+    x = {r['z']: r['ozhidayut'] for r in Q.priemka_ochered(c)}
+    assert x == {'Z91': False, 'Z911': True}
+
+
+# --- переназначение -------------------------------------------------------------------------------------------------------------------------------
+
+def test_15_minut_bez_priznakov_pereznachaetsya(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 600)
+    assert Q.priemka_perenaznachit(c, T0 + 600 + 14 * MIN) == []
+    assert Q.vzyat_priemku(c, 'b2', teper=T0 + 600 + 14 * MIN) is None
+    r = Q.priemka_perenaznachit(c, T0 + 600 + 15 * MIN)
+    assert [(x['z'], x['kto']) for x in r] == [('Z900', 'b1')]
+    assert Q.vzyat_priemku(c, 'b2', teper=T0 + 600 + 15 * MIN)['z'] == 'Z900'
+    assert c.execute("SELECT COUNT(*) FROM sobytiya WHERE dejstvie='priemka-perenaznachena'").fetchone()[0] == 1
+
+
+def test_priznak_raboty_sdvigaet_otschyot(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    assert Q.priemka_priznak(c, 'b1', teper=T0 + 10 * MIN) is True
+    assert Q.priemka_perenaznachit(c, T0 + 20 * MIN) == []
+    assert [x['z'] for x in Q.priemka_perenaznachit(c, T0 + 25 * MIN)] == ['Z900']
+    assert Q.priemka_priznak(c, 'b9') is False
+
+
+def test_suho_perenaznachenie_nichego_ne_pishet(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    do = [tuple(r) for r in c.execute('SELECT * FROM priemka_proverka')], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]
+    assert [x['z'] for x in Q.priemka_perenaznachit(c, T0 + 30 * MIN, suho=True)] == ['Z900']
+    assert ([tuple(r) for r in c.execute('SELECT * FROM priemka_proverka')], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]) == do
+
+
+def test_vernuli_i_sdali_zanovo_proverka_ustarela(c):
+    sdana(c, 'Z900', kto='a5')
+    x = Q.vzyat_priemku(c, 'b1', teper=T0 + 60)
+    Q.vernut(c, 'Z900', 'r13', 'доработать', teper=T0 + 120)
+    Q.vzyat_z(c, 'a5', 'Z900', teper=T0 + 180)
+    Q.sdat(c, 'Z900', 'a5', 'снова', teper=T0 + 240)
+    new = Q.priemka_ochered(c)[0]
+    assert new['versiya'] != x['versiya'] and new['proveryayushchij'] is None
+    with pytest.raises(Q.OcheredError):
+        Q.priemka_verdikt(c, 'Z900', 'b1', 'PASS', SHA, PUNKTY, teper=T0 + 300)
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 300)['versiya'] == new['versiya']      # уборка внутри vzyat_priemku освободила окно
+
+
+# --- вердикт ----------------------------------------------------------------------------------------------------------------------------------------
+
+def test_verdikt_zapisyvaetsya_i_zadachu_ne_prinimaet(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 60)
+    p = dict(PUNKTY, **{'8': 'N/A: SKIPPED нет'})
+    v = Q.priemka_verdikt(c, 'Z900', 'b1', 'pass', SHA.upper(), p, teper=T0 + 600)
+    assert v['itog'] == 'PASS' and v['sha'] == SHA and v['punkty']['8'] == 'N/A: SKIPPED нет'
+    assert Q._zadacha(c, 'Z900')['sost'] == 'na_priemke'                      # принимает только ведущий
+    st = c.execute("SELECT status, verdikt FROM priemka_proverka").fetchone()
+    assert st['status'] == 'zakryta' and json.loads(st['verdikt'])['sha'] == SHA
+    assert c.execute("SELECT tekst FROM sobytiya WHERE dejstvie='priemka-verdikt'").fetchone()[0] == f'PASS {SHA}'
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 700) is None and Q.priemka_perenaznachit(c, T0 + 99 * MIN) == []      # версия с вердиктом ждёт ведущего: повторно не отдаётся, не переназначается
+
+
+@pytest.mark.parametrize('kw', [
+    dict(itog='MAYBE'), dict(sha=''), dict(sha='xyz1234'), dict(sha='abc'),
+    dict(punkty={str(i): 'ok' for i in range(1, 14)}), dict(punkty=dict(PUNKTY, **{'15': 'ok'})), dict(punkty=dict(PUNKTY, **{'3': 'да'})), dict(punkty=dict(PUNKTY, **{'3': 'N/A'})),
+    dict(punkty=dict(PUNKTY, **{'3': 'N/A: '})), dict(punkty=dict(PUNKTY, **{'3': 'netu'})),          # PASS с «netu»
+    dict(itog='CHANGES', prichina=''), dict(itog='CHANGES', prichina='   '),
+])
+def test_verdikt_nevalidnyj_otkaz(c, kw):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 60)
+    args = dict(itog='PASS', sha=SHA, punkty=PUNKTY, prichina='')
+    args.update(kw)
+    with pytest.raises(Q.OcheredError):
+        Q.priemka_verdikt(c, 'Z900', 'b1', args['itog'], args['sha'], args['punkty'], args['prichina'])
+    assert c.execute("SELECT status FROM priemka_proverka").fetchone()['status'] == 'aktivna'
+
+
+def test_changes_s_prichinoj_prinimaetsya(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 60)
+    v = Q.priemka_verdikt(c, 'Z900', 'b1', 'CHANGES', SHA, dict(PUNKTY, **{'7': 'netu'}), 'нет теста на пункт 7')
+    assert v['itog'] == 'CHANGES' and v['prichina'] == 'нет теста на пункт 7'
+
+
+def test_verdikt_ne_ot_proveryayushchego(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 60)
+    with pytest.raises(Q.OcheredError):
+        Q.priemka_verdikt(c, 'Z900', 'b2', 'PASS', SHA, PUNKTY)
+
+
+# --- сухо и обход -------------------------------------------------------------------------------------------------------------------------------------
+
+def test_vybrat_ne_pishet_a_cli_suho_tozhe(c, capsys):
+    sdana(c, 'Z900')
+    do = c.execute('SELECT COUNT(*) FROM priemka_proverka').fetchone()[0], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]
+    assert Q.priemka_vybrat(c, 'b1')['z'] == 'Z900'
+    assert Q.main(['vzyat-priemku', '--kto', 'b1', '--suho']) == 0
+    assert 'сухо: получил бы Z900' in capsys.readouterr().out
+    assert (c.execute('SELECT COUNT(*) FROM priemka_proverka').fetchone()[0], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]) == do
+
+
+def test_cli_polnyj_krug(c, capsys):
+    sdana(c, 'Z900')
+    assert Q.main(['vzyat-priemku', '--kto', 'b1']) == 0 and 'Z900' in capsys.readouterr().out
+    assert Q.main(['priemka-priznak', '--kto', 'b1']) == 0 and 'отмечено' in capsys.readouterr().out
+    ps = ';'.join(f'{i}=ok' for i in range(1, 14)) + ';14=N/A: нет ci'
+    assert Q.main(['priemka-verdikt', 'Z900', '--kto', 'b1', '--itog', 'PASS', '--sha', SHA, '--punkty', ps]) == 0
+    assert json.loads(capsys.readouterr().out)['punkty']['14'] == 'N/A: нет ci'
+    assert Q.main(['priemka-spisok']) == 0 and json.loads(capsys.readouterr().out)['aktivno'] == 0
+
+
+def test_obhod_perenaznachaet_i_suho_tolko_pokazyvaet(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True)
+    assert osh is None and [r['itog'] for r in rows if 'переназнач' in r['itog']] == ['сухо: переназначил бы проверку Z900 (было у b1: 20 мин без признаков работы)']
+    assert c.execute("SELECT status FROM priemka_proverka").fetchone()['status'] == 'aktivna'
+    rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN)
+    assert osh is None and any(r['itog'].startswith('проверка переназначена Z900') for r in rows)
+    assert c.execute("SELECT status FROM priemka_proverka").fetchone()['status'] == 'perenaznachena'
+
+
+def test_suho_na_baze_bez_tablicy_ne_padaet(mir):
+    p = mir / 'staraya.sqlite'
+    k = sqlite3.connect(p)
+    k.executescript(Q.SCHEMA.split('CREATE TABLE IF NOT EXISTS priemka_proverka')[0])
+    k.close()
+    ro = Q.otkryt_chtenie(str(p))
+    assert Q.priemka_perenaznachit(ro, T0, suho=True) == []

@@ -195,6 +195,10 @@ def priemka_obhoda(teper, suho=False, okna=None):
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
-        return priemka_zadachami(Q.otkryt_chtenie() if suho else Q.otkryt(), Q, teper, suho=suho, okna=okna), None
+        c = Q.otkryt_chtenie() if suho else Q.otkryt()
+        rows = priemka_zadachami(c, Q, teper, suho=suho, okna=okna)
+        for p in Q.priemka_perenaznachit(c, teper, suho=suho):      # Z180-ochered-s5: проверяющий без признаков работы 15 мин — сдача свободна для другого окна
+            rows.append(dict(z=p['z'], imya=p['z'], napr='', kto=p['kto'], itog=('сухо: переназначил бы проверку ' if suho else 'проверка переназначена ') + f'{p["z"]} (было у {p["kto"]}: {p["prichina"]})'))
+        return rows, None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
