@@ -57,6 +57,13 @@ class UzheVzyataError(OcheredError):
     """У окна уже есть взятая задача без пометки «жду» (Z180-f2-pauza-vzyata: обход по ней даёт окну паузу, а не строку каждый круг)."""
 
 
+VZYATO_PREDEL_OKNA = 3      # Z180-ochered-s17: больше стольких взятых (с «жду» включительно) окно не берёт — перекос 19:46: a15 держал 9 «vzyata» в «ждёт», индекс u_okno_aktivnaya ждущих не считает
+
+
+class PredelVzyatyhError(UzheVzyataError):
+    """Z180-ochered-s17: у окна уже взято VZYATO_PREDEL_OKNA и больше (из них большинство «ждёт»). Наследник UzheVzyataError — обход и пул ставят окну ту же паузу и одну строку отказа."""
+
+
 def put_db():
     return os.path.expanduser(os.environ.get('OCHERED_DB') or DB)
 
@@ -185,6 +192,21 @@ def avtor_priemki(c, z):
 METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
 
 
+def vzyato_okna(c, kto):
+    """Z180-ochered-s17: [(z, ждёт?)] взятых окном задач (sost='vzyata', с пометкой «жду» и без), КРОМЕ задач-приёмок «<Z>-priemka[N]» — их берёт пул проверок, предел на них не распространяется."""
+    return [(x['z'], bool(x['zhdet_prichina'])) for x in c.execute("SELECT z, zhdet_prichina FROM zadachi WHERE ispolnitel=? AND sost='vzyata' ORDER BY id", (kto_norm(kto),)).fetchall()
+            if not eto_priemka(c, x['z'])]
+
+
+def _predel_vzyatyh(c, kto, z):
+    """Z180-ochered-s17: окно с VZYATO_PREDEL_OKNA взятыми (включая ждущие) новую не берёт; задача-приёмка (пул) предел не проверяет. Вызывать внутри транзакции, до UPDATE."""
+    if eto_priemka(c, z):
+        return
+    vz = vzyato_okna(c, kto)
+    if len(vz) >= VZYATO_PREDEL_OKNA:
+        raise PredelVzyatyhError(f'{kto}: у окна уже {len(vz)} взятых (из них ждут {sum(1 for _, zh in vz if zh)}), предел {VZYATO_PREDEL_OKNA} — сдай, освободи (osvobodit) или верни лишние')
+
+
 def vzyat(c, kto, napr=None, teper=None, metka=''):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
@@ -202,6 +224,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
         r = next((x for x in kand if avtor_priemki(c, x['z']) != kto), None)      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
         if not r:
             return None
+        _predel_vzyatyh(c, kto, r['z'])
         n = _vzyat_stroku(c, kto, r['id'], t)
         if n != 1:
             return None
@@ -233,6 +256,7 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
             return None
         if avtor_priemki(c, r['z']) == kto:
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
+        _predel_vzyatyh(c, kto, r['z'])
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
