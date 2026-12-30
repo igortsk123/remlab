@@ -15,6 +15,7 @@ import { db } from "@/lib/db";
 import { flatConfigs, generationAssets, generationRuns, generationSteps, leadMessages, leads, retentionRuns } from "@/db/schema";
 import { TRACE_DIR } from "@/lib/trace/assets";
 import { trialRetention } from "@/lib/trial/retention";
+import { purgeSupportReports } from "@/lib/lk/support-report";
 import { purgeUsage } from "@/lib/usage/retention";
 import type { Exec } from "@/lib/usage/store";
 
@@ -96,6 +97,8 @@ export async function runRetention(now = new Date(), env = process.env): Promise
     out.push(...(await trialRetention(tx, now, env)));
     // аналитика использования (Z177-З): сырые события 365 дн., дневная сводка 730 дн. — сроки в lib/usage/retention.ts
     out.push(...(await purgeUsage(tx as unknown as Exec, now, env)));
+    // отчёты партнёров в поддержку из «Проверки API» (Z177-q20): 90 дней, SUPPORT_REPORTS_DAYS
+    out.push(...(await purgeSupportReports(tx as unknown as Parameters<typeof purgeSupportReports>[0], now, env)));
     for (const r of out) await tx.insert(retentionRuns).values({ kind: r.kind, days: r.days, deleted: r.deleted, ranAt: now });
     return out;
   });
