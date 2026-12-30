@@ -8,7 +8,7 @@ import pytest
 
 BIN = os.path.join(os.path.dirname(__file__), '..', '..', 'direktor', 'bin')
 SKRIPTY = ['svodka-zadachi', 'zhurnal-strazh', 'obhod-strazh-remlab', 'obhod-rabochie-remlab', 'ochered-rabochih',
-           'push-direktora.sh', 'obhod-shablon', 'obhod-problema', 'zadacha', 'zadacha-ustanovka', 'limity-plan-chas', 'sbor-storozh', 'pamyat-noch', 'tg-patch-gruppa', 'hod-zapis']
+           'push-direktora.sh', 'obhod-shablon', 'obhod-problema', 'zadacha', 'zadacha-ustanovka', 'limity-plan-chas', 'sbor-storozh', 'pamyat-noch', 'tg-patch-gruppa', 'hod-zapis', 'vydacha-vkl']
 
 
 @pytest.mark.parametrize('imya', SKRIPTY)
