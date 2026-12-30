@@ -40,7 +40,7 @@ const upload = (bytes: Uint8Array) =>
 
 async function partner(): Promise<string> {
   const id = `${P}${Date.now().toString(36)}${++n}`;
-  await pg`insert into partners (id, name, mode, email, legal_name, inn) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, 'ООО «Этажи»', '7202106387')`;
+  await pg`insert into partners (id, name, mode, email, legal_name, inn, contract_no, contract_date) values (${id}, ${"Этажи " + id}, 'live', ${id + "@x.test"}, 'ООО «Этажи»', '7202106387', 'ЭТ-1/26', '2026-12-20')`;
   return id;
 }
 const FORM = (partnerId: string, extra: Record<string, unknown> = {}) => ({ action: "create", partnerId, qty: 100, day: 10, firstMonth: "2027-02", invoiceEmail: "buh@x.test", ...extra });
