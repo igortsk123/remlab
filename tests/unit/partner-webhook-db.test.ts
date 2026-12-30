@@ -62,9 +62,9 @@ async function take(id: string) {
     await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
   }
 }
-const done = async (id: string) => {
+const done = async (id: string, furniture?: boolean) => {                                  // furniture: true — мебель есть, списание (Z152-n1); нет — возврат
   const c = await take(id);
-  expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+  expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, ...(furniture === undefined ? {} : { furniture }) }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
 };
 const notPlan = async (id: string) => {
   const c = await take(id);
@@ -286,7 +286,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     await pg`update partners set name = 'Агентство Дом', email = 'ops@partner.example' where id = 'p-wh'`;
     const ids: string[] = [];
     for (let i = 0; i < 9; i++) ids.push(await post(key, `m${i}`, 2048 + i * 50));          // 10 → 1: при расходе 7 за 30 дней остатка 3 хватает менее чем на 14 суток — на 7-м
-    await done(ids[0]!);                                                                     // plan.ready — без письма
+    await done(ids[0]!, true);                                                               // plan.ready — без письма; мебель есть — списано (Z152-n1)
     const sent: Mail[] = [];
     const e = { ...env(), PARTNER_LIMIT_COPY_TO: "owner@remlab.example" };
     expect(await L.mail.flushPartnerMails(tick(), fakeMail([], sent), e)).toEqual({ sent: 1, retried: 0, failed: 0, noEmail: 0 });
