@@ -1984,12 +1984,12 @@ def test_render_lab_postery_only_in_stand_file():
 
 @needs_caddy
 def test_lab_postery_behind_gate_only(caddy):
-    for kind in ("posters", "posters-hd"):
+    for kind in ("posters", "posters-hd", "foto"):
         d = caddy.tmp / "test" / "mesh-audit" / kind
         d.mkdir(parents=True)
         (d / "a_1.webp").write_bytes(b"IMG-" + kind.encode())
         (d / "secret.txt").write_text("SEKRET-TXT")
-    for kind in ("posters", "posters-hd"):
+    for kind in ("posters", "posters-hd", "foto"):
         p = f"/test/mesh-audit/{kind}/a_1.webp"
         st, _, body = caddy.ask("GET", p)
         assert st == 403 and "IMG" not in body, "без ссылки закрыто"

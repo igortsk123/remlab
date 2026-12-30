@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -198,6 +199,25 @@ class SredaD(M.Sreda):
         if dst.returncode != 0 or src.returncode not in (0, 1, 2):          # tar: 1 — «файл изменился», 2 — не нашёл часть имён (--ignore-failed-read)
             raise Otkaz(f"постеры {kind}: прод tar код {src.returncode} ({s_err.decode('utf-8', 'replace').strip()[:100]}), стенд tar код {dst.returncode} ({d_err.decode('utf-8', 'replace').strip()[:100]})")
 
+    def zapisat_foto(self, dest: str, name: str, data: bytes) -> None:
+        """Файл в `<стенд>/test/mesh-audit/foto/` (только проверенное имя); от root — владелец remlab-test."""
+        if dest != dest_foto(self.stend) or not (FOTO_NAME_RE.match(name) or name == "_karta.tsv"):
+            raise Otkaz(f"ОТКАЗ: запись фото вне каталога foto: {dest}/{name}")
+        path = f"{dest}/{name}"
+        with open(path, "wb") as f:
+            f.write(data)
+        if self.root:
+            shutil.chown(path, user=M.STEND_USER)
+
+    def chitat_karta(self, dest: str) -> str:
+        if dest != dest_foto(self.stend):
+            raise Otkaz(f"ОТКАЗ: каталог не foto: {dest}")
+        try:
+            with open(f"{dest}/_karta.tsv", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
     def chislo_faylov(self, path: str) -> int:
         try:
             return len(os.listdir(path))
@@ -350,6 +370,190 @@ def otkat_posterov(s, vyvod=print) -> int:
     return 0
 
 
+# ───────────────────────── сценарии: фото товара (угол карточки) ─────────────────────────
+# `mesh_audit_items.image_url` — адрес фото на ЧУЖОМ хосте (CDN магазина); CSP стенда `img-src 'self'` его режет (А4 г) → «битая картинка». CSP не ослабляем: фото ≈ по одному на карточку
+# скачиваем (только https, публичные адреса, без перенаправлений, ≤4 МБ, формат — по первым байтам) в `<стенд>/test/mesh-audit/foto/<sha1 адреса>.<jpg|png|webp|gif>` и в базе СТЕНДА
+# переписываем адрес карточки на `/test/mesh-audit/foto/<имя>`. Прежний адрес — в `foto/_karta.tsv` (для отката). Прод не трогаем вовсе: адреса берём из базы стенда.
+
+FOTO_MAX = 4 * 2**20
+FOTO_N = 500
+FOTO_PREFIX = "/test/mesh-audit/foto/"
+FOTO_NAME_RE = re.compile(r"^[0-9a-f]{40}\.(?:jpg|png|webp|gif)$")
+SQL_FOTO = "select id || '|' || image_url from mesh_audit_items where image_url is not null and image_url <> '' order by id"
+
+
+def dest_foto(stend: str) -> str:
+    return f"{stend.rstrip('/')}/test/mesh-audit/foto"
+
+
+def razobrat_foto(text: str) -> list[tuple[int, str]]:
+    out = []
+    for ln in text.splitlines():
+        if not ln.strip():
+            continue
+        a, _, u = ln.partition("|")
+        if not a.isdigit() or not u:
+            raise Otkaz(f"не разобрал строку фото: {ln[:60]!r}")
+        out.append((int(a), u.strip()))
+    return out
+
+
+def url_vnesh(u: str) -> bool:
+    """Годится для скачивания: https, обычный порт, без логина, есть хост."""
+    from urllib.parse import urlsplit
+    try:
+        p = urlsplit(u)
+        return p.scheme == "https" and bool(p.hostname) and not p.username and not p.password and p.port in (None, 443) and len(u) < 600 and not re.search(r"[\s\"'`<>\\]", u)
+    except ValueError:
+        return False
+
+
+def tip_po_bajtam(b: bytes) -> str | None:
+    if b[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "webp"
+    if b[:4] in (b"GIF8",):
+        return "gif"
+    return None
+
+
+def host_publichnyj(host: str) -> bool:
+    import ipaddress
+    import socket
+    try:
+        adr = {x[4][0] for x in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except OSError:
+        return False
+    return bool(adr) and all(ipaddress.ip_address(a).is_global for a in adr)
+
+
+def skachat(url: str) -> tuple[bytes | None, str]:
+    """(байты, причина отказа). Без перенаправлений, без cookie, таймаут 20 с, ≤ 4 МБ."""
+    import urllib.error
+    import urllib.request
+    from urllib.parse import urlsplit
+    if not url_vnesh(url):
+        return None, "адрес не https"
+    if not host_publichnyj(urlsplit(url).hostname or ""):
+        return None, "хост не публичный"
+
+    class _Net(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    op = urllib.request.build_opener(_Net)
+    try:
+        with op.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (stend-foto)", "Accept": "image/*"}), timeout=20) as r:
+            data = r.read(FOTO_MAX + 1)
+    except urllib.error.HTTPError as e:
+        return None, f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 — любая сетевая ошибка = «не скачалось», причина в отчёте
+        return None, type(e).__name__
+    if len(data) > FOTO_MAX:
+        return None, "больше 4 МБ"
+    if tip_po_bajtam(data) is None:
+        return None, "не картинка"
+    return data, ""
+
+
+def imya_foto(url: str, data: bytes) -> str:
+    import hashlib
+    return hashlib.sha1(url.encode("utf-8")).hexdigest() + "." + (tip_po_bajtam(data) or "jpg")
+
+
+def sql_foto_zapis(pairs: list[tuple[int, str]]) -> str:
+    out = ["begin;"]
+    for i, name in pairs:
+        if not isinstance(i, int) or not FOTO_NAME_RE.match(name):
+            raise ValueError("sql_foto_zapis: id/имя")
+        out.append(f"update mesh_audit_items set image_url = '{FOTO_PREFIX}{name}' where id = {i};")
+    out.append("commit;")
+    return "\n".join(out) + "\n"
+
+
+def sql_foto_nazad(pairs: list[tuple[int, str]]) -> str:
+    out = ["begin;"]
+    for i, u in pairs:
+        if not isinstance(i, int) or not url_vnesh(u) or "$fz$" in u:
+            raise ValueError("sql_foto_nazad: id/адрес")
+        out.append(f"update mesh_audit_items set image_url = $fz${u}$fz$ where id = {i} and image_url like '{FOTO_PREFIX}%';")
+    out.append("commit;")
+    return "\n".join(out) + "\n"
+
+
+def proba_foto(s, vyvod=print) -> int:
+    from collections import Counter
+    from urllib.parse import urlsplit
+    rows = razobrat_foto(s.psql(SQL_FOTO))
+    vnesh = [(i, u) for i, u in rows if url_vnesh(u)]
+    uzhe = [1 for _, u in rows if u.startswith(FOTO_PREFIX)]
+    prochie = len(rows) - len(vnesh) - len(uzhe)
+    hosts = Counter(urlsplit(u).hostname for _, u in vnesh)
+    vyvod(f"карточек с адресом фото: {len(rows)}; внешних https: {len(vnesh)}; уже на стенде: {len(uzhe)}; прочих (относительные и др.): {prochie}")
+    for h, n in hosts.most_common(6):
+        vyvod(f"  хост {h}: {n}")
+    if prochie:
+        vyvod("  примеры прочих: " + "; ".join(sorted({u[:50] for _, u in rows if not url_vnesh(u) and not u.startswith(FOTO_PREFIX)})[:3]))
+    for i, u in vnesh[:3]:
+        data, why = skachat(u)
+        vyvod(f"  пробное скачивание id {i}: " + (f"ок, {len(data) // 1024} КБ, {tip_po_bajtam(data)}" if data else f"НЕТ — {why}"))
+    if len(vnesh) > FOTO_N:
+        vyvod(f"ВНИМАНИЕ: адресов {len(vnesh)} > {FOTO_N} — возьму первые {FOTO_N}")
+    vyvod("ПРОБА: ничего не записано")
+    return 0
+
+
+def vypolnit_foto(s, vyvod=print) -> int:
+    rows = razobrat_foto(s.psql(SQL_FOTO))
+    vnesh = [(i, u) for i, u in rows if url_vnesh(u)][:FOTO_N]
+    if not vnesh:
+        raise Otkaz("нет внешних адресов фото (уже перенесены или их нет)")
+    dest = dest_foto(s.stend)
+    s.stend_run(["mkdir", "-p", dest])
+    pairs, karta, bad = [], [], {}
+    for i, u in vnesh:
+        data, why = skachat(u)
+        if data is None:
+            bad[why] = bad.get(why, 0) + 1
+            continue
+        name = imya_foto(u, data)
+        s.zapisat_foto(dest, name, data)
+        pairs.append((i, name))
+        karta.append((i, u))
+    vyvod(f"скачано {len(pairs)} из {len(vnesh)}" + ("; отказы: " + ", ".join(f"{k} — {v}" for k, v in sorted(bad.items())) if bad else ""))
+    if not pairs:
+        raise Otkaz("ни одного фото не скачано — база не тронута")
+    s.zapisat_foto(dest, "_karta.tsv", "".join(f"{i}\t{u}\n" for i, u in karta).encode("utf-8"))
+    s.stend_run(["chmod", "-R", "a+rX", dest])
+    s.psql(sql_foto_zapis(pairs))
+    now = len(razobrat_foto(s.psql(f"select id || '|' || image_url from mesh_audit_items where image_url like '{FOTO_PREFIX}%' order by id")))
+    if now != len(pairs):
+        raise Otkaz(f"после записи адресов на стенде {now}, ожидалось {len(pairs)}")
+    vyvod(f"ГОТОВО: фото. Адреса карточек переписаны на {FOTO_PREFIX}…; нужен Caddy с путём foto (@lab_postery). Откат: foto otkat")
+    return 0
+
+
+def otkat_foto(s, vyvod=print) -> int:
+    dest = dest_foto(s.stend)
+    karta = s.chitat_karta(dest)
+    pairs = []
+    for ln in karta.splitlines():
+        a, _, u = ln.partition("\t")
+        if a.isdigit() and url_vnesh(u):
+            pairs.append((int(a), u))
+    if pairs:
+        s.psql(sql_foto_nazad(pairs))
+        vyvod(f"адреса фото возвращены: {len(pairs)}")
+    if s.est(dest):
+        s.stend_run(["rm", "-rf", "--", dest])
+        vyvod(f"каталог снят: {dest}")
+    vyvod("ОТКАТ ГОТОВ")
+    return 0
+
+
 # ───────────────────────── сценарии: строки партий стенда ─────────────────────────
 # Страница /lab/mesh-audit номер партии берёт из НУМЕРАЦИИ карточек реестра (20 на страницу, 200 на партию), а «на сервере» считает по `mesh_audit_batches.batch` активной партии
 # (`MeshAuditBatchBar.isServed`). На стенде реестр — только карточки партии 3 (≈200) → это «партия 1 из 1», а активная строка помечена «партия 3» → плашка «3D-моделей этой партии
@@ -470,7 +674,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="grupa")
-    for nm in ("tablicy", "postery", "partiya"):
+    for nm in ("tablicy", "postery", "partiya", "foto"):
         p = sub.add_parser(nm)
         p.add_argument("rezhim", choices=("proba", "vypolnit", "otkat"))
         p.add_argument("--nomer", type=int, default=3, help="для partiya otkat: прежний номер партии")
@@ -485,6 +689,8 @@ def main(argv=None) -> int:
         ap.error("нужно: tablicy|postery proba|vypolnit|otkat или --selftest")
     try:
         s = SredaD()
+        if a.grupa == "foto":
+            return proba_foto(s) if a.rezhim == "proba" else vypolnit_foto(s) if a.rezhim == "vypolnit" else otkat_foto(s)
         if a.grupa == "partiya":
             return proba_partii(s) if a.rezhim == "proba" else vypolnit_partii(s) if a.rezhim == "vypolnit" else otkat_partii(s, a.nomer)
         if a.grupa == "tablicy":

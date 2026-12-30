@@ -219,3 +219,65 @@ def test_sql_vstavit_skips_empty_table():
     assert "copy mesh_audit_items (id, sku) from stdin;" in sql and "copy mesh_audit_cancellations" not in sql
     assert "\n\n\\." not in sql and "\\.\n\\." not in sql, "пустого COPY нет"
     assert "pg_get_serial_sequence('mesh_audit_cancellations', 'id')" in sql, "последовательность выровнена и для пустой таблицы"
+
+
+def test_foto_url_rules_and_magic():
+    assert D.url_vnesh("https://cdn.example.com/a/b.jpg?x=1") and not D.url_vnesh("http://cdn.example.com/a.jpg") and not D.url_vnesh("https://u:p@cdn.example.com/a.jpg")
+    assert not D.url_vnesh("https://cdn.example.com:8443/a.jpg") and not D.url_vnesh("/photos/a.jpg") and not D.url_vnesh("https://cdn.example.com/a b.jpg")
+    assert D.tip_po_bajtam(b"\xff\xd8\xff\xe0xx") == "jpg" and D.tip_po_bajtam(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp" and D.tip_po_bajtam(b"<html>") is None
+    assert D.FOTO_NAME_RE.match(D.imya_foto("https://x/a.jpg", b"\xff\xd8\xff"))
+    with pytest.raises(ValueError):
+        D.sql_foto_zapis([(1, "../x.jpg")])
+    with pytest.raises(ValueError):
+        D.sql_foto_nazad([(1, "http://x/a")])
+
+
+class FotoSreda(Fake):
+    def __init__(self):
+        super().__init__()
+        self.db = {1: "https://cdn.a/1.jpg", 2: "https://cdn.a/2.jpg", 3: "/photos/3.jpg"}
+        self.fs = {}
+
+    def psql(self, sql):
+        if sql == D.SQL_FOTO:
+            return "".join(f"{i}|{u}\n" for i, u in self.db.items())
+        if "like" in sql and sql.startswith("select"):
+            return "".join(f"{i}|{u}\n" for i, u in self.db.items() if u.startswith(D.FOTO_PREFIX))
+        for ln in sql.splitlines():
+            if ln.startswith("update mesh_audit_items set image_url = "):
+                new = ln.split("= ", 1)[1].split(" where")[0].strip("\x27").replace("$fz$", "")
+                self.db[int(ln.rsplit("id = ", 1)[1].split(" ")[0].rstrip(";"))] = new
+        self.sql.append(sql)
+        return ""
+
+    def zapisat_foto(self, dest, name, data):
+        self.fs[name] = data
+
+    def chitat_karta(self, dest):
+        return self.fs.get("_karta.tsv", b"").decode()
+
+
+def test_foto_vypolnit_and_otkat(monkeypatch):
+    s = FotoSreda()
+    monkeypatch.setattr(D, "skachat", lambda u: (b"\xff\xd8\xff\xe0" + u.encode(), "") if u.endswith("1.jpg") else (None, "HTTP 403"))
+    rc, out = run(D.vypolnit_foto, s)
+    assert rc == 0 and "скачано 1 из 2" in out and "HTTP 403 — 1" in out
+    assert s.db[1].startswith(D.FOTO_PREFIX) and s.db[2] == "https://cdn.a/2.jpg" and s.db[3] == "/photos/3.jpg"
+    assert "_karta.tsv" in s.fs and s.fs["_karta.tsv"].decode().startswith("1\thttps://cdn.a/1.jpg")
+    rc, out = run(D.otkat_foto, s)
+    assert rc == 0 and s.db[1] == "https://cdn.a/1.jpg" and "возвращены: 1" in out
+
+
+def test_foto_vypolnit_refuses_when_nothing_downloaded(monkeypatch):
+    s = FotoSreda()
+    monkeypatch.setattr(D, "skachat", lambda u: (None, "HTTP 403"))
+    with pytest.raises(M.Otkaz, match="ни одного"):
+        D.vypolnit_foto(s, vyvod=lambda *_: None)
+    assert s.sql == []
+
+
+def test_foto_proba_reports_hosts_and_writes_nothing(monkeypatch):
+    s = FotoSreda()
+    monkeypatch.setattr(D, "skachat", lambda u: (b"\xff\xd8\xff", ""))
+    rc, out = run(D.proba_foto, s)
+    assert rc == 0 and "внешних https: 2" in out and "хост cdn.a: 2" in out and "прочих (относительные и др.): 1" in out and s.sql == []
