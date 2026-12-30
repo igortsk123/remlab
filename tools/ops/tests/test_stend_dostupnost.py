@@ -182,3 +182,115 @@ def test_main_health_не_открылся_числа_не_пишет(tmp_path):
     kody = lambda url: ("503", 0.0) if url.endswith("/api/health") else ("200", 0.0)
     S.main(args, zapros_fn=kody, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=188, shops=2))
     assert "|" not in zh.read_text(encoding="utf-8") and "данные:" not in hod.read_text(encoding="utf-8")
+
+
+# ---- Z177-q54: ветка таймаута у сторожа (замечание a14/a8 к q25): тест раньше покрывал только обрыв (throw), не таймаут ----
+
+class _Zavis:
+    """Сервер, который принимает соединение и молчит до сигнала (или `dolgo` секунд) — клиент должен сам оборвать по таймауту."""
+
+    def __init__(self, dolgo: float = 5.0):
+        self.ev = threading.Event()
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.ev.wait(dolgo)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.baza = f"http://127.0.0.1:{self.srv.server_port}"
+
+    def stop(self):
+        self.ev.set()
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def test_zapros_molchashchij_server_otsechen_po_tajmautu_a_ne_po_zhdanke():
+    z = _Zavis(5.0)
+    try:
+        kod, dt = S.zapros(z.baza + "/", 0.4)
+    finally:
+        z.stop()
+    assert kod == "таймаут"
+    assert dt < 2.5, f"оборвано только через {dt:.1f} с — таймаут запроса не работает (ждали ответа сервера)"
+
+
+def test_zapros_otvet_po_kapele_dolshe_tajmauta_schitaetsya_tajmautom():
+    # сервер шлёт строку статуса по байту с паузами: каждое чтение короче таймаута сокета, но весь ответ дольше 2 таймаутов — это тоже «таймаут»
+    import socket
+    ls = socket.socket()
+    ls.bind(("127.0.0.1", 0))
+    ls.listen(1)
+    port = ls.getsockname()[1]
+
+    def kapaet():
+        c, _ = ls.accept()
+        try:
+            c.recv(4096)
+            import time as _t
+            for ch in b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n":
+                c.sendall(bytes([ch]))
+                _t.sleep(0.05)
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    th = threading.Thread(target=kapaet, daemon=True)
+    th.start()
+    try:
+        kod, dt = S.zapros(f"http://127.0.0.1:{port}/", 0.5)
+    finally:
+        ls.close()
+    th.join(5)
+    assert dt > 0.5, "тест не создал медленный ответ"
+    assert kod == "таймаут", f"ответ 200 за {dt:.1f} с при таймауте 0,5 с принят за здоровый"
+
+
+def test_chitat_zdorove_molchashchij_server_none_bystro():
+    z = _Zavis(5.0)
+    try:
+        import time as _t
+        t0 = _t.monotonic()
+        d = S.chitat_zdorove(z.baza, 0.4)
+        dt = _t.monotonic() - t0
+    finally:
+        z.stop()
+    assert d is None, "молчащее здоровье не должно давать числа"
+    assert dt < 2.5, f"чтение здоровья ждало {dt:.1f} с — таймаут не применён"
+
+
+def test_chitat_zdorove_zhivoj_server_chitaetsya():
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            b = json.dumps({"ok": True, "stend": {"labItems": 3, "shops": 2}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        d = S.chitat_zdorove(f"http://127.0.0.1:{srv.server_port}", 2)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert d == {"ok": True, "stend": {"labItems": 3, "shops": 2}}
+
+
+def test_main_zdorove_tajmaut_odna_beda_po_kodu_bez_shuma_pro_chisla(tmp_path):
+    # /api/health молчит (код «таймаут», числа не прочитаны) → одна беда «/api/health таймаут», строк «пусто/нет сигнала» нет
+    rc, h = _run(tmp_path, {"/api/health": "таймаут"})
+    assert rc == 1 and len(h) == 1
+    assert "/api/health таймаут" in h[0]
+    assert "пусто" not in h[0] and "нет сигнала" not in h[0]
