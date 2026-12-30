@@ -206,10 +206,13 @@ def test_snyatie_ne_proshlo_esli_u_okna_drugaya_aktivnaya(mir):
 
 
 # ---------- отказы ----------
-@pytest.mark.parametrize('prichina', ['не моя — для a14', 'снята решением владельца', 'передана a3', 'не беру: чужое', 'остановлена директором', 'выдала автору Z1649', 'отпала', 'не делать: уже делает c7', 'не c7: это a7', 'очередь выдала автору этапа 4; передано c7',
-                                      'автор плана — я (a3): приёмку своего плана не веду', 'автор кода — c4; приёмку ведёт c6', 'разделена: Z163-fix-zerno-a13',
-                                      'ошибка очереди: приёмка своего же этапа 7 нельзя'])
-def test_podtverzhdennyj_otkaz_osvobozhdaetsya_kogda_vklyucheno(mir, prichina):
+OSVOBODIT_PRICHINY = ['не моя — для a14', 'передана a3', 'не беру: чужое', 'выдала автору Z1649', 'не делать: уже делает c7', 'не c7: это a7', 'очередь выдала автору этапа 4; передано c7',
+                      'автор плана — я (a3): приёмку своего плана не веду', 'автор кода — c4; приёмку ведёт c6', 'ошибка очереди: приёмка своего же этапа 7 нельзя']
+SNYAT_PRICHINY = ['снята решением владельца', 'остановлена директором', 'отпала', 'разделена: Z163-fix-zerno-a13']
+
+
+@pytest.mark.parametrize('prichina', OSVOBODIT_PRICHINY)
+def test_otkaz_kogda_delaet_drugoj_osvobozhdaetsya_kogda_vklyucheno(mir, prichina):
     c = Q.otkryt()
     vzyata(c)
     Q.zhdet(c, 'Z500', 'a1', prichina, teper=SEJCHAS - 11 * 60)
@@ -218,6 +221,61 @@ def test_podtverzhdennyj_otkaz_osvobozhdaetsya_kogda_vklyucheno(mir, prichina):
     assert rows[0]['hod'].startswith('АВТО-ОСВОБОЖДЕНА Z500') and prichina[:10] in rows[0]['hod']
     ev = c.execute("SELECT kto, dejstvie FROM sobytiya WHERE z='Z500' ORDER BY id DESC LIMIT 1").fetchone()
     assert (ev['kto'], ev['dejstvie']) == ('obhod', 'osvobozhdena')
+
+
+@pytest.mark.parametrize('prichina', SNYAT_PRICHINY)
+def test_zadacha_bolshe_ne_nuzhna_snimaetsya_a_ne_vozvrashchaetsya_v_vydachu(mir, prichina):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.zhdet(c, 'Z500', 'a1', prichina, teper=SEJCHAS - 11 * 60)
+    rows = idi(c, vkl=True)
+    assert [(r['deistvie'], r['itog']) for r in rows] == [('snyat_otkaz', 'снята')] and sost(c)['Z500'][0] == 'snyata'
+    assert rows[0]['hod'].startswith('АВТО-СНЯТА Z500') and prichina[:10] in rows[0]['hod'] and 'в выдачу не вернулась' in rows[0]['hod']
+    assert Q.vzyat(c, 'a9', napr=1) is None      # выдача её не видит
+    ev = [(e['kto'], e['dejstvie']) for e in c.execute("SELECT kto, dejstvie FROM sobytiya WHERE z='Z500' ORDER BY id DESC LIMIT 2")]
+    assert ev == [('obhod', 'snyata'), ('obhod', 'osvobozhdena')]
+
+
+@pytest.mark.parametrize('prichina', SNYAT_PRICHINY)
+def test_snyatie_otkaza_bez_vklyucheniya_tolko_suho(mir, prichina):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.zhdet(c, 'Z500', 'a1', prichina, teper=SEJCHAS - 11 * 60)
+    rows = idi(c, vkl=False)
+    assert [r['deistvie'] for r in rows] == ['snyat_otkaz'] and rows[0]['itog'].startswith('сухо: снял бы') and rows[0]['hod'] is None and sost(c)['Z500'][0] == 'vzyata'
+
+
+def test_snyatie_otkaza_ne_vyshlo_ostayotsya_gotovoj_i_zhyolto_pishetsya_v_hod(mir, monkeypatch):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.zhdet(c, 'Z500', 'a1', 'остановлена директором', teper=SEJCHAS - 11 * 60)
+
+    def plokho(*a, **k):
+        raise Q.OcheredError('нельзя снять')
+    monkeypatch.setattr(Q, 'snyat', plokho)
+    rows = idi(c, vkl=True)
+    assert [r['deistvie'] for r in rows] == ['snyat_otkaz'] and rows[0]['itog'].startswith('❗ освобождена, но не снята') and rows[0]['hod'].startswith('❗ АВТО-СНЯТИЕ Z500 НЕ ДОВЕДЕНО')
+    assert sost(c)['Z500'][0] == 'gotova' and 'ochered-rabochih snyat Z500' in rows[0]['hod']
+
+
+def test_snyatie_otkaza_svezhee_menshe_10_minut_i_chislo_za_obhod_obshchee_s_osvobozhdeniem(mir):
+    c = Q.otkryt()
+    vzyata(c, 'Z500')
+    Q.zhdet(c, 'Z500', 'a1', 'остановлена директором', teper=SEJCHAS - 9 * 60)
+    assert idi(c, vkl=True) == [] and sost(c)['Z500'][0] == 'vzyata'
+    c2 = Q.otkryt(os.path.join(os.path.dirname(os.environ['OCHERED_DB']), 'q2.sqlite'))
+    for i in range(7):
+        vzyata(c2, f'Z60{i}', okno=f'a{i + 1}')
+        Q.zhdet(c2, f'Z60{i}', f'a{i + 1}', 'не моя' if i % 2 else 'остановлена', teper=SEJCHAS - 20 * 60)
+    rows = idi(c2, vkl=True)
+    assert len(rows) == 5 and sorted({r['deistvie'] for r in rows}) == ['osvobodit', 'snyat_otkaz']
+
+
+def test_otkaz_vtoroe_slovo_ne_v_nachale_ne_snimaet(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.zhdet(c, 'Z500', 'a1', 'ждёт: пачка остановлена c1 до ночи, потом отпала бы', teper=SEJCHAS - 60 * 60)
+    assert idi(c, vkl=True) == [] and sost(c)['Z500'][0] == 'vzyata'
 
 
 def test_otkaz_bez_vklyucheniya_tolko_suho(mir):
@@ -360,6 +418,92 @@ def test_snyat_kogda_c1_perevela_v_ispravleniya_ili_ubrala_stroku(mir):
     idi(c, tsv=c1(('abc123456', 'a1', 'Z500', '11:00', 'zhdet')))
     rows = idi(c, tsv=c1(('fff', 'a9', 'Z9', '11:00', 'zhdet')), zapusk=Otpravka())      # строки пары в файле больше нет, файл есть
     assert [r['deistvie'] for r in rows] == ['snyat_zhdet']
+
+
+# ---------- возврат на правку: строка c1 про прежнюю сдачу не событие окна (замечание r13 21:5x) ----------
+SHA1 = 'abc1234567890'
+SHA2 = 'def4567890123'
+
+
+def sdat_i_vernut(c, tekst_sdachi=f'SHA {SHA1} ветка x, тесты зелёные', vernut_t=None, vzyat_t=None):
+    """Окно a1 взяло Z500 (10:00), сдало (10:30), её вернули (11:30 по умолчанию) и окно взяло снова (11:40)."""
+    vzyata(c)
+    Q.sdat(c, 'Z500', 'a1', tekst_sdachi, teper=_t(10, 30))
+    Q.vernut(c, 'Z500', 'r13', 'CHANGES: правка', teper=vernut_t or _t(11, 30))
+    Q.vzyat_z(c, 'a1', 'Z500', teper=vzyat_t or _t(11, 40))
+
+
+def test_posle_vozvrata_stroka_c1_pro_staruyu_sdachu_zhdet_ne_stavit(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c)
+    assert idi(c, tsv=c1((SHA1, 'a1', 'Z500', '10:45', 'zhdet-priemki'))) == [] and sost(c)['Z500'][1] is None
+
+
+def test_stroka_c1_novee_vozvrata_i_s_tem_zhe_sha_schitaetsya(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c)
+    rows = idi(c, tsv=c1((SHA1, 'a1', 'Z500', '11:45', 'zhdet')))
+    assert [r['deistvie'] for r in rows] == ['zhdet'] and 'авто: ждёт сборную c1' in sost(c)['Z500'][1]
+
+
+def test_stroka_c1_rovno_v_minutu_vozvrata_schitaetsya_a_minutoj_ranshe_net(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c)
+    assert [r['deistvie'] for r in idi(c, tsv=c1((SHA1, 'a1', 'Z500', '11:30', 'zhdet')))] == ['zhdet']
+    c2 = Q.otkryt(os.path.join(os.path.dirname(os.environ['OCHERED_DB']), 'q2.sqlite'))
+    sdat_i_vernut(c2)
+    assert idi(c2, tsv=c1((SHA1, 'a1', 'Z500', '11:29', 'zhdet'))) == []
+
+
+def test_sha_ne_iz_poslednej_sdachi_ne_stavit_hot_vozvrata_net(mir):
+    c = Q.otkryt()
+    vzyata(c)      # сдачи и возвратов нет — строка работает как раньше (SHA не сверяется)
+    assert [r['deistvie'] for r in idi(c, tsv=c1(('fff9999999', 'a1', 'Z500', '11:00', 'zhdet')))] == ['zhdet']
+    c2 = Q.otkryt(os.path.join(os.path.dirname(os.environ['OCHERED_DB']), 'q2.sqlite'))
+    vzyata(c2)
+    Q.sdat(c2, 'Z500', 'a1', f'SHA {SHA1}', teper=_t(10, 30))      # сдача есть, возврата нет, SHA строки другой; снова «взята» — как делает правка вручную
+    c2.execute("UPDATE zadachi SET sost='vzyata', ispolnitel='a1', zhdet_prichina=NULL WHERE z='Z500'")
+    assert idi(c2, tsv=c1(('fff9999999', 'a1', 'Z500', '11:00', 'zhdet'))) == []
+    assert [r['deistvie'] for r in idi(c2, tsv=c1((SHA1[:9], 'a1', 'Z500', '11:00', 'zhdet')))] == ['zhdet']
+
+
+def test_sdacha_bez_sha_v_tekste_sha_ne_sveryaem(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.sdat(c, 'Z500', 'a1', 'готово, тесты зелёные, fade cafe add', teper=_t(10, 30))      # короткие «hex-слова» — не SHA
+    c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel='a1', zhdet_prichina=NULL WHERE z='Z500'")
+    assert [r['deistvie'] for r in idi(c, tsv=c1(('fff9999999', 'a1', 'Z500', '11:00', 'zhdet')))] == ['zhdet']
+
+
+def test_sha_v_sdache_korotkij_a_v_c1_polnyj_sovpadaet_i_vremya_ne_chitaetsya_stroka_ne_novee(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c, tekst_sdachi='SHA abc1234 ветка x')      # в сдаче 7 знаков, в файле c1 — длинный
+    assert [r['deistvie'] for r in idi(c, tsv=c1((SHA1, 'a1', 'Z500', '11:45', 'zhdet')))] == ['zhdet']
+    c2 = Q.otkryt(os.path.join(os.path.dirname(os.environ['OCHERED_DB']), 'q2.sqlite'))
+    sdat_i_vernut(c2)
+    assert idi(c2, tsv=c1((SHA1, 'a1', 'Z500', 'утром', 'zhdet'))) == []      # время строки не читается — после возврата не считаем
+
+
+def test_vozvrat_ne_segodnya_stroka_ne_novee(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c, vernut_t=_t(11, 30) - 86400, vzyat_t=_t(11, 40) - 86400)
+    assert idi(c, tsv=c1((SHA1, 'a1', 'Z500', '23:50', 'zhdet'))) == []
+
+
+def test_posle_novoj_sdachi_schitaetsya_tolko_novyj_sha_nezavisimo_ot_vremeni(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c)
+    Q.sdat(c, 'Z500', 'a1', f'SHA {SHA2} правка', teper=_t(11, 50))
+    c1_ = ZH.razbor_c1(c1((SHA1, 'a1', 'Z500', '11:55', 'zhdet'), (SHA2, 'a1', 'Z500', '11:00', 'zhdet'), ('ggg', 'a9', 'Z9', '09:00', 'zhdet')))
+    assert [r['polnyj'] for r in ZH._c1_aktualnye(c1_, c, 'Z500', SEJCHAS)] == [SHA2, 'ggg']      # чужая Z — без изменений
+
+
+def test_svoya_pometka_ozhidaniya_snimaetsya_posle_vozvrata(mir):
+    c = Q.otkryt()
+    sdat_i_vernut(c)
+    Q.zhdet(c, 'Z500', 'a1', f'авто: ждёт сборную c1 (zhdet-priemki, {SHA1[:9]})', teper=_t(11, 41))
+    rows = idi(c, tsv=c1((SHA1, 'a1', 'Z500', '10:45', 'zhdet-priemki')), zapusk=Otpravka())
+    assert [r['deistvie'] for r in rows] == ['snyat_zhdet'] and sost(c)['Z500'][1] is None
 
 
 def test_main_podklyuchen_v_zhivom_kruge_i_v_suho():

@@ -8,11 +8,12 @@
      а) файл c1 `ochered-zhdut-c1.tsv`: в строке пачки (колонка zadacha) есть эта Z, а имя окна — слово в колонке kto, статус `zhdet`, `zhdet-priemki` или `v-sborke` → «ждёт сборную c1 (статус, SHA)»; `v-main` у той же пары → событие уже исполнено, не ставим;
      б) ХОД: СВОЯ строка окна за 3 часа со словом «ЖДУ» и сроком «до ЧЧ:ММ» (срок впереди, не дальше 12 ч), в строке есть эта Z или у окна ровно одна взятая без пометки задача → «ЖДУ до ЧЧ:ММ — …».
   2. СНИМАЕТ только свою пометку (`авто: …` — чужую `zhdet` окна не трогает): для «ждёт сборную c1» — пара получила `v-main` (или SHA уже в main по `v_main(sha)`); для «ЖДУ до ЧЧ:ММ» — срок прошёл. Окну одна строка «Z: ждёте больше нечего — продолжайте»; не снялось (у окна уже другая активная) — пометка остаётся, повтор на следующем обходе.
-  3. ОСВОБОЖДАЕТ (`osvobodit`, автор `obhod`) взятую задачу, у которой САМО окно написало в `zhdet` отказ — причина НАЧИНАЕТСЯ с него («не моя», «снята решением…», «передана…», «не беру/не берусь», «остановлена», «выдала автору», «отпала», «не делать», «не c7: это a7», «очередь выдала автору», «автор … — я», «разделена», «приёмка своего этапа нельзя»; список — `OTKAZ`), и пометке ≥ 10 мин (окно может передумать); не больше 5 за обход; строка в ХОД директору.
+  3. ОСВОБОЖДАЕТ (`osvobodit`, автор `obhod`) взятую задачу, у которой САМО окно написало в `zhdet` отказ, после которого её должен делать другой — причина НАЧИНАЕТСЯ с него («не моя», «передана…», «не беру/не берусь», «выдала автору», «не делать», «не c7: это a7», «очередь выдала автору», «автор … — я», «приёмка своего этапа нельзя»; `OTKAZ`); а если задача БОЛЬШЕ НЕ НУЖНА («снята решением…», «остановлена», «отпала», «разделена»; `OTKAZ_SNYAT`) — освобождает и тут же СНИМАЕТ (`snyat`), в выдачу она не попадает, и пометке ≥ 10 мин (окно может передумать); не больше 5 за обход; строка в ХОД директору.
   4. СНИМАЕТ ДУБЛИ: две и более ГОТОВЫЕ задачи одного направления с одинаковым текстом (≥ 40 знаков) — остаются младшая по номеру записи, остальные `snyat` с причиной «дубль <Z>»; не больше 3 за обход.
   5. Простой окна задачу НЕ освобождает и zhdet не ставит: причина всегда событие из пп.1–3.
 Освобождение и снятие дублей включаются файлом `~/.local/state/remlab/zhdet-avto.txt` (`on`); без файла — «сухо: освободил бы…» (zhdet по пп.1–2 обратим окном и работает всегда).
 Отчёт `otchet_vzyatyh`: взято N: в работе M (нет пометки, признак работы ≤ 60 мин: событие очереди или своя строка окна с Z в ХОД), ждёт K с причиной (zhdet), без причины L (нет пометки и признака)."""
+import datetime
 import os
 import re
 import sys
@@ -30,8 +31,12 @@ DUBLI_MAX = 3
 DUBL_DLINA = 40
 PRIZNAK_MIN = 60
 OZHIDANIE = ('zhdet', 'zhdet_priemki', 'v_sborke')
-OTKAZ = re.compile(r'(?i)^\W*(?:не\s+моя\b|не\s+моё|снят[аоы]?\s+решением|передан[аоы]?\b|не\s+беру\b|не\s+берусь|остановлен[аоы]?\b|выдала\s+автору|отпала\b'
-                   r'|не\s+делать\b|не\s+[a-z]\d+\b|очередь\s+выдала\s+автору|разделена\b|автор\b[^;]{0,40}[—-]\s*(?:я|[a-z]\d+)\b|ошибка\s+очереди:\s+приёмка\s+своего)')
+# Отказ окна, после которого задачу ДЕЛАЕТ КТО-ТО ДРУГОЙ — освободить (снова в выдачу): «не моя», «не беру», «не делаю», «передана», «выдала автору», «автор — я», приёмка своего.
+OTKAZ = re.compile(r'(?i)^\W*(?:не\s+моя\b|не\s+моё|передан[аоы]?\b|не\s+беру\b|не\s+берусь|выдала\s+автору'
+                   r'|не\s+делать\b|не\s+[a-z]\d+\b|очередь\s+выдала\s+автору|автор\b[^;]{0,40}[—-]\s*(?:я|[a-z]\d+)\b|ошибка\s+очереди:\s+приёмка\s+своего)')
+# Задача больше НЕ НУЖНА (решение/остановка/разбита/отпала) — в выдачу возвращать нельзя: снять (`snyat`), в журнале остаётся (a12, 30.12 22:0x).
+OTKAZ_SNYAT = re.compile(r'(?i)^\W*(?:снят[аоы]?\s+решением|остановлен[аоы]?\b|отпала\b|разделена\b)')
+RE_SHA = re.compile(r'(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])')
 RE_Z = re.compile(r'(?<![\w-])(Z\d[A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)')
 RE_SROK = re.compile(r'(?i)\bдо\s+(\d{1,2}):(\d{2})')
 RE_ZHDU = re.compile(r'(?<![\w])ЖДУ(?![\w])')
@@ -55,8 +60,47 @@ def razbor_c1(tekst):
         if len(p) < 5 or p[0].lower() in ('sha', ''):
             continue
         st_ = re.sub(r'[\s:_-]*\d+\s*$', '', p[4].lower()).strip().replace('-', '_').replace(' ', '_')
-        rows.append(dict(sha=p[0][:9], kto=p[1], zs={z.upper() for z in RE_Z.findall(p[2])}, status=st_, polnyj=p[0]))
+        rows.append(dict(sha=p[0][:9], kto=p[1], zs={z.upper() for z in RE_Z.findall(p[2])}, status=st_, polnyj=p[0], hhmm=p[3]))
     return rows
+
+
+def _sobytiya_zadachi(c, z):
+    """→ (текст последней сдачи | None, время возврата после неё | None): сдачи и возвраты задачи из журнала очереди."""
+    sdacha = vozvrat = None
+    for r in c.execute("SELECT dejstvie, t, tekst FROM sobytiya WHERE z=? AND dejstvie IN ('sdana', 'vozvrashchena') ORDER BY id", (z,)):
+        if r['dejstvie'] == 'sdana':
+            sdacha, vozvrat = r['tekst'] or '', None
+        else:
+            vozvrat = int(r['t'])
+    return sdacha, vozvrat
+
+
+def _data_londona(t):
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.fromtimestamp(t, ZoneInfo('Europe/London')).date()
+
+
+def _c1_aktualnye(c1, c, z, teper):
+    """Строка c1-файла про задачу — событие окна, только если её SHA совпадает с последней сдачей этой задачи (когда в тексте сдачи SHA есть) и она новее последнего возврата
+    (время строки — ЧЧ:ММ того же дня по Лондону; возврат не сегодня или время не читается — строка не новее). Иначе игнорируем: пачка уже не про окно (его вернули на правку).
+    Строки других Z и задачи без сдач/возвратов — без изменений."""
+    sdacha, vozvrat = _sobytiya_zadachi(c, z)
+    if sdacha is None and vozvrat is None:
+        return c1
+    tokeny = set(RE_SHA.findall((sdacha or '').lower()))
+    zz = z.upper()
+    res = []
+    for r in c1:
+        if zz in r['zs']:
+            p = r['polnyj'].lower()
+            if tokeny and not any(t.startswith(p) or p.startswith(t) for t in tokeny):
+                continue      # SHA строки — не из последней сдачи этой задачи
+            if vozvrat is not None:
+                m = re.search(r'(\d{1,2}):(\d{2})', r.get('hhmm') or '')
+                if not m or _data_londona(vozvrat) != _data_londona(teper) or int(m.group(1)) * 60 + int(m.group(2)) < O.minuta_londona(vozvrat):
+                    continue      # строка старше возврата: про прежнюю сдачу
+        res.append(r)
+    return res
 
 
 def _slovo(imya):
@@ -158,7 +202,7 @@ def otchet_vzyatyh(c, Q, hod_tekst, teper):
 
 
 def zhdet_po_sobytiyu(stroki, hod_tekst, c1_tekst, teper, Q, c, zapusk=None, pishem=True, vkl=None, v_main=None):
-    """→ [dict(deistvie, okno, z, itog, hod)]: что сделано (в сухой пробе — «сухо: …»). deistvie: zhdet | snyat_zhdet | osvobodit | snyat_dubl."""
+    """→ [dict(deistvie, okno, z, itog, hod)]: что сделано (в сухой пробе — «сухо: …»). deistvie: zhdet | snyat_zhdet | osvobodit | snyat_otkaz | snyat_dubl."""
     if not hod_tekst:
         return []
     seichas = O.minuta_londona(teper)
@@ -178,21 +222,25 @@ def zhdet_po_sobytiyu(stroki, hod_tekst, c1_tekst, teper, Q, c, zapusk=None, pis
         kto = Q.kto_norm(r['ispolnitel'])
         pr = (r['zhdet_prichina'] or '').strip()
         z = r['z']
+        c1z = _c1_aktualnye(c1, c, z, teper) if c1 else c1      # строки c1, которые ещё про последнюю сдачу этой задачи (после возврата на правку — старые не считаются)
         if pr.startswith(SVOE.strip()):      # своя пометка — снимаем по исходу события
             snyat = False
-            if 'ждёт сборную c1' in pr:      # файл c1 недоступен/пуст — не снимаем; есть строки, а ожидающей по паре нет (v-main, исправления, строка убрана) — ждать нечего
-                snyat = bool(c1) and (_sobytie_c1(c1, kto, z, v_main) or ('', '', ''))[0] != 'zhdet'
+            if 'ждёт сборную c1' in pr:      # файл c1 недоступен/пуст — не снимаем; есть строки, а ожидающей по паре нет (v-main, исправления, строка убрана, возврат) — ждать нечего
+                snyat = bool(c1) and (_sobytie_c1(c1z, kto, z, v_main) or ('', '', ''))[0] != 'zhdet'
             elif 'ЖДУ до' in pr:
                 snyat = _srok_proshel(pr, seichas)
             if snyat:
                 out.append(_snyat_zhdet(c, Q, r, kto, okna.get(kto), zapusk, pishem, teper, pr))
             continue
         if pr:      # чужая пометка окна: только подтверждённый отказ → освободить
-            if OTKAZ.search(pr) and (int(teper) - int(r['shag_t'] or 0)) // 60 >= OTKAZ_MIN and osvobozhdeno < OSVOBODIT_MAX:
+            if (OTKAZ.search(pr) or OTKAZ_SNYAT.search(pr)) and (int(teper) - int(r['shag_t'] or 0)) // 60 >= OTKAZ_MIN and osvobozhdeno < OSVOBODIT_MAX:
                 osvobozhdeno += 1
-                out.append(_osvobodit(c, Q, r, kto, pr, pishem and avto, teper))
+                if OTKAZ.search(pr):
+                    out.append(_osvobodit(c, Q, r, kto, pr, pishem and avto, teper))
+                else:
+                    out.append(_snyat_otkaz(c, Q, r, kto, pr, pishem and avto, teper))
             continue
-        ev = _sobytie_c1(c1, kto, z, v_main)
+        ev = _sobytie_c1(c1z, kto, z, v_main)
         prichina = None
         if ev and ev[0] == 'zhdet':
             prichina = f'{SVOE}ждёт сборную c1 ({ev[2].replace("_", "-")}, {ev[1]})'
@@ -246,6 +294,31 @@ def _osvobodit(c, Q, r, kto, pr, pishem, teper):
         return row
     row['itog'] = 'освобождена'
     row['hod'] = f'АВТО-ОСВОБОЖДЕНА {z}: окно {kto} само написало «{pr[:70]}» — снова в готовых'
+    return row
+
+
+def _snyat_otkaz(c, Q, r, kto, pr, pishem, teper):
+    """Окно написало, что задача остановлена/снята решением/разделена/отпала: освободить окно и тут же СНЯТЬ задачу — в выдачу она не попадает (обход один процесс, выдача идёт после).
+    Снять не вышло — ❗ строка с состоянием «готова, но не снята» (задачу видит выдача — разобрать руками)."""
+    z = r['z']
+    row = dict(deistvie='snyat_otkaz', okno=kto, z=z, itog='', hod=None)
+    if not pishem:
+        row['itog'] = f'сухо: снял бы — окно само написало «{pr[:60]}» (в выдачу не вернулась бы)'
+        return row
+    prichina = f'авто: окно {kto} само написало «{pr[:70]}» — задача больше не нужна'
+    try:
+        Q.osvobodit(c, z, 'obhod', prichina, teper=int(teper))
+    except Q.OcheredError as e:
+        row['itog'] = f'не снята: {e}'
+        return row
+    try:
+        Q.snyat(c, z, 'obhod', prichina, teper=int(teper))
+    except Q.OcheredError as e:
+        row['itog'] = f'❗ освобождена, но не снята: {e}'
+        row['hod'] = f'❗ АВТО-СНЯТИЕ {z} НЕ ДОВЕДЕНО: окно {kto} написало «{pr[:60]}», задача вернулась в готовые, снять не вышло ({e}) — снимите вручную: ochered-rabochih snyat {z}'
+        return row
+    row['itog'] = 'снята'
+    row['hod'] = f'АВТО-СНЯТА {z}: окно {kto} само написало «{pr[:70]}» — задача больше не нужна, в выдачу не вернулась'
     return row
 
 
