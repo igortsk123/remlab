@@ -222,3 +222,7 @@ zhurnal-tovara	tools/scout/konveyer/zhurnal_tovara.py
 -t178-1121	salad_trial.py: только --out по умолчанию
 -T-20261228-z182	snimok_raskhoda.py, statistika_ekran.py: ссылка на план в докстроке, не вход
 -T-20261229-z264	test_obhod_rabochie.py: имя папки лишь в тестовой строке ХОД (разбор формата), код её не читает
+T-20261229-z187	tools/scout/z187_pravila.py: входы products-dims.csv (обязателен: нет — FileNotFoundError до записи), gotovye.csv и opisanie.csv (нет — пусто); только чтение
+T-20261227-razmery-tipy	tools/scout/z187_pravila.py: narushiteli.csv (обязателен: нет — FileNotFoundError); только чтение
+T-20261229-z185	tools/scout/z187_pravila.py: z185-izmeneniya.tsv (нет файла — пропускается, список пуст); только чтение
+T-20261229-z188	tools/scout/z187_pravila.py: z188-problemnye.tsv (нет файла — пропускается, список пуст); только чтение
