@@ -444,3 +444,45 @@ def test_bez_suho_otkaz_i_konfig_ne_prinyat_rc1(tmp_path):
     out2 = []
     assert R.main(['--suho', *a, '--konfig', str(tmp_path / 'net.yaml')], pech=out2.append) == 1
     assert any('прежняя выдача' in x for x in out2)
+
+
+# ── Z180-ochered-s24: окно занято только АКТИВНОЙ взятой задачей (vzyata БЕЗ zhdet_prichina) ────────────────────────────────────────────────────
+
+def vz(z, kto, id_, zhdet=None, n=1):
+    return dict(Z(z, n, sost='vzyata', kto=kto, id_=id_), zhdet_prichina=zhdet)
+
+
+def test_s24_vzyatye_v_zhdet_okno_ne_zanimayut_vydacha_odna():
+    zs = [vz('W1', 'a1', 101, 'ждёт c1', 2), vz('W2', 'a1', 102, 'ждёт срока', 2), vz('W3', 'a1', 103, 'ждёт ответа', 2), Z('G1', 1, id_=1), Z('G2', 1, id_=2)]
+    r = raspr(zs, [okno(1, n='1')])
+    assert not any('активная' in p for _, p in r['otsev'])
+    assert [a['okno'] for a in r['naznacheniya']] == ['m1 work:remlab-a1']      # окно годно и получает ровно ОДНУ задачу
+    assert len(r['naznacheniya']) == 1
+
+
+def test_s24_aktivnaya_vzyata_bez_zhdet_otsev_s_nomerom_z():
+    zs = [vz('W1', 'a1', 101, 'ждёт c1'), vz('W2', 'a1', 102, None), Z('G1', 1, id_=1)]
+    r = raspr(zs, [okno(1, n='1')])
+    assert r['naznacheniya'] == []
+    prichina = dict(r['otsev'])['m1 work:remlab-a1']
+    assert 'W2' in prichina and 'активная' in prichina and 'W1' not in prichina
+    r2 = raspr([vz('W3', 'a1', 103, ''), Z('G1', 1, id_=1)], [okno(1, n='1')])      # пустая строка «жду» = нет «жду»
+    assert r2['naznacheniya'] == [] and 'W3' in dict(r2['otsev'])['m1 work:remlab-a1']
+
+
+def test_s24_vedushchemu_ne_vydaetsya_dazhe_s_zhdet():
+    zs = [vz('W1', 'a1', 101, 'ждёт c1'), Z('G1', 1, id_=1)]
+    ved = {'1': ('m1', 'work:remlab-a1')}
+    r = raspr(zs, [okno(1, n='1')], ved=ved)
+    assert r['naznacheniya'] == [] and dict(r['otsev'])['m1 work:remlab-a1'] == 'окно ведущего'
+
+
+def test_s24_zanyato_iz_hod_otdelnaya_prichina():
+    r = raspr([Z('G1', 1, id_=1)], [okno(1, n='1'), okno(2, n='1')], zanyato=['a1'])
+    assert [a['okno'] for a in r['naznacheniya']] == ['m1 work:remlab-a2']
+    assert dict(r['otsev'])['m1 work:remlab-a1'] == 'за окном занято по ХОД'
+
+
+def test_s24_ne_vzyataya_zadacha_s_ispolnitelem_okno_ne_zanimaet():
+    r = raspr([Z('X1', 2, sost='gotova', kto='a1', id_=7), Z('G1', 1, id_=1)], [okno(1, n='1')])
+    assert [a['okno'] for a in r['naznacheniya']] == ['m1 work:remlab-a1']

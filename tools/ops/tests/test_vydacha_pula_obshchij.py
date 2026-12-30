@@ -375,3 +375,41 @@ def test_okno_bez_napravleniya_beryot_bez_otmetki_fajly_dazhe_pri_pravile():
     konf = R.proverit_konfig({'vneshnee_s_fajlami': [3]})
     res = R.raspredelit([dict(z='Z301', napr=3, sost='gotova', prioritet=5, id=1, tekst='без отметки')], [okno_s(A(1), n=None)], VED7, RES, konf)
     assert [a['z'] for a in res['naznacheniya']] == ['Z301'] and res['otkazy'] == []
+
+
+# ───────────── Z180-ochered-s24: окно с взятыми задачами в «жду» — свободно; активная (без «жду») — занято ─────────────
+
+def test_s24_dve_vzyatye_v_zhdet_okno_poluchaet_ODNU_zadachu(mir):      # две «жду» — ниже предела s17 (VZYATO_PREDEL_OKNA=3, «жду» считается): окно свободно
+    c = Q.otkryt()
+    for i, z in enumerate(('Z300', 'Z301')):
+        dobavit(c, z, 2)
+        assert Q.vzyat_z(c, 'a1', z, teper=1000 + i)['ispolnitel'] == 'a1'
+        Q.zhdet(c, z, 'a1', 'ждёт c1', teper=1100 + i)
+    dobavit(c, 'Z400', 3)
+    dobavit(c, 'Z401', 3)
+    rows = krug(c, [okno_s(A(1), n='3')])
+    assert [r['z'] for r in vydano(rows)] == ['Z400']      # ровно одна, не по числу взятых и не «ничего»
+    assert sost_z(c)['Z401'] == 'gotova'
+
+
+def test_s24_tri_vzyatye_v_zhdet_predel_s17_okno_ne_beret(mir):      # граница: три «жду» — предел s17, пул новую не даёт и называет причину предела (не «занято активной»)
+    c = Q.otkryt()
+    for i, z in enumerate(('Z300', 'Z301', 'Z302')):
+        dobavit(c, z, 2)
+        assert Q.vzyat_z(c, 'a1', z, teper=1000 + i)['ispolnitel'] == 'a1'
+        Q.zhdet(c, z, 'a1', 'ждёт c1', teper=1100 + i)
+    dobavit(c, 'Z400', 3)
+    rows = krug(c, [okno_s(A(1), n='3')])
+    assert not vydano(rows)
+    assert sost_z(c)['Z400'] == 'gotova'
+    assert any('предел 3' in r['itog'] for r in rows)
+
+
+def test_s24_aktivnaya_vzyata_okno_zanyato_s_nomerom_z(mir):
+    c = Q.otkryt()
+    dobavit(c, 'Z300', 2)
+    Q.vzyat_z(c, 'a1', 'Z300', teper=1000)
+    dobavit(c, 'Z400', 3)
+    rows = krug(c, [okno_s(A(1), n='3')])
+    assert vydano(rows) == [] and sost_z(c)['Z400'] == 'gotova'
+    assert any('Z300' in r['itog'] and 'актив' in r['itog'] for r in rows if A(1) in r['okno'])

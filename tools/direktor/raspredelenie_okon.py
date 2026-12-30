@@ -223,7 +223,11 @@ def mashina_godna(r, konf):
 def svobodnye(stroki, zadachi, ved, resursy, konf, propusk=(), zanyato=()):
     """Окна пула. → (годные [dict(mashina, okno, kto, napr|None, minuty, ozu)], отсев [(окно, причина)])."""
     okna_ved = {(m, o) for m, o in (ved or {}).values()}
-    vzyaty = {kto_norm(r.get('ispolnitel')) for r in zadachi if r.get('sost') == 'vzyata' and r.get('ispolnitel')} | {kto_norm(x) for x in zanyato}
+    vzyaty = {}      # Z180-ochered-s24: окно занято только АКТИВНОЙ взятой задачей — vzyata БЕЗ zhdet_prichina (как u_okno_aktivnaya); задача в «жду» окно не держит
+    for r in zadachi:
+        if r.get('sost') == 'vzyata' and r.get('ispolnitel') and not r.get('zhdet_prichina'):
+            vzyaty.setdefault(kto_norm(r['ispolnitel']), []).append(str(r.get('z') or '?'))
+    zan_hod = {kto_norm(x) for x in zanyato}      # занятость из ХОД (вызывающий передаёт только окна с активной работой, без «ЖДУ до ЧЧ:ММ»)
     gody, otsev = [], []
     for s in stroki:
         nm = f'{s["mashina"]} {s["okno"]}'
@@ -235,7 +239,9 @@ def svobodnye(stroki, zadachi, ved, resursy, konf, propusk=(), zanyato=()):
         elif s.get('vid') != 'prostoj' or s.get('minuty') is None or s['minuty'] < konf['prostoj_min']:
             otsev.append((nm, 'не простаивает ≥ порога'))
         elif kto in vzyaty:
-            otsev.append((nm, 'за окном взятая задача очереди или ХОД'))
+            otsev.append((nm, f'за окном активная взятая задача очереди {", ".join(vzyaty[kto])} (без «жду»)'))
+        elif kto in zan_hod:
+            otsev.append((nm, 'за окном занято по ХОД'))
         elif mashina_godna(resursy.get(s['mashina']), konf):
             otsev.append((nm, mashina_godna(resursy.get(s['mashina']), konf)))
         else:
