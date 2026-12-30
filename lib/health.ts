@@ -66,7 +66,7 @@ const realReaders: StendReaders = {
   },
 };
 /** `undefined` — сигнал выключен. Не прочиталось — `-1` (сторож скажет «не читается», а не «пусто»). */
-export async function stendSignal(env: NodeJS.ProcessEnv = process.env, r: StendReaders = realReaders): Promise<StendSignal | undefined> {
+export async function stendSignal(env: Record<string, string | undefined> = process.env, r: StendReaders = realReaders): Promise<StendSignal | undefined> {
   if (env.STEND_SOSTOYANIE !== "1") return undefined;
   const one = (f: () => Promise<number>) => withTimeout(f(), 2_000).catch(() => -1);
   const [labItems, shops] = await Promise.all([one(r.labItems), one(r.shops)]);
