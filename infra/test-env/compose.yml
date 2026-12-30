@@ -108,6 +108,18 @@ services:
       # Z130: приёмник сообщений партнёрам ВНУТРИ закрытой сети стенда (`tools/ops/stend-webhook-sink.mjs`, лист `sudo-z130-vebhuk-stenda.sh`): PARTNER_WEBHOOK_INTERNAL_ALLOW — точная пара имя:порт (пусто = как на проде);
       # NODE_EXTRA_CA_CERTS — самоподписанный сертификат приёмника; INTERNAL_API_TOKEN — только на время проверки (зовёт доставку сообщений; пусто = закрыто, как было), лист убирает его откатом.
       - PARTNER_WEBHOOK_INTERNAL_ALLOW=${PARTNER_WEBHOOK_INTERNAL_ALLOW:-}
+      # «Пакет на прод» первого дня (Z177-n87): те же имена, что добавлены в боевой `docker-compose.yml` (Г1 «только на проде» иначе краснеет). Пусто = как в коде по умолчанию;
+      # PUBLIC_SITE_URL на стенде по умолчанию — адрес стенда (письма не ведут на боевой сайт), RUAPI_HOSTS — то же имя, что в коде.
+      - LK_CONTACT_EMAIL=${LK_CONTACT_EMAIL:-}
+      - PUBLIC_SITE_URL=${PUBLIC_SITE_URL:-${TEST_PUBLIC_URL:-https://192.168.0.44:8443}}
+      - RUAPI_HOSTS=${RUAPI_HOSTS:-ruapi.rem-lab.online}
+      - USAGE_BUYER_TRACK=${USAGE_BUYER_TRACK:-}
+      - USAGE_EVENTS_DAYS=${USAGE_EVENTS_DAYS:-}
+      - USAGE_DAILY_DAYS=${USAGE_DAILY_DAYS:-}
+      - USAGE_TZ=${USAGE_TZ:-}
+      - PARTNER_TOUR_DAYS=${PARTNER_TOUR_DAYS:-}
+      - TRIAL_WAIT_CAP_MIN=${TRIAL_WAIT_CAP_MIN:-}
+      - TRIAL_WORKER_INSTANCE_SEC=${TRIAL_WORKER_INSTANCE_SEC:-}
       - NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-}
       - INTERNAL_API_TOKEN=${INTERNAL_API_TOKEN:-}
       - TRIAL_DAILY_CAP=${TRIAL_DAILY_CAP:-50}
@@ -158,6 +170,8 @@ services:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
       - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/demo:/srv/demo:ro
+      # как на проде: «Админ → Каталог» (Z177-n59) читает снимок каталога из `/var/lib/remlab-dannye` (`CATALOG_SNAPSHOT_DIR`); только чтение; папка должна быть на хосте стенда до `stend.sh obnovit app`
+      - /var/lib/remlab-dannye:/var/lib/remlab-dannye:ro
     networks:
       internal:
         aliases: [remlab-app]   # Caddyfile прода обращается к `remlab-app:3000` — тот же файл без правок

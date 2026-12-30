@@ -175,11 +175,33 @@ services:
       - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
       - PARTNER_QUEUE_PER_PARTNER=${PARTNER_QUEUE_PER_PARTNER:-}
       - PARTNER_WEBHOOK_INTERNAL_ALLOW=${PARTNER_WEBHOOK_INTERNAL_ALLOW:-}
+      # «Пакет на прод», первый день (Z177-n87): имена, которые код кабинета/Админа/учёта читает, а в контейнер до сих пор не доходили. Значения — только в `/opt/remlab/.env`, по слову владельца;
+      # пусто = как в коде по умолчанию. Вход /try (TRY_LOGIN), PARTNER_REBUILDS, APP_URL, LK_LINK_BASE, TOUR_PUBLIC_BASE_URL — вторым пакетом, здесь их НЕТ.
+      # LK_CONTACT_EMAIL — почта на экране входа «телефона нет в кабинете — напишите сюда» (нет адреса — ссылка не показывается).
+      - LK_CONTACT_EMAIL=${LK_CONTACT_EMAIL:-}
+      # PUBLIC_SITE_URL — адрес сайта в письмах подписки (`lib/subscription/mail.ts`); код берёт значение через `??`, пустая строка сломала бы ссылки, поэтому по умолчанию — прежний адрес кода.
+      - PUBLIC_SITE_URL=${PUBLIC_SITE_URL:-https://remont-lab.online}
+      # RUAPI_HOSTS — имена российского входа API (`lib/ratelimit/http.ts`, через `??`: пусто отключило бы русский вход) — по умолчанию то же имя, что в коде.
+      - RUAPI_HOSTS=${RUAPI_HOSTS:-ruapi.rem-lab.online}
+      # Учёт использования (`lib/usage/*`): USAGE_BUYER_TRACK — сбор по покупателю тура (пусто — выкл.; all; список id компаний); USAGE_EVENTS_DAYS / USAGE_DAILY_DAYS — сроки хранения (пусто — 365 / 730 дней);
+      # USAGE_TZ — пояс дневной сводки (пусто — Europe/London).
+      - USAGE_BUYER_TRACK=${USAGE_BUYER_TRACK:-}
+      - USAGE_EVENTS_DAYS=${USAGE_EVENTS_DAYS:-}
+      - USAGE_DAILY_DAYS=${USAGE_DAILY_DAYS:-}
+      - USAGE_TZ=${USAGE_TZ:-}
+      # Настройки заданий партнёров (пусто — как в коде): PARTNER_TOUR_DAYS — срок жизни 3D-тура партнёра, только короче 365 (диагностика); TRIAL_WAIT_CAP_MIN — потолок «ожидания» задания, мин (30);
+      # TRIAL_WORKER_INSTANCE_SEC — через сколько секунд молчания воркера его место занимает новый экземпляр (60; нужен только при TRIAL_WORKER_SINGLE=1).
+      - PARTNER_TOUR_DAYS=${PARTNER_TOUR_DAYS:-}
+      - TRIAL_WAIT_CAP_MIN=${TRIAL_WAIT_CAP_MIN:-}
+      - TRIAL_WORKER_INSTANCE_SEC=${TRIAL_WORKER_INSTANCE_SEC:-}
     volumes:
       - remlab-traces:/app/data/traces
       - remlab-trial:/app/data/trial
       # витрина демо — для встраивания на сайт застройщика (`/embed/…`, план b2b-07): читаем файл, а не свой же прод
       - ./demo:/srv/demo:ro
+      # «Админ → Каталог» (Z177-n59): ручки читают снимок каталога из папки `/var/lib/remlab-dannye` (`CATALOG_SNAPSHOT_DIR`), её по таймеру наполняет сервер; без тома экран покажет
+      # «Снимка ещё нет» при исправном коде. Только чтение. Папку создать на сервере ДО `up -d app` (иначе Docker заведёт её от root, и таймер не сможет писать).
+      - /var/lib/remlab-dannye:/var/lib/remlab-dannye:ro
     networks: [remlab-net]
     mem_limit: 1g
     logging:
