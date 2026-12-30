@@ -13,7 +13,6 @@ import os
 import urllib.request
 
 import numpy as np
-import torch
 from PIL import Image
 
 import collage
@@ -97,6 +96,7 @@ def fetch(url: str, timeout: int = 120) -> bytes:
 
 
 def cutout(img: Image.Image) -> Image.Image:
+    import torch  # лениво: модуль импортируют тесты в job без torch (CI main красный с 20:50 30.12)
     model, tf = _birefnet()
     src = img.convert('RGB')
     with torch.no_grad():
@@ -117,6 +117,7 @@ def mask_fp32(img: Image.Image) -> Image.Image:
     нормировка, сигмоида, 8 бит и `resize` до размера фото. Отличие одно — устройство. TF32 выключен явно: по умолчанию свёртки на Ampere/Ada идут в TF32 (меньше
     точность, чем fp32 на ЦП), а смысл этой маски — совпасть с ядрами. Возвращает режим 'L' размера фото. Старый `cutout` (fp16) не тронут."""
     global _MODEL32
+    import torch  # лениво, как в cutout
     from torchvision import transforms
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
