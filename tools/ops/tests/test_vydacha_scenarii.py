@@ -2,7 +2,7 @@
 Обход (`obhod_rabochie.vydacha_kruga` / `main`) + настоящая очередь (`ochered_rabochih`, SQLite во временной папке) вместе, без подмен очереди.
 Подставные — только tmux/ssh (`zapusk`), время (`teper`), состояние (`sost`) и текст ХОД. Живое ~/.local и живая очередь не трогаются:
 HOME и OCHERED_DB — во временной папке.
-Сценарии: 1 двое берут одну · 2 перезапуск обхода · 3 пустая очередь · 4 окно «ЖДУ кнопку» (по спецификации части 2, xfail до слияния r14) ·
+Сценарии: 1 двое берут одну · 2 перезапуск обхода · 3 пустая очередь · 4 окно «ЖДУ кнопку» (по спецификации части 2, часть 2 слита) ·
 5 сквозной цикл готова→выдана→сдана→принята→следующая / возврат · 6 main: --vydacha-suho и включённый файл · 7 границы условий (10 мин, 15 мин, ведущий, propusk, ХОД, слабый признак, коды ответа)."""
 import json
 import os
@@ -173,12 +173,11 @@ def test_s3_zadacha_chuzhogo_napravleniya_ne_beryotsya_dazhe_pri_vkl_all(tmp_pat
     assert rows[0]['z'] == 'Z500' and sost_zadach(c) == {'Z400': 'gotova', 'Z500': 'vzyata'}
 
 
-# ───────────── 4. ОКНО «ЖДЁТ КНОПКУ» (спецификация части 2, r14) ─────────────
-@pytest.mark.xfail(reason="часть 2 (r14) ещё не слита", strict=False)
+# ───────────── 4. ОКНО «ЖДЁТ КНОПКУ» (часть 2, r14: строку «ЖДУ … до ЧЧ:ММ» пишет само окно) ─────────────
 def test_s4_zhdu_knopku_do_sroka_vydachi_net_posle_sroka_est(tmp_path):
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
-    hod = HOD_TIHIJ + '[07:20] c2 → a1: ЖДУ кнопку владельца · до 09:30\n'
+    hod = HOD_TIHIJ + '[07:20] a1 ЖДУ кнопку владельца · до 09:30\n'
     calls = []
     rows = krug(c, [stroka(okno_=A1, mins=30)], hod_tekst=hod, vkl={'3'}, calls=calls, teper=_t(7, 30))      # срок не прошёл
     assert rows == [] and calls == [] and sost_zadach(c) == {'Z500': 'gotova'}
@@ -191,7 +190,7 @@ def test_s4_zhdu_knopku_do_sroka_vydachi_net_posle_sroka_est(tmp_path):
 def test_s4_zhdu_pro_a1_ne_zaderzhivaet_a10(tmp_path):      # верно и до части 2 (охранник: ожидание одного окна не должно останавливать выдачу другому)
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
-    hod = HOD_TIHIJ + '[07:20] c2 → a1: ЖДУ кнопку владельца · до 09:30\n'
+    hod = HOD_TIHIJ + '[07:20] a1 ЖДУ кнопку владельца · до 09:30\n'
     rows = krug(c, [stroka(okno_='work:remlab-a10', mins=30)], hod_tekst=hod, vkl={'3'}, teper=_t(7, 30))
     assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z500'
 
