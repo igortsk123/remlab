@@ -38,6 +38,7 @@ sys.path.insert(0, HERE)
 from golden_label import SCHEMA, SYS, prompt, schema_for, _key, _image_b64  # noqa: E402
 import pool_gate as PG  # noqa: E402 — граница качества 0.65 включительно (план mesh-14)
 from rules0 import extract, flags, pool  # noqa: E402
+import azure_channel as AZ  # noqa: E402 — канал Azure для обогащения (Z1646): код ВЫКЛ, рубильник rules/enrich-azure.json
 
 MODEL = 'gpt-5.6-luna'
 MODEL_STRONG = 'gpt-5.6-terra'    # уровень 3: только спорным, и только если сильной модели есть
@@ -261,8 +262,9 @@ VISION_FIELDS = ('styles', 'style_strength', 'materials', 'primary_color', 'shap
 import role_guard as RG  # noqa: E402  (Z1730)
 
 
-def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool = False) -> None:
-    """Запись обогащения одной пачкой: payload + качество + версии.
+def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool = False, meta: dict | None = None) -> None:
+    """Запись обогащения одной пачкой: payload + качество + версии. meta (Z1646) — метка канала в `payload.meta` (Azure: канал, развёртывание, версия модели); None — как раньше, поля нет.
+    `model_name` остаётся именем модели; `enrichment_version` не меняется (иначе todo() погнал бы весь каталог заново).
 
     В режиме с картинкой ответ НЕ затирает текстовый: роль и функцию оставляем от текста (они
     надёжнее и дешевле), а внешние признаки берём от фотографии. Обе версии остаются в payload,
@@ -281,6 +283,10 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             if len(f) >= 3 and f[2]:
                 old[f'{f[0]}:{f[1]}'] = json.loads(f[2])
     vals = []
+
+    def _dump(d: dict) -> str:
+        return json.dumps({**d, 'meta': meta} if meta else d, ensure_ascii=False)
+
     for row in rows:
         if len(row) == 4:
             # T2: явная пара (текст-ответ + vision-ответ из ОДНОГО пакета) — слияние не
@@ -291,8 +297,8 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             for fld in VISION_FIELDS:
                 if fld in mv:
                     merged[fld] = mv[fld]
-            payload = json.dumps({'rules': r0, 'model': merged, 'model_text': base,
-                                  'model_vision': mv, 'flags': flags(r0)}, ensure_ascii=False)
+            payload = _dump({'rules': r0, 'model': merged, 'model_text': base,
+                             'model_vision': mv, 'flags': flags(r0)})
             m = merged
         elif vision:
             it, r0, m = row
@@ -301,13 +307,13 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             for fld in VISION_FIELDS:
                 if fld in m:
                     merged[fld] = m[fld]
-            payload = json.dumps({'rules': r0, 'model': merged, 'model_text': base,
-                                  'model_vision': m, 'flags': flags(r0)}, ensure_ascii=False)
+            payload = _dump({'rules': r0, 'model': merged, 'model_text': base,
+                             'model_vision': m, 'flags': flags(r0)})
             m = merged
         else:
             it, r0, m = row
             m = RG.guard(r0, m, name=it.get('name'))
-            payload = json.dumps({'rules': r0, 'model': m, 'flags': flags(r0)}, ensure_ascii=False)
+            payload = _dump({'rules': r0, 'model': m, 'flags': flags(r0)})
         payload = payload.replace("'", "''")
         vals.append(f"({it['mid']},'{it['eid']}','{payload}'::jsonb,{quality(r0, m)})")
     sql(f"""
@@ -325,11 +331,38 @@ from openai_budget import log_spend as _log_spend, allow as _budget_allow, repor
 import paid_control as _PC  # noqa: E402 — ключ партии против повторной платной отправки (Z475, рубильник duplicate_key)
 
 
-def log_spend(model, usage, n_req=1, note='', batch=False):
-    _log_spend(model, usage, n_req, note, batch)
+def log_spend(model, usage, n_req=1, note='', batch=False, channel=None):
+    if channel:
+        _log_spend(model, usage, n_req, note, batch, channel=channel)      # канал Azure — свой счёт (openai_budget, Z1646)
+    else:
+        _log_spend(model, usage, n_req, note, batch)
+
+
+def ask_azure(it: dict, model: str = MODEL, vision: bool = False) -> dict | None:
+    """Z1646: тот же запрос, что `ask`, но через канал Azure (azure_channel). Запасного канала НЕТ: сбой канала целиком (нет развёртывания, другая модель, нет ключа) — `AzureFatal` наружу,
+    прогон останавливается с понятной строкой; сбой одной карточки (повторы кончились, мусор в ответе) — строка в stderr и None, как отказ модели."""
+    body = body_for(it, model, vision)
+    try:
+        r = AZ.chat(body['messages'], **{k: v for k, v in body.items() if k not in ('model', 'messages')})
+    except AZ.AzureFatal:
+        raise
+    except AZ.AzureError as e:
+        print(f'enrich: {it.get("mid")}:{it.get("eid")} — {e}', file=sys.stderr, flush=True)
+        return None
+    log_spend(model, r.get('usage'), 1, 'ask' + ('+vision' if vision else ''), channel='azure')
+    msg = r['choices'][0]['message']
+    if msg.get('refusal'):
+        return None
+    try:
+        return json.loads(msg['content'])
+    except (TypeError, ValueError):
+        print(f'enrich: {it.get("mid")}:{it.get("eid")} — Azure вернул не JSON', file=sys.stderr, flush=True)
+        return None
 
 
 def ask(it: dict, key: str, model: str = MODEL, vision: bool = False) -> dict | None:
+    if AZ.enabled(model):      # Z1646: рубильник включён и это luna — только Azure, без отката на шлюз/OpenAI (подмену канала молча не делаем)
+        return ask_azure(it, model, vision)
     # Синхронный путь — через канал по умолчанию (Vercel, ADR-0181): прямые кредиты OpenAI
     # кончились молча, и дельта новинок встала бы вместе с ними. Batch-путь остаётся на прямом
     # OpenAI: /v1/batches на шлюзе нет, а с живыми кредитами он вдвое дешевле.
@@ -366,9 +399,10 @@ def ask(it: dict, key: str, model: str = MODEL, vision: bool = False) -> dict | 
 
 def run_sync(items: list[dict], model: str = MODEL) -> None:
     pkey = _PC.partiya_key('enrich', model, [f'{it["mid"]}:{it["eid"]}' for it in items], 'sync' + ('+vision' if '--vision' in sys.argv else ''))
-    if not _budget_allow(model, len(items) * (2 if '--vision' in sys.argv else 1), batch=False, note='enrich sync', key=pkey):
+    azure = AZ.enabled(model)      # Z1646: канал Azure — свой тариф и потолок дня, ключ OpenAI не нужен
+    if not _budget_allow(model, len(items) * (2 if '--vision' in sys.argv else 1), batch=False, note='enrich sync', key=pkey, **({'channel': 'azure'} if azure else {})):
         return
-    key = _key()
+    key = None if azure else _key()
     got: list[tuple[dict, dict, dict]] = []
     t0 = time.time()
     try:
@@ -388,7 +422,7 @@ def run_sync(items: list[dict], model: str = MODEL) -> None:
         raise
     if not got:
         _PC.forget(pkey)   # ни одного ответа модели (все запросы отказали) — повтор того же входа не блокируем
-    save(got, model, '--vision' in sys.argv)
+    save(got, model, '--vision' in sys.argv, **({'meta': AZ.payload_meta(model)} if azure else {}))
     qs = [quality(r0, m) for _, r0, m in got]
     low = sum(1 for q in qs if q < 0.65)
     print(f'обогащено {len(got)}/{len(items)} за {time.time() - t0:.0f} с; '

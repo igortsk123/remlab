@@ -27,7 +27,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEGACY = ('/home/pakar/mltest/.env',)   # чужой проект: только последним и с WARN
-KNOWN = ('VERCEL_AI_GATEWAY_KEY', 'OPENAI_API_KEY', 'FAL_KEY')
+KNOWN = ('VERCEL_AI_GATEWAY_KEY', 'OPENAI_API_KEY', 'FAL_KEY', 'AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_API_KEY')
 _warned: set = set()
 
 

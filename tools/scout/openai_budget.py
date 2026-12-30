@@ -39,7 +39,21 @@ def _cfg() -> dict:
         return {'daily_cap_usd': 5.0, 'models': {}, 'fallback_per_request_usd': 0.10}
 
 
-def price_of(model: str, pt: int, ct: int, batch: bool = False) -> float | None:
+def _az() -> dict:
+    """Правила канала Azure (`rules/enrich-azure.json`, Z1646): тариф, потолок дня, оценка запроса. Нет файла/модуля — {}."""
+    try:
+        import azure_channel
+        return azure_channel.rules()
+    except Exception:  # noqa: BLE001 — учёт не должен падать из-за правил канала
+        return {}
+
+
+def price_of(model: str, pt: int, ct: int, batch: bool = False, channel: str | None = None) -> float | None:
+    if channel == 'azure':      # тариф Azure — из правил канала; null → цену не выдумываем (None → консервативная оценка)
+        p = _az().get('prices') or {}
+        if p.get('input_per_1m') is None or p.get('output_per_1m') is None:
+            return None
+        return round(pt / 1e6 * float(p['input_per_1m']) + ct / 1e6 * float(p['output_per_1m']), 6)
     m = (_cfg().get('models') or {}).get(model)
     if not m or m.get('input_per_1m') is None or m.get('output_per_1m') is None:
         return None
@@ -47,29 +61,33 @@ def price_of(model: str, pt: int, ct: int, batch: bool = False) -> float | None:
     return round(k * (pt / 1e6 * float(m['input_per_1m']) + ct / 1e6 * float(m['output_per_1m'])), 6)
 
 
-def estimate_request(model: str, batch: bool = False) -> float:
+def estimate_request(model: str, batch: bool = False, channel: str | None = None) -> float:
     """Оценка ОДНОГО запроса до отправки: типовые токены модели из конфига (typical_prompt/typical_output),
-    иначе fallback_per_request_usd (консервативно)."""
+    иначе fallback_per_request_usd (консервативно). Канал azure — тот же типовой размер запроса, тариф и запасная оценка из `rules/enrich-azure.json`."""
     c = _cfg(); m = (c.get('models') or {}).get(model) or {}
     pt, ct = m.get('typical_prompt_tokens'), m.get('typical_output_tokens')
     if pt and ct:
-        p = price_of(model, int(pt), int(ct), batch)
+        p = price_of(model, int(pt), int(ct), batch, channel)
         if p is not None:
             return p
+    if channel == 'azure':
+        return float(_az().get('fallback_per_request_usd') or c.get('fallback_per_request_usd') or 0.10)
     return float(m.get('fallback_per_request_usd') or c.get('fallback_per_request_usd') or 0.10)
 
 
-def log_spend(model: str, usage: dict | None, n_req: int = 1, note: str = '', batch: bool = False) -> None:
+def log_spend(model: str, usage: dict | None, n_req: int = 1, note: str = '', batch: bool = False, channel: str | None = None) -> None:
     try:
         u = usage or {}
         pt = int(u.get('prompt_tokens') or u.get('input_tokens') or 0)
         ct = int(u.get('completion_tokens') or u.get('output_tokens') or 0)
-        cost = price_of(model, pt, ct, batch) if (pt or ct) else None
-        est = None if cost is not None else round(estimate_request(model, batch) * n_req, 6)
+        cost = price_of(model, pt, ct, batch, channel) if (pt or ct) else None
+        est = None if cost is not None else round(estimate_request(model, batch, channel) * n_req, 6)
+        row = {'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': n_req, 'batch': bool(batch),
+               'prompt_tokens': pt, 'completion_tokens': ct, 'cost_usd': cost, 'est_usd': est, 'note': note}
+        if channel:
+            row['channel'] = channel      # строки канала Azure — отдельный счёт и потолок (не в $5 OpenAI)
         with open(SPEND_LOG, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': n_req, 'batch': bool(batch),
-                                'prompt_tokens': pt, 'completion_tokens': ct, 'cost_usd': cost, 'est_usd': est,
-                                'note': note}, ensure_ascii=False) + '\n')
+            f.write(json.dumps(row, ensure_ascii=False) + '\n')
     except Exception as e:  # noqa: BLE001 — учёт не роняет платный вызов, но и не молчит
         print(f'WARN:openai_spend_log: расход не записан в {SPEND_LOG} — {type(e).__name__}: {e}', file=sys.stderr, flush=True)
 
@@ -89,46 +107,60 @@ def _rows(days: int) -> list[dict]:
     return out
 
 
-def spent_today() -> float:
+def _stoimost(r: dict) -> float:
+    return r.get('cost_usd') if r.get('cost_usd') is not None else (r.get('est_usd') or 0.0)
+
+
+def spent_today(channel: str | None = None) -> float:
+    """Расход за сегодня. Без channel — «все модели» OpenAI ($5 в день, владелец 17.08): строки канала Azure (Z1646) сюда НЕ входят, у них свой счёт и потолок; `channel='azure'` — только они."""
     today = _dt.date.today().isoformat()
-    return round(sum((r.get('cost_usd') if r.get('cost_usd') is not None else (r.get('est_usd') or 0.0))
-                     for r in _rows(0) if r.get('ts', '')[:10] == today), 4)
+    return round(sum(_stoimost(r) for r in _rows(0) if r.get('ts', '')[:10] == today and r.get('channel') == channel), 4)
 
 
-def spent_today_step(step: str) -> float:
+def spent_today_step(step: str, channel: str | None = None) -> float:
     """Потрачено сегодня шагом (по первому слову примечания учёта) — для `cap_usd_day` шага в `rules/paid-steps.json`."""
     today = _dt.date.today().isoformat()
-    return round(sum((r.get('cost_usd') if r.get('cost_usd') is not None else (r.get('est_usd') or 0.0))
-                     for r in _rows(0) if r.get('ts', '')[:10] == today and PC.step_of(r.get('note', '')) == step), 4)
+    return round(sum(_stoimost(r) for r in _rows(0) if r.get('ts', '')[:10] == today and r.get('channel') == channel and PC.step_of(r.get('note', '')) == step), 4)
 
 
-def allow(model: str, n_req: int, batch: bool = False, note: str = '', step: str | None = None, key: str | None = None) -> bool:
+def _blok(model: str, plan: float, note: str, channel: str | None, **extra) -> None:
+    with open(SPEND_LOG, 'a', encoding='utf-8') as f:
+        row = {'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': 0, 'blocked': True, **extra, 'planned_usd': plan, 'note': note}
+        if channel:
+            row['channel'] = channel
+        f.write(json.dumps(row, ensure_ascii=False) + '\n')
+
+
+def allow(model: str, n_req: int, batch: bool = False, note: str = '', step: str | None = None, key: str | None = None, channel: str | None = None) -> bool:
     """Ворота ПЕРЕД платной отправкой: единый контроль `paid_control` (рубильник openai.off, шаг в реестре, повтор того же `key`, лимиты). False — не отправлять.
-    Шаг — `step` или первое слово `note`; `key` (необязательный) — отпечаток партии: тот же ключ сегодня второй раз не пройдёт."""
-    cap = float(_cfg().get('daily_cap_usd') or 5.0)
-    spent = spent_today()
-    plan = round(estimate_request(model, batch) * max(1, n_req), 4)
+    Шаг — `step` или первое слово `note`; `key` (необязательный) — отпечаток партии: тот же ключ сегодня второй раз не пройдёт.
+    channel='azure' (Z1646): потолок дня и расход — свои, из `rules/enrich-azure.json:daily_cap_usd` и строк канала; потолок 0/нет — отправка запрещена (канал ВЫКЛ, поднимает директор)."""
+    az = channel == 'azure'
+    cap = float(_az().get('daily_cap_usd') or 0.0) if az else float(_cfg().get('daily_cap_usd') or 5.0)
+    kan = 'Azure OpenAI' if az else 'OpenAI'
+    spent = spent_today(channel)
+    plan = round(estimate_request(model, batch, channel) * max(1, n_req), 4)
     st = PC.step_of(note, step)
-    d = PC.check(st, plan, key=key, spent_today=spent, daily_cap=cap, step_spent_today=spent_today_step(st))
+    if az and cap <= 0:
+        print(f'платный шаг «{st}» ({n_req} запр., {model}, канал Azure): потолок дня не задан (rules/enrich-azure.json:daily_cap_usd = 0) — ОТПРАВКА ОТМЕНЕНА')
+        _blok(model, plan, note, channel, reason='azure_cap_off')
+        return False
+    d = PC.check(st, plan, key=key, spent_today=spent, daily_cap=cap, step_spent_today=spent_today_step(st, channel))
     if not d.allowed and d.reason != 'daily_cap':
         print(f'платный шаг «{st}» ({n_req} запр., {model}): {d.reason} — {d.detail} — ОТПРАВКА ОТМЕНЕНА')
-        with open(SPEND_LOG, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': 0, 'blocked': True,
-                                'reason': d.reason, 'planned_usd': plan, 'note': note}, ensure_ascii=False) + '\n')
+        _blok(model, plan, note, channel, reason=d.reason)
         return False
     if not d.allowed:
-        msg = (f'OpenAI дневной лимит ${cap:.2f}: потрачено ${spent:.2f}, партия {note or model} '
+        msg = (f'{kan} дневной лимит ${cap:.2f}: потрачено ${spent:.2f}, партия {note or model} '
                f'({n_req} запр., {model}{", batch" if batch else ""}) ≈ ${plan:.2f} — ОТПРАВКА ОТМЕНЕНА')
         print(msg)
         try:
             subprocess.run(['bash', os.path.join(HERE, 'alert.sh'), 'remlab: ' + msg], timeout=180)   # alert.sh с повтором — до ~2,5 мин
         except Exception:
             pass
-        with open(SPEND_LOG, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': 0, 'blocked': True,
-                                'planned_usd': plan, 'note': note}, ensure_ascii=False) + '\n')
+        _blok(model, plan, note, channel)
         return False
-    print(f'бюджет OpenAI: потрачено сегодня ${spent:.2f} + партия ≈ ${plan:.2f} ≤ ${cap:.2f} — ок')
+    print(f'бюджет {kan}: потрачено сегодня ${spent:.2f} + партия ≈ ${plan:.2f} ≤ ${cap:.2f} — ок')
     return True
 
 

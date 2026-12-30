@@ -5,6 +5,7 @@
   ],
   "exclude": [
     "tour-auto-photos.json",
+    "enrich-azure.json",
     "paint-stop-reasons.json",
     "heavy-slot-guard.json",
     "rules-guard.json",

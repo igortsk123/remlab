@@ -1,0 +1,17 @@
+{
+  "_about": "Канал Azure OpenAI для обогащения каталога (Z1646, владелец TG 1290: «через Azure, строго теми же моделями»). КОД ВЫКЛ: vklyucheno=false — обогащение идёт прежними путями (шлюз Vercel / OpenAI). Включает ТОЛЬКО директор, после пробы (tools/scout/enrich_azure_proba.py) и после того как внесены тариф Azure (prices) и потолок дня (daily_cap_usd > 0). Модель одна — gpt-5.6-luna версии 2026-07-09 (та же, что обогатила 24 240 товаров): развёртывание обязано называться ровно так; нет развёртывания или ответила другая модель — отказ с понятной строкой, запасной канал и подмена НЕ включаются; эскалация gpt-5.6-terra каналом не идёт. Ключи и адрес — env_keys (AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY), в файле их нет. Настройка процесса, не правило товара.",
+  "vklyucheno": false,
+  "account": "remlab-openai-sc",
+  "region": "swedencentral",
+  "deployment": "gpt-5.6-luna",
+  "model_version": "2026-07-09",
+  "api_version": "2025-04-01-preview",
+  "daily_cap_usd": 0,
+  "prices": {
+    "input_per_1m": null,
+    "output_per_1m": null,
+    "_why": "тариф Azure на эту модель вносит директор по прайсу Azure (за 1M токенов, как в openai_prices.json); пока null — расход пишется в журнал без цены и оценивается консервативно, а платный запуск через openai_budget.allow не пройдёт (потолок 0)"
+  },
+  "fallback_per_request_usd": 0.02,
+  "_why_cap": "daily_cap_usd — потолок дня на канал Azure отдельно от $5 OpenAI (rules/openai_prices.json); 0 = платный запуск через канал запрещён (ВЫКЛ), поднимает директор"
+}
