@@ -8,9 +8,10 @@ export type { Itog, StatusProverki };
 export type Deystvie = "proveren" | "brak" | "ne_brak";
 /** «Что не так» при браке — по желанию, до 300 символов (ручка отметки принимает необязательный `comment`). */
 export const COMMENT_MAX = 300;
-/** Текст поля → то, что уходит в запрос: без пробелов по краям, не длиннее предела; пусто — `undefined` (поле в запрос не кладём). */
+/** Текст поля → то, что уходит в запрос и показывается сразу после отметки: ТЕ ЖЕ правила, что у сервера (`ochistitKomment`) — без разметки и служебных знаков, пробелы сжаты, не длиннее предела,
+ *  иначе до перезагрузки причина выглядела бы иначе («<b>x</b>» → после — «x»). Пусто — `undefined` (поле в запрос не кладём). */
 export const kommentarOf = (text: string | null | undefined): string | undefined => {
-  const t = (text ?? "").trim().slice(0, COMMENT_MAX).trim();
+  const t = (text ?? "").replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, COMMENT_MAX).trim();
   return t ? t : undefined;
 };
 /** Кто смотрит: кнопки — только владельцу; сотруднику и партнёру плашки видны, кнопок нет. */

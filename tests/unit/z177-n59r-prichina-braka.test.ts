@@ -142,3 +142,14 @@ describe("экран: «Брак: <причина>» под плашкой", () 
     expect(panel).toContain("kommentarOf(comment)");
   });
 });
+
+describe("причина до и после перезагрузки выглядит одинаково (c5j: «<b>x</b>» сразу и «x» потом)", () => {
+  it("kommentarOf (экран, сразу после отметки) = ochistitKomment (сервер, при записи и чтении)", async () => {
+    const { kommentarOf } = await import("@/components/admin/magaziny/proverka");
+    const { ochistitKomment } = await import("@/lib/admin/magaziny/proverka");
+    for (const raw of ["<b>x</b> тест", "  Кривые   ножки \n цвет ", "<br>", "<script>a()</script>б", "а < б > в", "ж\u0000з\ty", "я".repeat(450), "", "   "]) expect(kommentarOf(raw), JSON.stringify(raw)).toBe(ochistitKomment(raw));
+    expect(kommentarOf("<b>x</b> тест")).toBe("x тест");
+    expect(kommentarOf("<br>")).toBeUndefined();
+    expect(kommentarOf("я".repeat(450))?.length).toBe(300);
+  });
+});
