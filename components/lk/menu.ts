@@ -63,10 +63,20 @@ export const KATALOG_EXTERNAL: MenuItem[] = [
   { href: "/lab/cutout-check", label: "Проверка вырезок", icon: Scissors01, external: true, hint: KEY_HINT },
 ];
 
+/** Страницы конвейера для меню: на тест-сайте с `LAB_OPEN_FOR_ADMIN=1` (`lib/lab/otkryt-adminu.ts`, решает сервер) они открываются вошедшему администратору без ключа —
+ *  подсказки «откроется с вашим ключом проверяющего» нет. Не включено (прод, по умолчанию) — те же `KATALOG_EXTERNAL` с подсказкой. */
+export const katalogExternalFor = (labOpen = false): MenuItem[] => (labOpen
+  ? KATALOG_EXTERNAL.map((i) => {
+      const c = { ...i };
+      delete c.hint;
+      return c;
+    })
+  : KATALOG_EXTERNAL);
+
 /** Разделы бокового меню «Админ» (макет n59): «Админ» — партнёры и деньги, «Каталог» — магазины и страницы конвейера, ниже без заголовка — справка. */
-export const adminSectionsFor = (opts: { apiProverka?: boolean } = {}): MenuSection[] => {
+export const adminSectionsFor = (opts: { apiProverka?: boolean; labOpen?: boolean } = {}): MenuSection[] => {
   const all = adminItemsFor(opts);
   const katalog = all.filter((i) => i.href === "/admin/magaziny");
   const sprav = all.filter((i) => ["/admin/dokumentaciya", "/admin/kak-zavesti-partnera", PROVERKA_ITEM.href].includes(i.href));
-  return [{ title: "Админ", items: all.filter((i) => !katalog.includes(i) && !sprav.includes(i)) }, { title: "Каталог", items: [...katalog, ...KATALOG_EXTERNAL] }, { items: sprav }];
+  return [{ title: "Админ", items: all.filter((i) => !katalog.includes(i) && !sprav.includes(i)) }, { title: "Каталог", items: [...katalog, ...katalogExternalFor(opts.labOpen)] }, { items: sprav }];
 };

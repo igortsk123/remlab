@@ -3,6 +3,7 @@ import { ApiProverkaView } from "@/components/lk/ApiProverkaView";
 import { LkShell } from "@/components/lk/Shell";
 import { isAdminSession } from "@/lib/admin/auth";
 import { lkApiProverkaOn } from "@/lib/lk/api-proverka-on";
+import { labOpenForAdmin } from "@/lib/lab/otkryt-adminu";
 import { proverkaPartners } from "@/lib/lk/api-proverka";
 import { partnerSession } from "@/lib/lk/auth";
 import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
@@ -33,7 +34,7 @@ export default async function ApiProverkaPage({ searchParams }: { searchParams: 
   if (await isAdminSession()) {
     const companies = await proverkaPartners();
     return (
-      <LkShell area="admin" account={{ name: "Владелец", hint: "вход по ключу владельца" }} exitAction="/admin/exit" apiProverka>
+      <LkShell area="admin" account={{ name: "Владелец", hint: "вход по ключу владельца" }} exitAction="/admin/exit" apiProverka labOpen={labOpenForAdmin()}>
         <ApiProverkaView appUrl={appUrl} companies={companies} pick0={pickOf((await searchParams)?.p)} />
       </LkShell>
     );

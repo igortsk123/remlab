@@ -810,7 +810,7 @@ def test_brauzer_berjot_metriku_iz_vypuska():
 
 # ── кабинет на стенде (Z144/Z148): имена входа «Админ» по телефону и бота кабинета — постоянные «только на стенде», не «на одну ночь» (29.12: красный Г1 из-за 5 имён) ──
 
-KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET", "LK_API_PROVERKA"]
+KABINET = ["ADMIN_PHONES", "ADMIN_CODES", "LK_TG_BOT", "LK_TG_TOKEN", "LK_TG_WEBHOOK_SECRET", "LK_API_PROVERKA", "LAB_OPEN_FOR_ADMIN"]
 
 
 def test_imena_kabineta_stenda_postoyannoe_isklyuchenie_bez_sroka():
@@ -834,6 +834,19 @@ def test_imena_kabineta_na_prode_tozhe_est_bez_krasnogo():
     both = "".join(f"{x}=\n" for x in KABINET)               # когда кабинет выложат на прод — «только на стенде» не срабатывает
     ok, t = G.sverit_env(G.imena(ENV_PROD + both), G.imena(ENV_TEST + both), ISKL, now=_utc("2026-12-29"))
     assert ok, t
+
+
+def test_lab_open_for_admin_dojdet_do_prilozheniya_stenda_i_est_list_sudo():
+    """Z177-n59ф: из stend.env в контейнер попадает только перечисленное в compose — без строки `LAB_OPEN_FOR_ADMIN=${LAB_OPEN_FOR_ADMIN:-}` флаг до приложения не дойдёт.
+    Рядом — лист для директора (строка в stend.env + obnovit app; откат пустым значением, без rm); значения секретов в листе нет."""
+    c = (TE / "compose.yml").read_text(encoding="utf-8")
+    assert "      - LAB_OPEN_FOR_ADMIN=${LAB_OPEN_FOR_ADMIN:-}\n" in c
+    assert c.count("LAB_OPEN_FOR_ADMIN=") == 1
+    assert "LAB_OPEN_FOR_ADMIN" not in (TE.parents[1] / "docker-compose.yml").read_text(encoding="utf-8"), "на проде имя не задаётся"
+    md = (TE / "stend-lab-open-sudo.md").read_text(encoding="utf-8")
+    for nuzhno in ("LAB_OPEN_FOR_ADMIN=1", "stend.sh obnovit app", "stend.env", "## Проверить", "## Включить", "## Откатить", "LAB_OPEN_FOR_ADMIN=/"):
+        assert nuzhno in md, nuzhno
+    assert " rm " not in md and "rm -" not in md
 
 
 def test_vremennoe_11_imen_compose_30_12_zeleno_do_sroka_krasno_posle():

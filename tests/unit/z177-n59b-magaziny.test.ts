@@ -58,7 +58,7 @@ describe("меню «Админ»: Каталог → Магазины", () => {
     expect(shell).toContain('rel="noopener noreferrer"');
   });
   it("каркас берёт секции из menu.ts", () => {
-    expect(src("components/lk/Shell.tsx")).toContain("adminSectionsFor({ apiProverka })");
+    expect(src("components/lk/Shell.tsx")).toContain("adminSectionsFor({ apiProverka, labOpen })");   // + labOpen: на тест-сайте /lab/* без ключа проверяющего (n59ф)
   });
 });
 

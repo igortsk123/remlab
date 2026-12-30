@@ -165,6 +165,10 @@ services:
       # LK_API_PROVERKA (Z177-n43) — только тест-сайт: `1` включает в кабинете страницу «Проверка API» (/lk/api-proverka) и пункт меню; пусто = страницы и пункта нет, как на проде
       # (на проде имя не задано). Включает директор строкой в stend.env + `stend.sh obnovit app`; откат — убрать строку и тот же `obnovit app` (лист `stend-api-proverka-sudo.md`).
       - LK_API_PROVERKA=${LK_API_PROVERKA:-}
+      # LAB_OPEN_FOR_ADMIN (Z177-n59ф) — только тест-сайт: `1` открывает страницы /lab/* (приёмка мешей, проверка мешей, проверка вырезок) вошедшему администратору без «ключа проверяющего»
+      # и убирает подсказку про ключ в меню; пусто = как на проде (нужна кука проверяющего; на проде имя не задано). Включает директор строкой в stend.env + `stend.sh obnovit app`;
+      # откат — пустое значение и тот же `obnovit app` (лист `stend-lab-open-sudo.md`).
+      - LAB_OPEN_FOR_ADMIN=${LAB_OPEN_FOR_ADMIN:-}
       # НЕТ: GEMINI_API_KEY, VERCEL_AI_GATEWAY_KEY, YOOKASSA_*, LEADS_SMTP_*, LEADS_ADMIN_TG_*, MANAGER_TG_*, TRIAL_OWN_IPS (адреса владельца для обхода лимита), MESH_REVIEW_*, INTERNAL_API_TOKEN (по умолчанию пусто; Z130 — только на время проверки, см. выше), PARSE_PROXY_URLS
     volumes:
       - remlab-traces:/app/data/traces
