@@ -120,7 +120,7 @@ export function SchetaView() {
           <div className="rounded-xl bg-primary p-5 text-sm text-tertiary ring-1 ring-inset ring-primary">{filter === "open" ? "Неоплаченных счетов нет." : "Счетов нет."}</div>
         ) : (
           <>
-            <div className="hidden md:block">
+            <div className="hidden xl:block">
               <TableCard.Root size="sm">
                 <Table aria-label="Счета" size="sm">
                   <Table.Header>
@@ -151,7 +151,7 @@ export function SchetaView() {
                 </Table>
               </TableCard.Root>
             </div>
-            <div className="flex flex-col gap-4 md:hidden">
+            <div className="flex flex-col gap-4 xl:hidden">
               {items.map((i) => (
                 <RowCard key={i.id} label={`Счёт № ${i.nomer}`} href={partnerHref(i)}>
                   <div className="flex items-center justify-between gap-3">

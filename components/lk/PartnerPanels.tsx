@@ -87,7 +87,7 @@ export function DostupPanel({ phone, hasCode, tgBound, staff, onIssue }: { phone
           <p className="text-sm text-tertiary">Сотрудников нет — их заводит администратор партнёра в разделе «Компания».</p>
         ) : (
           <>
-            <div className="hidden md:block">
+            <div className="hidden xl:block">
               <TableCard.Root size="sm">
                 <Table aria-label="Сотрудники партнёра" size="sm">
                   <Table.Header>
@@ -113,7 +113,7 @@ export function DostupPanel({ phone, hasCode, tgBound, staff, onIssue }: { phone
                 </Table>
               </TableCard.Root>
             </div>
-            <div className="flex flex-col gap-3 md:hidden">
+            <div className="flex flex-col gap-3 xl:hidden">
               {staff.map((m) => (
                 <RowCard key={m.id} label={m.name ?? m.roleLabel} className="gap-2">
                   <div className="flex items-center justify-between gap-3 text-sm">

@@ -170,7 +170,7 @@ export function PartnerPage({ partnerId }: { partnerId: string }) {
   const panels: Record<PartnerTab, ReactNode> = {
     obzor: (
       <div className="flex flex-col gap-4">
-        <div className="hidden md:block">
+        <div className="hidden xl:block">
           <TableCard.Root size="sm">
             <Table aria-label="Обзор партнёра" size="sm">
               <Table.Header>
@@ -188,7 +188,7 @@ export function PartnerPage({ partnerId }: { partnerId: string }) {
             </Table>
           </TableCard.Root>
         </div>
-        <div className="flex flex-col gap-3 md:hidden">
+        <div className="flex flex-col gap-3 xl:hidden">
           {obzor.map((o) => (
             <RowCard key={o.t} label={o.name} href={tabHref(o.t)}>
               <div className="flex items-center justify-between gap-3 text-sm">

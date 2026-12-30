@@ -54,7 +54,7 @@ export function ZhurnalSpisok({ data, vid, onVid, onPage }: { data: ZhurnalOtvet
         <div className="card" data-testid="zhurnal-pusto"><p className="text-sm text-tertiary">{PUSTO[vid]}</p></div>
       ) : (
         <>
-          <div className="hidden md:block">
+          <div className="hidden xl:block">
             <TableCard.Root size="sm">
               <p className="border-b border-secondary px-5 py-3 text-sm text-tertiary">{`Показано ${num(from)}–${num(from + data.items.length - 1)} из ${num(data.total)}`}</p>
               <Table aria-label="Журнал партнёра" size="sm">
@@ -78,7 +78,7 @@ export function ZhurnalSpisok({ data, vid, onVid, onPage }: { data: ZhurnalOtvet
               {data.pages > 1 && <PaginationPageDefault page={data.page} total={data.pages} onPageChange={onPage} className="px-5 pb-4" />}
             </TableCard.Root>
           </div>
-          <div className="flex flex-col gap-3 md:hidden">
+          <div className="flex flex-col gap-3 xl:hidden">
             {data.items.map((s) => (
               <RowCard key={String(s.id)} label={`${s.chto}, ${fmtDateTime(s.kogda)}`} className="gap-1">
                 <div className="text-sm font-semibold text-primary">{s.chto}{s.podrobno ? <> · <Podrobno s={s} /></> : null}</div>

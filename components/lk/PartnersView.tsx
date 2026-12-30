@@ -192,7 +192,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
 
       <div className={busy ? "flex flex-col gap-6 opacity-70 transition-opacity" : "flex flex-col gap-6 transition-opacity"} aria-busy={busy}>
       {/* ПК: таблица */}
-      <div className="hidden md:block">
+      <div className="hidden xl:block">
         <TableCard.Root size="sm">
           <div className="flex flex-col gap-1 border-b border-secondary px-5 py-4">
             <div className="flex items-center gap-2">
@@ -239,7 +239,7 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
       </div>
 
       {/* Телефон: карточки */}
-      <div className="flex flex-col gap-4 md:hidden">
+      <div className="flex flex-col gap-4 xl:hidden">
         {filters}
         {none && <p className="text-sm text-tertiary">Ничего не найдено — измените название или пакет.</p>}
         {shown.map((p) => (
