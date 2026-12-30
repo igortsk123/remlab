@@ -126,6 +126,8 @@ img.preview { width: 100%; border-radius: var(--radius); border: 1px solid var(-
 @media (max-width: 480px) {
   .site-nav { gap: 6px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .site-nav::-webkit-scrollbar { display: none; }
+  /* Z177-q53: полоса листается — идёт до края экрана (отступ 20 внутри), обрезанная кнопка у края читается как «дальше можно листать». */
+  .site-nav { margin-inline: -20px; padding-inline: 20px; scroll-padding-inline: 20px; }
   .site-nav .nav-cta { font-size: 13px; padding: 7px 10px; }
   .site-nav .nav-link { font-size: 13px; padding: 7px 6px; }
   .site-nav .nav-cta span, .site-nav .nav-link span { display: none; } /* бейджи «скоро» прячем */

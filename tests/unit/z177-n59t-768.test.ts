@@ -76,5 +76,6 @@ describe("Z177-q53: правки по проходу s14", () => {
     const css = src("app/globals.css");
     expect(css).toMatch(/\.site-header-top \{[^}]*flex-wrap: wrap/);
     expect(css).toMatch(/@media \(max-width: 700px\) \{ \.header-controls \{ margin-left: auto; \} \}/);
+    expect(css).toMatch(/\.site-nav \{ margin-inline: -20px; padding-inline: 20px;/);   // полоса разделов листается до края экрана
   });
 });
