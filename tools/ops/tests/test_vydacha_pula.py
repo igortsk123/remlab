@@ -553,3 +553,63 @@ def test_pul_nedostavka_para_okno_z_v_zaprete_15_min(mir):
     assert not vydano(rows) and "запрете" in rows[0]["itog"] and sost_z(c) == {"Z500": "gotova"}
     rows = krug(c, [okno_s(A(1))], sost=sost, teper=_t(7, 45))
     assert vydano(rows) and "par algor work:remlab-a1 Z500" not in sost
+
+
+
+# ───────────── замок заливки на другой машине (Z180-f3-zamok-c1, ❓50: замок на pakardev, пул на router берёт его по ssh) ─────────────
+def _fake_ssh(tmp_path, tekst='#!/bin/sh\nfor a; do c="$a"; done\nexec sh -c "$c"\n'):
+    import stat
+    p = tmp_path / 'ssh'
+    p.write_text(tekst, encoding='utf-8')
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return str(p)
+
+
+def _udal(mir, monkeypatch, ssh_tekst=None):
+    """Круг идёт через ZamokSsh: адрес задан, `ssh` подменён скриптом, «удалённый» замок = файл zalivka.lock (его же держит c1 через VP.Zamok / zalivka-zamok)."""
+    f = _fake_ssh(mir, ssh_tekst) if ssh_tekst is not None else _fake_ssh(mir)
+    monkeypatch.setenv('ZALIVKA_ZAMOK_SSH', 'pakar@pakardev')
+    monkeypatch.setenv('ZALIVKA_ZAMOK_UDAL', os.environ['ZALIVKA_ZAMOK'])
+    monkeypatch.setattr(VP, 'ZamokSsh', lambda host, _c=VP.ZamokSsh: _c(host, ssh=[f], tmo=2))
+
+
+def test_udalyonnyj_zamok_c1_derzhit_krug_propuskaetsya_potom_vydayot(mir, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', 'Z501')
+    _udal(mir, monkeypatch)
+    calls = []
+    with VP.Zamok() as c1:      # c1 на pakardev держит замок (zalivka-zamok)
+        assert c1.vzyat
+        rows = krug(c, [okno_s(A(1)), okno_s(A(8))], calls=calls)
+        assert 'замок заливки занят' in rows[0]['itog'] and not calls and all('замок заливки занят' in r['itog'] for r in rows[1:])
+        assert sost_z(c) == {'Z500': 'gotova', 'Z501': 'gotova'}
+    assert len(vydano(krug(c, [okno_s(A(1)), okno_s(A(8))], calls=calls))) == 2      # c1 отпустил — круг идёт
+    with VP.Zamok() as z:
+        assert z.vzyat      # и круг свой замок отпустил
+
+
+def test_udalyonnyj_zamok_ssh_ne_otvechaet_krug_propuskaetsya_s_prichinoj_bez_vydachi(mir, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    _udal(mir, monkeypatch, '#!/bin/sh\necho "ssh: connect to host pakardev port 22: No route to host" >&2\nexit 255\n')
+    calls = []
+    rows = krug(c, [okno_s(A(1))], calls=calls)
+    assert 'замок заливки недоступен' in rows[0]['itog'] and 'код 255' in rows[0]['itog'] and 'No route' in rows[0]['itog'] and not calls
+    assert all('недоступен' in r['itog'] for r in rows[1:]) and sost_z(c) == {'Z500': 'gotova'}      # fail-closed: второй замок не заводим, никому не выдаём
+
+
+def test_suhoj_krug_s_udalyonnym_zamkom_ssh_ne_zovyot(mir, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    metka = mir / 'ssh-zvali'
+    _udal(mir, monkeypatch, f'#!/bin/sh\necho x > {metka}\nexit 255\n')
+    rows = krug(c, [okno_s(A(1))], suho=True)
+    assert rows and rows[0]['itog'].startswith('сухо: выдал бы Z500') and not metka.exists() and not os.path.exists(os.environ['ZALIVKA_ZAMOK'])
+
+
+def test_bez_adresa_zamok_lokalnyj_kak_ranshe(mir, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    monkeypatch.delenv('ZALIVKA_ZAMOK_SSH', raising=False)
+    monkeypatch.setenv('ZALIVKA_ZAMOK_HOST', str(mir / 'net-fajla'))
+    assert len(vydano(krug(c, [okno_s(A(1))]))) == 1

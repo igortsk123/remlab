@@ -10,6 +10,8 @@ Fail-closed: нет конфига пула / нет данных о ресур�
     (уникальный индекс u_okno_aktivnaya + проверка); два обхода/вызова одновременно — одна задача уйдёт ровно одному окну, второй получит «уже не готова»;
   • единая блокировка заливки: `flock` на файле zalivka.lock (ZALIVKA_ZAMOK) на весь круг выдачи; кто-то ещё (ручной запуск, замена c1, второй обход) держит замок — круг пропускается
     строкой, а не выдаёт вторым потоком. Для ручных запусков и c1: `flock -n ~/.local/state/remlab/zalivka.lock <команда>`;
+    Z180-f3-zamok-c1 (❓50, директор 30.12): замок ОДИН — на pakardev (там бегут шаблоны и push-chain c1); пул на router берёт его по ssh (`ZamokSsh`, адрес — `~/.local/state/remlab/zalivka-host.txt`,
+    нет файла — замок на этой машине, как раньше): занят → круг пропущен строкой, ssh не ответил → круг пропущен «недоступен», сеанс оборвался → замок отпущен сам;
   • не дошло до окна — задача сразу обратно в готовые (как в прежней выдаче); ответ не получен (таймаут) — остаётся за окном, ведущему строка ХОД;
   • «уже взята Zn» у окна — пауза окну (pauza_vzyata), строка отказа один раз.
 Красный CI и устаревший файл c1 пул НЕ читает: выдача идёт как обычно, пачки заливки пул не трогает и не пересобирает (проверено тестами — выдача при ci_krasnyj и при старом файле c1
@@ -20,6 +22,9 @@ Fail-closed: нет конфига пула / нет данных о ресур�
 `python3 -c "import sqlite3; d=sqlite3.connect('/home/common/.local/share/remlab/ochered-rabochih.sqlite'); d.execute('DROP INDEX IF EXISTS u_okno_aktivnaya'); d.commit()"` (утилиты sqlite3 на машинах нет; данные не трогает; новый otkryt поставит индекс снова)."""
 import fcntl
 import os
+import re
+import select
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +32,8 @@ import obhod_rabochie as O  # noqa: E402
 import raspredelenie_okon as R  # noqa: E402
 
 ZAMOK = '~/.local/state/remlab/zalivka.lock'
+ZAMOK_HOST = '~/.local/state/remlab/zalivka-host.txt'     # Z180-f3-zamok-c1 (❓50): первая строка — ssh-адрес машины с замком (pakardev); нет файла/пусто — замок на этой машине
+ZAMOK_UDAL = '$HOME/.local/state/remlab/zalivka.lock'      # путь замка на той машине (её shell раскрывает $HOME)
 LIMITY_KOM = '~/.local/bin/limity-mashin'      # на pakardev; строка на машину (проценты, ОЗУ, окно 5 ч)
 
 
@@ -70,6 +77,94 @@ class BezZamka:
 
     def __exit__(self, *a):
         return False
+
+
+def host_zamka():
+    """ssh-адрес машины, на которой лежит замок заливки (Z180-f3-zamok-c1, ❓50: замок один — на pakardev). `ZALIVKA_ZAMOK_SSH`, иначе первая строка файла
+    `zalivka-host.txt`; пусто/нет файла → '' (замок на этой машине, как было). Откат — `printf '' > ~/.local/state/remlab/zalivka-host.txt`."""
+    v = (os.environ.get('ZALIVKA_ZAMOK_SSH') or '').strip()
+    if not v:
+        try:
+            with open(os.path.expanduser(os.environ.get('ZALIVKA_ZAMOK_HOST') or ZAMOK_HOST), encoding='utf-8') as f:
+                v = f.read().split('\n')[0].strip()
+        except OSError:
+            v = ''
+    return v
+
+
+class ZamokSsh:
+    """Замок заливки на ДРУГОЙ машине (router → pakardev, ❓50): `ssh host flock -n -E 75 <замок> sh -c 'echo OK; exec cat'` — замок держит удалённый `cat`, пока открыт stdin
+    ssh-сеанса: вышли из `with` / умер наш процесс / оборвалась сеть → stdin закрыт, `cat` и flock отпущены сами (замок не залипает). Тот же файл берёт `zalivka-zamok` у c1 на pakardev.
+    Не удалось (ssh не ответил, код не 75 и не 0, плохой адрес) — vzyat=False и `prichina`: круг выдачи пропускается строкой (fail-closed), второй замок не заводим."""
+    vzyat = False
+
+    def __init__(self, host, ssh=None, tmo=20, udal=None):
+        self.host = host
+        self.ssh = list(ssh) if ssh else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8']
+        self.tmo = tmo
+        self.udal = udal or os.environ.get('ZALIVKA_ZAMOK_UDAL') or ZAMOK_UDAL
+        self.p = None
+        self.prichina = None
+
+    def __enter__(self):
+        self.vzyat = False
+        if not re.fullmatch(r'[A-Za-z0-9_.@-]+', self.host or '') or not re.fullmatch(r'[A-Za-z0-9_./$-]+', self.udal):
+            self.prichina = f'адрес замка не разобран ({self.host!r}) — файл zalivka-host.txt'
+            return self
+        cmd = f'mkdir -p "$(dirname {self.udal})" && exec flock -n -E 75 {self.udal} sh -c "echo OK; exec cat"'
+        try:
+            self.p = subprocess.Popen([*self.ssh, self.host, cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError as e:
+            self.prichina = f'ssh не запустился ({e})'
+            return self
+        r, _, _ = select.select([self.p.stdout], [], [], self.tmo)
+        line = self.p.stdout.readline().strip() if r else None
+        if line == 'OK':
+            self.vzyat = True
+            return self
+        if line is None:                       # молчит дольше tmo — не ждём
+            self._otpustit()
+            self.prichina = f'{self.host}: нет ответа за {self.tmo} с'
+            return self
+        try:
+            rc = self.p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self._otpustit()
+            self.prichina = f'{self.host}: ssh завис'
+            return self
+        if rc != 75:                            # 75 — замок занят (штатно, prichina пусто)
+            err = (self.p.stderr.read() or '').strip().split('\n')[0][:120]
+            self.prichina = f'{self.host}: ssh/flock код {rc}' + (f' ({err})' if err else '')
+        self.p = None
+        return self
+
+    def _otpustit(self):
+        p, self.p = self.p, None
+        if p is None:
+            return
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    def __exit__(self, *a):
+        self._otpustit()
+        self.vzyat = False
+        return False
+
+
+def zamok_kruga():
+    """Замок круга выдачи: удалённый (host_zamka()), если задан, иначе локальный (как раньше)."""
+    h = host_zamka()
+    return ZamokSsh(h) if h else Zamok()
 
 
 def otkrytye(c, pvkl=None):
@@ -174,11 +269,13 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
     if not hod_tekst:      # ХОД не прочитан — не трогаем, но каждое окно — строка с причиной
         return [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: ХОД не прочитан (пусто) — выдачу не веду', hod=None, pusta=False, molch=True) for s in stroki]
     razresheno = vkl if vkl is not None else O.vydacha_vkl()
-    zam = zamok if zamok is not None else (BezZamka() if suho else Zamok())
+    zam = zamok if zamok is not None else (BezZamka() if suho else zamok_kruga())
     with zam as zm:
         if not zm.vzyat:
-            return [dict(okno='пул окон', napr='?', z=None, itog='замок заливки занят (zalivka.lock) — круг выдачи пропущен', hod=None, pusta=False)] + \
-                [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: замок заливки занят (zalivka.lock) — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
+            pr = getattr(zm, 'prichina', None)      # замок на другой машине не взялся не потому, что занят (ssh/flock) — причина строкой
+            kto = f'замок заливки недоступен ({pr})' if pr else 'замок заливки занят (zalivka.lock)'
+            return [dict(okno='пул окон', napr='?', z=None, itog=f'{kto} — круг выдачи пропущен', hod=None, pusta=False)] + \
+                [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog=f'не выдаю: {kto} — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
         zad = otkrytye(c)
