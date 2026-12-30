@@ -173,6 +173,13 @@ def test_vydacha_v_hod_nomer_iz_serediny_stroki_ne_beretsya_novaya_stroka_c2_res
     assert O.vydacha_v_hod(avtor_ne_vedushchij, 'a11', ved, t) is None      # последняя строка решает: старую не ищем
 
 
+def test_vydacha_v_hod_novaya_stroka_bez_z_sbrasyvaet_staruyu(tmp_path):
+    """r14: a5 08:00 «ВЫДАЧА a11 Z388» и c2 10:10 «ВЫДАЧА a11 (стоял 20 мин)» без Z — адрес не старый №7, а None."""
+    ved = {k: v for k, v in VED7.items()}
+    hod_tekst = '[08:00] a5 №7 → a11 · ВЫДАЧА a11: Z388\n[10:10] c2 → a11 · ВЫДАЧА a11 (стоял 20 мин): дальше по плану\n'
+    assert O.vydacha_v_hod(hod_tekst, 'a11', ved, _t(10, 20)) is None
+
+
 def test_vydacha_v_hod_starshe_4_chasov_ne_priznak(tmp_path):
     ved = {k: v for k, v in VED7.items()}
     hod_tekst = '[07:56] ВЫДАЧА a11: Z414 (из очереди направления 7, обход) — x\n'

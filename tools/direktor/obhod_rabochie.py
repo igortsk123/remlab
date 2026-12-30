@@ -1011,7 +1011,7 @@ def vydacha_v_hod(hod_tekst, kto, ved, teper, chasov=VYDACHA_HOD_CHAS):
     """Z421 (r14 п.2): направление ПОСЛЕДНЕЙ строки ХОД «ВЫДАЧА <окно>…» (имя целым словом, не старше chasov ч): «из очереди направления N» (строка обхода) или — у ручной
     строки ведущего «[ЧЧ:ММ] c2 → …: ВЫДАЧА a11 …» — направление её автора-ведущего. №K из середины текста не берём; последняя строка решает: старую не ищем. Нет — None."""
     seichas = minuta_londona(teper)
-    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])\W{0,3}Z\d')
+    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])')
     last = None
     for ln in (hod_tekst or '').splitlines():
         ln = ln.strip()
@@ -1022,6 +1022,8 @@ def vydacha_v_hod(hod_tekst, kto, ved, teper, chasov=VYDACHA_HOD_CHAS):
         if rx.search(tek):
             last = ((seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440, tek)
     if last is None or last[0] > chasov * 60:
+        return None
+    if not re.search(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])\W{0,3}Z\d', last[1]):      # r14: последняя строка без Z (итог, «стоял 20 мин») — адреса нет, и старую не ищем
         return None
     mm = re.search(r'направления\s+([1-7])\b', last[1])
     if mm:
