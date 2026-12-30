@@ -220,7 +220,7 @@ export function Empty({ icon, title, text, action }: { icon: string; title: stri
 }
 
 /** Содержимое экрана при готовом ответе: плашки, плитки, воронка + дни, таблица — или пустое состояние. */
-export function SsylkiBody({ data, f, set, reset, more }: { data: AdminUsage; f: Filters; set: (p: Partial<Filters>) => void; reset: () => void; more: () => void }) {
+export function SsylkiBody({ data, f, reset, more }: { data: AdminUsage; f: Filters; set: (p: Partial<Filters>) => void; reset: () => void; more: () => void }) {
   const mode = modeOf(data, f);
   const pName = data.partnerOptions.find((p) => p.id === f.partner)?.name;
   if (mode === "first-empty") {

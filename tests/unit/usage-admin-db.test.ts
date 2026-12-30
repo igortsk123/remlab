@@ -13,6 +13,7 @@ const P = "usga-";
 const A = P + "a", B = P + "b", T = P + "t";
 const NOW = new Date();
 const OWN = "o".repeat(40);
+const OWNER_PHONE = "79001112233", STAFF_PHONE = "79004445566";
 
 let pg: postgresT.Sql;
 let dbLock: TrialDbLock | undefined;
@@ -29,6 +30,8 @@ describe.skipIf(!URL)("использование: отчёт владельца
     process.env.DATABASE_URL = URL;
     process.env.TRIAL_OWN_KEY = OWN;
     process.env.USAGE_TZ = "Europe/London";
+    process.env.ADMIN_PHONES = `${OWNER_PHONE},${STAFF_PHONE}`;     // настоящая роль: владелец — из ADMIN_OWNER_PHONES, второй администратор — сотрудник
+    process.env.ADMIN_OWNER_PHONES = OWNER_PHONE;
     delete (globalThis as { __remlabUsage?: unknown }).__remlabUsage;
     const postgres = (await import("postgres")).default;
     pg = postgres(URL!, { max: 2, onnotice: () => undefined });
@@ -52,6 +55,8 @@ describe.skipIf(!URL)("использование: отчёт владельца
     await pg`delete from partners where id like ${P + "%"}`;
   };
   afterAll(async () => {
+    delete process.env.ADMIN_PHONES;
+    delete process.env.ADMIN_OWNER_PHONES;
     if (dbLock) await clean();
     await pg?.end();
     await dbLock?.release();
@@ -68,6 +73,8 @@ describe.skipIf(!URL)("использование: отчёт владельца
   const pub = (jid: string) => emit.usageEvent("tour.published", { jobId: jid, detail: { by: "ready" }, at: NOW });
   const open = (jid: string, sid: string, device: "mobile" | "tablet" | "desktop") => emit.usageEvent("buyer.open", { jobId: jid, sid, device, channel: "buyer", at: NOW });
   const adminCookie = () => `${session.ADMIN_COOKIE}=${session.signAdminToken(Date.now())!}`;
+  const phoneCookie = (phone: string) => `${session.ADMIN_COOKIE}=${session.signAdminToken(Date.now(), process.env, phone)!}`;
+  const ownerCookie = () => phoneCookie(OWNER_PHONE), staffCookie = () => phoneCookie(STAFF_PHONE);
   const get = (qs = "", cookie: string | null = adminCookie()) =>
     route.GET(new Request(`https://x.test/api/usage/admin${qs}`, { headers: { "x-forwarded-for": `10.8.${++n % 250}.${(n >> 8) % 250}`, ...(cookie ? { cookie } : {}) } }));
   const json = async (qs = "") => JSON.parse(await (await get(qs)).text());
@@ -163,7 +170,7 @@ describe.skipIf(!URL)("использование: отчёт владельца
   });
 
   ix("карточка ссылки: визиты по порядку, что смотрели/меняли/куда ушли, копирование; sid и IP наружу не идут; тестовую открыть можно; нет такой — 404", async () => {
-    const r = await get(`?job=${P}ja1`);
+    const r = await get(`?job=${P}ja1`, ownerCookie());          // хронологию визитов получает только владелец (Z149-s5)
     expect(r.status).toBe(200);
     const text = await r.text();
     const c = JSON.parse(text);
@@ -177,13 +184,29 @@ describe.skipIf(!URL)("использование: отчёт владельца
     expect(c.visits[1]).toMatchObject({ n: 2, device: "desktop", activeSec: null });
     expect(text).not.toContain("sid-aaa");
     expect(text).not.toMatch(/"(sid|ip|ua|userAgent)"/);
-    const test = await get(`?job=${P}jt1`);
+    const test = await get(`?job=${P}jt1`, ownerCookie());
     expect(test.status).toBe(200);
     expect((await test.json()).test).toBe(true);
     const none = await get(`?job=${P}net-takogo`);
     expect(none.status).toBe(404);
     expect(await none.json()).toEqual({ error: "not_found" });
     expect((await get(`?job=${P}ja1`, null)).status).toBe(404);   // без входа — как будто ручки нет
+  });
+
+  ix("карточка ссылки у сотрудника Админа (не владельца): свойства и числа есть, истории визитов и копирований НЕТ — режет сервер (Z149-s5)", async () => {
+    for (const cookie of [staffCookie(), adminCookie()]) {      // второй администратор и cookie без телефона (прежний вид) — оба не владельцы
+      const r = await get(`?job=${P}ja1`, cookie);
+      expect(r.status).toBe(200);
+      const text = await r.text();
+      const c = JSON.parse(text);
+      expect(c).toMatchObject({ id: P + "ja1", partner: { id: A }, published: true, visitsHidden: true, visitsTotal: 2, copiedTotal: 1 });
+      expect(c.visits).toEqual([]);
+      expect(c.copiedAt).toEqual([]);
+      expect(text).not.toContain("shop.example");               // домен магазина — из истории действий, сотруднику не отдаётся
+    }
+    const own = JSON.parse(await (await get(`?job=${P}ja1`, ownerCookie())).text());
+    expect(own.visitsHidden).toBeUndefined();
+    expect(own.visits).toHaveLength(2);
   });
 
   ix("Админ = кабинет: по одной компании числа владельца и отчёта компании совпадают (ссылки, визиты, повторные, комнаты, магазин, время, дни)", async () => {
