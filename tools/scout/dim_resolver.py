@@ -912,7 +912,15 @@ def _fingerprint_guard() -> bool:
     return False
 
 
+PRIORS_NOT_SET_MSG = 'приоры не заданы: нужен SCOUT_PRIORS_PATH=tools/scout/tests/fixtures/unit-priors-mini.json'
+
+
 def selftest() -> None:
+    # Z377 (ошибка → сразу защита, Z371): unit-priors.json — данные вне git (`--learn` из базы); без него 13 случаев «ждали …/prior» получают plaus —
+    # ложная тревога. Нет файла приоров → одна строка и rc=2 (CI/prepush задают SCOUT_PRIORS_PATH на фикстуру — для них ничего не меняется).
+    if not os.path.isfile(PRIORS_PATH):
+        print(PRIORS_NOT_SET_MSG)
+        sys.exit(2)
     cases = [
         # (mid, name, params, role, ось, ожидание_см, ожид_source)
         (114667, 'П-образный диван Босс Софт', {'Ширина': '440', 'Высота': '88'},
