@@ -286,6 +286,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
 
 
 from openai_budget import log_spend as _log_spend, allow as _budget_allow, report as spend_report  # noqa: E402
+import paid_control as _PC  # noqa: E402 — ключ партии против повторной платной отправки (Z475, рубильник duplicate_key)
 
 
 def log_spend(model, usage, n_req=1, note='', batch=False):
@@ -328,7 +329,8 @@ def ask(it: dict, key: str, model: str = MODEL, vision: bool = False) -> dict | 
 
 
 def run_sync(items: list[dict], model: str = MODEL) -> None:
-    if not _budget_allow(model, len(items) * (2 if '--vision' in sys.argv else 1), batch=False, note='enrich sync'):
+    pkey = _PC.partiya_key('enrich', model, [f'{it["mid"]}:{it["eid"]}' for it in items], 'sync' + ('+vision' if '--vision' in sys.argv else ''))
+    if not _budget_allow(model, len(items) * (2 if '--vision' in sys.argv else 1), batch=False, note='enrich sync', key=pkey):
         return
     key = _key()
     got: list[tuple[dict, dict, dict]] = []
@@ -387,12 +389,14 @@ def run_batch(items: list[dict]) -> None:
     """
     idpath = os.path.join(HERE, 'enrich-batch-id.txt')
     # ДНЕВНОЙ ЛИМИТ $ (владелец 17.08): партия = 2 запроса на товар (текст+фото) через Batch (×0.5)
-    if not _budget_allow(MODEL, 2 * len(items) if '--vision' in sys.argv else len(items), batch=True, note='enrich batch'):
+    pkey = _PC.partiya_key('enrich', MODEL, [f'{it["mid"]}:{it["eid"]}' for it in items], 'batch' + ('+vision' if '--vision' in sys.argv else ''))
+    if not _budget_allow(MODEL, 2 * len(items) if '--vision' in sys.argv else len(items), batch=True, note='enrich batch', key=pkey):
         sys.exit(3)
     if os.path.exists(idpath) and open(idpath).read().strip():
         # Иначе id незабранного пакета затираются и оплаченный результат теряется:
         # так 06.08 весь свет (2 000 карточек) остался лежать у OpenAI
         print('СТОП: предыдущий пакет не забран (enrich-batch-id.txt не пуст) — сначала --fetch')
+        _PC.forget(pkey)   # не отправляли — ключ снять
         sys.exit(1)
     key = _key()
     vision = '--vision' in sys.argv
@@ -422,6 +426,7 @@ def run_batch(items: list[dict]) -> None:
               f"за {(time.time() - t0)/60:.1f} мин", flush=True)
         if got < len(items) * 0.9:
             print('  СТОП: картинок меньше 90% — прогон вслепую не отправляю', flush=True)
+            _PC.forget(pkey)   # не отправляли — ключ снять
             sys.exit(1)
     # T2 truth-first (фикс слияния): в vision-режиме шлём ПАРУ запросов на товар — текстовый
     # (#t) и с фото (#v). Раньше слияние опиралось на УЖЕ лежащий в БД текстовый payload,

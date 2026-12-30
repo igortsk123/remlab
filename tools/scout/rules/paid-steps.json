@@ -14,6 +14,7 @@
   "improve_probe":  {"allowed": true, "kind": "image", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
   "check":          {"allowed": true, "kind": "dry_run", "owner_word": "только проверка `openai_budget.py --check`: ничего не отправляет", "cap_usd_day": null}
  },
+ "duplicate_key": {"enabled": false, "steps": ["enrich", "pack_qty", "orient"], "_why": "Z475: ключ партии (sha256 шаг|модель|extra|отсортированные id входа) для пакетных шагов — тот же вход сегодня второй раз не уйдёт (duplicate_send). ВЫКЛ: ключ не передаётся, поведение как было. Включает только директор/владелец. Риск: повтор после обрыва ПОСЛЕ первого запроса тоже блокируется до полуночи (снять — paid_control.forget(ключ))."},
  "own_gate": {
   "salad":  {"gate": "tools/scout/salad/salad_ceiling.py", "money": "tools/scout/salad/money_guard.py", "prefix": "salad/", "rule": "одна машина, предел живых машин — rules/loop5.json (владелец TG 1754/2626/6589)"},
   "clore":  {"gate": "tools/scout/clore/clore_api.py", "money": "tools/scout/clore/clore_driver.py", "prefix": "clore/", "rule": "только белый список, нет белой — одна Salad (владелец TG 6732)"},

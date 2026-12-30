@@ -294,7 +294,8 @@ def main() -> int:
           f'останется модели: {len(need_vision)}', flush=True)
     if need_vision and not dry:
         from openai_budget import allow
-        if not allow(MODEL, len(need_vision), note='pack_qty'):
+        from paid_control import partiya_key
+        if not allow(MODEL, len(need_vision), note='pack_qty', key=partiya_key('pack_qty', MODEL, [f'{it["mid"]}:{it["eid"]}' for it in need_vision])):
             print('дневной лимит не пускает — разметку по фото отложил', flush=True)
             need_vision = []
     # ПИШЕМ ПАЧКАМИ, А НЕ В КОНЦЕ. Проход по 900 карточкам — это ~45 минут сетевых вызовов;

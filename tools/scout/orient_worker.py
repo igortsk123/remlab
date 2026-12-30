@@ -57,6 +57,7 @@ from mesh_front import NONDIRECTIONAL, SEAT_ROLES, infer_seat_front  # noqa: E40
 from mesh_queue import DIRECTED, db, q  # noqa: E402
 import asset_strategy as AS  # noqa: E402 — канон переда роли и подсказок VLM
 from openai_budget import allow, log_spend, price_of  # noqa: E402 — учёт и дневной лимит платных вызовов (T-56/7)
+from paid_control import partiya_key  # noqa: E402 — ключ партии против повторной отправки (Z475, рубильник duplicate_key)
 import bed_headboard as HB  # noqa: E402 — изголовье кровати по геометрии (T-20261110-20/3)
 import korpus_pered as KP  # noqa: E402 — перед корпусной мебели по форме: дверцы, ящики, ручки (Z95 п.7, TG 5786)
 
@@ -889,7 +890,7 @@ def run(limit: int, use_vlm: bool, recheck_roles: bool = False, shadow: str | No
         return
     inf_all = json.load(open(outp))
     # дневной лимит ДО платных вызовов: верхняя граница — по запросу на меш; не влезает — без VLM (vlm_pending), не упасть
-    if use_vlm and not allow(VLM_MODEL, len(todo), note=f'orient vlm ≤{len(todo)}'):
+    if use_vlm and not allow(VLM_MODEL, len(todo), note=f'orient vlm ≤{len(todo)}', key=partiya_key('orient', VLM_MODEL, [g for _, _, g in todo], role_policy())):
         use_vlm = False
     done, overlay = {}, {}
     published = published_orient()

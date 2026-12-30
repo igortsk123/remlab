@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -86,7 +87,7 @@ def sent_today(path: str | None = None) -> set[str]:
             except Exception:  # noqa: BLE001
                 continue
             if r.get('ts', '')[:10] == today and r.get('key'):
-                out.add(r['key'])
+                out.discard(r['key']) if r.get('forget') else out.add(r['key'])
     return out
 
 
@@ -96,6 +97,23 @@ def mark_sent(key: str | None, step: str, usd: float, path: str | None = None) -
         return
     with open(path or SENT_LOG, 'a', encoding='utf-8') as f:
         f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'key': key, 'step': step, 'usd': round(usd, 6)}, ensure_ascii=False) + '\n')
+
+
+def partiya_key(step: str, model: str, ids, extra: str = '', rules: dict | None = None) -> str | None:
+    """Z475: ключ партии = шаг:sha256(шаг|модель|extra|отсортированные id входа)[:16]. Рубильник `duplicate_key.enabled` в paid-steps.json ВЫКЛ или шага нет в его `steps` —
+    None (ключ не передаётся, поведение как было). Тот же вход сегодня второй раз не пройдёт (`duplicate_send`)."""
+    cfg = (rules if rules is not None else load_rules()).get('duplicate_key') or {}
+    if not cfg.get('enabled') or step not in (cfg.get('steps') or ()):
+        return None
+    blob = '|'.join([step, model, extra, *sorted(str(i) for i in ids)])
+    return f'{step}:{hashlib.sha256(blob.encode()).hexdigest()[:16]}'
+
+
+def forget(key: str | None, path: str | None = None) -> None:
+    """Партия оборвалась ДО первого платного запроса (ключ записан при разрешении): снять ключ, повтор сегодня пройдёт. Журнал только дописывается (строка `forget`)."""
+    if key:
+        with open(path or SENT_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'key': key, 'forget': True}, ensure_ascii=False) + '\n')
 
 
 def check(step: str, plan_usd: float, *, key: str | None = None, spent_today: float = 0.0, daily_cap: float = 5.0,

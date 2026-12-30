@@ -156,3 +156,36 @@ def test_новое_платное_место_без_ворот_не_появи�
     fixed = sorted(legacy - found)
     assert not new, f'новое платное место без openai_budget.allow и без записи в реестре: {new}'
     assert not fixed, f'место уже с воротами или удалено — вычеркни из ungated_legacy: {fixed}'
+
+
+# ── Z475: ключ партии пакетных шагов за рубильником (по умолчанию ВЫКЛ — ключ не передаётся) ─────────────────────────────
+ON = {'duplicate_key': {'enabled': True, 'steps': ['enrich', 'pack_qty', 'orient']}}
+
+
+def test_рубильник_ключа_партии_выключен_и_без_него_ключа_нет():
+    assert REAL['duplicate_key']['enabled'] is False                                      # включает только директор/владелец
+    assert set(REAL['duplicate_key']['steps']) <= set(REAL['steps'])
+    assert PC.partiya_key('enrich', 'm', ['a'], rules=REAL) is None and PC.partiya_key('enrich', 'm', ['a'], rules={}) is None
+    assert PC.partiya_key('judge', 'm', ['a'], rules=ON) is None                          # шаг не из списка — как раньше
+
+
+def test_ключ_партии_зависит_от_входа_а_не_от_порядка():
+    k = PC.partiya_key('enrich', 'm', ['b', 'a'], 'batch', rules=ON)
+    assert k == PC.partiya_key('enrich', 'm', ['a', 'b'], 'batch', rules=ON) and k.startswith('enrich:')
+    assert len({k, PC.partiya_key('enrich', 'm', ['a'], 'batch', rules=ON), PC.partiya_key('enrich', 'x', ['a', 'b'], 'batch', rules=ON),
+                PC.partiya_key('enrich', 'm', ['a', 'b'], 'sync', rules=ON)}) == 4
+
+
+def test_повтор_той_же_партии_отказ_а_после_forget_проходит(gate):
+    k = PC.partiya_key('enrich', 'gpt-5-mini', ['1:a', '2:b'], 'batch', rules=ON)
+    assert OB.allow('gpt-5-mini', 2, batch=True, note='enrich batch', key=k) is True
+    assert OB.allow('gpt-5-mini', 2, batch=True, note='enrich batch', key=k) is False     # повтор того же входа — второй раз не платим
+    assert [b['reason'] for b in blocked(gate[0])] == ['duplicate_send']
+    PC.forget(k)                                                                          # оборвалось до отправки — ключ снят
+    assert OB.allow('gpt-5-mini', 2, batch=True, note='enrich batch', key=k) is True
+
+
+def test_пакетные_шаги_передают_key_в_allow():
+    for rel in ('enrich.py', 'pack_qty.py', 'orient_worker.py'):
+        lines = [ln for ln in _src(rel).splitlines() if re.search(r'(?<![A-Za-z_])_?(budget_)?allow\(', ln) and 'def ' not in ln and 'import' not in ln]
+        assert lines and all('key=' in ln for ln in lines), (rel, lines)
