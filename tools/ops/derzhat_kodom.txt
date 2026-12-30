@@ -226,3 +226,4 @@ T-20261229-z187	tools/scout/z187_pravila.py: входы products-dims.csv (об�
 T-20261227-razmery-tipy	tools/scout/z187_pravila.py: narushiteli.csv (обязателен: нет — FileNotFoundError); только чтение
 T-20261229-z185	tools/scout/z187_pravila.py: z185-izmeneniya.tsv (нет файла — пропускается, список пуст); только чтение
 T-20261229-z188	tools/scout/z187_pravila.py: z188-problemnye.tsv (нет файла — пропускается, список пуст); только чтение
+T-20261230-sverka	tools/ops/tests/test_pustaya_ochered.py: папка сверок ведущих (Z436 r14, obhod_rabochie pustaya_ochered)
