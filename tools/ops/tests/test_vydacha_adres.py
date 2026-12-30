@@ -212,11 +212,28 @@ def test_a1_svoya_stroka_c1_n4_slabyj_priznak_a_hod_i_reestr_3_spor_ne_vydaem(tm
     assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and 'своя строка №4' in rows[0]['itog'] and not calls
 
 
-def test_a1_svoya_stroka_i_reestr_soglasny_4_vydana(tmp_path):
+def test_svoya_stroka_v_soglasie_ne_schitaetsya_odin_reestr_plyus_svoya_ne_vydaem(tmp_path):
+    """r14: своя строка и hod разбирают одну строку ХОД — двойной счёт; своя строка только противоречит, согласием не служит."""
     c = _q(tmp_path)
     Q.dobavit(c, 'Z420', 4, kto='c1', prioritet=1, teper=_t(10, 0))
-    rows, _ = krug(c, okno_s('algor', 'work:remlab-a1', napr_reestr='4'), hod_tekst=HOD_A1)
-    assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z420' and rows[0]['napr'] == '4'
+    rows, calls = krug(c, okno_s('algor', 'work:remlab-a1', napr_reestr='4'), hod_tekst=HOD_A1)
+    assert rows[0]['itog'].startswith('не выдаю: направление окна определено слабым признаком') and not calls
+
+
+def test_a8_prislal_priemku_c1_n4_pustaya_istoriya_ne_poluchaet_ochered_4(tmp_path):
+    """r14 п.новый: «a8 → c1 №4, …» (приёмка у c1) → hod=№4 и «своя строка» №4 раньше давали «слабые согласны» — окно №3/№7 получало очередь №4."""
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z420', 4, kto='c1', prioritet=1, teper=_t(10, 0))
+    hod_tekst = '[10:05] a8 → c1 №4, директору · сдал приёмку\n'
+    rows, calls = krug(c, okno_s('algor', 'work:remlab-a8'), hod={'a8': '4'}, hod_tekst=hod_tekst)
+    assert rows[0]['itog'].startswith('не выдаю: направление окна определено слабым признаком') and rows[0]['napr'] == '4' and not calls
+
+
+def test_vydacha_v_hod_tolko_stroka_s_z_itogovaya_stroka_vedushchego_ne_adres(tmp_path):
+    ved = {k: v for k, v in VED7.items()}
+    t = _t(10, 20)
+    assert O.vydacha_v_hod('[10:10] r13 №1 · ВЫДАЧА a4 итог: 3 шт\n', 'a4', ved, t) is None
+    assert O.vydacha_v_hod('[10:10] r13 №1 → a4 · ВЫДАЧА a4: Z420 принять\n', 'a4', ved, t) == '1'
 
 
 def test_svoya_stroka_hod_tolko_yavnaya_para_vedushchij_nomer(tmp_path):

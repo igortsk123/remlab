@@ -1011,7 +1011,7 @@ def vydacha_v_hod(hod_tekst, kto, ved, teper, chasov=VYDACHA_HOD_CHAS):
     """Z421 (r14 п.2): направление ПОСЛЕДНЕЙ строки ХОД «ВЫДАЧА <окно>…» (имя целым словом, не старше chasov ч): «из очереди направления N» (строка обхода) или — у ручной
     строки ведущего «[ЧЧ:ММ] c2 → …: ВЫДАЧА a11 …» — направление её автора-ведущего. №K из середины текста не берём; последняя строка решает: старую не ищем. Нет — None."""
     seichas = minuta_londona(teper)
-    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])')
+    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])\W{0,3}Z\d')
     last = None
     for ln in (hod_tekst or '').splitlines():
         ln = ln.strip()
@@ -1080,17 +1080,18 @@ def napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q):
     hn = str((hod or {}).get(kto) or '')
     if hn in v:
         sl['ХОД'] = hn
-    sv = svoya_stroka_hod(hod_tekst, kto, v)
-    if sv:
-        sl['своя строка'] = sv
+    sv = svoya_stroka_hod(hod_tekst, kto, v)      # та же строка уже в hod: в согласие НЕ считаем, только как противоречие
     rn = str(s.get('napravlenie') or '')
     if rn in v:
         sl['реестр'] = rn
     if not sl:
         return None, 'net', ''
+    spor = dict(sl)
+    if sv:
+        spor['своя строка'] = sv
     raznye = sorted(set(sl.values()))
-    if len(raznye) > 1:
-        return None, 'spor', 'слабые признаки спорят: ' + ', '.join(f'{k} №{x}' for k, x in sl.items())
+    if len(set(spor.values())) > 1:
+        return None, 'spor', 'слабые признаки спорят: ' + ', '.join(f'{k} №{x}' for k, x in spor.items())
     if len(sl) >= 2:
         return raznye[0], 'слабые согласны', ', '.join(f'{k} №{x}' for k, x in sl.items())
     return raznye[0], 'slabyj', ', '.join(f'{k} №{x}' for k, x in sl.items())
