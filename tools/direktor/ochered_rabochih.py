@@ -462,7 +462,7 @@ def main(argv=None):
             print('номер не резервируется: сразу клади задачу — ochered-rabochih dobavit ' + r['z'] + ' N …')
         elif kom == 'zapas':
             for n, d in zapas(c).items():
-                print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (не повод придумывать работу)' if d['nizhe_celi'] else ''))
+                print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (работу не придумываем; но при направлении < 100 % и пустой очереди обход сам просит ведущего положить пункты сверки — Z436)' if d['nizhe_celi'] else ''))
         elif kom == 'osvobodit':
             osvobodit(c, a[0], kto, ' '.join(a[1:]))
             print(f'{a[0]}: освобождена — снова готова')
