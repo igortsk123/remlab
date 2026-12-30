@@ -272,10 +272,10 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def zarezervirovano(n):      # свои свободные окна n нужны самому n, пока у него нехватка
         return nuzhno[n]['min'] + nuzhno[n]['dob'] if zhdut(n) else 0
 
-    def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False):
+    def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None):
         """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3).
         chuzhoe — ведущий разрешил исполнителя из другого направления (s7): без этого окно с другим родным направлением задачу не получает."""
-        sv = [o for o in svobodno if not ne or kto_norm(o['kto']) != ne]
+        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) != ne) and (not tolko_okno or kto_norm(o['kto']) == tolko_okno)]      # s25: «для aN» — только окну aN
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
@@ -301,7 +301,11 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
 
     def vydat(n, raund):
         for i, zz in enumerate(ostalos[n]):      # первая задача, которую есть кому дать (приёмку своей сдачи окно не получает)
-            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3)      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего
+            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3, tolko_okno=zz.get('tolko_okno'))      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего
+            if w is None and zz.get('tolko_okno'):      # Z180-ochered-s25: адресат занят/ведущий/не в списке — задача остаётся готовой, чужому окну не отдаём
+                if not any(x[0] == zz['z'] for x in otkazy):
+                    otkazy.append((zz['z'], f'для {zz["tolko_okno"]}, ждёт адресата'))
+                continue
             if w is not None and w[0]['napr'] is not None and w[0]['napr'] != n and napr_str(n) in set((konf or {}).get('vneshnee_s_fajlami') or ()) and not fajly_zadachi(zz):
                 otkazy.append((zz['z'], f'направление {n}: чужому окну — только с отметкой «файлы: …» (пересечение не проверить) — не отдаю'))      # s23: №3 после проверки совместимости файлов
                 continue

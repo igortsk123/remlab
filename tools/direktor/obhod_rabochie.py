@@ -1433,14 +1433,17 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
         vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
         gotovye = [r for r in Q.spisok(c, napr=napr) if r['sost'] in ('gotova', 'vozvrashchena')]
         bany = zapret_pary(sost, s['mashina'], s['okno'], teper)
-        dostupnye = [r for r in gotovye if r['z'] not in bany]
+        chuzhie = {r['z']: a for r in gotovye for a in [Q.chuzhoj_adres(c, r, kto)] if a}      # Z180-ochered-s25: «для aN» — чужому окну не выдаём
+        dostupnye = [r for r in gotovye if r['z'] not in bany and r['z'] not in chuzhie]
+        zhdut_ad = ', '.join(f'для {a}, ждёт адресата: {z}' for z, a in list(chuzhie.items())[:4])
         if not vkl_n:
             row['z'] = dostupnye[0]['z'] if dostupnye else None
             row['pusta'] = not gotovye
-            row['itog'] = ('сухо: выдал бы ' + dostupnye[0]['z']) if dostupnye else (f'сухо: очередь направления {napr} пуста' if not gotovye else 'сухо: все готовые в запрете пары (недоставка < 15 мин назад)')
+            row['itog'] = ('сухо: выдал бы ' + dostupnye[0]['z']) if dostupnye else (f'сухо: очередь направления {napr} пуста' if not gotovye else (f'сухо: не выдал бы — {zhdut_ad}' if chuzhie and not bany else 'сухо: все готовые в запрете пары или ждут адресата (недоставка < 15 мин назад)'))
             continue
-        if bany and gotovye and not dostupnye:
-            row['itog'] = 'не выдаю: все готовые задачи направления в запрете пары окно+Z (недоставка < 15 мин назад)'
+        if gotovye and not dostupnye:
+            chasti = ([zhdut_ad] if chuzhie else []) + (['все готовые задачи направления в запрете пары окно+Z (недоставка < 15 мин назад)'] if bany else [])
+            row['itog'] = 'не выдаю: ' + ' · '.join(chasti)
             row['molch'] = True
             continue
         try:

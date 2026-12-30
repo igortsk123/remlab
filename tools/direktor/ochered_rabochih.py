@@ -236,6 +236,15 @@ def _adres_snyat(c, z, adres):
     return False
 
 
+def chuzhoj_adres(c, r, kto):
+    """Z180-ochered-s25: «для aN» в начале текста задачи r и N ≠ kto, адрес ещё действует (адресат её не освобождал, не снята) → 'aN' (чужому окну задачу не отдаём); иначе None.
+    Один источник правила для vzyat, vzyat_z, пула (otkrytye) и круга выдачи."""
+    adres = adresat_zadachi(r['tekst'])      # r — dict или sqlite3.Row
+    if adres and adres != kto_norm(kto) and not _adres_snyat(c, r['z'], adres):
+        return adres
+    return None
+
+
 def _petlya_pauza(c, kto, t):
     """→ (секунд паузы, последняя освобождённая Z): паузa PETLYA_PAUZA_MIN мин после ПЕРВОЙ же тройки освобождений окном kto в пределах PETLYA_OKNO_S сек; 0 — паузы нет.
     Считаются только освобождения самим окном (kto=окно); освобождения обходом и директором (kto=obhod/…) окно не штрафуют."""
@@ -274,8 +283,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
                     return False
                 if x['z'] in sama:
                     return False
-                adres = adresat_zadachi(x['tekst'])      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес
-                return not (adres and adres != kto and not _adres_snyat(c, x['z'], adres))
+                return not chuzhoj_adres(c, x, kto)      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес (s25: то же правило в vzyat_z, пуле и круге выдачи)
             r = next((x for x in kand if mozhno(x)), None)
             if not r:
                 return None
@@ -314,6 +322,8 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
             return None
         if avtor_priemki(c, r['z']) == kto:
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
+        if chuzhoj_adres(c, r, kto):
+            return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
         _predel_vzyatyh(c, kto, r['z'])
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
