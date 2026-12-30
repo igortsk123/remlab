@@ -72,6 +72,13 @@
       "prichina": "ждёт выкладки на прод по кнопке владельца — Z134/Z130/Z120: имена уже в docker-compose.yml прода (пустые, функции выключены), в запущенном app прода их ещё нет (снимок до выкладки); снять после выкладки и нового снимка прода",
       "s": "2026-12-26",
       "do": "2027-01-02"
+    },
+    {
+      "spisok": "tolko_test",
+      "imena": ["ADMIN_OWNER_PHONES", "LK_CONTACT_EMAIL", "PARTNER_TOUR_DAYS", "PUBLIC_SITE_URL", "RUAPI_HOSTS", "TRIAL_WAIT_CAP_MIN", "TRIAL_WORKER_INSTANCE_SEC", "USAGE_BUYER_TRACK", "USAGE_DAILY_DAYS", "USAGE_EVENTS_DAYS", "USAGE_TZ"],
+      "prichina": "имена уже в docker-compose.yml прода (86b08fb9b), в запущенном app прода их нет до выкладки; снять после кнопки владельца и нового снимка env прода (sudo-snimok-env-prod.sh)",
+      "s": "2026-12-30",
+      "do": "2027-01-06"
     }
   ],
   "prichiny": {

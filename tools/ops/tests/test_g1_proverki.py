@@ -834,3 +834,26 @@ def test_imena_kabineta_na_prode_tozhe_est_bez_krasnogo():
     both = "".join(f"{x}=\n" for x in KABINET)               # когда кабинет выложат на прод — «только на стенде» не срабатывает
     ok, t = G.sverit_env(G.imena(ENV_PROD + both), G.imena(ENV_TEST + both), ISKL, now=_utc("2026-12-29"))
     assert ok, t
+
+
+def test_vremennoe_11_imen_compose_30_12_zeleno_do_sroka_krasno_posle():
+    """30.12 (Z177-n87): лист Г1 поставил новый compose стенда; 11 имён уже в compose прода и стенда, в запущенном app прода их нет до выкладки.
+    Строка точная (только эти имена), в ОБОИХ compose, окно ≤ недели; до срока зелёно, после — красно; чужое новое имя не прячет."""
+    import datetime
+
+    e = next(x for x in ISKL["vremennye"] if "USAGE_TZ" in x["imena"])
+    NUZHNY = {"ADMIN_OWNER_PHONES", "LK_CONTACT_EMAIL", "PARTNER_TOUR_DAYS", "PUBLIC_SITE_URL", "RUAPI_HOSTS", "TRIAL_WAIT_CAP_MIN",
+              "TRIAL_WORKER_INSTANCE_SEC", "USAGE_BUYER_TRACK", "USAGE_DAILY_DAYS", "USAGE_EVENTS_DAYS", "USAGE_TZ"}
+    assert set(e["imena"]) == NUZHNY and len(e["imena"]) == len(NUZHNY) and e["spisok"] == "tolko_test"
+    assert (datetime.date.fromisoformat(e["do"]) - datetime.date.fromisoformat(e["s"])).days <= G.VREMENNOE_MAKS_DNEJ
+    for compose in (TE.parents[1] / "docker-compose.yml", TE / "compose.yml"):
+        c = compose.read_text(encoding="utf-8")
+        for x in e["imena"]:
+            assert re.search(rf"^\s*- {x}=", c, re.M), f"{compose.name}: {x} нет"
+    stend = ENV_TEST + "".join(f"{x}=\n" for x in e["imena"])
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc(e["s"]))
+    assert ok and "ВРЕМЕННО допущено до 2027-01-06" in t, t
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2027-01-07"))
+    assert not ok and "срок временного исключения вышел" in t, t
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend + "USAGE_NOVOE=\n"), ISKL, now=_utc(e["s"]))
+    assert not ok and "USAGE_NOVOE" in t
