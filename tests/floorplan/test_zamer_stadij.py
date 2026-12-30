@@ -16,8 +16,13 @@ import worker as wk  # noqa: E402
 import conveyor as cv  # noqa: E402
 
 
-def _lines(p):
+def _raw(p):
     return [json.loads(x) for x in (Path(p) / z.FILE).read_text(encoding='utf-8').splitlines()]
+
+
+def _lines(p):
+    """Только ЗАКРЫТЫЕ строки (строки-«начала» с konec=null — отдельно, `_raw`)."""
+    return [r for r in _raw(p) if r.get('konec') is not None]
 
 
 def test_zapisat_appends_one_line_per_call_with_seconds(tmp_path):
@@ -124,6 +129,7 @@ def test_svod_groups_and_shares(tmp_path):
     assert s['stroki'][('konveyer', 'bundle-1-v1')] == 100.0
     assert s['stroki'][('shagi', 'agent')] == 150.5
     assert ('shagi', 'faza') not in s['stroki'] and ('shagi', 'ok') not in s['stroki']      # не шаги: подпись фазы и булево
+    assert ('shagi', 'vsego_processa') not in s['stroki'] and 'vsego_processa' not in z.tablica(s)     # З1: итог процесса — не шаг
     t = z.tablica(s)
     assert 'labels' in t and '40 %' in t and 'bundle-1-v1' in t and '20 %' in t
     assert t.index('labels') < t.index('walls')                               # внутри группы — по убыванию секунд
@@ -159,7 +165,8 @@ def test_old_job_falls_back_to_worker_journal(tmp_path):
     zh.write_text('2026-12-30 08:05:00 conveyor J9: итог: complete=True, время {"living_s": 41.5, "bedrooms_s": 7.0, "fon_s": 60.0, "total_s": 300.0}\n'
                   '2026-12-30 08:09:00 conveyor J1: итог: complete=True, время {"living_s": 11.5, "total_s": 99.0}\n', encoding='utf-8')   # чужое задание — ПОСЛЕ своего
     s = z.svod(str(d), zhurnal=str(zh))
-    assert s['stroki'][('zhurnal', 'living_s')] == 41.5 and s['stroki'][('zhurnal', 'total_s')] == 300.0     # своё задание, не чужое J1
+    assert s['stroki'][('zhurnal', 'living_s')] == 41.5                       # своё задание, не чужое J1
+    assert ('zhurnal', 'total_s') not in s['stroki'] and s['obshchee'] == 300.0   # З1: total_s — итог (идёт в «всего»), не строка среди слагаемых
 
 
 def test_api_stages_start_to_start(tmp_path):
@@ -187,3 +194,215 @@ def test_main_prints_table_and_median_and_json(tmp_path, capsys):
     j = json.loads(capsys.readouterr().out)
     assert j[0]['obshchee'] == 500.0 and j[0]['stroki']['stage:labels'] == 200.0
     assert z.main([str(tmp_path / 'net')]) == 2
+
+
+# ── Z183-zamer, цикл 1 (правки по просмотру a4) ─────────────────────────────────────────────────────────────────────────
+
+def test_z1_vsego_processa_and_total_are_not_steps(tmp_path):
+    d = tmp_path / 'J1' / 'a1-101500'
+    d.mkdir(parents=True)
+    (d / 'pipeline.log').write_text('[try_etazhi] время шагов: {"agent": 50.0, "vsego_processa": 190.0, "total_s": 5.0, "faza": "x"}\n', encoding='utf-8')
+    assert z.chitat_shagi(str(tmp_path / 'J1')) == {'agent': 50.0}
+
+
+def _popytka(root, name, intervals, jid='J1'):
+    d = root / jid / name
+    d.mkdir(parents=True, exist_ok=True)
+    for st, a, b in intervals:
+        z.zapisat(d, st, a, b)
+    return d
+
+
+def test_z2_total_is_sum_over_attempts_without_pauses(tmp_path):
+    _popytka(tmp_path, 'a1-100000', [('stage:raster', 1000.0, 1100.0), ('stage:labels', 1100.0, 1300.0)])        # 300 с
+    _popytka(tmp_path, 'a2-110000', [('stage:raster', 5000.0, 5100.0), ('stage:walls', 5100.0, 5200.0)])         # 200 с, пауза между попытками 3700 с
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['obshchee'] == 500.0 and s['pauza_popytok'] == 3700.0
+    t = z.tablica(s)
+    assert 'пауза между попытками 3700 с — не считается' in t
+
+
+def test_z2_human_pause_between_phases_in_one_folder_is_not_counted(tmp_path):
+    _popytka(tmp_path, 'a1-100000', [('stage:raster', 1000.0, 1100.0), ('stage:labels', 1100.0, 1300.0),            # фаза komnaty: 300 с
+                                       ('stage:raster', 2500.0, 2550.0), ('stage:walls', 2550.0, 2600.0)])         # build через 1200 с «Далее»: 100 с
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['obshchee'] == 400.0 and s['pauza_faz'] == 1200.0
+    assert 'пауза между фазами 1200 с — не считается' in z.tablica(s)
+    assert '50 %' in z.tablica(s)                                                 # labels 200 с — половина от 400 с, а не 12 % от 1600
+
+
+def test_z2_short_gap_below_threshold_is_work(tmp_path):
+    _popytka(tmp_path, 'a1-100000', [('stage:raster', 1000.0, 1100.0), ('stage:walls', 1219.0, 1300.0)])
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['pauza_faz'] == 0.0 and s['obshchee'] == 300.0                       # разрыв 119 с < порога — ещё работа (чтение/ожидание внутри фазы)
+
+
+def test_z2_share_uses_cleaned_total(tmp_path):
+    _popytka(tmp_path, 'a1-100000', [('stage:labels', 1000.0, 1100.0), ('stage:labels', 9000.0, 9100.0)])
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['obshchee'] == 200.0 and '100 %' in z.tablica(s)
+
+
+def test_z4_boundary_is_stage_file_mtime_not_time_of_noticing(tmp_path):
+    hb = wk.Heartbeat(SimpleNamespace(), {'id': 'J1', 'attempt': 1, 'leaseToken': 't'}, tmp_path)
+    assert abs(hb.zamer_moment() - __import__('time').time()) < 1.0               # первая стадия / нет файла — сейчас
+    hb.zamer_stage('raster', now=100.0)
+    assert abs(hb.zamer_moment() - __import__('time').time()) < 1.0               # файла stage нет — запасной путь time.time()
+    (tmp_path / 'stage').write_text('labels')
+    os.utime(tmp_path / 'stage', (150.0, 150.0))
+    assert hb.zamer_moment() == 150.0                                             # mtime файла
+    os.utime(tmp_path / 'stage', (50.0, 50.0))
+    assert hb.zamer_moment() == 100.0                                             # след прошлой фазы старше начала стадии → не раньше начала
+    os.utime(tmp_path / 'stage', (4102444800.0, 4102444800.0))
+    assert hb.zamer_moment() <= __import__('time').time() + 0.01                  # будущее (часы) → не позже «сейчас»
+
+
+def test_z4_slow_beat_does_not_shift_the_boundary(tmp_path):
+    """beat() завис (сеть): цикл заметил смену стадии позже — граница всё равно по mtime файла, а не по моменту замечания."""
+    import threading
+    import time
+
+    class Api:
+        n = 0
+
+        def call(self, *a, **k):
+            Api.n += 1
+            time.sleep(0.5)                                                       # зависший heartbeat
+            return 200, {'ok': True}
+    c = wk.Cfg(**{'heartbeat_s': 5.0, 'heartbeat_retry_s': 0.05, 'heartbeat_http_s': 1.0, 'stage_poll_s': 0.01})
+    w = SimpleNamespace(api=Api(), cfg=c, spent=lambda wd: 0.0)
+    (tmp_path / 'stage').write_text('raster')
+    hb = wk.Heartbeat(w, {'id': 'J1', 'attempt': 1, 'leaseToken': 't'}, tmp_path)
+    hb.start()
+    time.sleep(0.2)                                                               # первый beat (0,5 с) ещё идёт
+    (tmp_path / 'stage').write_text('labels')
+    m = os.stat(tmp_path / 'stage').st_mtime
+    time.sleep(0.6)
+    hb.stop_ev.set()
+    hb.join(3)
+    r = {x['stadiya']: x for x in _lines(tmp_path)}
+    assert abs(r['stage:raster']['konec'] - m) < 0.03, (r['stage:raster']['konec'], m)       # цикл заметил бы только через ~0,3 с
+    assert r['stage:labels']['nachalo'] == r['stage:raster']['konec']
+
+
+def test_z3_conveyor_stage_writes_line_even_if_run_child_raises(tmp_path):
+    class W:
+        def run_child(self, *a, **k):
+            raise RuntimeError('взорвалось')
+    c = cv.Conveyor.__new__(cv.Conveyor)
+    c.w, c.wd, c.hb, c.stopped = W(), tmp_path, None, None
+    c._env = lambda: {}
+    try:
+        c._stage('living', ['x'], 60.0)
+        raise AssertionError('исключение должно дойти до вызывающего')
+    except RuntimeError:
+        pass
+    r = _lines(tmp_path)[0]
+    assert r['stadiya'] == 'konveyer:living' and r['prichina'] == 'isklyuchenie'
+
+
+def _oblast_worker(tmp_path, run_child):
+    class Api:
+        def call(self, method, path, headers=None, read_max=None, stream_to=None, max_bytes=None, **k):
+            if path.endswith('/oblast'):
+                return 200, {'plan': {}}
+            stream_to.write_text('{}', encoding='utf-8')
+            return 200, {}
+    oc = SimpleNamespace(najti_osnovu=lambda base, jid: tmp_path, podgotovit=lambda *a, **k: None, CHILD_CMD=['x'], ITOG='itog.json',
+                         srok_dochernego_s=lambda p: 5.0, W=SimpleNamespace(pravila=lambda: None))
+    w = wk.Worker.__new__(wk.Worker)
+    w.api, w.cfg, w.run_child = Api(), SimpleNamespace(base=tmp_path, stage_cmds={}), run_child
+    wd = tmp_path / 'o1-abcdef-101500'
+    wd.mkdir()
+    return w, oc, wd
+
+
+def test_z3_ramka_writes_one_konveyer_line(tmp_path):
+    w, oc, wd = _oblast_worker(tmp_path, lambda *a, **k: (0, None))
+    w._oblast(oc, {'id': 'R1'}, wd, {}, 'J1', 1, {'oblasti': []}, None)
+    r = _lines(wd)
+    assert [x['stadiya'] for x in r] == ['konveyer:ramka'] and r[0]['rc'] == 0 and r[0]['sek'] >= 0
+
+
+def test_z3_ramka_line_written_when_run_child_raises(tmp_path):
+    def boom(*a, **k):
+        raise RuntimeError('x')
+    w, oc, wd = _oblast_worker(tmp_path, boom)
+    try:
+        w._oblast(oc, {'id': 'R1'}, wd, {}, 'J1', 1, {'oblasti': []}, None)
+    except RuntimeError:
+        pass
+    assert [x['stadiya'] for x in _lines(wd)] == ['konveyer:ramka'] and _lines(wd)[0]['prichina'] == 'isklyuchenie'
+
+
+def test_z5_start_line_written_at_once_and_open_stage_is_counted(tmp_path):
+    (tmp_path / 'J1' / 'a1-100000').mkdir(parents=True)
+    hb = wk.Heartbeat(SimpleNamespace(), {'id': 'J1', 'attempt': 1, 'leaseToken': 't'}, tmp_path / 'J1' / 'a1-100000')
+    hb.zamer_stage('raster', now=1000.0)
+    hb.zamer_stage('labels', now=1100.0)                                          # воркер убит здесь: закрывающей строки у labels нет
+    raw = _raw(hb.wd)
+    assert raw[-1]['stadiya'] == 'stage:labels' and raw[-1]['konec'] is None and raw[-1]['nachalo'] == 1100.0
+    os.utime(hb.wd / z.FILE, (1400.0, 1400.0))                                    # последняя отметка папки
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['stroki'][('stage', 'raster')] == 100.0 and s['stroki'][('stage', 'labels')] == 300.0     # идёт/оборвана — до последней метки папки
+    assert [n for n, _ in s['otkrytye']] == ['stage:labels']
+    assert '⚠ не закрыта: stage:labels' in z.tablica(s)
+
+
+def test_z5_conveyor_writes_start_line_before_the_process_runs(tmp_path):
+    seen = {}
+
+    class W:
+        def run_child(self, *a, **k):
+            seen['raw'] = _raw(tmp_path)                                          # воркер мог бы умереть здесь
+            return 0, None
+    c = cv.Conveyor.__new__(cv.Conveyor)
+    c.w, c.wd, c.hb, c.stopped = W(), tmp_path, None, None
+    c._env = lambda: {}
+    c._stage('bundle-1-v1', ['x'], 60.0)
+    assert [(r['stadiya'], r['konec']) for r in seen['raw']] == [('konveyer:bundle-1-v1', None)]
+    assert [r['stadiya'] for r in _lines(tmp_path)] == ['konveyer:bundle-1-v1']
+
+
+def test_z5_closed_stage_is_not_counted_twice(tmp_path):
+    d = tmp_path / 'J1' / 'a1-100000'
+    d.mkdir(parents=True)
+    hb = wk.Heartbeat(SimpleNamespace(), {'id': 'J1', 'attempt': 1, 'leaseToken': 't'}, d)
+    hb.zamer_stage('raster', now=1000.0)
+    hb.zamer_stage('labels', now=1100.0)
+    hb.zamer_stage(None, now=1250.0)
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['stroki'][('stage', 'labels')] == 150.0 and s['otkrytye'] == []
+    assert '⚠' not in z.tablica(s)
+
+
+def test_z6_attempt_folder_with_journal_gives_message(tmp_path, capsys):
+    d = tmp_path / 'J1' / 'a1-101500'
+    d.mkdir(parents=True)
+    zh = tmp_path / 'w.log'
+    zh.write_text('x\n', encoding='utf-8')
+    assert z.main([str(d), '--zhurnal', str(zh)]) == 2
+    assert 'папка ПОПЫТКИ' in capsys.readouterr().err
+    assert z.main([str(d)]) == 0                                                  # без журнала папка попытки читается как есть
+
+
+def test_z7_bad_api_json_is_clear_error_not_traceback(tmp_path, capsys):
+    d = tmp_path / 'J1'
+    d.mkdir()
+    api = tmp_path / 'bad.json'
+    api.write_text('{не json', encoding='utf-8')
+    assert z.main([str(d), '--api', str(api)]) == 2
+    assert '--api' in capsys.readouterr().err
+
+
+def test_z7_only_attempt_subfolders_are_read(tmp_path):
+    d = _popytka(tmp_path, 'a1-100000', [('stage:labels', 0.0, 10.0)])
+    (d / 'pipeline.log').write_text('[try_etazhi] время шагов: {"agent": 5.0}\n', encoding='utf-8')
+    kopiya = tmp_path / 'J1' / 'kopiya-trace'
+    kopiya.mkdir()
+    (kopiya / 'pipeline.log').write_text('[try_etazhi] время шагов: {"agent": 5.0}\n', encoding='utf-8')
+    z.zapisat(kopiya, 'stage:labels', 0.0, 999.0)
+    s = z.svod(str(tmp_path / 'J1'))
+    assert s['stroki'][('shagi', 'agent')] == 5.0 and s['stroki'][('stage', 'labels')] == 10.0       # копия — не считается
+    _popytka(tmp_path, 'r1-abcdef-101500', [('konveyer:pipeline', 20.0, 30.0)])                      # пересборка — считается
+    assert z.svod(str(tmp_path / 'J1'))['stroki'][('konveyer', 'pipeline')] == 10.0

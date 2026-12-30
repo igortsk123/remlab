@@ -478,7 +478,7 @@ class Heartbeat(threading.Thread):
         while not self.stop_ev.is_set() and not self.lost.is_set():
             self.ask_once()
             s = (self.stage(), json.dumps(self.progress(), sort_keys=True))   # смена хода по комнатам — тоже удар сразу
-            self.zamer_stage(s[0])
+            self.zamer_stage(s[0], now=self.zamer_moment())
             gap = self.w.cfg.heartbeat_s if last_ok else min(self.w.cfg.heartbeat_s, self.w.cfg.heartbeat_retry_s)   # не прошёл — повтор скорее, пока аренда жива
             if s != last_s or time.time() - last_t >= gap:
                 last_ok = self.beat()
@@ -493,7 +493,21 @@ class Heartbeat(threading.Thread):
         now = time.time() if now is None else now
         if self.zamer_cur is not None:
             zamer_stadij.zapisat(self.wd, f'stage:{self.zamer_cur}', self.zamer_t0, now)
+        if cur is not None:
+            zamer_stadij.zapisat_nachalo(self.wd, f'stage:{cur}', now)        # «начало» сразу: воркер убит посреди стадии — стадия не пропадёт (читатель считает её открытой)
         self.zamer_cur, self.zamer_t0 = cur, now
+
+    def zamer_moment(self) -> float:
+        """Z183-zamer, цикл 1 (З4): когда стадия СМЕНИЛАСЬ — mtime файла `<папка>/stage` (пишет сам шаг), а не «когда цикл заметил»: `beat()` синхронный, при зависшей сети граница съехала бы
+        на десятки секунд. Нет файла / mtime старше начала текущей стадии (след прошлой фазы в той же папке) / первая стадия — берётся сейчас; не позже «сейчас»."""
+        t = time.time()
+        if self.zamer_cur is None:
+            return t
+        try:
+            m = os.stat(self.wd / 'stage').st_mtime
+        except OSError:
+            return t
+        return min(max(m, self.zamer_t0), t)
 
 
 class Worker:
@@ -1560,7 +1574,11 @@ class Worker:
             return ('fail', 'sbor', False, 'нет рабочей папки исходного листа на этой машине (чистится по сроку или задание считала другая машина)')
         oc.podgotovit(wd, jid, nomer, ob['oblasti'], inp, bundle_baza, wd_baza)
         cmd = (self.cfg.stage_cmds or {}).get('oblast') or oc.CHILD_CMD
-        rc, why = self.run_child([*cmd, str(wd)], wd / 'pipeline.log', oc.srok_dochernego_s(oc.W.pravila()), hb)
+        t_zamer, rc, why = time.time(), None, 'isklyuchenie'
+        try:
+            rc, why = self.run_child([*cmd, str(wd)], wd / 'pipeline.log', oc.srok_dochernego_s(oc.W.pravila()), hb)
+        finally:                                          # Z183-zamer цикл 1 (З3): «правка рамкой» идёт мимо conveyor._stage — одна строка konveyer:ramka вокруг дочернего процесса
+            zamer_stadij.zapisat(wd, 'konveyer:ramka', t_zamer, rc=rc, prichina=why)
         if why == 'lost':
             return ('lost',)
         if why == 'stop':

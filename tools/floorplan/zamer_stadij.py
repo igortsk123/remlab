@@ -11,13 +11,20 @@
   • `shagi`    — секунды шагов чтения плана (подписи, таблица, агент, толщина, проёмы…) из строки `[try_etazhi] время шагов: {…}` в `pipeline.log` (были и раньше; ВЛОЖЕНЫ в stage);
   • `zhurnal`  — старые задания без `zamer.jsonl`: строка `conveyor <id>: итог: …, время {…}` из ЖУРНАЛА ВОРКЕРА (`--zhurnal`) — living_s, bedrooms_s, v1_s, fon_s, total_s;
   • `server`   — ответ `GET /api/trial/<id>` (`--api файл.json`): `stages=[{stage, at}]` — момент старта стадии на сервере, конец стадии = старт следующей.
-Доля — от общего времени задания (от первого начала до последнего конца в `zamer.jsonl`; нет его — от createdAt до finishedAt из `--api`; нет и этого — `-`). Группы вложены друг в друга
-(шаги чтения идут внутри `labels`, процессы конвейера — внутри стадий), поэтому доли РАЗНЫХ групп не складываются в 100 %.
+Доля — от общего времени задания: сумма по попыткам (для каждой папки `aN-…` — размах от первого начала до последнего конца её записей); разрыв без записей дольше PAUZA_FAZ_S (120 с — человек
+жмёт «Далее» между фазами komnaty и build в одной папке) в «всего» НЕ входит и показывается строкой «пауза … — не считается»; паузы между попытками тоже не считаются. Нет `zamer.jsonl` — от
+createdAt до finishedAt из `--api`, потом `total_s` из журнала; нет и этого — `-`. Группы вложены друг в друга (шаги чтения идут внутри `labels`, процессы конвейера — внутри стадий), поэтому
+доли РАЗНЫХ групп не складываются в 100 %. Итоги-ключи (`vsego_processa`, `faza`, `total_s`) — не шаги и в таблицу строкой не попадают.
+СТАДИЯ, ОБОРВАННАЯ ПОСРЕДИ (воркер убит SIGKILL, перезапуск): строка-«начало» пишется сразу (`konec: null`), закрывающая — при смене; без закрывающей стадия считается ОТКРЫТОЙ: конец = последняя
+отметка времени в папке (конец записей замера или mtime любого файла папки), в таблице — строка «⚠ не закрыта».
+ГРАНИЦА СТАДИИ — mtime файла `stage` (момент смены), не «когда цикл заметил». ОГРАНИЧЕНИЯ: стадии короче опроса (stage_poll_s, 0,25 с) и промежуточные между двумя опросами не видны; в первые доли секунды
+повторной фазы в той же папке (prior) может мелькнуть старое значение файла `stage`; очередь задания (createdAt→claim) воркер не знает — только `--api`.
 
 Запуск (по папке задания воркера; у стенда она закрыта для pakar — читает тот, у кого есть доступ, см. отчёт Z183-zamer):
   python tools/floorplan/zamer_stadij.py <папка задания> [<папка> …] [--zhurnal worker.log] [--api otvet.json] [--json]
   с несколькими папками — таблица по каждой и медиана по N заданиям. Папка задания — та, что содержит `aN-ЧЧММСС/` (попытки); берутся файлы и самой папки, и подпапок первого уровня.
-Запись (`zapisat`) НИКОГДА не бросает исключение и не меняет поведение конвейера."""
+Запись (`zapisat`) НИКОГДА не бросает исключение и не меняет поведение конвейера. Атомарность строк (O_APPEND + один write) рассчитана на ЛОКАЛЬНУЮ файловую систему: на sshfs/NFS
+не гарантируется — рабочие папки воркеров лежат на локальном диске, замер там не включать."""
 from __future__ import annotations
 
 import argparse
@@ -29,6 +36,10 @@ import sys
 import time
 
 FILE = 'zamer.jsonl'
+PAUZA_FAZ_S = 120.0                                         # разрыв без записей длиннее — не работа (человек между фазами), в «всего» не входит
+NE_SHAGI = ('faza', 'vsego_processa', 'total_s')           # итоги и подписи в «времени шагов» / итоге журнала — не шаги
+PAPKA_POPYTKI = re.compile(r'^[aro]\d+-')                    # aN-ЧЧММСС (попытка), rN-… (пересборка), oN-… (правка областью); остальные подпапки (копии логов) не читаем
+JID_POPYTKA = re.compile(r'^a\d+-\d{6}$')
 VREMYA_SHAGOV = re.compile(r'время шагов:\s*(\{.*\})\s*$')
 ITOG_ZHURNALA = re.compile(r'conveyor\s+(\S+):\s+итог:.*?время\s+(\{.*?\})')
 GRUPPY = ('stage', 'konveyer', 'shagi', 'zhurnal', 'server')
@@ -47,41 +58,76 @@ def zapisat(papka, stadiya: str, nachalo: float, konec: float | None = None, **d
         for k, v in dop.items():
             if v is not None:
                 rec[k] = v
-        data = (json.dumps(rec, ensure_ascii=False) + '\n').encode('utf-8')
-        fd = os.open(os.path.join(str(papka), FILE), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-        try:
-            os.write(fd, data)
-        finally:
-            os.close(fd)
+        _dopisat(papka, rec)
     except Exception:  # noqa: BLE001
         pass
+
+
+def zapisat_nachalo(papka, stadiya: str, nachalo: float) -> None:
+    """Строка-«начало» стадии сразу при её старте (`konec: null`): воркер убит посреди стадии — стадия не пропадёт (читатель считает её открытой). Закрывающая `zapisat` с тем же `nachalo` её заменяет."""
+    try:
+        _dopisat(papka, {'stadiya': str(stadiya), 'nachalo': round(float(nachalo), 2), 'konec': None, 'sek': 0.0, 'otkryta': True})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _dopisat(papka, rec: dict) -> None:
+    data = (json.dumps(rec, ensure_ascii=False) + '\n').encode('utf-8')
+    fd = os.open(os.path.join(str(papka), FILE), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
 
 
 # ── чтение ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _papki(papka: str) -> list:
-    """Сама папка и подпапки первого уровня (попытки `aN-ЧЧММСС`)."""
+    """Сама папка и подпапки первого уровня — только попытки/пересборки (`aN-…`, `rN-…`, `oN-…`): копия `pipeline.log` в другой подпапке не считается дважды."""
     out = [papka]
     try:
-        out += sorted(os.path.join(papka, d) for d in os.listdir(papka) if os.path.isdir(os.path.join(papka, d)))
+        out += sorted(os.path.join(papka, d) for d in os.listdir(papka) if PAPKA_POPYTKI.match(d) and os.path.isdir(os.path.join(papka, d)))
     except OSError:
         pass
     return out
 
 
+def _posledn_metka(d: str, zakryto: list) -> float:
+    """Последняя отметка времени папки: конец записей замера или mtime любого её файла (лог, `stage`, сам `zamer.jsonl`) — до неё считается открытая стадия."""
+    t = max([k for k in zakryto if isinstance(k, (int, float))] or [0.0])
+    try:
+        for e in os.scandir(d):
+            if e.is_file():
+                t = max(t, e.stat().st_mtime)
+    except OSError:
+        pass
+    return t
+
+
 def chitat_zamer(papka: str) -> list:
+    """Записи замера всех папок задания. Строка-«начало» (`konec: null`) без закрывающей с тем же (стадия, начало) — ОТКРЫТАЯ: конец = `_posledn_metka`, `otkryta: True`. У каждой записи `_papka`."""
     recs = []
     for d in _papki(papka):
         p = os.path.join(d, FILE)
         if not os.path.isfile(p):
             continue
+        syrye = []
         for ln in open(p, encoding='utf-8', errors='replace'):
             try:
                 r = json.loads(ln)
-                if isinstance(r, dict) and 'stadiya' in r and isinstance(r.get('sek'), (int, float)):
-                    recs.append(r)
             except ValueError:
                 continue
+            if isinstance(r, dict) and 'stadiya' in r and isinstance(r.get('sek'), (int, float)):
+                syrye.append(r)
+        zakryt = {(r['stadiya'], r.get('nachalo')) for r in syrye if r.get('konec') is not None}
+        konci = [r.get('konec') for r in syrye]
+        for r in syrye:
+            if r.get('konec') is None:
+                if (r['stadiya'], r.get('nachalo')) in zakryt or not isinstance(r.get('nachalo'), (int, float)):
+                    continue
+                k = max(_posledn_metka(d, konci), r['nachalo'])
+                r = {**r, 'konec': k, 'sek': round(k - r['nachalo'], 1), 'otkryta': True}
+            recs.append({**r, '_papka': d})
     return recs
 
 
@@ -101,7 +147,7 @@ def chitat_shagi(papka: str) -> dict:
             except ValueError:
                 continue
             for k, v in j.items():
-                if k in ('faza',) or isinstance(v, bool) or not isinstance(v, (int, float)):
+                if k in NE_SHAGI or isinstance(v, bool) or not isinstance(v, (int, float)):
                     continue
                 out[k] = round(out.get(k, 0.0) + float(v), 1)
     return out
@@ -131,7 +177,10 @@ def _iso(s) -> float | None:
 
 def chitat_api(path: str) -> tuple:
     """(стадии [(имя, сек)], общее время или None) из JSON ответа /api/trial/<id>: сек стадии = старт следующей − свой старт; последняя (done) — без длительности."""
-    j = json.load(open(path, encoding='utf-8'))
+    try:
+        j = json.load(open(path, encoding='utf-8'))
+    except ValueError as e:
+        raise ValueError(f'--api: {path} — не JSON ({e})') from None
     j = j.get('job', j) if isinstance(j, dict) else {}
     st = [(s.get('stage'), _iso(s.get('at'))) for s in (j.get('stages') or []) if isinstance(s, dict)]
     rows = [(a[0], round(b[1] - a[1], 1)) for a, b in zip(st, st[1:]) if a[1] is not None and b[1] is not None and a[0]]
@@ -141,9 +190,34 @@ def chitat_api(path: str) -> tuple:
 
 # ── свод ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+def razmah(recs: list) -> tuple:
+    """(всего, пауза между фазами, пауза между попытками): «всего» — сумма по папкам-попыткам; в каждой — размах объединения интервалов БЕЗ разрывов длиннее PAUZA_FAZ_S (они — в паузу между фазами)."""
+    po_papkam: dict = {}
+    for r in recs:
+        if isinstance(r.get('nachalo'), (int, float)) and isinstance(r.get('konec'), (int, float)):
+            po_papkam.setdefault(r.get('_papka'), []).append((float(r['nachalo']), float(r['konec'])))
+    vsego, pauza_faz, spany = 0.0, 0.0, []
+    for iv in po_papkam.values():
+        iv.sort()
+        start, kraj, bolshie = iv[0][0], iv[0][1], 0.0
+        for a, b in iv[1:]:
+            if a - kraj > PAUZA_FAZ_S:
+                bolshie += a - kraj
+            kraj = max(kraj, b)
+        vsego += kraj - start - bolshie
+        pauza_faz += bolshie
+        spany.append((start, kraj))
+    spany.sort()
+    pauza_popytok = sum(max(0.0, b[0] - a[1]) for a, b in zip(spany, spany[1:]))
+    return round(vsego, 1), round(pauza_faz, 1), round(pauza_popytok, 1)
+
+
 def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict:
-    """{'imya', 'obshchee' (сек или None), 'stroki': {(группа, стадия): сек}} по одному заданию."""
+    """{'imya', 'obshchee' (сек или None), 'stroki': {(группа, стадия): сек}, 'pauza_faz', 'pauza_popytok', 'otkrytye'} по одному заданию."""
     stroki: dict = {}
+    pauza_faz = pauza_popytok = 0.0
+    otkrytye: list = []
+    zh_total = None
 
     def add(g, name, sek):
         stroki[(g, name)] = round(stroki.get((g, name), 0.0) + float(sek), 1)
@@ -154,16 +228,20 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
         if g not in ('stage', 'konveyer') or not short:
             g, short = 'konveyer', name
         add(g, short, r['sek'])
+        if r.get('otkryta'):
+            otkrytye.append((f'{g}:{short}', r['sek']))
     obshchee = None
     if recs:
-        starts = [r['nachalo'] for r in recs if isinstance(r.get('nachalo'), (int, float))]
-        ends = [r['konec'] for r in recs if isinstance(r.get('konec'), (int, float))]
-        if starts and ends:
-            obshchee = round(max(ends) - min(starts), 1)
+        vsego, pauza_faz, pauza_popytok = razmah(recs)
+        if any(isinstance(r.get('nachalo'), (int, float)) and isinstance(r.get('konec'), (int, float)) for r in recs):
+            obshchee = vsego
     for k, v in chitat_shagi(papka).items():
         add('shagi', k, v)
     if zhurnal and not any(g == 'konveyer' for g, _ in stroki):          # старые задания: конвейер только строкой журнала воркера
         for k, v in chitat_zhurnal(zhurnal, os.path.basename(os.path.normpath(papka))).items():
+            if k in NE_SHAGI:                                       # total_s — итог процесса, не слагаемое: идёт в «всего», а не строкой
+                zh_total = v
+                continue
             add('zhurnal', k, v)
     if api:
         rows, total = chitat_api(api)
@@ -171,9 +249,12 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
             add('server', name, sek)
         if obshchee is None:
             obshchee = total
+    if obshchee is None and zh_total:
+        obshchee = zh_total
     if obshchee is None and any(g == 'stage' for g, _ in stroki):
         obshchee = round(sum(v for (g, _), v in stroki.items() if g == 'stage'), 1)
-    return {'imya': os.path.basename(os.path.normpath(papka)) or papka, 'obshchee': obshchee, 'stroki': stroki}
+    return {'imya': os.path.basename(os.path.normpath(papka)) or papka, 'obshchee': obshchee, 'stroki': stroki,
+            'pauza_faz': pauza_faz, 'pauza_popytok': pauza_popytok, 'otkrytye': otkrytye}
 
 
 def _dolya(sek, obshchee) -> str:
@@ -183,6 +264,12 @@ def _dolya(sek, obshchee) -> str:
 def tablica(s: dict) -> str:
     """Текст «стадия | сек | доля» по одному заданию, по группам; внутри группы — по убыванию секунд."""
     out = [f'Задание {s["imya"]}: всего {s["obshchee"]} с' if s['obshchee'] else f'Задание {s["imya"]}: общее время неизвестно']
+    if s.get('pauza_faz'):
+        out.append(f'  пауза между фазами {s["pauza_faz"]:.0f} с — не считается (разрыв без записей дольше {PAUZA_FAZ_S:.0f} с)')
+    if s.get('pauza_popytok'):
+        out.append(f'  пауза между попытками {s["pauza_popytok"]:.0f} с — не считается')
+    for n, v in s.get('otkrytye') or []:
+        out.append(f'  ⚠ не закрыта: {n} — {v:.0f} с до последней записи в папке (воркер остановлен посреди стадии или задание ещё идёт)')
     for g in GRUPPY:
         rows = sorted(((n, v) for (gg, n), v in s['stroki'].items() if gg == g), key=lambda x: -x[1])
         if not rows:
@@ -191,7 +278,7 @@ def tablica(s: dict) -> str:
         w = max(len(n) for n, _ in rows)
         for n, v in rows:
             out.append(f'    {n:<{w}} | {v:>8.1f} | {_dolya(v, s["obshchee"]):>6}')
-    if len(out) == 1:
+    if not any(x.startswith('  [') for x in out):
         out.append('  записей нет (ни zamer.jsonl, ни «время шагов» в pipeline.log)')
     return '\n'.join(out)
 
@@ -235,9 +322,17 @@ def main(argv=None) -> int:
         if not os.path.isdir(p):
             print(f'нет папки {p}', file=sys.stderr)
             return 2
-        svody.append(svod(p, a.zhurnal, a.api))
+        if a.zhurnal and JID_POPYTKA.match(os.path.basename(os.path.normpath(p))):
+            print(f'{p}: передана папка ПОПЫТКИ (aN-ЧЧММСС), нужна папка ЗАДАНИЯ (с номером задания в имени): журнал воркера ищет итог по номеру задания', file=sys.stderr)
+            return 2
+        try:
+            svody.append(svod(p, a.zhurnal, a.api))
+        except (OSError, ValueError) as e:
+            print(f'ошибка чтения: {e}', file=sys.stderr)
+            return 2
     if a.json:
-        print(json.dumps([{'imya': s['imya'], 'obshchee': s['obshchee'], 'stroki': {f'{g}:{n}': v for (g, n), v in s['stroki'].items()}} for s in svody], ensure_ascii=False, indent=1))
+        print(json.dumps([{'imya': s['imya'], 'obshchee': s['obshchee'], 'pauza_faz': s['pauza_faz'], 'pauza_popytok': s['pauza_popytok'], 'otkrytye': s['otkrytye'],
+                           'stroki': {f'{g}:{n}': v for (g, n), v in s['stroki'].items()}} for s in svody], ensure_ascii=False, indent=1))
         return 0
     for s in svody:
         print(tablica(s))
