@@ -45,7 +45,9 @@ function RequestBadge({ p }: { p: PartnerItem }) {
 }
 
 function Left({ p }: { p: PartnerItem }) {
-  const share = p.credited > 0 ? Math.min(100, Math.round((p.remaining / p.credited) * 100)) : 0;
+  // начислений ещё не было — «0 из 0» с пустой полоской читается как «всё кончилось»; честнее прочерк (приёмка c5g 30.12)
+  if (p.credited <= 0) return <span className="whitespace-nowrap text-tertiary" data-testid="ostatok-pusto">—</span>;
+  const share = Math.min(100, Math.round((p.remaining / p.credited) * 100));
   return (
     <div className="flex items-center justify-end gap-2">
       <ProgressBarBase value={share} className="h-1.5 w-10 shrink-0" progressClassName="bg-brand-solid" />

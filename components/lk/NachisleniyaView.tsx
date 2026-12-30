@@ -79,7 +79,7 @@ export function NachisleniyaView({ partnerId, embedded = false }: { partnerId: s
               <p className="text-sm text-tertiary" data-testid="kupleno">Куплено {num(s.bought)}{s.boughtRub > 0 ? ` на ${rubles(s.boughtRub)}` : " · оплаченных нет"}</p>
             ) : (
             <div className="grid gap-3 md:grid-cols-3">
-              <Tile label="Остаток" value={`${num(s.remaining)} из ${num(s.credited)}`} />
+              <Tile label="Остаток" value={s.credited > 0 ? `${num(s.remaining)} из ${num(s.credited)}` : "—"} />
               <Tile label="Куплено" value={num(s.paidQty)} sub={s.boughtRub > 0 ? `на ${rubles(s.boughtRub)}` : "оплаченных нет"} />
               <Tile label="Ждёт оплаты" value={num(s.waitingQty)} sub={s.waiting > 0 ? `счетов: ${s.waiting}` : "счетов нет"} />
             </div>
