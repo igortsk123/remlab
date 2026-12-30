@@ -102,6 +102,8 @@ services:
       - PARTNER_SECRET_KEY=${PARTNER_SECRET_KEY:-}
       - PARTNER_SECRET_KEY_PREV=${PARTNER_SECRET_KEY_PREV:-}
       - PARTNER_API=${PARTNER_API:-}
+      # TRY_LOGIN пусто = ВЫКЛ (/try как на проде сейчас); `1` включает вход агента на /try (`lib/partner-api/switch.ts` tryLoginOn, Z177); ставит директор строкой в stend.env + `stend.sh obnovit app`; только тест-сайт.
+      - TRY_LOGIN=${TRY_LOGIN:-}
       - PARTNER_LIMIT_COPY_TO=${PARTNER_LIMIT_COPY_TO:-}
       - PARTNER_QUEUE_MAX=${PARTNER_QUEUE_MAX:-}
       - PARTNER_QUEUE_PER_PARTNER=${PARTNER_QUEUE_PER_PARTNER:-}
