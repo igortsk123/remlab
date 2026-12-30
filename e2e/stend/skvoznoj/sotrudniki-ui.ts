@@ -13,8 +13,6 @@ export const PODPISI = {
   rol: { agent: /Агент/i, accountant: /Бухгалтер/i },
   galochka: { canTry: /Загрузка \/try и кабинет/i, canApi: /^API$/ },  // kontrakt-b § 1
   oknoKoda: "Вход в кабинет",
-  vybratSotrudnika: /Сотрудник/i,
-  vydatKod: "Выдать код",
   menu: { ostanovit: /Остановить вход/i, vernut: /Вернуть вход/i, aria: /^Действия:/ },  // CompanyView (a3): Menu aria-label="Действия: <имя или телефон>"
 } as const;
 
@@ -65,13 +63,11 @@ export async function vydatKodSotrudniku(page: Page, testInfo: TestInfo, kto: Kt
   await page.getByRole("menuitem", { name: "Вход в кабинет" }).click();
   const okno = page.getByRole("dialog", { name: PODPISI.oknoKoda });
   await okno.waitFor();
-  const vybor = okno.getByLabel(PODPISI.vybratSotrudnika).first();
-  if (await vybor.count() === 0) throw new Error("ПРИВЯЗКА: в окне «Вход в кабинет» нет выбора сотрудника (зона Б, a3) — уточнить подпись в sotrudniki-ui.ts: PODPISI.vybratSotrudnika");
-  const opcii = await vybor.locator("option").allTextContents();
-  const i = opcii.findIndex((t) => t.includes(LYUDI[kto].imya) || cifry(t).endsWith(cifry(telefon(kto)).slice(-4)));
-  if (i < 0) throw new Error(`ПРИВЯЗКА: в выборе сотрудника нет «${LYUDI[kto].imya}» (варианты: ${opcii.length})`);
-  await vybor.selectOption({ index: i });
-  await okno.getByRole("button", { name: PODPISI.vydatKod }).click();
+  // окно показывает список сотрудников; у каждой строки кнопка `Выдать код: <имя>` / `Выдать новый код: <имя>` (components/lk/AccessDialog.tsx)
+  const imya = LYUDI[kto].imya.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const knopka = okno.getByRole("button", { name: new RegExp(`^(Выдать код|Выдать новый код): ${imya}$`) });
+  if (await knopka.count() === 0) throw new Error(`ПРИВЯЗКА: в окне «Вход в кабинет» нет кнопки «Выдать код: ${LYUDI[kto].imya}» (сотрудник не добавлен, остановлен или без телефона)`);
+  await knopka.click();
   const kod = okno.locator('[aria-label^="Код "]');
   await kod.waitFor();
   const cifrKoda = ((await kod.getAttribute("aria-label")) ?? "").replace(/\D/g, "");

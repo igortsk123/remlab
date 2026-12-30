@@ -35,7 +35,7 @@ test.describe("C08–C16 · сотрудники: бухгалтер и аген
 
   test("C09–C11 бухгалтер: финансы видит, управлять и тратить нельзя", async ({ page }, testInfo) => {
     await vojtiSotrudnikom(page, "b1");
-    await page.waitForURL(/\/lk\//, { timeout: 20_000 });
+    await page.waitForURL((u) => !u.pathname.startsWith("/lk/vhod"), { timeout: 20_000 });
     await snap(page, testInfo, "C09-kabinet-buhgaltera");
     const me = await zapros<{ role?: string; perms?: string[] }>(page.request, testInfo, "C09", "GET", "/api/lk/me");
     expect(me.status).toBe(200);
@@ -54,7 +54,7 @@ test.describe("C08–C16 · сотрудники: бухгалтер и аген
 
   test("C14 агент А1 входит и попадает на рабочий экран /try", async ({ page }, testInfo) => {
     await vojtiSotrudnikom(page, "a1");
-    await page.waitForURL(/\/(try|lk\/)/, { timeout: 20_000 });
+    await page.waitForURL((u) => !u.pathname.startsWith("/lk/vhod"), { timeout: 20_000 });
     const me = await zapros<{ role?: string; canTry?: boolean; canApi?: boolean; home?: string; perms?: string[] }>(page.request, testInfo, "C14", "GET", "/api/lk/me");
     expect(me.json.role).toBe("agent");
     expect([me.json.canTry, me.json.canApi]).toEqual([true, true]);
@@ -70,7 +70,7 @@ test.describe("C08–C16 · сотрудники: бухгалтер и аген
 
   test("C15 агент А2: нет денег, ключей и документации API", async ({ page }, testInfo) => {
     await vojtiSotrudnikom(page, "a2");
-    await page.waitForURL(/\/(try|lk\/)/, { timeout: 20_000 });
+    await page.waitForURL((u) => !u.pathname.startsWith("/lk/vhod"), { timeout: 20_000 });
     const me = await zapros<{ canApi?: boolean; perms?: string[] }>(page.request, testInfo, "C15", "GET", "/api/lk/me");
     expect(me.json.canApi, "у А2 нет API").toBe(false);
     for (const net of ["finance.view", "finance.invoice", "keys.company", "staff.manage", "docs.view", "plans.view.all"]) expect(me.json.perms, `у агента нет права ${net}`).not.toContain(net);
@@ -89,7 +89,7 @@ test.describe("C08–C16 · сотрудники: бухгалтер и аген
     const okno = await novoeOkno(browser, testInfo);
     const a3 = await okno.newPage();
     await vojtiSotrudnikom(a3, "a3");
-    await a3.waitForURL(/\/(try|lk\/)/, { timeout: 20_000 });
+    await a3.waitForURL((u) => !u.pathname.startsWith("/lk/vhod"), { timeout: 20_000 });
     expect((await zapros(a3.request, testInfo, "C16-do", "GET", "/api/lk/me")).status, "до остановки сессия действует").toBe(200);
 
     await vojtiAdminomP1(page);
@@ -110,7 +110,7 @@ test.describe("C08–C16 · сотрудники: бухгалтер и аген
     const nazad = await novoeOkno(browser, testInfo);
     const q = await nazad.newPage();
     await vojtiSotrudnikom(q, "a3");
-    await q.waitForURL(/\/(try|lk\/)/, { timeout: 20_000 });
+    await q.waitForURL((u) => !u.pathname.startsWith("/lk/vhod"), { timeout: 20_000 });
     await Promise.all([okno.close(), novyj.close(), nazad.close()]);
     obs(testInfo, "C16", `остановка ${kompaniya().name}/А3: сессия 401, новый вход закрыт, возврат работает`);
   });
