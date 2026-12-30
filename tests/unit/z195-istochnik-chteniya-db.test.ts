@@ -196,18 +196,18 @@ describe.skipIf(!URL)("Z195-Э2 · пакет партнёра списывае�
     expect(await kinds(j.id)).toEqual(["reserve:-1", "refund:1"]);
   });
 
-  it("«Загрузки» админа: у задания из записи — тег «запись» (readSource), у настоящего чтения — подписка/API, у прочих — null", async () => {
+  it("«Загрузки» владельца: у задания из записи — «Запись» (readSource), у настоящего чтения — API (тег Э2 слит в «Наш канал»)", async () => {
     const key = await partner("p-adm", 5);
     const a = await take("adm-rec", key);
     const b = await take("adm-api", key);
     await accept(a, "record", "1".repeat(64));
     await accept(b, "api", "2".repeat(64));
-    const r = await L.uploads.listUploads({ ...L.view.DEFAULT_QUERY, period: "all" });
-    const by = Object.fromEntries(r.items.map((i) => [i.id, i])) as Record<string, { readSource?: string | null; readTag?: string | null }>;
+    const r = await L.uploads.listUploads({ ...L.view.DEFAULT_QUERY, period: "all" }, { owner: true });
+    const by = Object.fromEntries(r.items.map((i) => [i.id, i])) as Record<string, { readSource?: string | null; readLabel?: string }>;
     expect(by[a.id]!.readSource).toBe("record");
-    expect(by[a.id]!.readTag).toBe("запись");
+    expect(by[a.id]!.readLabel).toBe("Запись");
     expect(by[b.id]!.readSource).toBe("api");
-    expect(by[b.id]!.readTag).toBeNull();
+    expect(by[b.id]!.readLabel).toBe("API");
   });
 
   it("неизвестный источник тело результата не принимает: список закрыт (иначе опечатка воркера молча дала бы бесплатное чтение)", async () => {

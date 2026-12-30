@@ -1,7 +1,14 @@
-import { NachisleniyaView } from "@/components/lk/NachisleniyaView";
+import { Suspense } from "react";
+import { PartnerPage } from "@/components/lk/PartnerPage";
 
-export const metadata = { title: "Начисления · RemLab ЛК" };
+export const metadata = { title: "Партнёр · RemLab ЛК" };
 
-export default async function PartnerAccrualsPage({ params }: { params: Promise<{ id: string }> }) {
-  return <NachisleniyaView partnerId={(await params).id} />;
+// Страница партнёра (Z177-n56): вкладка — в адресе `?tab=`; Suspense нужен компоненту, который читает адрес (useSearchParams).
+export default async function PartnerPageRoute({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return (
+    <Suspense>
+      <PartnerPage partnerId={id} />
+    </Suspense>
+  );
 }

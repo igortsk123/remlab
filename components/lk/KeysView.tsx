@@ -1,6 +1,6 @@
 "use client";
 
-// «Ключи и секрет подписи» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 3 и 3б; правка владельца 4, TG 5225: «Ключи API» → «секрет подписи сообщений», одной строкой — зачем).
+// «Подключение сайта» кабинета партнёра (макет T-20261223-lk-dizajn, кадры 3 и 3б; правка владельца 4, TG 5225: «Ключи API» → «секрет подписи сообщений», одной строкой — зачем).
 // Первый блок — адрес для сообщений о готовности и секрет подписи (по нему программа сайта проверяет, что сообщение правда от нас; виден один раз).
 // Второй — ключи сайта: список, «Создать ключ» (виден один раз), «Отозвать». Состояния: загрузка, ошибка с «Повторить», ключей нет, список.
 
@@ -51,7 +51,7 @@ export function KeysView() {
 
   const header = (
     <div>
-      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Ключи и секрет подписи</div>
+      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Подключение сайта</div>
     </div>
   );
 
@@ -122,10 +122,10 @@ export function KeysView() {
     <div className="flex flex-col gap-6">
       {header}
 
-      <section aria-label="Ключи сайта" className="card flex flex-col gap-4">
+      <section aria-label="Ключи для сайта" className="card flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Ключи сайта</div>
+            <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Ключи для сайта — по ним мы узнаём ваш сайт</div>
             <p className="mt-1 max-w-[65ch] text-sm text-tertiary">Ключ нужен сайту, чтобы отправлять планировки. Виден один раз — при создании: потерянный не вернуть, создайте новый.</p>
             <p className="mt-1 text-sm text-tertiary">Действующих ключей: {active} из {data.keysMax}</p>
           </div>
@@ -154,7 +154,7 @@ export function KeysView() {
                       {k.hint && <span className="font-mono">{k.hint}<span aria-hidden> · </span></span>}
                       {k.hint ? "создан" : "Создан"} {fmtDate(k.createdAt)}
                       {k.staffId !== null && <span className="ml-2 inline-block"><Pill color="gray">{`Личный ключ${k.staffName ? ` · ${k.staffName}` : ""}`}</Pill></span>}
-                      {k.testInLive && <span className="ml-2 inline-block"><Pill color="warning">Боевой, выдан как тестовый</Pill></span>}
+                      {k.testInLive && <span className="ml-2 inline-block"><Pill color="warning">Рабочий ключ (выдан на пробу) — можно оставить</Pill></span>}
                     </p>
                   </div>
                   <div className="flex items-center justify-between gap-4 sm:justify-end">
@@ -174,7 +174,7 @@ export function KeysView() {
       <section aria-label="Сообщения о готовности" className="card flex flex-col gap-4">
         <div>
           <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Сообщения о готовности</div>
-          <p className="mt-1 max-w-[65ch] text-sm text-tertiary">Когда тур готов или задание не удалось, мы отправим сообщение на адрес вашего сайта. Секрет подписи нужен, чтобы программа сайта проверяла: сообщение правда от нас.</p>
+          <p className="mt-1 max-w-[65ch] text-sm text-tertiary">Когда тур готов или задание не удалось, мы отправим сообщение на адрес вашего сайта. Пароль для сообщений нужен, чтобы ваш сайт проверял: сообщение правда от нас.</p>
         </div>
         <form
           noValidate
@@ -184,9 +184,10 @@ export function KeysView() {
             if (changed) void saveUrl();
           }}
         >
-          <Input label="Адрес для сообщений" placeholder="https://example.com/remlab/webhook" value={url} onChange={(v) => { setUrl(v); setError(null); setUrlError(null); setNotice(null); }} isInvalid={!!urlProblem} hint={urlProblem ?? "Адрес вашего сервера. Нужен https."} />
+          <Input label="Адрес для сообщений" placeholder="https://example.com/remlab/webhook" value={url} onChange={(v) => { setUrl(v); setError(null); setUrlError(null); setNotice(null); }} isInvalid={!!urlProblem} hint={urlProblem ?? "Адрес на вашем сайте, куда слать сообщения «тур готов». Начинается с https://"} />
           <div className="flex flex-col gap-1">
-            <span className="text-sm font-medium text-secondary">Секрет подписи</span>
+            <span className="text-sm font-medium text-secondary">Пароль для сообщений</span>
+            <span className="text-xs text-tertiary">По нему ваш сайт проверяет, что сообщение пришло от нас</span>
             {hasSecret ? (
               <>
                 <p className="flex min-h-11 flex-wrap items-center gap-x-2 rounded-lg bg-secondary px-4 py-2 text-sm text-primary" aria-live="polite">
@@ -194,9 +195,9 @@ export function KeysView() {
                   {data.webhook.secretHint && <span className="font-mono text-tertiary"><span aria-hidden className="hidden sm:inline">· </span>{data.webhook.secretHint}</span>}
                 </p>
                 {data.webhook.prevUntil && (
-                  <p className="mt-1 self-start rounded-2xl bg-utility-yellow-50 px-3 py-1.5 text-sm font-medium text-utility-yellow-700 ring-1 ring-inset ring-utility-yellow-200">{`Прежний секрет работает до ${fmtCreated(data.webhook.prevUntil)} (по Москве)`}</p>
+                  <p className="mt-1 self-start rounded-2xl bg-utility-yellow-50 px-3 py-1.5 text-sm font-medium text-utility-yellow-700 ring-1 ring-inset ring-utility-yellow-200">{`Прежний пароль работает до ${fmtCreated(data.webhook.prevUntil)} (по Москве)`}</p>
                 )}
-                <p className="max-w-[65ch] text-sm text-tertiary">Виден один раз — при выдаче. Потеряли — смените: прежний секрет подписывает ещё 24 часа.</p>
+                <p className="max-w-[65ch] text-sm text-tertiary">Виден один раз — при выдаче. Потеряли — смените: прежний пароль ещё 24 часа действует.</p>
               </>
             ) : (
               <p className="max-w-[65ch] text-sm text-tertiary">Выдадим после сохранения адреса и покажем один раз.</p>
@@ -205,9 +206,9 @@ export function KeysView() {
           {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
           {notice && <p role="status" className="text-sm font-medium text-success-primary">{notice}</p>}
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Button type="submit" size="md" color="primary" isDisabled={!changed || clean === undefined} isLoading={busy === "url"} className="w-full sm:w-auto">{hasSecret ? "Сохранить адрес" : "Сохранить и выдать секрет"}</Button>
+            <Button type="submit" size="md" color="primary" isDisabled={!changed || clean === undefined} isLoading={busy === "url"} className="w-full sm:w-auto">{hasSecret ? "Сохранить адрес" : "Сохранить и выдать пароль"}</Button>
             {hasSecret && (
-              <Button type="button" size="md" color="secondary" isDisabled={!hasUrl || changed} isLoading={busy === "secret"} onPress={() => setRotateUntil(fmtCreated(new Date(Date.now() + 24 * 3600_000).toISOString()))} className="w-full sm:w-auto">Сменить секрет</Button>
+              <Button type="button" size="md" color="secondary" isDisabled={!hasUrl || changed} isLoading={busy === "secret"} onPress={() => setRotateUntil(fmtCreated(new Date(Date.now() + 24 * 3600_000).toISOString()))} className="w-full sm:w-auto">Сменить пароль сообщений</Button>
             )}
           </div>
         </form>

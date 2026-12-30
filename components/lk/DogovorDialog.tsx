@@ -12,6 +12,8 @@ import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { POLYA, POLE_LABEL, type Pole, type Stroka, type Tekushchee } from "@/lib/partner/dogovor-polya";
 import type { FajlItem } from "@/lib/partner/dogovor-repo";
+import { DOGOVOR_STATUS } from "@/lib/admin/partner-page";
+import { fmtDateTime } from "@/lib/admin/dates";
 
 export type DogovorPartner = { id: string; name: string };
 type Data = { partner: { id: string; name: string }; tekushchee: Tekushchee; faily: FajlItem[] };
@@ -32,10 +34,10 @@ const ERRORS: Record<string, string> = {
   forbidden: "Не получилось: откройте «Админ» заново.",
   server: "Не получилось. Попробуйте ещё раз.",
 };
-const STATUS_TEXT: Record<FajlItem["status"], string> = { razbor: "Идёт разбор", predlozheno: "Ждёт вашего решения", primeneno: "Подставлено", otkloneno: "Отклонено", oshibka: "Не разобрано" };
+const STATUS_TEXT: Record<FajlItem["status"], string> = DOGOVOR_STATUS;
 const UV_TEXT: Record<string, string> = { srednyaya: "уверенность средняя", nizkaya: "уверенность низкая" };
 
-const dt = (iso: string): string => new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" });
+const dt = (iso: string): string => fmtDateTime(iso);   // вид и пояс «Админа» (Лондон, ❓59), как на всей странице партнёра
 const mb = (n: number): string => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`);
 const dash = (v: string | null): string => (v === null || v === "" ? "—" : v);
 

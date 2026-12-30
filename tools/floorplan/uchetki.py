@@ -804,7 +804,7 @@ def perehod_na_api(argv: list[str], data: str, why: str) -> int:
 def _itog_podpiski(rc: int, out: str) -> dict:
     """Итог вызова по подписке для общего учёта: {ok, errorCode, requestSent, tokensIn, tokensOut}. Денег по подписке нет — usd не шлём."""
     import read_errors
-    res = None
+    res, acc = None, None
     for ln in out.splitlines():
         try:
             j = json.loads(ln)
@@ -812,6 +812,8 @@ def _itog_podpiski(rc: int, out: str) -> dict:
             continue
         if isinstance(j, dict) and j.get('type') == 'result':
             res = j
+        elif isinstance(j, dict) and j.get('type') == 'uchetka' and isinstance(j.get('uchetka'), str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', j['uchetka']):
+            acc = j['uchetka']                          # какая из наших подписок ответила (имя из rules/uchetki.json, не ключ) — для владельца в «Админ → Загрузки» (Z177-n82)
     if otvet_net_uchetki(out):                          # ни одна учётка не взята: запроса к модели не было
         return {'ok': False, 'errorCode': 'sub_no_account', 'requestSent': False}
     otkaz = vse_otkazali(out)
@@ -820,7 +822,7 @@ def _itog_podpiski(rc: int, out: str) -> dict:
     ok = rc == 0 and isinstance(res, dict) and not res.get('is_error')
     if ok:
         u = res.get('usage') or {}
-        return {'ok': True, 'tokensIn': int(u.get('input_tokens') or 0), 'tokensOut': int(u.get('output_tokens') or 0), 'requestSent': True}
+        return {'ok': True, 'tokensIn': int(u.get('input_tokens') or 0), 'tokensOut': int(u.get('output_tokens') or 0), 'requestSent': True, **({'account': acc} if acc else {})}
     return {'ok': False, 'errorCode': read_errors.classify({'via': 'subscription', 'text': str((res or {}).get('result') or '')[:300]})['code'], 'requestSent': True}
 
 

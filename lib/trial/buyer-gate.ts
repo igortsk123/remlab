@@ -13,6 +13,7 @@
 
 import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
+import { adminCookieFromHeader, adminTokenLive } from "@/lib/admin/session";
 import { safeEqual } from "@/lib/safe-equal";
 import { workerAuth } from "@/lib/trial/auth";
 import { tryLoginOn } from "@/lib/trial/agent-switch";
@@ -22,7 +23,9 @@ import { TOKEN_RE } from "@/lib/token";
 
 export type TourAccess = { keyHash: string | null; confirmed: boolean };
 /** Чем пришёл запрос: ключ из адреса, пропуск из cookie (`readPass`), Bearer воркера. */
-export type TourCreds = { urlKey: string | null; cookieKey: string | null; worker: boolean };
+export type TourCreds = { urlKey: string | null; cookieKey: string | null; worker: boolean;
+  /** Cookie входа в «Админ» из запроса (Z177-n79): сотрудник открывает неактивированный тур; проверка подписи, срока и отзыва — на сервере в gateCheck, не по адресу. */
+  adminToken?: string | null };
 export type TourGate = { access: (id: string) => Promise<TourAccess | undefined>; creds: TourCreds; secure?: boolean };
 export const OPEN: GateVerdict = { open: true, pass: null };
 /** open — отдаём (иначе заглушка / 403); pass — ещё и выдать странице агента cookie-пропуск на данные (`keyCookie`). */
@@ -54,6 +57,8 @@ export async function gateCheck(g: TourGate, id: string, page: boolean): Promise
   if (c.urlKey && editKeyMatches(c.urlKey, a.keyHash)) return { open: true, pass: page && !a.confirmed ? readPass(id, a.keyHash) : null };
   if (a.confirmed || c.worker) return OPEN;
   if (!page && c.cookieKey && safeEqual(c.cookieKey, readPass(id, a.keyHash))) return OPEN;
+  // Z177-n79 (владелец TG 689): вошедший сотрудник «Админ» видит тур и до подтверждения — ссылку покупателя это не активирует и не гасит (ничего не пишем, пропуск не выдаём)
+  if (c.adminToken && (await adminTokenLive(c.adminToken, Date.now()))) return OPEN;
   return { open: false, pass: null };
 }
 
@@ -99,7 +104,7 @@ export const keyCookie = (id: string, pass: string, secure: boolean): string =>
 export function requestGate(req: Request, access = tourAccess): TourGate {
   const k = new URL(req.url).searchParams.get("k");
   return { access, secure: isSecure(req),
-    creds: { urlKey: k !== null && TOKEN_RE.test(k) ? k : null, cookieKey: cookieKey(req.headers.get("cookie")),
+    creds: { urlKey: k !== null && TOKEN_RE.test(k) ? k : null, cookieKey: cookieKey(req.headers.get("cookie")), adminToken: adminCookieFromHeader(req.headers.get("cookie")),
       worker: workerAuth(req.headers, process.env, "any") === "ok" } };
 }
 

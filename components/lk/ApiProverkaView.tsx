@@ -1,6 +1,6 @@
 "use client";
 
-// «Проверка API» (Z177-n43, только тест-сайт; владелец 29.12 07:55: «нормально сделай ссылку, чтобы вставил в браузер и проверял; зачем ключи»).
+// «Проверка подключения» (Z177-n43, только тест-сайт; владелец 29.12 07:55: «нормально сделай ссылку, чтобы вставил в браузер и проверял; зачем ключи»).
 // Четыре кнопки — «Остаток», «Загрузить планировку», «Статус», «Открыть тур»; запросы идут в `/api/lk/api-proverka/*`, а те — через настоящий
 // путь API партнёров служебным ключом компании (`lib/lk/api-proverka.ts`). Ключа браузер не видит ни в каком виде.
 // Под каждым ответом — свёрнутый «Показать сырой ответ» (код и JSON ответа API). Владелец сперва выбирает компанию («проверять от имени …»).
@@ -36,7 +36,7 @@ export const PAGE_RU: Record<string, string> = {
 const OWN_RU: Record<string, string> = {
   unauthorized: "Вход истёк — войдите в кабинет снова.", forbidden_role: "Проверять API может только администратор кабинета.",
   forbidden: "Запрос пришёл не с этого сайта.", rate: "Слишком часто — подождите немного.", bad_partner: "Выберите компанию.",
-  company_stopped: "Работа с компанией остановлена — новые планировки не принимаются.", not_found: "Проверка API выключена.",
+  company_stopped: "Работа с компанией остановлена — новые планировки не принимаются.", not_found: "Проверка подключения выключена.",
 };
 
 const ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,image/heic,image/heif,.heic,.heif";
@@ -136,7 +136,7 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <div>
-        <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Проверка API</div>
+        <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Проверка подключения</div>
         <p className="mt-2 text-md text-tertiary">Только на тест-сайте. Кнопки идут через настоящий API — как запросы с сайта партнёра, но без ключей и терминала.</p>
       </div>
 

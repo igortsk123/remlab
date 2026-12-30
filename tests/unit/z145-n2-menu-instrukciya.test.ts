@@ -18,8 +18,8 @@ const ROOT = process.cwd();
 const read = (f: string) => readFileSync(path.join(ROOT, f), "utf8");
 
 describe("меню: документация API и инструкция", () => {
-  it("«Админ»: пункты «Документация API» и «Как завести партнёра» есть, у каждого страница в группе (kabinet)", () => {
-    const doc = ADMIN_ITEMS.find((i) => i.label === "Документация API");
+  it("«Админ»: пункты «Инструкция для программиста» и «Как завести партнёра» есть, у каждого страница в группе (kabinet)", () => {
+    const doc = ADMIN_ITEMS.find((i) => i.label === "Инструкция для программиста");
     const how = ADMIN_ITEMS.find((i) => i.label === "Как завести партнёра");
     expect(doc?.href).toBe("/admin/dokumentaciya");
     expect(how?.href).toBe("/admin/kak-zavesti-partnera");
@@ -27,16 +27,16 @@ describe("меню: документация API и инструкция", () =>
     for (const it of [doc!, how!]) expect(existsSync(path.join(ROOT, "app/admin/(kabinet)", it.href.replace("/admin/", ""), "page.tsx")), `${it.href}: страницы в (kabinet) нет`).toBe(true);
   });
 
-  it("кабинет партнёра: «Документация API» ведёт на страницу кабинета и видна и администратору, и бухгалтеру", () => {
-    expect(LK_ITEMS.find((i) => i.label === "Документация API")?.href).toBe(LK_DOCS_HREF);
-    expect(lkItemsFor(permsOf({ role: "admin", staffId: 1, canTry: false, canApi: false })).map((i) => i.label)).toContain("Документация API");
-    expect(lkItemsFor(permsOf({ role: "accountant", staffId: 2, canTry: false, canApi: false })).map((i) => i.label)).toContain("Документация API");
+  it("кабинет партнёра: «Инструкция для программиста» ведёт на страницу кабинета и видна и администратору, и бухгалтеру", () => {
+    expect(LK_ITEMS.find((i) => i.label === "Инструкция для программиста")?.href).toBe(LK_DOCS_HREF);
+    expect(lkItemsFor(permsOf({ role: "admin", staffId: 1, canTry: false, canApi: false })).map((i) => i.label)).toContain("Инструкция для программиста");
+    expect(lkItemsFor(permsOf({ role: "accountant", staffId: 2, canTry: false, canApi: false })).map((i) => i.label)).toContain("Инструкция для программиста");
     expect(existsSync(path.join(ROOT, "app/lk/dokumentaciya/page.tsx"))).toBe(true);
     expect(existsSync(path.join(ROOT, "app/partner/api/page.tsx"))).toBe(true);
     expect(PUBLIC_DOCS_HREF).toBe("/partner/api");
   });
 
-  it("страница «Документация API» в «Админ» показывает ту же инструкцию, что партнёру (ApiDocs), а не отдельный текст", () => {
+  it("страница «Инструкция для программиста» в «Админ» показывает ту же инструкцию, что партнёру (ApiDocs), а не отдельный текст", () => {
     const src = read("app/admin/(kabinet)/dokumentaciya/page.tsx");
     expect(src).toContain("<ApiDocs share />");
     expect(src).not.toContain("redirect(");

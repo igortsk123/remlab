@@ -6,7 +6,7 @@
 // «Ссылка» копирует в буфер ссылку агента с ключом (запросом по клику, ключа в списке нет); у тестового партнёра в строке метка «тест». Админ видит все прогоны всех партнёров (Z144, TG 6004).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy01, SearchLg } from "@untitledui/icons";
+import { Check, Copy01, LinkExternal01, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
@@ -17,26 +17,31 @@ import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components
 import { RowCard, Table, TableCard } from "@/components/application/table/table";
 import type { UploadItem, UploadsResult } from "@/lib/admin/uploads";
 import { num } from "@/lib/admin/partners-view";
-import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
+import { ACT_COLOR, STATUS_COLOR, Pill, dash, type Color } from "@/components/lk/upload-bits";
 import { copyAgentLink } from "@/components/lk/agent-link";
-import { ACT_CELL, ACT_ICON } from "@/components/lk/table-actions";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
+import { ACT_CELL, ACT_ICON, ACT_ROW } from "@/components/lk/table-actions";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
-import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, PERIOD_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type UploadStatus, type UploadsQuery, CHANNEL_LABEL } from "@/lib/admin/uploads-view";
+import { ACTIVATION_LABEL, DEFAULT_QUERY, FREE_PROBE, ORIGIN_LABEL, PERIOD_LABEL, READ_FILTER_LABEL, STATUS_LABEL, fmtDateTime, isFiltered, toParams, type ReadFilter, type UploadStatus, type UploadsQuery } from "@/lib/admin/uploads-view";
 
 const STATUS_OPTIONS = [{ label: "Все статусы", value: "all" }, ...(Object.keys(STATUS_LABEL) as UploadStatus[]).map((v) => ({ label: STATUS_LABEL[v], value: v }))];
+const READ_OPTIONS = (Object.keys(READ_FILTER_LABEL) as ReadFilter[]).map((v) => ({ label: READ_FILTER_LABEL[v], value: v }));
 const PERIOD_OPTIONS = (Object.keys(PERIOD_LABEL) as (keyof typeof PERIOD_LABEL)[]).map((v) => ({ label: PERIOD_LABEL[v], value: v }));
 
 const partnerOf = (u: UploadItem): string => u.partnerName ?? FREE_PROBE;
 
 /** Z177-n47 ч.6: у задания без сохранённого ключа ссылки агента нет — кнопка заранее неактивна с этой подсказкой (иначе было бы 409 молча). */
 export const NO_KEY_HINT = "Ключ этого задания не сохранялся — ссылки нет";
+/** Подсказка у «Не активирована» (Z177-n81 п.3, TG 692): почему покупатель пока не видит тур и как открыть его сотруднику. */
+export const NOT_ACTIVE_HINT = "Покупателю тур откроется после подтверждения планировки партнёром; вам — по кнопке";
+
+/** Адрес кнопки «Открыть тур» (Z177-n79): ручка проверяет вход сотрудника и ведёт на тур; для неактивированной ссылки тур откроется только вошедшему. */
+export const tourOpenHref = (id: string): string => `/api/admin/zagruzki/${encodeURIComponent(id)}/tour`;
 
 /** Запасной путь (Z177-n47 ч.6): буфер обмена отказал (чужой сертификат, запрет браузера) — поле только для чтения, ссылка уже выделена.
  *  Ссылка живёт в состоянии страницы, только пока окно открыто: крестик/Esc — `onClose` обнуляет её. */
-export function ManualCopy({ m, onClose }: { m: { short: string; url: string } | null; onClose: () => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (m) { const t = setTimeout(() => ref.current?.select(), 50); return () => clearTimeout(t); } }, [m]);
+export function ManualCopy({ m, onClose }: { m: { short: string; url: string; what?: string } | null; onClose: () => void }) {
   return (
     <ModalOverlay isOpen={m !== null} isDismissable onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[520px]">
@@ -47,8 +52,8 @@ export function ManualCopy({ m, onClose }: { m: { short: string; url: string } |
                 <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Скопируйте вручную</div>
                 <CloseButton size="md" label="Закрыть" slot={null} onPress={onClose} className="-mr-2 -mt-2 shrink-0" />
               </div>
-              <p className="text-sm text-tertiary">Браузер не дал записать ссылку агента {m.short} в буфер обмена. Ссылка в поле уже выделена — нажмите Ctrl+C (на Mac — ⌘+C), на телефоне — долгое нажатие на поле и «Скопировать».</p>
-              <Input ref={ref} isReadOnly value={m.url} aria-label={`Ссылка агента ${m.short}`} inputClassName="font-mono text-sm min-h-11 md:min-h-0" onFocus={(e) => (e.target as HTMLInputElement).select()} />
+              <p className="text-sm text-tertiary">Браузер не дал записать {m.what ?? "ссылку агента"} {m.short} в буфер обмена.</p>
+              <ManualCopyField text={m.url} label={`${m.what ?? "Ссылка агента"} ${m.short}`} />
             </div>
           )}
         </Dialog>
@@ -62,15 +67,32 @@ function PartnerCell({ u }: { u: UploadItem }) {
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {partnerOf(u)}
       {u.isTest && <Badge type="modern" color="gray" size="sm">тест</Badge>}
-      {u.readTag && <Badge type="pill-color" color="warning" size="sm">{u.readTag}</Badge>}
     </span>
   );
+}
+
+const READ_COLOR: Record<NonNullable<UploadItem["readKind"]>, Color> = { subscription: "success", api: "warning", mixed: "warning", record: "gray", cache: "gray", unknown: "gray" };
+
+/** Z177-n78 (TG 688): «Чтение» — через нашу подписку ли было чтение (бесплатно) или платное API (с суммой); из записи / из кэша — настоящего чтения не было; нет данных — «не записано». Подсказка — словами. */
+export function ReadCell({ u }: { u: UploadItem }) {
+  const [head, ...tail] = (u.readLabel ?? "не записано").split(" · ");
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1" title={u.readHint} data-testid="chtenie">
+      <Pill color={READ_COLOR[u.readKind ?? "unknown"]}>{head ?? "не записано"}</Pill>
+      {tail.length > 0 && <span className="whitespace-nowrap text-xs text-secondary">{tail.join(" · ")}</span>}
+    </span>
+  );
+}
+
+/** «Откуда» (бывший «Канал»): API-ключ партнёра / Кабинет / Сайт. Хвост ключа — только в подсказке (зачем: отличить ключи одного партнёра). */
+export function OriginCell({ u }: { u: UploadItem }) {
+  return <span title={u.keyId ? `ID ключа API: ${u.keyId}` : undefined}>{u.channel ? ORIGIN_LABEL[u.channel] : "—"}</span>;
 }
 
 function Activated({ u }: { u: UploadItem }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <Pill color={ACT_COLOR[u.activation]}>{ACTIVATION_LABEL[u.activation]}</Pill>
+      <span title={u.activation === "no" ? NOT_ACTIVE_HINT : undefined} className="inline-flex"><Pill color={ACT_COLOR[u.activation]}>{ACTIVATION_LABEL[u.activation]}</Pill></span>
       {u.activatedAt && <span className="whitespace-nowrap text-xs text-tertiary">{fmtDateTime(u.activatedAt)}</span>}
     </span>
   );
@@ -88,18 +110,22 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
 
 const share = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}\u00a0%` : "0\u00a0%");
 
-type Props = { cardBase?: string };
+/** `partner` — id партнёра: список встроен в его страницу (Z177-n56) и всегда только его — без шапки «Все загрузки», без чисел по всему сайту,
+ *  без фильтра и колонки «Партнёр»; «Сбросить фильтры» партнёра не снимает. */
+type Props = { cardBase?: string; partner?: string };
 
-export function UploadsView({ cardBase }: Props) {
+export function UploadsView({ cardBase, partner }: Props) {
   const hrefFor = cardBase ? (u: UploadItem): string => `${cardBase}${u.id}` : undefined;
-  const [query, setQuery] = useState<UploadsQuery>(DEFAULT_QUERY);
+  const base: UploadsQuery = partner ? { ...DEFAULT_QUERY, partner } : DEFAULT_QUERY;
+  const [query, setQuery] = useState<UploadsQuery>(base);
   const [text, setText] = useState("");
   const [data, setData] = useState<UploadsResult | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);   // ответ на нажатие — плашкой внизу экрана (видна при любой прокрутке)
   const [copiedId, setCopiedId] = useState<string | null>(null);                         // на самой кнопке 2 с — «Скопировано» / галочка
-  const [manual, setManual] = useState<{ short: string; url: string } | null>(null);
+  const [manual, setManual] = useState<{ short: string; url: string; what?: string } | null>(null);
+  const tc = useCopyText();   // «Скопировать адрес тура»: «Скопировано ✓» 2 с; не вышло — окно с выделенным адресом (Z177-n81)
   const noticeT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seq = useRef(0);
 
@@ -118,6 +144,9 @@ export function UploadsView({ cardBase }: Props) {
     } else if (res.manual) setManual({ short: u.short, url: res.manual });
     else say({ text: res.message, bad: true });
   };
+  const copyTour = (u: UploadItem) => { if (u.tourUrl) { setManual(null); void tc.copy(u.tourUrl, `tour:${u.id}`); } };
+  const openTour = (u: UploadItem) => { window.open(tourOpenHref(u.id), "_blank", "noopener"); };
+  const manualShown = manual ?? (tc.manual ? { short: tc.manual.key.slice(5, 11), url: tc.manual.text, what: "адрес тура" } : null);
 
   const load = useCallback(async (q: UploadsQuery) => {
     const my = ++seq.current;
@@ -149,19 +178,25 @@ export function UploadsView({ cardBase }: Props) {
   const set = (patch: Partial<UploadsQuery>) => setQuery((p) => ({ ...p, ...patch, page: 1 }));
   const reset = () => {
     setText("");
-    setQuery(DEFAULT_QUERY);
+    setQuery(base);
   };
   const exportHref = `/api/admin/uploads/export?${toParams(query, false)}`;
 
-  const header = (
+  const excel = (
+    <Button size="md" color="secondary" href={exportHref} download className="hidden md:inline-flex">
+      Выгрузить в Excel
+    </Button>
+  );
+  const excelOn = !!data && data.total > 0;   // пустой список выгружать нечего — кнопку не показываем, а не держим серой без причины (c5 (е))
+  const header = partner ? (
+    excelOn ? <div className="hidden justify-end md:flex">{excel}</div> : null
+  ) : (
     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
       <div className="min-w-0">
         <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Все загрузки</div>
-        <p className="mt-1 text-sm text-tertiary">Планировки, загруженные на /try: ссылки, адрес и браузер загрузки, подтверждение</p>
+        <p className="mt-1 text-sm text-tertiary">Планировки с сайта (страница «Попробовать»): ссылки, адрес в интернете и браузер загрузки, подтверждение</p>
       </div>
-      <Button size="md" color="secondary" href={exportHref} download isDisabled={!data || data.total === 0} className="hidden md:inline-flex">
-        Выгрузить в Excel
-      </Button>
+      {excelOn ? excel : null}
     </div>
   );
 
@@ -192,15 +227,15 @@ export function UploadsView({ cardBase }: Props) {
 
   const st = data.stats;
   const partnerOptions = [{ label: "Все партнёры", value: "all" }, { label: FREE_PROBE, value: "none" }, ...data.partners.map((p) => ({ label: p.name, value: p.id }))];
-  const filtered = isFiltered(query);
+  const filtered = isFiltered(partner ? { ...query, partner: DEFAULT_QUERY.partner } : query);
   const from = (data.page - 1) * 20 + 1;
   const none = data.items.length === 0;
 
   const filters = (
-    <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 ${filtered ? "md:flex-wrap" : "md:flex-wrap xl:flex-nowrap"}`}>
-      <div className="md:w-[190px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="IP или №" icon={SearchLg} value={text} onChange={setText} aria-label="IP или номер загрузки" /></div>
+    <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 md:flex-wrap`}>
+      <div className="md:w-[190px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="Номер или адрес" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или адрес в интернете" /></div>
       <div className="min-w-0 md:w-[156px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
-      <div className="min-w-0 md:w-[160px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>
+      {partner ? null : <div className="min-w-0 md:w-[160px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>}
       <ButtonGroup
         aria-label="Ссылка покупателя"
         size="md"
@@ -214,6 +249,7 @@ export function UploadsView({ cardBase }: Props) {
         <ButtonGroupItem id="yes" className="min-h-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]">Активированы</ButtonGroupItem>
         <ButtonGroupItem id="no" className="min-h-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]">Не активированы</ButtonGroupItem>
       </ButtonGroup>
+      {data.owner && <div className="min-w-0 md:w-[190px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Наш канал" size="md" className="w-full" value={query.read} onChange={(e) => set({ read: e.target.value as ReadFilter })} options={READ_OPTIONS} /></div>}
       <div className="min-w-0 md:w-[140px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Период" size="md" className="w-full" value={query.period} onChange={(e) => set({ period: e.target.value as UploadsQuery["period"] })} options={PERIOD_OPTIONS} /></div>
       {filtered && (
         <Button size="md" color="link-color" onPress={reset} className="self-start md:ml-auto md:self-auto min-h-11 md:min-h-0">
@@ -241,12 +277,12 @@ export function UploadsView({ cardBase }: Props) {
       <p className="note hidden md:block">
         {data.access
           ? "Каждый просмотр ссылок и ключей пишется в журнал. Адрес и браузер загрузки хранятся столько же, сколько и сам тур."
-          : "Запись адресов посетителей сейчас выключена: у новых загрузок в столбцах «IP загрузки» и «Браузер» прочерк."}
+          : "Запись адресов посетителей сейчас выключена: у новых загрузок в столбцах «Адрес в интернете» и «Браузер» прочерк."}
       </p>
 
-      <div className="hidden grid-cols-4 gap-4 md:grid">
+      {partner ? null : <div className="hidden grid-cols-4 gap-4 md:grid">{/* числа — по всему сайту, на странице партнёра вводили бы в заблуждение */}
         <Stat label="Загрузок за 30 дней" value={num(st.n30)} hint={`сегодня ${num(st.today)}`} />
-        <Stat label="Активировали ссылку" value={num(st.activated30)} hint={`${share(st.activated30, st.n30)} от загрузок`} />
+        <Stat label="Открыли ссылку" value={num(st.activated30)} hint={`${share(st.activated30, st.n30)} от загрузок`} />
         <Stat label="Ещё в работе" value={num(st.busy)} hint={`в очереди ${num(st.queued)}`} />
         <Stat
           label="Ошибок"
@@ -262,7 +298,7 @@ export function UploadsView({ cardBase }: Props) {
             )
           }
         />
-      </div>
+      </div>}
 
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {notice && (
@@ -276,7 +312,7 @@ export function UploadsView({ cardBase }: Props) {
         )}
 
         {/* ПК: таблица */}
-        <div className="hidden min-w-0 max-w-full xl:block">
+        <div className="hidden min-w-0 max-w-full 2xl:block">
           <TableCard.Root size="sm" className="max-w-full">
             <div className="flex flex-col gap-1 border-b border-secondary px-5 py-4">
               <div className="flex items-center gap-2">
@@ -293,40 +329,44 @@ export function UploadsView({ cardBase }: Props) {
                 <Table aria-label="Загрузки" size="sm">
                   <Table.Header>
                     <Table.Head id="date" isRowHeader label="Дата" />
-                    <Table.Head id="partner" label="Партнёр" className="px-3" />
+                    {partner ? null : <Table.Head id="partner" label="Партнёр" className="px-2" />}
                     <Table.Head id="author" label="Автор" className="px-2" />
-                    <Table.Head id="channel" label="Канал" className="px-2" />
-                    <Table.Head id="num" label="Номер" className="px-3" />
-                    <Table.Head id="status" label="Статус" className="px-3" />
-                    <Table.Head id="buyer" label="Ссылка покупателя" className="px-3" />
-                    <Table.Head id="ip" label="IP загрузки" className="px-3" />
-                    <Table.Head id="browser" label="Браузер" className="px-3" />
-                    {hrefFor ? <Table.Head id="act" label="" className="px-3" /> : null}
+                    <Table.Head id="channel" label="Откуда" className="px-2" />
+                    {data.owner ? <Table.Head id="read" label="Наш канал" className="px-2" /> : null}
+                    <Table.Head id="num" label="Номер" className="px-2" />
+                    <Table.Head id="status" label="Статус" className="px-2" />
+                    <Table.Head id="buyer" className="px-2"><span className="block max-w-[5.5rem] text-xs font-semibold text-tertiary">Ссылка покупателя</span></Table.Head>
+                    <Table.Head id="ip" className="px-2"><span className="block max-w-[4.5rem] text-xs font-semibold text-tertiary">Адрес в интернете</span></Table.Head>
+                    <Table.Head id="browser" label="Браузер" className="px-2" />
+                    {hrefFor ? <Table.Head id="act" label="" className="px-2" /> : null}
                   </Table.Header>
-                  <Table.Body items={data.items} dependencies={[copiedId]}>{/* строки кэшируются: без этого галочка «скопировано» на ПК не появлялась (Z177-n47 ч.6, как в «Заданиях») */}
+                  <Table.Body items={data.items} dependencies={[copiedId, tc.copied]}>{/* строки кэшируются: без этого галочка «скопировано» на ПК не появлялась (Z177-n47 ч.6, как в «Заданиях») */}
                     {(u) => (
                       <Table.Row id={u.id} href={hrefFor ? hrefFor(u) : undefined}>
                         <Table.Cell className="min-w-[5.5rem] text-tertiary">{fmtDateTime(u.createdAt)}</Table.Cell>
-                        <Table.Cell className="px-3 text-secondary"><PartnerCell u={u} /></Table.Cell>
+                        {partner ? null : <Table.Cell className="px-2 text-secondary"><PartnerCell u={u} /></Table.Cell>}
                         <Table.Cell className="px-2 text-secondary">{dash(u.author)}</Table.Cell>
-                        <Table.Cell className="px-2 text-secondary">
-                          {u.channel ? CHANNEL_LABEL[u.channel] : "—"}
-                          {u.keyId && <span className="block break-all font-mono text-xs text-tertiary" title="ID ключа API">{u.keyId}</span>}
-                        </Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 font-semibold text-primary">{u.short}</Table.Cell>
-                        <Table.Cell className="px-3"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
-                        <Table.Cell className="px-3"><Activated u={u} /></Table.Cell>
-                        <Table.Cell className="whitespace-nowrap px-3 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
-                        <Table.Cell className="px-3 text-secondary">{dash(u.browser)}</Table.Cell>
+                        <Table.Cell className="px-2 text-secondary"><OriginCell u={u} /></Table.Cell>
+                        {data.owner ? <Table.Cell className="px-2 text-secondary"><ReadCell u={u} /></Table.Cell> : null}
+                        <Table.Cell className="whitespace-nowrap px-2 font-semibold text-primary">{u.short}</Table.Cell>
+                        <Table.Cell className="px-2"><Pill color={STATUS_COLOR[u.status]}>{STATUS_LABEL[u.status]}</Pill></Table.Cell>
+                        <Table.Cell className="px-2"><Activated u={u} /></Table.Cell>
+                        <Table.Cell className="whitespace-nowrap px-2 tabular-nums text-secondary">{dash(u.uploadIp)}</Table.Cell>
+                        <Table.Cell className="px-2 text-secondary">{dash(u.browser)}</Table.Cell>
                         {hrefFor ? (<Table.Cell className={ACT_CELL}>
-                          {u.linkKey === false ? (
-                            <span title={NO_KEY_HINT} className="inline-flex">
-                              <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={Copy01} isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`} />
-                            </span>
-                          ) : (
-                            <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={copiedId === u.id ? Check : Copy01} onPress={() => void copyLink(u)}
-                              aria-label={copiedId === u.id ? `Ссылка агента ${u.short} скопирована` : `Скопировать ссылку агента ${u.short}`} />
-                          )}
+                          <span className={ACT_ROW}>
+                            {u.tourUrl && (
+                              <>
+                                <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={tc.copied === `tour:${u.id}` ? Check : Copy01} onPress={() => copyTour(u)} data-testid="kopiya-tura"
+                                  aria-label={tc.copied === `tour:${u.id}` ? `Адрес тура ${u.short} скопирован` : `Скопировать адрес тура ${u.short}`} />
+                                <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={LinkExternal01} onPress={() => openTour(u)} data-testid="otkryt-tur" aria-label={`Открыть тур ${u.short}`} />
+                              </>
+                            )}
+                            {u.linkKey !== false && (
+                              <Button size="sm" color="secondary" className={ACT_ICON} iconLeading={copiedId === u.id ? Check : Copy01} onPress={() => void copyLink(u)} data-testid="kopiya-agenta"
+                                aria-label={copiedId === u.id ? `Ссылка агента ${u.short} скопирована` : `Скопировать ссылку агента ${u.short}`} />
+                            )}
+                          </span>
                         </Table.Cell>) : null}
                       </Table.Row>
                     )}
@@ -339,7 +379,7 @@ export function UploadsView({ cardBase }: Props) {
         </div>
 
         {/* Телефон: карточки */}
-        <div className="flex flex-col gap-4 xl:hidden">
+        <div className="flex flex-col gap-4 2xl:hidden">
           {filters}
           {none && <div className="card">{empty}</div>}
           {data.items.map((u) => (
@@ -352,35 +392,44 @@ export function UploadsView({ cardBase }: Props) {
                 <span className="text-tertiary">Ссылка покупателя</span>
                 <Pill color={ACT_COLOR[u.activation]}>{ACTIVATION_LABEL[u.activation]}</Pill>
               </div>
+              {u.activation === "no" && <p className="text-xs text-tertiary">{NOT_ACTIVE_HINT}.</p>}
               {u.activatedAt && <Row k="Активирована" v={fmtDateTime(u.activatedAt)} />}
               <Row k="Дата" v={fmtDateTime(u.createdAt)} />
-              <Row k="Партнёр" v={partnerOf(u) + (u.isTest ? " · тест" : "")} />
+              {partner ? null : <Row k="Партнёр" v={partnerOf(u) + (u.isTest ? " · тест" : "")} />}
               <Row k="Автор" v={dash(u.author)} />
-              <Row k="Канал" v={u.channel ? CHANNEL_LABEL[u.channel] : "—"} />
+              <Row k="Откуда" v={u.channel ? ORIGIN_LABEL[u.channel] : "—"} />
+              {data.owner && <Row k="Наш канал" v={u.readLabel ?? "—"} />}
               {u.keyId && <Row k="ID ключа" v={u.keyId} />}
-              <Row k="IP загрузки" v={dash(u.uploadIp)} />
+              <Row k="Адрес в интернете" v={dash(u.uploadIp)} />
               <Row k="Браузер" v={dash(u.browser)} />
               <div className="mt-2 flex flex-col gap-2">
-                {u.linkKey === false ? (
+                {u.tourUrl && (
                   <>
-                    <Button size="md" color="secondary" iconLeading={Copy01} className="w-full min-h-11 md:min-h-0" isDisabled aria-label={`Ссылки агента ${u.short} нет: ${NO_KEY_HINT.toLowerCase()}`}>Скопировать ссылку агента</Button>
-                    <p className="text-sm text-tertiary">{NO_KEY_HINT}.</p>
+                    <Button size="md" color="secondary" iconLeading={tc.copied === `tour:${u.id}` ? Check : Copy01} className="w-full min-h-11 md:min-h-0" onPress={() => copyTour(u)} data-testid="kopiya-tura" aria-label={`Скопировать адрес тура ${u.short}`}>
+                      {tc.copied === `tour:${u.id}` ? "Скопировано ✓" : "Скопировать адрес тура"}
+                    </Button>
+                    <Button size="md" color="secondary" iconLeading={LinkExternal01} className="w-full min-h-11 md:min-h-0" href={tourOpenHref(u.id)} target="_blank" rel="noopener noreferrer" data-testid="otkryt-tur" aria-label={`Открыть тур ${u.short}`}>
+                      Открыть тур
+                    </Button>
                   </>
-                ) : (
-                  <Button size="md" color="secondary" iconLeading={copiedId === u.id ? Check : Copy01} className="w-full min-h-11 md:min-h-0" onPress={() => void copyLink(u)} aria-label={`Скопировать ссылку агента ${u.short}`}>
-                    {copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}
+                )}
+                {u.linkKey !== false && (
+                  <Button size="md" color="secondary" iconLeading={copiedId === u.id ? Check : Copy01} className="w-full min-h-11 md:min-h-0" onPress={() => void copyLink(u)} data-testid="kopiya-agenta" aria-label={`Скопировать ссылку агента ${u.short}`}>
+                    {copiedId === u.id ? "Скопировано ✓" : "Скопировать ссылку агента"}
                   </Button>
                 )}
               </div>
             </RowCard>
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
-          <Button size="md" color="secondary" href={exportHref} download isDisabled={data.total === 0} className="w-full min-h-11 md:min-h-0">
-            Выгрузить в Excel
-          </Button>
+          {excelOn && (
+            <Button size="md" color="secondary" href={exportHref} download className="w-full min-h-11 md:min-h-0">
+              Выгрузить в Excel
+            </Button>
+          )}
         </div>
       </div>
-      <ManualCopy m={manual} onClose={() => setManual(null)} />
+      <ManualCopy m={manualShown} onClose={() => { setManual(null); tc.closeManual(); }} />
     </div>
   );
 }

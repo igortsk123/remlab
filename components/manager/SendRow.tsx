@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { Input } from "@/components/base/input/input";
 import { ACTION_LABEL, STATUS_LABEL, type ManagerSendRow } from "@/components/manager/types";
 import { cleanGreetName, linkWithName } from "@/lib/quiz/name";
@@ -21,11 +22,11 @@ const date = (s: string) => new Date(s).toLocaleString("ru-RU", { day: "numeric"
 export function SendRow({ row, onStatus }: { row: ManagerSendRow; onStatus: (id: string, body: object) => void }) {
   const [note, setNote] = useState(() => readNote(row.id));
   const [name, setName] = useState(() => (QUIZ_NAME_FIELD ? readName(row.id) : ""));
-  const [copied, setCopied] = useState(false);
+  const { copy: copyLink, copied, manual, closeManual } = useCopyText();
   const save = (v: string) => { setNote(v); try { localStorage.setItem(NOTE_KEY(row.id), v); } catch { /* приватный режим */ } };
-  const saveName = (v: string) => { setName(v); setCopied(false); try { sessionStorage.setItem(NAME_KEY(row.id), v); } catch { /* приватный режим */ } };
+  const saveName = (v: string) => { setName(v); closeManual(); try { sessionStorage.setItem(NAME_KEY(row.id), v); } catch { /* приватный режим */ } };
   const badName = name.trim() !== "" && !cleanGreetName(name);
-  const copy = async () => { try { await navigator.clipboard.writeText(linkWithName(row.url, name)); setCopied(true); } catch { setCopied(false); } };
+  const copy = () => void copyLink(linkWithName(row.url, name), row.id);
   const counts = row.actions.reduce<Record<string, number>>((a, e) => ({ ...a, [e.kind]: (a[e.kind] ?? 0) + 1 }), {});
 
   return (
@@ -42,13 +43,14 @@ export function SendRow({ row, onStatus }: { row: ManagerSendRow; onStatus: (id:
           hint={badName ? "Только буквы, пробел и дефис, до 30 знаков — иначе страница скажет просто «Здравствуйте!»" : "Страница поздоровается по имени. Имя не уходит к нам на сервер"} />
       )}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <Button size="sm" color="secondary" onClick={copy}>{copied ? "Скопировано" : "Скопировать ссылку"}</Button>
+        <Button size="sm" color="secondary" onClick={copy}>{copied === row.id ? "Скопировано ✓" : "Скопировать ссылку"}</Button>
         {!row.revoked && <span className="muted" style={{ fontSize: 14, alignSelf: "center" }}>Отметить:</span>}
         {!row.revoked && (["contacted", "meeting", "deal", "lost"] as const).map((st) => (
           <Button key={st} size="sm" color="tertiary" onClick={() => onStatus(row.id, { status: st })}>{STATUS_LABEL[st]}</Button>
         ))}
         {!row.revoked && <Button size="sm" color="link-gray" onClick={() => onStatus(row.id, { revoke: true })}>Отозвать</Button>}
       </div>
+      {manual && <ManualCopyField text={manual.text} label="Ссылка покупателю" onClose={closeManual} />}
       <p className="muted" style={{ margin: 0, fontSize: 14 }}>
         {Object.keys(counts).length
           ? Object.entries(counts).map(([k, n]) => `${ACTION_LABEL[k] ?? k}${n > 1 ? ` ×${n}` : ""}`).join(" · ")

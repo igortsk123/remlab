@@ -6,6 +6,7 @@
 // языке страницы (план agent-trial-08, П).
 
 import Link from "next/link";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { useEffect, useState } from "react";
 import { AreasAsk } from "@/components/trial/AreasAsk";
 import { KomnatyList } from "@/components/trial/KomnatyList";
@@ -51,14 +52,16 @@ export function jobSteps(job: JobLike, lang: TrialLang, fileName?: string, markS
 
 function KeepLink({ t }: { t: TrialText["wait"] }) {
   const url = typeof window === "undefined" ? "" : window.location.href;
+  const { copy, manual, closeManual } = useCopyText();
   return (
     <div className={l.mail}>
       <b>{t.keepTitle}</b>
       <p>{t.keepText}</p>
       <div className={l.mailRow}>
         <span className={l.url}>{url.replace(/^https?:\/\//, "")}</span>
-        <button className={`${l.btn} ${l.btnSecondary}`} type="button" onClick={() => void navigator.clipboard?.writeText(url)}>{t.copy}</button>
+        <button className={`${l.btn} ${l.btnSecondary}`} type="button" onClick={() => void copy(url, "keep")}>{t.copy}</button>
       </div>
+      {manual && <ManualCopyField text={manual.text} label={url.replace(/^https?:\/\//, "")} onClose={closeManual} />}
     </div>
   );
 }

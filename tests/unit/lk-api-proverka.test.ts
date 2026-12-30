@@ -6,7 +6,7 @@ import { permsOf } from "@/lib/access/roles";
 import { lkApiProverkaOn } from "@/lib/lk/api-proverka-on";
 import { limitText, planirovok } from "@/lib/lk/api-proverka-text";
 
-// Z177-n43: «Проверка API» кабинета — только тест-сайт. Без `LK_API_PROVERKA=1` страница и все ручки — 404, пункта меню нет ни у партнёра, ни у владельца.
+// Z177-n43: «Проверка подключения» кабинета — только тест-сайт. Без `LK_API_PROVERKA=1` страница и все ручки — 404, пункта меню нет ни у партнёра, ни у владельца.
 // Без базы: выключатель решает раньше входа; с выключателем и без входа — 401. Права, деньги и ключ — `lk-api-proverka-db.test.ts` (настоящая Postgres).
 
 vi.mock("next/navigation", () => ({
@@ -52,14 +52,14 @@ describe("Z177-n43: выключатель LK_API_PROVERKA", () => {
   });
 
   it("меню: без выключателя пункта нет ни у кого; с ним — у администратора и владельца, не у бухгалтера и агента", () => {
-    for (const p of [admin, accountant, agent]) expect(labels(lkItemsFor(p))).not.toContain("Проверка API");
-    expect(labels(adminItemsFor())).not.toContain("Проверка API");
-    expect(labels(LK_ITEMS)).not.toContain("Проверка API");
-    expect(labels(ADMIN_ITEMS)).not.toContain("Проверка API");
-    expect(labels(lkItemsFor(admin, false, { apiProverka: true }))).toContain("Проверка API");
-    expect(labels(adminItemsFor({ apiProverka: true }))).toContain("Проверка API");
-    expect(labels(lkItemsFor(accountant, false, { apiProverka: true }))).not.toContain("Проверка API");
-    expect(labels(lkItemsFor(agent, false, { apiProverka: true }))).not.toContain("Проверка API");
+    for (const p of [admin, accountant, agent]) expect(labels(lkItemsFor(p))).not.toContain("Проверка подключения");
+    expect(labels(adminItemsFor())).not.toContain("Проверка подключения");
+    expect(labels(LK_ITEMS)).not.toContain("Проверка подключения");
+    expect(labels(ADMIN_ITEMS)).not.toContain("Проверка подключения");
+    expect(labels(lkItemsFor(admin, false, { apiProverka: true }))).toContain("Проверка подключения");
+    expect(labels(adminItemsFor({ apiProverka: true }))).toContain("Проверка подключения");
+    expect(labels(lkItemsFor(accountant, false, { apiProverka: true }))).not.toContain("Проверка подключения");
+    expect(labels(lkItemsFor(agent, false, { apiProverka: true }))).not.toContain("Проверка подключения");
   });
 
   it("каркас: по умолчанию пункта нет; макеты кабинета и «Админ» спрашивают ту же функцию", () => {

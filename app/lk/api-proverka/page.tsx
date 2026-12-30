@@ -7,15 +7,15 @@ import { proverkaPartners } from "@/lib/lk/api-proverka";
 import { partnerSession } from "@/lib/lk/auth";
 import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 
-// «Проверка API» (Z177-n43, владелец 29.12 07:55) — ТОЛЬКО тест-сайт: без `LK_API_PROVERKA=1` страницы нет (404).
-// Администратор компании — от имени своей компании (каркас кабинета); бухгалтер и агент — на свой «дом» (как у «Ключи и секрет»).
+// «Проверка подключения» (Z177-n43, владелец 29.12 07:55) — ТОЛЬКО тест-сайт: без `LK_API_PROVERKA=1` страницы нет (404).
+// Администратор компании — от имени своей компании (каркас кабинета); бухгалтер и агент — на свой «дом» (как у «Подключение сайта»).
 // Владелец (вход «Админ», партнёрской сессии нет) — каркас «Админ» и выбор компании: «проверять от имени …». Без входа — на вход.
 // Страница вне `(kabinet)`: макет кабинета пускает только сотрудника компании, а владельцу нужен свой каркас.
 
 /** `?p=<id>` из каркаса «Админ» — сразу «проверять от имени» этой компании (если она в списке; решает экран). */
 const pickOf = (v: string | string[] | undefined): string | undefined => (typeof v === "string" && v.length <= 100 ? v : undefined);
 
-export const metadata = { title: "Проверка API · RemLab ЛК" };
+export const metadata = { title: "Проверка подключения · RemLab ЛК" };
 export const dynamic = "force-dynamic";
 
 export default async function ApiProverkaPage({ searchParams }: { searchParams: Promise<{ p?: string | string[] }> }) {

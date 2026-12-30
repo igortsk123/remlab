@@ -18,7 +18,7 @@ describe("«Компания»: агент", () => {
     expect(view).toContain('filter((r) => r !== s.role)');
     expect(view).toContain("{ canTry: !s.canTry }");
     expect(view).toContain("{ canApi: !s.canApi }");
-    expect(view).toMatch(/s\.role === "agent" && s\.canApi && <Dropdown\.Item onAction=\{onKey\}>Выдать личный ключ API/);
+    expect(view).toMatch(/s\.role === "agent" && s\.canApi && <Dropdown\.Item onAction=\{onKey\}>Выдать личный ключ для программы/);
     expect(view).toContain("`/api/lk/staff/${s.id}/code`");
   });
   it("личный ключ: тот же диалог «виден один раз», в запросе — staffId агента", () => {

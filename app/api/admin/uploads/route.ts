@@ -2,6 +2,8 @@
 // Только владелец, вошедший в «Админ»; иначе «нет такой» (404).
 
 import { isAdminRequest } from "@/lib/admin/session";
+import { isOwnerRequest } from "@/lib/admin/owner";
+import { tourOrigin } from "@/lib/http/origin";
 import { listUploads } from "@/lib/admin/uploads";
 import { parseQuery } from "@/lib/admin/uploads-view";
 import { guard } from "@/lib/ratelimit/http";
@@ -14,7 +16,7 @@ export async function GET(req: Request): Promise<Response> {
   const limited = await guard(req, "admin");
   if (limited) return limited;
   try {
-    return Response.json(await listUploads(parseQuery(new URL(req.url).searchParams)), { headers: NO_STORE });
+    return Response.json(await listUploads(parseQuery(new URL(req.url).searchParams), { owner: isOwnerRequest(req), origin: tourOrigin(req) }), { headers: NO_STORE });
   } catch {
     return serverError();
   }

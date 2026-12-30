@@ -114,6 +114,13 @@ export const toZapros = (q: ListQuery): Partial<TovaryZapros> => ({
   q: q.q, fid: q.fid, nalichie: q.nalichie === "all" ? undefined : q.nalichie, sostoyanie: q.sostoyanie === "all" ? undefined : q.sostoyanie, page: q.page,
   ...(q.proverka === "all" ? {} : { status: q.proverka }),
 });
+/** Ссылка «Скачать список (CSV)»: те же фильтры, что у списка, все найденные товары (ручка `tovary.csv`, только владелец; страница в запросе не нужна). */
+export const csvHref = (mid: number, q: ListQuery): string => {
+  const p = new URLSearchParams(tovaryParams(toZapros(q)));
+  p.delete("page");
+  const s = p.toString();
+  return `/api/admin/magaziny/${mid}/tovary.csv${s ? `?${s}` : ""}`;
+};
 /** Есть что сбрасывать («Ничего не найдено» + «Сбросить фильтры» вместо «Товаров нет»). */
 export const isFiltered = (q: ListQuery): boolean => q.q.trim() !== "" || q.fid !== "all" || q.nalichie !== "all" || q.sostoyanie !== "all" || q.proverka !== "all";
 

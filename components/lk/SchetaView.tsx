@@ -17,10 +17,11 @@ import { InvoiceLink } from "@/components/lk/TopupDialog";
 import { num } from "@/lib/admin/partners-view";
 import type { InvoiceFilter, InvoiceRow, InvoicesResult } from "@/lib/admin/nachisleniya";
 import { rubles, ruDay } from "@/lib/lk/ledger-view";
+import { fmtDay } from "@/lib/admin/dates";
 
 const TABS: { id: InvoiceFilter; label: string }[] = [{ id: "open", label: "Ждут оплаты" }, { id: "paid", label: "Оплачены" }, { id: "all", label: "Все" }];
 
-const day = (iso: string): string => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "short" }).format(new Date(iso)).replace(/\./g, "");
+const day = (iso: string): string => fmtDay(iso);   // ❓59: «Админ» — по Лондону, вид «23 дек» (lib/admin/dates)
 
 /** Метка выгрузки УПД: «не выгружен» или «выгружен 21 дек» (последняя выгрузка; в ЭДО мы ничего не отправляем — «скачан»). */
 function UpdState({ i }: { i: InvoiceRow }) {

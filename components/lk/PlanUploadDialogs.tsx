@@ -31,7 +31,7 @@ const UPLOAD_ERRORS: Record<string, string> = {
   busy: "Сейчас много заданий в очереди. Повторите через пару минут.",
   rate: "Слишком много загрузок подряд. Подождите несколько минут.",
   forbidden: "Откройте кабинет заново и повторите.",
-  unauthorized: "Сессия закончилась — войдите снова.",
+  unauthorized: "Вы вышли из кабинета — войдите снова.",
   upload_aborted: "Загрузка оборвалась. Повторите.",
   server: "Не получилось. Попробуйте ещё раз.",
 };
@@ -162,7 +162,7 @@ function VectorBody({ target, onClose }: { target: VectorTarget; onClose: () => 
       </div>
       <div className={DLG_ACTIONS}>
         <Button size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Закрыть</Button>
-        <Button size="md" color="secondary" href={`${base}?format=json&download=1`} download className="w-full sm:w-auto" isDisabled={broken}>Скачать JSON</Button>
+        <Button size="md" color="secondary" href={`${base}?format=json&download=1`} download className="w-full sm:w-auto" isDisabled={broken}>Скачать данные для программиста (JSON)</Button>
         <Button size="md" color="primary" href={`${base}?format=svg&download=1`} download className="w-full sm:w-auto" isDisabled={broken}>Скачать SVG</Button>
       </div>
     </div>

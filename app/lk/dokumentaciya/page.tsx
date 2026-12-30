@@ -5,9 +5,9 @@ import { partnerSession } from "@/lib/lk/auth";
 import { lkKeys } from "@/lib/lk/keys";
 import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
 
-export const metadata = { title: "Документация API · RemLab ЛК" };
+export const metadata = { title: "Инструкция для программиста · RemLab ЛК" };
 
-// «Документация API» в кабинете (Z119, владелец TG 5188): пункт меню ЛК. Не вошёл — на открытую страницу `/partner/api`
+// «Инструкция для программиста» в кабинете (Z119, владелец TG 5188): пункт меню ЛК. Не вошёл — на открытую страницу `/partner/api`
 // (тот же текст без меню кабинета): ссылку из письма или чата открывает и программист партнёра без входа. Поэтому страница
 // не в группе `(kabinet)`: её каркас отправил бы на вход.
 export default async function LkApiDocsPage() {

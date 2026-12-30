@@ -4,7 +4,7 @@
 // Зачем: найти товар и увидеть, на какой стадии и почему он не в 3D. Строка (на телефоне карточка) открывает товар целиком.
 
 import { useEffect, useRef, useState } from "react";
-import { SearchLg } from "@untitledui/icons";
+import { Download01, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
@@ -15,7 +15,7 @@ import { cx } from "@/utils/cx";
 import { Failed, Freshness, Loading, PathLegend, Pill, StageRow, StatusPlashka, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
 import {
-  DEFAULT_QUERY, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, noteOf, productHref, rangeText, rub, type ListQuery,
+  DEFAULT_QUERY, csvHref, NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, SOST_ORDER, STAGES, feedName, isFiltered, noteOf, productHref, rangeText, rub, type ListQuery,
 } from "@/components/admin/magaziny/model";
 import { STATUS_LABEL, STATUS_ORDER, itogOf, statusOf } from "@/components/admin/magaziny/proverka";
 import type { Fid, Nalichie, Sostoyanie, Tovar, TovaryOtvet } from "@/contracts/magaziny";
@@ -120,6 +120,7 @@ export function ProductsBody({ mid, data, failed, filtered, rows, onRetry, onRes
     return (
       <div className="flex flex-col items-center gap-3 px-5 py-12 text-center">
         <p className="text-md font-semibold text-primary">{filtered ? "Ничего не найдено" : "Товаров нет"}</p>
+        <p className="max-w-md text-sm text-tertiary" data-testid="tovarov-net-podskazka">{filtered ? "По этим условиям товаров нет. Сбросьте фильтры или поменяйте поиск." : "Фид ничего не отдал или каталог ещё не выгружался. Загляните во вкладку «Фиды»."}</p>
         {filtered && <Button size="md" color="secondary" onPress={onReset}>Сбросить фильтры</Button>}
       </div>
     );
@@ -127,7 +128,7 @@ export function ProductsBody({ mid, data, failed, filtered, rows, onRetry, onRes
   return <ProductsTable mid={mid} data={data} rows={rows} onPage={onPage} onMore={onMore} />;
 }
 
-export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", now }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string; now?: Date }) {
+export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", now, csv = false }: { mid: number; feeds: Fid[]; api?: Api; initialFid?: string; now?: Date; /** Показать «Скачать список (CSV)» — только владельцу (ручка CSV другим отвечает 404). */ csv?: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ ...DEFAULT_QUERY, fid: feeds.some((f) => f.id === initialFid) ? initialFid : "all" });
   const [text, setText] = useState("");
   const [rows, setRows] = useState<Tovar[]>([]);
@@ -172,6 +173,11 @@ export function ProductsList({ mid, feeds, api = realApi, initialFid = "all", no
     <div className="flex flex-col gap-4">
       <TableCard.Root size="sm">
         {filters}
+        {csv && data && data.naideno > 0 && (
+          <div className="flex px-4 pt-4 md:justify-end md:px-5 md:pt-4" data-testid="csv">
+            <Button size="md" color="secondary" iconLeading={Download01} href={csvHref(mid, query)} download className="min-h-11 w-full md:min-h-0 md:w-auto">Скачать список (CSV)</Button>
+          </div>
+        )}
         {data && <div className="px-5 pt-4"><Freshness iso={data.svezhest.tovary} staleAfterH={data.svezhest.tovary_stale_after_h} now={now} /></div>}
         <PathLegend className="px-5 pb-3 pt-4" />
         <div className={cx("transition-opacity", busy && "opacity-70")} aria-busy={busy}>

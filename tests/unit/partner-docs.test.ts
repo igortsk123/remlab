@@ -11,7 +11,7 @@ import { newWebhookSecret, signatureHeader } from "@/lib/partner-api/webhook";
 import { inline, parse, slug, toc } from "@/lib/partner-api/doc-md";
 import { PARTNER_API_DOC_MD, PARTNER_API_PRIMER } from "@/lib/partner-api/doc-files";
 
-// «Документация API» (Z119, владелец TG 5188): страница показывает ту же инструкцию, что проверяет тест `partner-api-doc`, — ничего не теряет и не дописывает.
+// «Инструкция для программиста» (Z119, владелец TG 5188): страница показывает ту же инструкцию, что проверяет тест `partner-api-doc`, — ничего не теряет и не дописывает.
 
 const ROOT = process.cwd();
 const DIR = path.join(ROOT, "docs/partner-api-v1");
@@ -76,7 +76,7 @@ describe("тексты страницы = docs/partner-api-v1", () => {
     // Тест сам переключится: когда страница ключей появится в кабинете, он потребует текст «создаёте сами» и упадёт на старом.
     const estStranica = ["app/lk/(kabinet)/klyuchi/page.tsx", "app/lk/klyuchi/page.tsx"].some((f) => existsSync(path.join(ROOT, f)));
     if (estStranica) {
-      // путь в тексте — настоящие надписи кабинета: пункт меню страницы ключей и кнопки на ней (r7, 25.12: на main пункт — «Ключи и секрет»)
+      // путь в тексте — настоящие надписи кабинета: пункт меню страницы ключей и кнопки на ней (r7, 25.12: на main пункт — «Подключение сайта»)
       const punkt = LK_ITEMS.find((i) => i.href === "/lk/klyuchi")?.label;
       expect(punkt).toBeTruthy();
       expect(PARTNER_API_DOC_MD).toContain(`кабинет партнёра → «${punkt}» → «Создать ключ»`);
@@ -98,11 +98,11 @@ describe("тексты страницы = docs/partner-api-v1", () => {
     const punkt = LK_ITEMS.find((i) => i.href === "/lk/klyuchi")?.label;
     const ekran = read("components/lk/KeysView.tsx");
     expect(ekran).toContain('label="Адрес для сообщений"');
-    expect(ekran).toContain('"Сохранить и выдать секрет"');
-    expect(ekran).toContain(">Сменить секрет<");
+    expect(ekran).toContain('"Сохранить и выдать пароль"');
+    expect(ekran).toContain(">Сменить пароль сообщений<");
     expect(PARTNER_API_DOC_MD).toContain(`кабинет партнёра → «${punkt}» → «Адрес для сообщений»`);
-    expect(PARTNER_API_DOC_MD).toContain("«Сохранить и выдать секрет»");
-    expect(PARTNER_API_DOC_MD).toContain("«Сменить секрет»");
+    expect(PARTNER_API_DOC_MD).toContain("«Сохранить и выдать пароль»");
+    expect(PARTNER_API_DOC_MD).toContain("«Сменить пароль сообщений»");
     // смена адреса секрет не меняет — так делает кабинет (lib/lk/keys.ts saveWebhookUrl)
     expect(read("lib/lk/keys.ts")).toContain("смена адреса секрет не трогает");
     expect(PARTNER_API_DOC_MD).toContain("смена адреса секрет не меняет");
@@ -185,8 +185,8 @@ describe("короткая проверка подписи из инструкц
 });
 
 describe("страница и новый прод", () => {
-  it("кабинет: пункт «Документация API» ведёт на /lk/dokumentaciya; не вошёл — на открытую страницу; в кабинете — ссылка без входа (share)", () => {
-    expect(LK_ITEMS.find((i) => i.label === "Документация API")?.href).toBe(LK_DOCS_HREF);
+  it("кабинет: пункт «Инструкция для программиста» ведёт на /lk/dokumentaciya; не вошёл — на открытую страницу; в кабинете — ссылка без входа (share)", () => {
+    expect(LK_ITEMS.find((i) => i.label === "Инструкция для программиста")?.href).toBe(LK_DOCS_HREF);
     expect(LK_DOCS_HREF).toBe("/lk/dokumentaciya");
     const lk = read("app/lk/dokumentaciya/page.tsx");
     expect(lk).toContain("redirect(PUBLIC_DOCS_HREF)");

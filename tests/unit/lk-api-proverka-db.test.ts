@@ -5,7 +5,7 @@ import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
 import { validPng as png } from "./_trial-helpers";
 
-// Z177-n43: «Проверка API» кабинета на НАСТОЯЩЕЙ Postgres. Выключатель, права (админ — да; бухгалтер, агент — 403; без входа — 401; владелец — от имени
+// Z177-n43: «Проверка подключения» кабинета на НАСТОЯЩЕЙ Postgres. Выключатель, права (админ — да; бухгалтер, агент — 403; без входа — 401; владелец — от имени
 // выбранной компании), «Остаток» = остаток по ledger, «Загрузить» — ровно один резерв −1, повтор того же файла и номера — без второго списания,
 // ключа нет ни в одном ответе, служебных ключей ≤ 1 (и после «рестарта» — сброса памяти), чужая компания не видна, предел ключей не съеден.
 // Только при TEST_DATABASE_URL.
@@ -62,7 +62,7 @@ async function company(test = 10): Promise<{ id: string; admin: string; accounta
 const reserves = async (pid: string) => (await pg`select count(*)::int as n, coalesce(sum(qty), 0)::int as s from partner_limit_ledger where partner_id = ${pid} and kind = 'reserve'`)[0] as { n: number; s: number };
 const svc = async (pid: string) => (await pg`select count(*) filter (where active)::int as live, count(*)::int as all from partner_keys where partner_id = ${pid} and 'proverka' = any(scopes)`)[0] as { live: number; all: number };
 
-describe.skipIf(!URL)("Z177-n43: «Проверка API» кабинета (real postgres)", () => {
+describe.skipIf(!URL)("Z177-n43: «Проверка подключения» кабинета (real postgres)", () => {
   beforeAll(async () => {
     dbLock = await lockTrialDb(URL!);
     process.env.DATABASE_URL = URL;
@@ -171,7 +171,7 @@ describe.skipIf(!URL)("Z177-n43: «Проверка API» кабинета (real
     expect((await L.keys.createKey(a.id, "Сайт 2", null, null)).ok).toBe(false);
     const list = (await L.keys.lkKeys(a.id))!.keys;                               // Z177-n47 ч.3: служебный — по праву proverka (окно отзыва говорит иначе)
     expect(list.filter((k) => k.active).map((k) => [k.label, k.service])).toEqual(expect.arrayContaining([[L.pv.PROVERKA_KEY_LABEL, true], ["Сайт", false]]));
-    await pg`update partner_keys set active = false where partner_id = ${a.id} and 'proverka' = any(scopes)`;   // отозвали руками в «Ключи и секрет»
+    await pg`update partner_keys set active = false where partner_id = ${a.id} and 'proverka' = any(scopes)`;   // отозвали руками в «Подключение сайта»
     expect((await limit(a.admin)).status).toBe(200);                                // выпущен новый, запрос прошёл
     expect((await svc(a.id)).live).toBe(1);
   });

@@ -81,7 +81,7 @@ function Legend({ lowAt, lowMail }: { lowAt: number; lowMail: boolean }) {
   ];
   return (
     <div className="card flex flex-col gap-4">
-      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Цвет полосы</div>
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Что значит цвет полосы остатка</div>
       <ul className="flex flex-col gap-3">
         {rows.map((r) => (
           <li key={r.title} className="flex items-start gap-3 text-sm text-secondary">
@@ -130,7 +130,7 @@ export function Prices({ onPick, disabled }: { onPick: (qty: number) => void; di
   const all = tiers();
   return (
     <div className="card flex flex-col gap-4">
-      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Тарифная сетка</div>
+      <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Цены за планировку</div>
       <p className="text-sm text-tertiary">
         Цена за планировку зависит от объёма пакета, который вы покупаете: чем больше пакет — тем дешевле каждая планировка. Цена фиксируется на весь пакет.{" "}
         {disabled ? NO_CONTRACT_TEXT.ru : "Выберите объём — выставим счёт."}

@@ -134,7 +134,7 @@ function Form({ invoice, onClose, onDone }: { invoice: InvoiceRow; onClose: () =
           <div className="rounded-lg bg-secondary px-4 py-3">
             <div className="text-xs font-semibold text-tertiary">Что в документе</div>
             <p className="mt-1 text-sm text-primary">{p.line}</p>
-            <p className="mt-1 text-xs text-tertiary">Статус 2 — только передаточный документ (продавец на УСН, без НДС).</p>
+            <p className="mt-1 text-xs text-tertiary">Статус 2 — только передаточный документ (продавец на УСН, без НДС). Файл загружают в ЭДО — бухгалтер или оператор.</p>
           </div>
 
           <div className="flex flex-col gap-1">

@@ -1,8 +1,8 @@
-// «Документация API» для партнёров (Z119, владелец TG 5188): инструкция `docs/partner-api-v1/README.md` страницей в стиле Untitled UI (как ЛК).
+// «Инструкция для программиста» для партнёров (Z119, владелец TG 5188): инструкция `docs/partner-api-v1/README.md` страницей в стиле Untitled UI (как ЛК).
 // Один источник: текст — сама инструкция (тест `partner-api-doc` сверяет её с кодом API), здесь только вид. Разделы «## …» — карточки,
 // оглавление — справа на ПК и раскрывающимся списком на телефоне; таблицы на телефоне — карточками, у кода — «Копировать».
 // Два входа: `/partner/api` — открыто без входа (тот же адрес пропускает Caddyfile.rem-lab, `@partnerdocs`); `/lk/dokumentaciya` — пункт
-// «Документация API» в кабинете партнёра (`share`: ссылка без входа для программиста).
+// «Инструкция для программиста» в кабинете партнёра (`share`: ссылка без входа для программиста).
 
 import { Fragment, type ReactNode } from "react";
 import { CopyCode } from "@/components/partner-docs/CopyCode";
@@ -14,7 +14,7 @@ import { PARTNER_API_DOC_MD } from "@/lib/partner-api/doc-files";
 /** Открытая страница (без входа) и скачивание примера — адреса, которые новый прод пропускает (`@partnerdocs`, черновик рабочего 1 280bc4314). */
 export const PUBLIC_DOCS_HREF = "/partner/api";
 export const PRIMER_HREF = "/partner/api/primer.mjs";
-/** Страница в кабинете (пункт меню «Документация API»). */
+/** Страница в кабинете (пункт меню «Инструкция для программиста»). */
 export const LK_DOCS_HREF = "/lk/dokumentaciya";
 
 /** Ссылка из инструкции → адрес на сайте: пример программы — скачивание, внешние — как есть, якоря — как есть. */
@@ -191,7 +191,7 @@ export function ApiDocs({ md = PARTNER_API_DOC_MD, share = false, primery = DEFA
       <div className="flex flex-col gap-3 border-b border-secondary pb-5 md:flex-row md:items-start md:justify-between">
         <div>
           <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">
-            Документация API
+            Инструкция для программиста
           </div>
           {share && (
             <div className="mt-2 text-sm text-tertiary">

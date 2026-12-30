@@ -66,7 +66,7 @@ function RowMenu({ p, up = false, onAccess, onEdit, onPredely, onStop }: { p: Pa
           {onAccess && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onAccess(p)}>Вход в кабинет</Dropdown.Item>}
           {onEdit && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onEdit(p)}>Изменить пакет</Dropdown.Item>}
           {onPredely && <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onPredely(p)}>Пределы API</Dropdown.Item>}
-          <Dropdown.Item className="min-h-11 md:min-h-0" href={`/admin/partners/${encodeURIComponent(p.id)}`}>Начисления</Dropdown.Item>
+          <Dropdown.Item className="min-h-11 md:min-h-0" href={`/admin/partners/${encodeURIComponent(p.id)}?tab=paket`}>Начисления</Dropdown.Item>
           <Dropdown.Item className="min-h-11 md:min-h-0" href="/admin/scheta">Выставленные счета</Dropdown.Item>
           {onStop && (
             <Dropdown.Item className="min-h-11 md:min-h-0" onAction={() => onStop(p)}>
@@ -207,26 +207,22 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
               <Table.Header>
                 <Table.Head id="name" isRowHeader label="Партнёр" />
                 <Table.Head id="pack" label="Пакет" className="px-3" />
-                <Table.Head id="size" label="Размер" className="px-3 text-right" />
                 <Table.Head id="left" label="Осталось" className="px-3 text-right" />
                 <Table.Head id="enough" label="Хватит на" className="px-3" />
                 <Table.Head id="status" label="Статус" className="px-3" />
-                <Table.Head id="mail" label="Письмо" tooltip="Письмо партнёру, когда в пакете останется 15 %" className="px-3" />
                 <Table.Head id="act" label="" className="px-3" />
               </Table.Header>
               <Table.Body items={shown}>
                 {(p) => (
                   <Table.Row id={p.id} href={partnerHref(p)}>
                     <Table.Cell className="font-semibold text-primary">
-                      <span className="block max-w-48 truncate" title={p.name}>{p.name}</span>
+                      <span className="block min-w-40 max-w-80 [overflow-wrap:anywhere]" data-testid="partner-name">{p.name}</span>
                       {p.request && <span className="mt-1 block"><RequestBadge p={p} /></span>}
                     </Table.Cell>
                     <Table.Cell className="px-3 text-tertiary">{packLabel(p)}</Table.Cell>
-                    <Table.Cell className="px-3 text-right tabular-nums text-tertiary">{num(p.size)}</Table.Cell>
                     <Table.Cell className="px-3"><Left p={p} /></Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 text-secondary">{p.left}</Table.Cell>
                     <Table.Cell className="px-3"><StatusBadge status={p.status} /></Table.Cell>
-                    <Table.Cell className="whitespace-nowrap px-3 text-tertiary">{p.mail}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap px-3 pr-4 text-right">
                       <div className="flex items-center justify-end">
                         <RowMenu p={p} onAccess={onAccess} onEdit={onEdit} onPredely={onPredely} onStop={onStop} />
@@ -257,7 +253,6 @@ export function PartnersView({ onAdd, onEdit, onAccess, onPredely, onStop, reloa
               <Left p={p} />
             </div>
             <Row k="Хватит примерно на" v={p.left} />
-            <Row k="Письмо при 15 %" v={p.mail} />
             {(onEdit || onAccess) && (
               <div className="mt-2 flex gap-2">
                 {onEdit && (

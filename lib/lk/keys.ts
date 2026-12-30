@@ -18,7 +18,7 @@ export type KeyItem = { id: string; label: string | null; hint: string | null; c
   testInLive: boolean;
   /** Z177: личный ключ агента — его номер и имя; ключ компании — null. */
   staffId: number | null; staffName: string | null;
-  /** Служебный ключ страницы «Проверка API» (право `proverka`, Z177-n43): на сайте не стоит — окно отзыва говорит про него иначе (Z177-n47 ч.3). */
+  /** Служебный ключ страницы «Проверка подключения» (право `proverka`, Z177-n43): на сайте не стоит — окно отзыва говорит про него иначе (Z177-n47 ч.3). */
   service?: boolean };
 export type KeysData = {
   keys: KeyItem[];

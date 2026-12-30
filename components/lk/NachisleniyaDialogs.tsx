@@ -198,7 +198,7 @@ function AdjustForm({ partnerId, partnerName, remaining, onClose, onDone }: { pa
       </div>
       <p className="text-sm text-tertiary">Старые строки журнала не меняются: исправление — новая строка «Корректировка» с причиной. Партнёр увидит её в своей «Истории».</p>
       <Input label="На сколько планировок" inputMode="numeric" placeholder="Например, 5 или −3" value={qtyText} onChange={setQtyText} isInvalid={qtyText !== "" && !okQty} hint={okQty ? `Станет: ${num(remaining + qty)}` : "Плюс — добавить, минус — убрать"} autoFocus />
-      <Input label="Причина (для журнала)" placeholder="Например, дубль загрузки по заданию G7xfbL" value={reason} onChange={setReason} isInvalid={reason !== "" && !okReason} hint={`${REASON_MIN}–${REASON_MAX} знаков`} />
+      <Input label="Причина — партнёр увидит её в «Истории»" placeholder="Например, дубль загрузки по заданию G7xfbL" value={reason} onChange={setReason} isInvalid={reason !== "" && !okReason} hint={`${REASON_MIN}–${REASON_MAX} знаков`} />
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
       <Actions onClose={onClose} saving={saving} ok={{ label: "Записать", go: () => void go() }} disabled={!okQty || !okReason} />
     </div>
@@ -246,8 +246,8 @@ function AccessForm({ target, onClose, onDone }: { target: AccessTarget; onClose
       <p className="text-sm font-semibold text-primary">{target.name}</p>
       {stopping ? (
         <>
-          <p className="text-sm text-tertiary">Партнёр не войдёт в кабинет, API перестанет принимать новые планировки. Готовые планировки по ключу API он читает до конца срока. Туры покупателей остаются.</p>
-          <Input label="Причина (для журнала)" placeholder="Например, договор расторгнут" value={reason} onChange={setReason} isInvalid={reason !== "" && !okReason} hint={`${REASON_MIN}–${REASON_MAX} знаков`} autoFocus />
+          <p className="text-sm text-tertiary">Партнёр не войдёт в кабинет, а его сайт больше не сможет отправлять планировки. Готовые планировки он забирает до конца срока, туры покупателей остаются.</p>
+          <Input label="Причина остановки" placeholder="Например, договор расторгнут" value={reason} onChange={setReason} isInvalid={reason !== "" && !okReason} hint={`${REASON_MIN}–${REASON_MAX} знаков; запишется в журнал действий`} autoFocus />
         </>
       ) : (
         <p className="text-sm text-tertiary">Партнёр снова входит в кабинет и отправляет планировки; остаток в пакете прежний.</p>

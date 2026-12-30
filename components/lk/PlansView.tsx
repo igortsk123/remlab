@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Copy01, Plus, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { ACT_BTN, ACT_LINK } from "@/components/lk/table-actions";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { PaginationPageDefault, PaginationPageMinimalCenter } from "@/components/application/pagination/pagination";
@@ -71,7 +72,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
   const [extend, setExtend] = useState<PlanItem | null>(null);
   const [upload, setUpload] = useState(false);
   const [vector, setVector] = useState<VectorTarget | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { copy, copied: copiedId, manual, closeManual } = useCopyText();   // «Скопировано ✓» на кнопке 2 с; не вышло — ссылка в выделенном поле (Z177-n81)
   const seq = useRef(0);
   const who = showWho(perms);
 
@@ -129,14 +130,8 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
   // Скопировать ссылку покупателя: успех — на самой кнопке («Скопировано» две секунды), отказ — плашкой над списком
   const copyBuyer = async (p: PlanItem) => {
     if (!p.buyerUrl) return;
-    try {
-      await navigator.clipboard.writeText(p.buyerUrl);
-      setCopiedId(p.id);
-      setNotice(null);
-      setTimeout(() => setCopiedId((c) => (c === p.id ? null : c)), 2000);
-    } catch {
-      setNotice(`Не получилось скопировать — вот ссылка: ${p.buyerUrl}`);
-    }
+    setNotice(null);
+    await copy(p.buyerUrl, p.id);
   };
   const openVector = (p: PlanItem) => setVector({ id: p.id, short: p.short, yourNumber: p.yourNumber });
 
@@ -218,6 +213,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
       {headerUp}
       {data.exhausted && <Banner />}
       {notice && <p role="status" className="note">{notice}</p>}
+      {manual && <ManualCopyField text={manual.text} label="Ссылка покупателя" onClose={closeManual} />}
 
       <div className={busy ? "opacity-70 transition-opacity" : "transition-opacity"} aria-busy={busy}>
         {failed && (

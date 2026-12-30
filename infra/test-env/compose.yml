@@ -141,6 +141,8 @@ services:
       # ADMIN_CODES — необязательные постоянные коды «телефон:шесть цифр» через запятую. LK_TG_TOKEN / LK_TG_BOT / LK_TG_WEBHOOK_SECRET — бот кабинета, которым приходят коды
       # (без токена бота код из бота не уходит, остаётся постоянный). Значения — только в env службы, в коде и логах их нет.
       - ADMIN_PHONES=${ADMIN_PHONES:-}
+      # Z177-n82: ADMIN_OWNER_PHONES — кто из администраторов владелец (видит колонку «Наш канал» в «Загрузках»: подписка/API, учётка, сумма); пусто — не видит никто.
+      - ADMIN_OWNER_PHONES=${ADMIN_OWNER_PHONES:-}
       - ADMIN_CODES=${ADMIN_CODES:-}
       - LK_TG_TOKEN=${LK_TG_TOKEN:-}
       - LK_TG_BOT=${LK_TG_BOT:-}

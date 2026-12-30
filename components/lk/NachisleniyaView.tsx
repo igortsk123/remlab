@@ -25,7 +25,8 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-export function NachisleniyaView({ partnerId }: { partnerId: string }) {
+/** `embedded` — внутри вкладки «Пакет» страницы партнёра (Z177-n56): шапку с «‹ Партнёры», именем и видом пакета показывает страница, здесь — только кнопки. */
+export function NachisleniyaView({ partnerId, embedded = false }: { partnerId: string; embedded?: boolean }) {
   const url = `/api/admin/partners/${encodeURIComponent(partnerId)}/nachisleniya`;
   const load = useLedger<Load>(url);
   const [pay, setPay] = useState(false);
@@ -45,8 +46,11 @@ export function NachisleniyaView({ partnerId }: { partnerId: string }) {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <Link href="/admin/partners" className="text-sm font-semibold text-tertiary hover:text-secondary">‹ Партнёры</Link>
-        <div className="mt-2 flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+        {!embedded && <Link href="/admin/partners" className="text-sm font-semibold text-tertiary hover:text-secondary">‹ Партнёры</Link>}
+        <div className={embedded ? "flex flex-col gap-4 md:flex-row md:items-start md:justify-between" : "mt-2 flex flex-col gap-4 md:flex-row md:items-start md:justify-between"}>
+          {embedded ? (
+            <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Начисления</div>
+          ) : (
           <div>
             <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">{s?.name ?? "Начисления"}</div>
             {s && (
@@ -57,9 +61,10 @@ export function NachisleniyaView({ partnerId }: { partnerId: string }) {
             )}
             {s?.accessNote && <p className="mt-1 text-sm text-secondary" data-testid="prichina-ostanovki">{s.accessNote}</p>}
           </div>
+          )}
           {s && (
             <div className="flex flex-col gap-2 md:flex-row">
-              <Button size="md" color="primary" className="w-full md:w-auto" onPress={() => setPay(true)}>Оплата пришла</Button>
+              <Button size="md" color={embedded ? "secondary" : "primary"} className="w-full md:w-auto" onPress={() => setPay(true)}>Оплата пришла</Button>
               <Button size="md" color="secondary" className="w-full md:w-auto" onPress={() => setAdjust(true)}>Корректировка</Button>
             </div>
           )}
@@ -70,18 +75,22 @@ export function NachisleniyaView({ partnerId }: { partnerId: string }) {
         {load.data && s && (
           <div className={load.busy ? "flex flex-col gap-4 opacity-70 transition-opacity" : "flex flex-col gap-4 transition-opacity"} aria-busy={load.busy}>
             {load.failed && <p role="alert" className="note">Не удалось обновить. <Button size="sm" color="link-color" onPress={load.reload}>Повторить</Button></p>}
+            {embedded ? (
+              <p className="text-sm text-tertiary" data-testid="kupleno">Куплено {num(s.bought)}{s.boughtRub > 0 ? ` на ${rubles(s.boughtRub)}` : " · оплаченных нет"}</p>
+            ) : (
             <div className="grid gap-3 md:grid-cols-3">
               <Tile label="Остаток" value={`${num(s.remaining)} из ${num(s.credited)}`} />
               <Tile label="Куплено" value={num(s.paidQty)} sub={s.boughtRub > 0 ? `на ${rubles(s.boughtRub)}` : "оплаченных нет"} />
               <Tile label="Ждёт оплаты" value={num(s.waitingQty)} sub={s.waiting > 0 ? `счетов: ${s.waiting}` : "счетов нет"} />
             </div>
+            )}
             <LedgerFilters ledger={load.data.ledger} query={load.query} set={load.set} />
             <LedgerList ledger={load.data.ledger} admin onMore={load.more} />
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <p className="text-sm text-tertiary">Исправление: только новой строкой «Корректировка» с причиной — старые не меняются.</p>
               <div className="flex flex-col gap-2 md:flex-row">
                 <Button size="md" color="secondary" href={csv} download className="w-full md:w-auto">Выгрузить в Excel</Button>
-                <Button size="md" color={s.stopped ? "secondary" : "secondary-destructive"} className="w-full md:w-auto" onPress={() => setAccess(true)}>{s.stopped ? "Вернуть доступ" : "Остановить доступ…"}</Button>
+                {!embedded && <Button size="md" color={s.stopped ? "secondary" : "secondary-destructive"} className="w-full md:w-auto" onPress={() => setAccess(true)}>{s.stopped ? "Вернуть доступ" : "Остановить доступ…"}</Button>}
               </div>
             </div>
           </div>

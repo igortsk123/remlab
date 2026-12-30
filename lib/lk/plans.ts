@@ -4,7 +4,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { iso, rows } from "@/lib/trial/sql";
-import { TOPUP_KINDS } from "@/lib/partner-api/limit";
+import { NACHISLENO } from "@/lib/partner-api/limit";
 import { CONFIRMED_SQL } from "@/lib/trial/buyer-gate";
 import { authorOf } from "@/lib/admin/uploads-view";
 import { PER_PAGE, buyerLink, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
@@ -105,7 +105,7 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
         count(*) filter (where ${STATUS} = 'expired')::int as "expired"
       from trial_jobs j where j.partner_id = ${partnerId} and ${scope}`),
     rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
-        coalesce(sum(qty) filter (where kind in ${TOPUP_KINDS}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
+        coalesce(sum(qty) filter (where ${NACHISLENO}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
   ]);
   const tryLogin = tryLoginOn();
   const items = list.map((x): PlanItem => {

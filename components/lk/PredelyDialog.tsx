@@ -137,20 +137,20 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
             label="Действующих ключей"
             inputMode="numeric"
             placeholder={String(info.defaults.keys)}
-            hint={`Сколько рабочих ключей может быть сразу. Сейчас: ${info.now.keys}${info.own.keys === null ? " (по умолчанию)" : ""}; создано действующих: ${info.activeKeys}.${info.testKeysInLive ? ` Из них выданных как тестовые при боевом режиме: ${info.testKeysInLive} — они работают как боевые.` : ""}`}
+            hint={`Сколько рабочих ключей может быть сразу. Обычно хватает 3: сайт, пробный, запасной. Сейчас: ${info.now.keys}${info.own.keys === null ? " (по умолчанию)" : ""}; создано действующих: ${info.activeKeys}.${info.testKeysInLive ? ` Из них выданных как тестовые при боевом режиме: ${info.testKeysInLive} — они работают как боевые.` : ""}`}
             value={f.keys}
             onChange={set("keys")}
           />
           <Input
-            label="Порог «запросов за 10 минут»"
+            label="Сколько планировок сайт может прислать за 10 минут"
             inputMode="numeric"
             placeholder={String(info.defaults.rate10 ?? "")}
-            hint={`Пусто — по умолчанию (${info.defaults.rate10 ?? "без порога"}). Сейчас: ${info.now.rate10 === null ? "порога нет" : info.now.rate10}${info.own.rate10 === null ? " (по умолчанию)" : ""}.`}
+            hint={`Поднимите, если партнёр шлёт много сразу и получает «подождите». Пусто — по умолчанию (${info.defaults.rate10 ?? "без порога"}). Сейчас: ${info.now.rate10 === null ? "порога нет" : info.now.rate10}${info.own.rate10 === null ? " (по умолчанию)" : ""}.`}
             value={f.rate10}
             onChange={set("rate10")}
           />
           <p className="rounded-lg bg-secondary px-4 py-3 text-sm text-tertiary">
-            Защита от перебора ключей работает отдельно и не меняется: с одного адреса до 600 запросов за 10 минут — только для неверных ключей.
+            Защита от подбора ключей — не меняется: с одного адреса до 600 запросов за 10 минут — только для неверных ключей.
             Каждое сохранение записывается в журнал: было → стало.
           </p>
           {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}

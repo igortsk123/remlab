@@ -21,13 +21,13 @@ export type MenuSection = { title?: string; items: MenuItem[] };
 
 export const LK_ITEMS: MenuItem[] = [
   { href: "/lk/zadaniya", label: "Задания", icon: List, need: ["plans.view.all", "plans.view.own"], readOnlyOk: true },
-  { href: "/lk/klyuchi", label: "Ключи и секрет", icon: Key01, need: ["keys.company"] },
+  { href: "/lk/klyuchi", label: "Подключение сайта", icon: Key01, need: ["keys.company"] },
   { href: "/lk/kompaniya", label: "Компания", icon: Building07, need: ["company.manage", "staff.manage"] },
   { href: "/lk/limit", label: "Лимит", icon: Speedometer02, need: ["finance.view"], readOnlyOk: true },
   { href: "/lk/istoriya", label: "История", icon: ClockRewind, need: ["finance.view"], readOnlyOk: true },
   { href: "/lk/otchet", label: "Отчёт", icon: Table, need: ["finance.view"], readOnlyOk: true },
   { href: "/lk/podpiska", label: "Подписка", icon: Repeat01, need: ["finance.view"], readOnlyOk: true },
-  { href: "/lk/dokumentaciya", label: "Документация API", icon: BookOpen01, need: ["docs.view"] },
+  { href: "/lk/dokumentaciya", label: "Инструкция для программиста", icon: BookOpen01, need: ["docs.view"] },
 ];
 
 export const ADMIN_ITEMS: MenuItem[] = [
@@ -37,13 +37,13 @@ export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/uploads", label: "Все загрузки", icon: Table },
   { href: "/admin/journal", label: "Журнал просмотров", icon: Eye },
   { href: "/admin/magaziny", label: "Магазины", icon: ShoppingBag01 },
-  { href: "/admin/dokumentaciya", label: "Документация API", icon: BookOpen01 },
+  { href: "/admin/dokumentaciya", label: "Инструкция для программиста", icon: BookOpen01 },
   { href: "/admin/kak-zavesti-partnera", label: "Как завести партнёра", icon: UserPlus01 },
 ];
 
-/** «Проверка API» (Z177-n43) — ТОЛЬКО тест-сайт: пункт есть, лишь когда включено `LK_API_PROVERKA=1` (`lib/lk/api-proverka-on.ts`; решает сервер и
- *  передаёт каркасу `apiProverka`). Не в `LK_ITEMS`/`ADMIN_ITEMS`: по умолчанию (прод) пункта нет нигде. Партнёру — как «Ключи и секрет» (администратор). */
-export const PROVERKA_ITEM: MenuItem = { href: "/lk/api-proverka", label: "Проверка API", icon: CodeSnippet02, need: ["keys.company"] };
+/** «Проверка подключения» (Z177-n43) — ТОЛЬКО тест-сайт: пункт есть, лишь когда включено `LK_API_PROVERKA=1` (`lib/lk/api-proverka-on.ts`; решает сервер и
+ *  передаёт каркасу `apiProverka`). Не в `LK_ITEMS`/`ADMIN_ITEMS`: по умолчанию (прод) пункта нет нигде. Партнёру — как «Подключение сайта» (администратор). */
+export const PROVERKA_ITEM: MenuItem = { href: "/lk/api-proverka", label: "Проверка подключения", icon: CodeSnippet02, need: ["keys.company"] };
 
 /** Пункты ЛК партнёра по правам (`permsOf` из `lib/access/roles.ts`): есть хоть одно из `need` — пункт виден. Остановленной компании — только пункты с `readOnlyOk`. */
 export const lkItemsFor = (perms: readonly Perm[], readOnly = false, opts: { apiProverka?: boolean } = {}): MenuItem[] =>

@@ -38,7 +38,7 @@ describe("копирование ссылки агента по клику", () 
   });
 
   it("отказы — человеческими словами, в буфер ничего не пишется", async () => {
-    const cases: [number, RegExp][] = [[409, /не сохранялся/], [410, /Срок тура вышел/], [503, /ключ шифра/], [404, /не найдено|закончился/], [500, /Не удалось получить/]];
+    const cases: [number, RegExp][] = [[409, /не сохранялся/], [410, /Срок тура вышел/], [503, /защита ссылок/], [404, /не найдено|закончился/], [500, /Не удалось получить/]];
     for (const [st, re] of cases) {
       const written: string[] = [];
       const res = await copyAgentLink("AbCdEf123456xyz", { fetchFn: fakeFetch(st, { error: "x" }), clipboard: { writeText: async (t) => void written.push(t) } });
@@ -66,8 +66,8 @@ describe("страница «Все загрузки»", () => {
     // ПК-таблица — значок (подпись «от 1600» обрезала кнопку: карточка ≤ 1080 на любом экране, Z177-n47 ч.5), подпись — в aria-label; карточка телефона — с подписью
     expect(view).not.toContain("min-[1600px]");
     expect(view).toContain("aria-label={copiedId === u.id ? `Ссылка агента ${u.short} скопирована` : `Скопировать ссылку агента ${u.short}`}");
-    expect(view).toContain('{copiedId === u.id ? "Скопировано" : "Скопировать ссылку агента"}');
-    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(1); // неактивная кнопка карточки без ключа
+    expect(view).toContain('{copiedId === u.id ? "Скопировано ✓" : "Скопировать ссылку агента"}');
+    expect((view.match(/>\s*Скопировать ссылку агента\s*</g) ?? []).length).toBe(0); // серой кнопки без причины нет (Z177-n81): без ключа кнопки просто нет
     expect(view).toMatch(/className="mt-2 flex flex-col gap-2"/); // на телефоне кнопки одна под другой, не за краем карточки
     // Z177-n54 п.6: переход — общим `Table.Row href` и `RowCard href` (было onAction + router.push в странице)
     expect(view).toContain("<Table.Row id={u.id} href={hrefFor ? hrefFor(u) : undefined}>");

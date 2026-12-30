@@ -23,7 +23,7 @@ function matches(pathname: string, prefixes: string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(p.endsWith("/") ? p : `${p}/`));
 }
 
-/** Страницы со своей шапкой — сквозную над ними не рисуем: «Документация API» `/partner/api` (Z119, владелец TG 5188; шапка в духе ЛК). */
+/** Страницы со своей шапкой — сквозную над ними не рисуем: «Инструкция для программиста» `/partner/api` (Z119, владелец TG 5188; шапка в духе ЛК). */
 export const OWN_HEADER: string[] = ["/partner/api"];
 export const hasOwnHeader = (pathname: string): boolean => matches(pathname, OWN_HEADER);
 

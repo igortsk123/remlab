@@ -14,7 +14,7 @@ export type OpenIn = {
   id: string; jobId: string; workerId: string; key: string; phase: string; path: CallPath; reason: string; transition: boolean; attempt: number; leaseToken: string;
 };
 export type OpenOut = { ok: true; again: boolean } | { ok: false; code: "api_cap" | "api_open" | "api_off" | "lease_lost" };
-export type CloseIn = { ok: boolean; errorCode?: string; usd?: number; tokensIn?: number; tokensOut?: number; requestSent?: boolean };
+export type CloseIn = { ok: boolean; errorCode?: string; usd?: number; tokensIn?: number; tokensOut?: number; requestSent?: boolean; account?: string };
 export type CallState = "chosen" | "sent" | "answered" | "settled" | "failed" | "void" | "lost";
 
 /** Не закрытый за столько вызов — «потерян»: воркер пропал. Срок одного вызова 570 с (`api-opus.json: srok_s`) + запас на закрытие. */
@@ -82,7 +82,7 @@ export async function closeCall(id: string, r: CloseIn, now: Date = new Date(), 
     const state: CallState = r.ok ? "settled" : r.requestSent === false ? "void" : "failed";
     const ms = Math.max(0, now.getTime() - new Date(c.opened_at).getTime());
     await tx.execute(sql`update read_calls set state = ${state}, error_code = ${r.ok ? null : (r.errorCode ?? "api_unknown")}, tokens_in = ${r.tokensIn ?? null}, tokens_out = ${r.tokensOut ?? null},
-      usd = ${r.usd ?? null}, duration_ms = ${ms}, closed_at = ${at(now)} where id = ${id}`);
+      usd = ${r.usd ?? null}, duration_ms = ${ms}, closed_at = ${at(now)}, acc = ${r.account ?? null} where id = ${id}`);
     const [live] = await q<{ id: string }>(tx, sql`select id from trial_jobs where id = ${c.job_id} and status = 'running' and attempt = ${c.attempt} and lease_token = ${c.lease_token}`);
     if (!live) {
       await tx.execute(sql`update read_calls set lease_lost = true where id = ${id}`);

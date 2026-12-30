@@ -25,6 +25,7 @@ import { Avatar } from "../avatar/avatar";
 import { CheckboxBase } from "../checkbox/checkbox";
 import { RadioButtonBase } from "../radio-buttons/radio-buttons";
 import { ToggleBase } from "../toggle/toggle";
+import { CELI44_H, CELI44_W } from "@/components/base/celi44";
 
 interface DropdownItemProps extends AriaMenuItemProps {
     /** The label of the item to be displayed. */
@@ -171,6 +172,8 @@ const DropdownDotsButton = (props: AriaButtonProps & RefAttributes<HTMLButtonEle
             className={(state) =>
                 cx(
                     "cursor-pointer rounded-md text-fg-quaternary outline-focus-ring transition duration-100 ease-linear",
+                    CELI44_H,
+                    CELI44_W,
                     (state.isPressed || state.isHovered) && "text-fg-quaternary_hover",
                     (state.isPressed || state.isFocusVisible) && "outline-2 outline-offset-2",
                     typeof props.className === "function" ? props.className(state) : props.className,

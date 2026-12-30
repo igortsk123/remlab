@@ -9,7 +9,7 @@ import { lowAtOf, plan, quote, stateOf, uslugaName, MAX_SIZE, type LimitData } f
 import { burnExpiredFor, nearestExpiry, packsOf } from "@/lib/partner-api/srok";
 import { num } from "@/lib/admin/partners-view";
 import { checkBuyer, type Buyer, type BuyerError } from "@/lib/lk/buyer";
-import { TOPUP_KINDS } from "@/lib/partner-api/limit";
+import { NACHISLENO } from "@/lib/partner-api/limit";
 import USLOVIYA from "@/lib/lk/usloviya.json";
 import { NO_CONTRACT, dogovorOf, osnovanieDogovora } from "@/lib/partner/dogovor";
 import { auditInsert } from "@/lib/admin/audit";
@@ -25,7 +25,7 @@ export async function lkLimit(partnerId: string): Promise<LimitData | null> {
     select p.name, p.low_mail, p.legal_name, p.inn, p.kpp, p.contract_no, to_char(p.contract_date, 'YYYY-MM-DD') as contract_date,
       exists (select 1 from partner_limit_ledger x where x.partner_id = p.id and x.kind = 'paid') as paid_ever,
       coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id), 0)::int as remaining,
-      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and kind in ${TOPUP_KINDS}), 0)::int as total,
+      coalesce((select sum(qty) from partner_limit_ledger l where l.partner_id = p.id and ${NACHISLENO}), 0)::int as total,
       (select t.qty from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as last_topup,
       (select to_char(t.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') from partner_limit_ledger t where t.partner_id = p.id and t.kind in ('test', 'paid') order by t.id desc limit 1) as issued_at,
       exists (select 1 from partner_webhook_outbox o where o.partner_id = p.id and o.type in ('limit.low', 'limit.exhausted') and o.mail_status = 'sent'

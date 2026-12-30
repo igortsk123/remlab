@@ -80,6 +80,7 @@ def test_podpiska_uspeh_open_sent_close_s_tokenami_bez_deneg(monkeypatch):
     assert (op['jobId'], op['path'], op['transition'], op['attempt'], op['workerId'], op['phase']) == (JOB, 'subscription', False, 2, 'w1', 'raster') and op['key'] and len(op['id']) >= 16
     cl = u.ops[-1][1]
     assert cl['ok'] is True and cl['tokensIn'] == 1200 and cl['tokensOut'] == 340 and 'usd' not in cl and cl.get('requestSent') is True
+    assert cl['account'] == 'pak'                                                 # какая из наших подписок читала (владельцу в «Загрузках», Z177-n82)
 
 
 def test_podpiska_net_uchetki_zapros_ne_uhodil_void(monkeypatch):

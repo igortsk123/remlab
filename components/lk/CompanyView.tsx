@@ -145,7 +145,7 @@ export function CompanyView() {
         </div>
         <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm md:grid-cols-2">
           <Fact k="Название" v={c.name} />
-          <Fact k="Код партнёра" v={data.code} mono />
+          <Fact k="Код партнёра" v={data.code} mono hint="Назовите его, когда пишете нам, и укажите в платёжке" />
           <Fact k="ИНН / КПП" v={c.inn ? `${c.inn}${c.kpp ? ` / ${c.kpp}` : ""}` : ""} />
           <Fact k="ОГРН" v={c.ogrn} />
           <div className="md:col-span-2"><Fact k="Юридический адрес" v={c.address} /></div>
@@ -185,17 +185,18 @@ export function CompanyView() {
   );
 }
 
-function Fact({ k, v, mono }: { k: string; v: string; mono?: boolean }) {
+function Fact({ k, v, mono, hint }: { k: string; v: string; mono?: boolean; hint?: string }) {
   return (
     <div className="flex flex-col gap-0.5">
       <dt className="text-tertiary">{k}</dt>
       <dd className={`font-semibold text-primary ${mono ? "font-mono" : ""}`}>{v || <span className="font-normal text-quaternary">не заполнено</span>}</dd>
+      {hint && <dd className="text-xs text-tertiary">{hint}</dd>}
     </div>
   );
 }
 
 /** Что агенту разрешено — одной строкой под именем. */
-const agentCan = (s: StaffItem): string => (s.canTry || s.canApi ? [s.canTry && "загрузка на сайте и в кабинете", s.canApi && "API личным ключом"].filter(Boolean).join(", ") : "загрузка выключена");
+const agentCan = (s: StaffItem): string => (s.canTry || s.canApi ? [s.canTry && "загрузка на сайте и в кабинете", s.canApi && "отправка из своей программы"].filter(Boolean).join(", ") : "загрузка выключена");
 
 function StaffRow({ s, me, active, onChanged, onError, onNote, onKey }: { s: StaffItem; me: boolean; active: number; onChanged: (d: Data, text: string) => void; onError: (e: string) => void; onNote: (text: string) => void; onKey: () => void }) {
   const others = (["admin", "accountant", "agent"] as const).filter((r) => r !== s.role);
@@ -232,9 +233,9 @@ function StaffRow({ s, me, active, onChanged, onError, onNote, onKey }: { s: Sta
               <Dropdown.Item onAction={() => void act({ canTry: !s.canTry }, s.canTry ? "Загрузка выключена." : "Загрузка разрешена.")}>{s.canTry ? "Запретить загрузку планировок" : "Разрешить загрузку планировок"}</Dropdown.Item>
             )}
             {s.active && s.role === "agent" && (
-              <Dropdown.Item onAction={() => void act({ canApi: !s.canApi }, s.canApi ? "API выключен: личные ключи не работают." : "API разрешён: можно выдать личный ключ.")}>{s.canApi ? "Запретить API" : "Разрешить API"}</Dropdown.Item>
+              <Dropdown.Item onAction={() => void act({ canApi: !s.canApi }, s.canApi ? "Отправка из программы выключена: личные ключи не работают." : "Отправка из программы разрешена: можно выдать личный ключ.")}>{s.canApi ? "Запретить отправку из программы" : "Разрешить отправку из программы"}</Dropdown.Item>
             )}
-            {s.active && s.role === "agent" && s.canApi && <Dropdown.Item onAction={onKey}>Выдать личный ключ API</Dropdown.Item>}
+            {s.active && s.role === "agent" && s.canApi && <Dropdown.Item onAction={onKey}>Выдать личный ключ для программы</Dropdown.Item>}
             {s.active && <Dropdown.Item onAction={() => void revokeCode()}>Отозвать постоянный код</Dropdown.Item>}
             {s.active ? (
               <Dropdown.Item onAction={() => void act({ active: false }, "Вход остановлен.")}>

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
 import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, FREE_PROBE, STATUS_LABEL, fmtDateTime, CHANNEL_LABEL } from "@/lib/admin/uploads-view";
@@ -45,22 +46,13 @@ function LinkBox({ label, value, children }: { label: string; value: React.React
   );
 }
 
-const copy = async (text: string): Promise<boolean> => {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; backHref?: string }) {
   const [card, setCard] = useState<CardData | null>(null);
   const [state, setState] = useState<"load" | "error" | "none" | "ok">("load");
   const [agentUrl, setAgentUrl] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<"agent" | "buyer" | null>(null);
+  const { copy, copied, manual, closeManual } = useCopyText();   // «Скопировано ✓» две секунды на кнопке; не вышло — ссылка в выделенном поле (общее копирование, Z177-n81)
 
   const load = useCallback(async () => {
     setState("load");
@@ -109,7 +101,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
         await load();
       } else {
         setMsg(
-          j.error === "not_saved" ? "Ссылка агента не сохранялась." : j.error === "gone" ? "Срок тура вышел — ссылки больше нет." : j.error === "no_secret" ? "На сайте не включён ключ шифра — показать нельзя." : "Не получилось показать ссылку. Попробуйте ещё раз.",
+          j.error === "not_saved" ? "Ссылка агента не сохранялась." : j.error === "gone" ? "Срок тура вышел — ссылки больше нет." : j.error === "no_secret" ? "Показать ссылку сейчас нельзя: на нашей стороне не включена защита ссылок. Напишите нам." : "Не получилось показать ссылку. Попробуйте ещё раз.",
         );
       }
     } catch {
@@ -119,25 +111,15 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
     }
   };
 
-  // Успех — на самой кнопке («Скопировано» две секунды): плашка над карточками далеко от кнопки и на телефоне вне экрана; плашка — только для ошибок.
-  const flash = (which: "agent" | "buyer") => {
-    setCopied(which);
-    setTimeout(() => setCopied((c) => (c === which ? null : c)), 2000);
-  };
+  // Успех — на самой кнопке («Скопировано ✓» две секунды): плашка над карточками далеко от кнопки и на телефоне вне экрана; не вышло — поле со ссылкой под кнопками.
   const copyAgent = async () => {
     if (!agentUrl) return;
-    if (await copy(agentUrl)) {
-      setMsg(null);
-      flash("agent");
-    } else setMsg("Не получилось скопировать — выделите ссылку вручную.");
+    if (await copy(agentUrl, "agent")) setMsg(null);
     note("copy_agent");
   };
   const copyBuyer = async () => {
     if (!card?.buyerUrl) return;
-    if (await copy(card.buyerUrl)) {
-      setMsg(null);
-      flash("buyer");
-    } else setMsg("Не получилось скопировать — выделите ссылку вручную.");
+    if (await copy(card.buyerUrl, "buyer")) setMsg(null);
     note("copy_buyer");
   };
 
@@ -213,10 +195,10 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
           <Section title="Ссылки" place="lg:col-start-1 lg:row-start-1">
             {c.agentLink === "saved" && (
               <>
-                <LinkBox label="Ссылка агента (с ключом правки)" value={agentUrl ? bare(agentUrl) : agentMasked}>
+                <LinkBox label="Ссылка агента (можно править тур)" value={agentUrl ? bare(agentUrl) : agentMasked}>
                   {agentUrl ? (
                     <>
-                      <Button size="sm" color="secondary" onPress={() => void copyAgent()}>{copied === "agent" ? "Скопировано" : "Копировать"}</Button>
+                      <Button size="sm" color="secondary" onPress={() => void copyAgent()}>{copied === "agent" ? "Скопировано ✓" : "Копировать"}</Button>
                       <Button size="sm" color="secondary" onPress={() => setAgentUrl(null)}>Скрыть</Button>
                     </>
                   ) : c.keysReadable ? (
@@ -224,21 +206,22 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
                   ) : null}
                 </LinkBox>
                 <p className="text-xs text-tertiary">
-                  {c.keysReadable ? "Показ ссылки запишется в журнал просмотров." : "На сайте не включён ключ шифра: ссылку с ключом показать нельзя."}
+                  {c.keysReadable ? "Показ ссылки запишется в журнал просмотров." : "Показать ссылку сейчас нельзя: на нашей стороне не включена защита ссылок. Напишите нам."}
                 </p>
               </>
             )}
             {c.agentLink === "not_saved" && (
-              <LinkBox label="Ссылка агента (с ключом правки)" value="Не сохранялась — задание создано до 23 дек" />
+              <LinkBox label="Ссылка агента (можно править тур)" value="Не сохранялась — задание создано до 23 дек" />
             )}
             {c.agentLink === "open" && <LinkBox label="Ссылка агента" value="Нет — у этого задания ключа правки нет, тур открыт по номеру" />}
             {c.agentLink === "gone" && <LinkBox label="Ссылка агента" value="Срок тура вышел — ссылки больше нет" />}
             {c.buyerUrl && buyerShown && (
               <LinkBox label="Ссылка покупателя" value={buyerShown}>
                 <Button size="sm" color="secondary" href={c.buyerUrl} target="_blank" rel="noopener noreferrer" onPress={() => note("open_buyer")}>Открыть</Button>
-                <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>{copied === "buyer" ? "Скопировано" : "Копировать"}</Button>
+                <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>{copied === "buyer" ? "Скопировано ✓" : "Копировать"}</Button>
               </LinkBox>
             )}
+            {manual && <ManualCopyField text={manual.text} label={manual.key === "agent" ? "Ссылка агента" : "Ссылка покупателя"} onClose={closeManual} />}
             {c.buyerUrl && c.activation === "no" && (
               <p role="status" className="note">{BUYER_NOT_ACTIVE}</p>
             )}
@@ -260,7 +243,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
                 )}
               </Row>
               {c.partnerRef && <Row label="Объявление">{c.partnerRef}</Row>}
-              <Row label="IP загрузки">{dash(c.uploadIp)}</Row>
+              <Row label="Адрес в интернете (загрузка)">{dash(c.uploadIp)}</Row>
               <Row label="Браузер">{dash(c.browser)}</Row>
               <Row label="Тур действует до">{c.expiresAt ? `${fmtDate(c.expiresAt)}${left ? ` · ${left}` : ""}` : "—"}</Row>
               <Row label="Адрес и браузер хранятся до">{c.accessUntil ? fmtDate(c.accessUntil) : "—"}</Row>
@@ -271,7 +254,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
             <dl className="divide-y divide-secondary">
               <Row label="Активирована">{c.activation === "yes" ? "Да" : c.activation === "open" ? "Не требуется" : "Нет"}</Row>
               <Row label="Когда">{c.activation === "yes" && c.confirmAt ? fmtDateTime(c.confirmAt) : "—"}</Row>
-              <Row label="IP подтверждения">{dash(c.confirmIp)}</Row>
+              <Row label="С какого устройства подтвердили (адрес в интернете)">{dash(c.confirmIp)}</Row>
               <Row label="Браузер">{dash(c.confirmBrowser)}</Row>
             </dl>
           </Section>

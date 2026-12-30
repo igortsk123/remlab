@@ -45,7 +45,7 @@ describe("меню «Админ»: Каталог → Магазины", () => {
     const flat = s.flatMap((x) => x.items.map((i) => i.href));
     expect(flat.sort()).toEqual([...adminItemsFor().map((i) => i.href), ...KATALOG_EXTERNAL.map((i) => i.href)].sort());
     expect(new Set(flat).size).toBe(flat.length);
-    expect(adminSectionsFor({ apiProverka: true }).flatMap((x) => x.items).map((i) => i.label)).toContain("Проверка API");
+    expect(adminSectionsFor({ apiProverka: true }).flatMap((x) => x.items).map((i) => i.href)).toContain("/lk/api-proverka");   // по адресу, не по подписи: подпись пункта меняют (n67б: «Проверка подключения»)
   });
   it("три страницы конвейера: адреса /lab/*, новая вкладка, подпись про ключ проверяющего; не встроены", () => {
     expect(KATALOG_EXTERNAL.map((i) => i.href)).toEqual(["/lab/mesh-audit", "/lab/mesh-check", "/lab/cutout-check"]);
@@ -308,6 +308,36 @@ describe("магазин → Товары: пусто и фильтры", () => 
     const h = body({ data: { ...page1, items: [], naideno: 0, stranic: 1 }, rows: [], filtered: false });
     expect(h).toContain("Товаров нет");
     expect(h).not.toContain("Сбросить");
+  });
+  it("пустые состояния словами: нет товаров — что делать; ничего не найдено — как сбросить; без терминов", () => {
+    const pusto = body({ data: { ...page1, items: [], naideno: 0, stranic: 1 }, rows: [], filtered: false });
+    expect(pusto).toContain('data-testid="tovarov-net-podskazka"');
+    expect(pusto).toContain("Фид ничего не отдал или каталог ещё не выгружался. Загляните во вкладку «Фиды».");
+    const net = body({ data: { ...page1, items: [], naideno: 0, stranic: 1 }, rows: [], filtered: true });
+    expect(net).toContain("По этим условиям товаров нет. Сбросьте фильтры или поменяйте поиск.");
+    expect(net).toContain("Сбросить фильтры");
+    for (const h of [pusto, net]) expect(h).not.toMatch(/snapshot|null|undefined|NaN|404/i);
+  });
+  it("нет фидов: «Фидов нет» и что это значит, правило фида остаётся", () => {
+    const h = html(createElement(FeedsList, { mid: 102, feeds: [] }));
+    expect(h).toContain("Фидов нет");
+    expect(h).toContain("У магазина пока нет ни одного подключённого фида — выгружать нечего.");
+    expect(h).toContain("fid-pravilo");
+  });
+  it("«Скачать список (CSV)»: ссылка с теми же фильтрами без страницы; кнопка — только владельцу (по входу), пустому списку не нужна", () => {
+    expect(M.csvHref(102, M.DEFAULT_QUERY)).toBe("/api/admin/magaziny/102/tovary.csv");
+    const q = { ...M.DEFAULT_QUERY, q: " диван ", fid: "f1", nalichie: "есть" as const, proverka: "ozhidaet_proverki" as const, page: 3 };
+    const u = new URL(M.csvHref(102, q), "http://x");
+    expect(u.pathname).toBe("/api/admin/magaziny/102/tovary.csv");
+    expect([...u.searchParams.keys()].sort()).toEqual(["fid", "nalichie", "q", "status"]);
+    expect(u.searchParams.get("q")).toBe("диван");
+    expect(u.searchParams.get("status")).toBe("ozhidaet_proverki");
+    expect(u.searchParams.has("page")).toBe(false);
+    const list = src("components/admin/magaziny/ProductsList.tsx");
+    expect(list).toContain("csv && data && data.naideno > 0");
+    expect(list).toContain("Скачать список (CSV)");
+    expect(src("app/admin/(kabinet)/magaziny/[shop]/page.tsx")).toContain('csv={rol === "vladelec"}');
+    expect(src("components/admin/magaziny/ShopView.tsx")).toContain("csv={csv}");
   });
   it("поиск по названию и артикулу; фильтры наличия, состояния и фида работают вместе", () => {
     expect(Z.queryTovary(102, { ...M.DEFAULT_QUERY, q: "монреаль" }).items.every((t) => t.nazvanie.includes("Монреаль"))).toBe(true);

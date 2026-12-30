@@ -86,7 +86,7 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
       {mode === "new" && (
         <div className="flex flex-col gap-3">
           <Input label="ЭДО: оператор" placeholder="Например, Диадок" value={f.edoOperator} onChange={set("edoOperator")} hint="Если согласован. Не обязательно" />
-          <Input label="ЭДО: идентификатор участника" value={f.edoId} onChange={set("edoId")} hint="Не обязательно" />
+          <Input label="ЭДО: ваш номер у оператора (ID участника)" value={f.edoId} onChange={set("edoId")} hint="Если подписываете счета в ЭДО. Не обязательно" />
         </div>
       )}
       {needBuyer && (
@@ -244,7 +244,7 @@ export function PodpiskaView({ readOnly = false }: { readOnly?: boolean } = {}) 
           isSelected={d.lowMail}
           isDisabled={busy}
           onChange={(on) => void patch({ lowMail: on }, () => (on ? "Уведомления об остатке включены." : "Уведомления об остатке выключены."))}
-          label="Справочные уведомления об остатке"
+          label="Письма, когда пакет кончается"
           hint={<>Письмо, когда при вашем среднем расходе за {SUB_TERMS.paceWindowDays} дней остатка хватит менее чем на {SUB_TERMS.lowDays} дней и менее чем на {SUB_TERMS.criticalDays} дня, и когда остаток исчерпан. Не больше {SUB_TERMS.mailsPerMonth} в месяц.</>}
         />
       </section>

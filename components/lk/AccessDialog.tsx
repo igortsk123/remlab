@@ -6,6 +6,7 @@
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { Input } from "@/components/base/input/input";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
@@ -21,7 +22,7 @@ const ERRORS: Record<string, string> = {
   phone_taken: "Этот номер уже подключён к другому партнёру.",
   no_phone: "Сначала сохраните телефон.",
   not_found: "Такого партнёра больше нет — обновите список.",
-  no_key: "На сервере нет ключа подписи кодов. Скажите разработчику.",
+  no_key: "Коды входа сейчас не выдаются (настройка сервера). Напишите в чат разработки.",
   bad_staff: "Такого сотрудника в этой компании нет — обновите окно.",
   inactive: "Вход сотрудника остановлен: сначала верните вход в «Компания».",
   server: "Не получилось. Попробуйте ещё раз.",
@@ -47,7 +48,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
   const [saved, setSaved] = useState(false);
   const [code, setCode] = useState<{ staffId: number; who: string; value: string } | null>(null);
   const [revoked, setRevoked] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copy: copyCode, copied, manual, closeManual } = useCopyText();
 
   async function load() {
     setLoadError(false);
@@ -109,7 +110,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
     const j = await post({ action: "code", staffId: m.id });
     if (j && typeof j.code === "string") {
       setCode({ staffId: m.id, who: whoIs(m), value: j.code });
-      setCopied(false);
+      closeManual();
       await load();
       onChanged();
     }
@@ -194,7 +195,7 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
               {info.phone
                 ? info.tgBound
                   ? "Код для входа придёт человеку в Телеграм."
-                  : `Человек один раз открывает бота ${LK_BOT_LABEL}, жмёт «Start» и «Поделиться номером» — после этого коды приходят в Телеграм. До этого — только постоянный код.`
+                  : `Человек один раз открывает бота ${LK_BOT_LABEL} — бот спросит номер один раз («Поделиться номером»), после этого коды приходят в Телеграм. До этого — только постоянный код.`
                 : "Укажите телефон администратора — тогда можно подключить бота. Постоянный код сотрудникам — ниже."}
             </p>
           </div>
@@ -215,13 +216,12 @@ function Form({ partner, onClose, onChanged }: { partner: PartnerItem; onClose: 
                     type="button"
                     size="md"
                     color="secondary"
-                    onPress={() => {
-                      void navigator.clipboard?.writeText(code.value).then(() => setCopied(true), () => undefined);
-                    }}
+                    onPress={() => void copyCode(code.value, "code")}
                   >
-                    {copied ? "Скопировано" : "Копировать"}
+                    {copied === "code" ? "Скопировано ✓" : "Копировать"}
                   </Button>
                 </div>
+                {manual && <ManualCopyField text={manual.text} label="Код" onClose={closeManual} />}
               </div>
             )}
             {revoked && <p role="status" className="text-sm font-medium text-success-primary">{revoked}</p>}

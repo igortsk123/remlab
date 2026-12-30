@@ -7,6 +7,7 @@ import { CloseButton } from "@/components/base/buttons/close-button";
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
+import { ManualCopyField, useCopyText } from "@/components/ui/ManualCopy";
 import { Input } from "@/components/base/input/input";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { KEY_LABEL_MAX, cleanKeyLabel } from "@/lib/lk/keys-view";
@@ -14,12 +15,12 @@ import { DLG_ACTIONS, DLG_ACTIONS_STACK } from "@/components/lk/dialog-actions";
 
 export const KEY_ERRORS: Record<string, string> = {
   bad_label: `Название — любой текст до ${KEY_LABEL_MAX} знаков, без переносов и знаков < >.`,
-  bad_url: "До этого адреса не достучаться из интернета — это внутренняя сеть. Нужен открытый адрес вашего сервера.",
+  bad_url: "Этот адрес открывается только внутри вашей сети. Нужен адрес, который открывается из интернета.",
   too_many: "Достигнут предел действующих ключей. Отзовите ненужный ключ или напишите нам — мы увеличим.",
   no_url: "Сначала сохраните адрес для сообщений.",
   rate: "Слишком много действий подряд. Подождите несколько минут.",
-  unauthorized: "Сессия закончилась — войдите снова.",
-  forbidden_role: "Ключи и секрет меняет только администратор кабинета.",
+  unauthorized: "Вы вышли из кабинета — войдите снова.",
+  forbidden_role: "Подключение сайта меняет только администратор кабинета.",
   not_found: "Такого ключа уже нет. Обновите страницу.",
   bad_staff: "Личный ключ можно выдать только действующему агенту с правом «API».",
   forbidden_perm: "Это действие вам не разрешено.",
@@ -50,24 +51,24 @@ export type Shown = { kind: "key" | "secret"; value: string };
 
 /** Показ один раз: ключ сайта или секрет подписи. Закрыли — увидеть снова нельзя. */
 export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [shown]);
+  const { copy: copyValue, copied, manual, closeManual } = useCopyText();
+  useEffect(() => closeManual(), [shown, closeManual]);
   const isKey = shown?.kind === "key";
   return (
     <ModalOverlay isOpen={shown !== null} isDismissable={false} isKeyboardDismissDisabled onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[520px]">
-        <Dialog aria-label={isKey ? "Ключ создан" : "Секрет подписи"}>
+        <Dialog aria-label={isKey ? "Ключ создан" : "Пароль для сообщений"}>
           {shown && (
             <div className="flex flex-col gap-4 p-5 sm:p-6">
-              <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{isKey ? "Ключ создан" : "Новый секрет подписи"}</div>
+              <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">{isKey ? "Ключ создан" : "Новый пароль для сообщений"}</div>
               <div role="alert" className="flex items-start gap-3 rounded-lg bg-secondary p-3 text-sm text-primary">
                 <AlertTriangle aria-hidden className="size-5 shrink-0 text-warning-primary" />
                 <p>
-                  {isKey ? "Ключ показывается один раз." : "Секрет показывается один раз."} Закроете окно — увидеть его снова нельзя; потеряли — {isKey ? "создайте новый" : "смените секрет"}.
+                  {isKey ? "Ключ показывается один раз." : "Пароль показывается один раз."} Закроете окно — увидеть его снова нельзя; потеряли — {isKey ? "создайте новый" : "смените пароль"}.
                 </p>
               </div>
-              <p className="select-all break-all rounded-lg bg-secondary px-4 py-3 font-mono text-sm font-semibold text-primary" aria-label={isKey ? "Ключ" : "Секрет"}>{shown.value}</p>
-              {!isKey && <p className="text-sm text-tertiary">Положите его в настройки программы вашего сайта. Прежний секрет подписывает ещё 24 часа — успеете заменить без пропусков.</p>}
+              <p className="select-all break-all rounded-lg bg-secondary px-4 py-3 font-mono text-sm font-semibold text-primary" aria-label={isKey ? "Ключ" : "Пароль"}>{shown.value}</p>
+              {!isKey && <p className="text-sm text-tertiary">Передайте его программисту вашего сайта — он вставит его в настройки. Прежний пароль ещё 24 часа действует — успеете заменить без пропусков.</p>}
               <div className={DLG_ACTIONS}>
                 <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full sm:w-auto">Готово</Button>
                 <Button
@@ -75,13 +76,12 @@ export function ShownDialog({ shown, onClose }: { shown: Shown | null; onClose: 
                   size="md"
                   color="primary"
                   className="w-full sm:w-auto"
-                  onPress={() => {
-                    void navigator.clipboard?.writeText(shown.value).then(() => setCopied(true), () => undefined);
-                  }}
+                  onPress={() => void copyValue(shown.value, "value")}
                 >
-                  {copied ? "Скопировано" : isKey ? "Копировать ключ" : "Копировать секрет"}
+                  {copied === "value" ? "Скопировано ✓" : isKey ? "Копировать ключ" : "Копировать пароль"}
                 </Button>
               </div>
+              {manual && <ManualCopyField text={manual.text} label={isKey ? "Ключ" : "Пароль"} onClose={closeManual} />}
             </div>
           )}
         </Dialog>
@@ -158,8 +158,8 @@ export function RevokeKeyDialog({ target, onClose, onDone }: { target: { id: str
   );
 }
 
-/** Служебный ключ «Проверка API» (Z177-n47 ч.3) — не про сайт: одна фраза вместо «сайт не сможет…» и «поставить на сайт». */
-export const SERVICE_KEY_REVOKE = "Это служебный ключ страницы «Проверка API». Он не стоит ни на каком сайте; при отзыве страница сама выпустит новый.";
+/** Служебный ключ «Проверка подключения» (Z177-n47 ч.3) — не про сайт: одна фраза вместо «сайт не сможет…» и «поставить на сайт». */
+export const SERVICE_KEY_REVOKE = "Этот ключ нужен только странице «Проверка подключения». Он не стоит ни на каком сайте; при отзыве страница сама выпустит новый.";
 
 export function RevokeForm({ target, onClose, onDone }: { target: { id: string; label: string; service?: boolean }; onClose: () => void; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
@@ -203,19 +203,19 @@ export function RotateSecretDialog({ until, onClose, onConfirm }: { until: strin
   return (
     <ModalOverlay isOpen={until !== null} isDismissable={false} onOpenChange={(o) => !o && onClose()}>
       <Modal className="max-w-[480px]">
-        <Dialog aria-label="Сменить секрет подписи">
+        <Dialog aria-label="Сменить пароль сообщений">
           {until && (
             <div className="flex flex-col gap-4 p-5 sm:p-6">
               <div className="flex items-start justify-between gap-4">
-                <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Сменить секрет подписи?</div>
+                <div role="heading" aria-level={2} className="text-lg font-semibold text-primary">Сменить пароль сообщений?</div>
                 <Close onClick={onClose} />
               </div>
               <p className="text-sm text-tertiary">Выдадим новый. Прежний будет работать ещё 24 часа — до {until} (по Москве); за это время поставьте новый на сайт.</p>
-              <p className="text-sm text-tertiary">Секрет утёк? Выберите «Сменить и отозвать старый сейчас»: прежний перестанет подписывать сразу, новый на сайт придётся поставить быстро.</p>
+              <p className="text-sm text-tertiary">Пароль утёк? Выберите «Сменить и отозвать старый сейчас»: прежний перестанет подписывать сразу, новый на сайт придётся поставить быстро.</p>
               <div className={DLG_ACTIONS_STACK}>
                 <Button type="button" size="md" color="secondary" onPress={onClose} className="w-full">Отмена</Button>
                 <Button type="button" size="md" color="secondary-destructive" onPress={() => onConfirm(true)} className="w-full">Сменить и отозвать старый сейчас</Button>
-                <Button type="button" size="md" color="primary" onPress={() => onConfirm(false)} className="w-full">Сменить секрет</Button>
+                <Button type="button" size="md" color="primary" onPress={() => onConfirm(false)} className="w-full">Сменить пароль сообщений</Button>
               </div>
             </div>
           )}

@@ -4,7 +4,7 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { topup } from "@/lib/partner-api/limit";
+import { NACHISLENO, topup } from "@/lib/partner-api/limit";
 import { rows } from "@/lib/trial/sql";
 import { ADJUST_MAX, REASON_MAX, REASON_MIN, ruDay } from "@/lib/lk/ledger-view";
 import { auditInsert } from "@/lib/admin/audit";
@@ -146,7 +146,7 @@ export async function summaryOf(partnerId: string): Promise<Summary | null> {
   if (!p) return null;
   const [t] = await rows<{ remaining: number; bought: number; credited: number; paid: number; rub: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
       coalesce(sum(qty) filter (where kind in ('test', 'paid', 'comp')), 0)::int as bought,
-      coalesce(sum(qty) filter (where kind in ('test', 'paid', 'comp') or (kind = 'adjust' and qty > 0)), 0)::int as credited,
+      coalesce(sum(qty) filter (where ${NACHISLENO}), 0)::int as credited,
       coalesce(sum(qty) filter (where kind = 'paid'), 0)::int as paid,
       coalesce(sum(qty * price_rub) filter (where kind = 'paid'), 0)::float8 as rub from partner_limit_ledger where partner_id = ${partnerId}`);
   const inv = await rows<{ id: string; invoice_no: string; qty: number; unit_rub: number; sum_rub: number; status: "open" | "cancelled"; at: string }>(sql`

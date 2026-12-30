@@ -7,6 +7,7 @@ import { Tab as AriaTab, TabList as AriaTabList, TabPanel as AriaTabPanel, Tabs 
 import { Badge } from "@/components/base/badges/badges";
 import { cx } from "@/utils/cx";
 import { isReactComponent } from "@/utils/is-react-component";
+import { CELI44_H } from "@/components/base/celi44";
 
 type Orientation = "horizontal" | "vertical";
 
@@ -183,6 +184,7 @@ export const Tab = ({ label, children, badge, icon: Icon, className, ...otherPro
                     sizes[size].base,
                     sizes[size][type],
                     getTabStyles(prop)[type],
+                    CELI44_H,
                     typeof className === "function" ? className(prop) : className,
                 )
             }

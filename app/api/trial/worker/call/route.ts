@@ -17,7 +17,7 @@ const body = z.discriminatedUnion("op", [
   z.object({ op: z.literal("event"), id, kind: z.enum(["request_sent", "answer_received"]), detail: z.record(z.string(), z.unknown()).optional(), leaseToken: z.string().min(16).max(64).optional() }),
   z.object({
     op: z.literal("close"), id, ok: z.boolean(), errorCode: z.string().max(40).optional(), usd: z.number().nonnegative().max(1000).optional(),
-    tokensIn: z.number().int().nonnegative().optional(), tokensOut: z.number().int().nonnegative().optional(), requestSent: z.boolean().optional(), leaseToken: z.string().min(16).max(64).optional(),
+    tokensIn: z.number().int().nonnegative().optional(), tokensOut: z.number().int().nonnegative().optional(), requestSent: z.boolean().optional(), account: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/).optional(), leaseToken: z.string().min(16).max(64).optional(),
   }),
 ]);
 
@@ -38,6 +38,6 @@ export async function POST(req: Request): Promise<Response> {
     const r = await callEvent(b.id, b.kind, b.detail, undefined, byLease ? b.leaseToken : undefined);
     return r.ok ? trialJson({ ok: true }) : byLease ? denied! : fail(404, "no_call");
   }
-  const r = await closeCall(b.id, { ok: b.ok, errorCode: b.errorCode, usd: b.usd, tokensIn: b.tokensIn, tokensOut: b.tokensOut, requestSent: b.requestSent }, undefined, byLease ? b.leaseToken : undefined);
+  const r = await closeCall(b.id, { ok: b.ok, errorCode: b.errorCode, usd: b.usd, tokensIn: b.tokensIn, tokensOut: b.tokensOut, requestSent: b.requestSent, account: b.account }, undefined, byLease ? b.leaseToken : undefined);
   return r.state === "unknown" ? (byLease ? denied! : fail(404, "no_call")) : trialJson({ ok: true, state: r.state });
 }

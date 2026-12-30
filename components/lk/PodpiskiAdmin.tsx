@@ -145,7 +145,7 @@ export function PodpiskiAdmin() {
     try {
       const r = await fetch("/api/admin/podpiski/vypiska", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
       const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-      done(r.ok ? `Выписка принята: платежей ${j.total}, повторов ${j.duplicates}, зачислено ${j.matched}, ждём доплату ${j.waiting}, разобрать ${j.unmatched}, чужих получателей ${j.skipped}, писем клиентам ${j.mailed}.` : ERR[String(j.error)] ?? ERR.server!);
+      done(r.ok ? `Выписка принята: платежей ${j.total}, повторов ${j.duplicates}, зачислено ${j.matched}, ждём доплату ${j.waiting}, без пары — ${j.unmatched} (найдите счёт вручную ниже), платежей другому получателю ${j.skipped}, писем клиентам ${j.mailed}.` : ERR[String(j.error)] ?? ERR.server!);
     } finally {
       setUploading(false);
     }
@@ -164,7 +164,7 @@ export function PodpiskiAdmin() {
 
       <section className="card flex flex-col gap-3" aria-label="Выписка банка">
         <div className="text-md font-semibold text-primary">Выписка банка</div>
-        <p className="text-sm text-tertiary">Загрузите файл выписки для 1С (kl_to_1c.txt). Оплаты найдут свои счета по номеру, коду партнёра или ИНН; повторная загрузка того же файла ничего не зачислит второй раз.</p>
+        <p className="text-sm text-tertiary">Загрузите файл выписки для 1С (kl_to_1c.txt). Его выгружает банк: «Выписка → для 1С». Оплаты найдут свои счета по номеру, коду партнёра или ИНН; повторная загрузка того же файла ничего не зачислит второй раз.</p>
         <FileTrigger acceptedFileTypes={[".txt", "text/plain"]} onSelect={(list) => { void upload(list?.[0]); }}>
           <Button size="md" color="secondary" isDisabled={uploading} aria-label="Файл выписки" className="self-start min-h-11 md:min-h-0">Выбрать файл выписки</Button>
         </FileTrigger>

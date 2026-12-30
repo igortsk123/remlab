@@ -40,7 +40,7 @@ export function OtchetView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Отчёт по офисам и ключам</div>
+      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Отчёт для акта</div>
 
       <section aria-label="Период" className="card flex flex-col gap-4">
         <p className="max-w-[65ch] text-sm text-tertiary">Сколько планировок списано из пакета за период: готовые планировки и продления тура (каждое — одна планировка). Сутки — по Москве.</p>

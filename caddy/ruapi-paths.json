@@ -50,6 +50,12 @@
   "app/api/admin/magaziny/[mid]/tovary/[id]/otmetka": {
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin; отметка — только роль владельца): не для рамки"
   },
+  "app/api/admin/partners/[id]/schetchiki": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/zhurnal": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
   "app/api/admin/partners": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки",
    "POST": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
@@ -120,6 +126,9 @@
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
   "app/api/admin/views": {
+   "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
+  },
+  "app/api/admin/zagruzki/[id]/tour": {
    "GET": "closed: админка владельца (вход по ключу владельца, cookie lk_admin): не для рамки"
   },
   "app/api/apartments/[id]": {

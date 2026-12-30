@@ -14,6 +14,7 @@ import {
   DEFAULT_LEDGER_QUERY, LEDGER_FILTERS, LEDGER_FILTER_LABEL, PAGE_STEP, ledgerParams, monthLabel, signed, whenMsk,
   type LedgerQuery, type LedgerResult, type LedgerRow,
 } from "@/lib/lk/ledger-view";
+import { fmtDateTime } from "@/lib/admin/dates";
 
 export type LedgerLoad<T extends { ledger: LedgerResult } | LedgerResult> = {
   data: T | null; failed: boolean; busy: boolean; query: LedgerQuery; set: (p: Partial<LedgerQuery>) => void; more: () => void; reload: () => void;
@@ -71,6 +72,7 @@ export function LedgerFilters({ ledger, query, set }: { ledger: LedgerResult; qu
 const plus = (n: number): string => (n > 0 ? "text-success-primary" : "text-primary");
 
 export function LedgerList({ ledger, admin, onMore }: { ledger: LedgerResult; admin: boolean; onMore: () => void }) {
+  const when = admin ? fmtDateTime : whenMsk;   // ❓59: «Админ» — по Лондону, «История» партнёра — по Москве
   const { rows } = ledger;
   const more = ledger.total > rows.length;
   const foot = (
@@ -99,7 +101,7 @@ export function LedgerList({ ledger, admin, onMore }: { ledger: LedgerResult; ad
             <Table.Body items={rows}>
               {(r: LedgerRow) => (
                 <Table.Row id={String(r.id)}>
-                  <Table.Cell className="whitespace-nowrap text-secondary">{whenMsk(r.at)}</Table.Cell>
+                  <Table.Cell className="whitespace-nowrap text-secondary">{when(r.at)}</Table.Cell>
                   <Table.Cell className="px-3 text-primary">
                     <span className={admin ? "font-semibold" : ""}>{admin ? r.label : r.title}</span>
                     {!admin && r.sub && <span className="block text-sm text-tertiary">{r.sub}</span>}
@@ -124,7 +126,7 @@ export function LedgerList({ ledger, admin, onMore }: { ledger: LedgerResult; ad
                 <span className={`shrink-0 text-md font-semibold tabular-nums ${plus(r.qty)}`}>{signed(r.qty)}</span>
               </div>
               <div className="flex items-baseline justify-between gap-3 text-sm text-tertiary">
-                <span className="min-w-0 break-words">{[admin ? "" : r.sub, admin ? r.who : "", whenMsk(r.at)].filter(Boolean).join(" · ")}</span>
+                <span className="min-w-0 break-words">{[admin ? "" : r.sub, admin ? r.who : "", when(r.at)].filter(Boolean).join(" · ")}</span>
                 <span className="shrink-0 whitespace-nowrap tabular-nums">ост. {num(r.balance)}</span>
               </div>
             </div>

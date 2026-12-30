@@ -9,6 +9,7 @@
 // камерой, поэтому переключение мгновенное и ничего не перезагружает.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { copyText } from "@/lib/ui/copy-text";
 
 import { roomAt, type Apartment } from "@/contracts/apartment";
 import type { Catalogue, Configuration } from "@/contracts/configurator";
@@ -246,11 +247,7 @@ export function FlatConfigurator({ apartment, catalogue, initialConfig, lang, ce
       const url = `${window.location.origin}/flat?c=${data.id}`;
       setSavedUrl(url);
       setSaveState("saved");
-      try {
-        await navigator.clipboard.writeText(url);
-      } catch {
-        /* буфер недоступен — ссылка показана рядом */
-      }
+      await copyText(url);                                                      // не вышло — ссылка и так показана рядом (`savedUrl`)
     } catch {
       setSaveState("error");
     }

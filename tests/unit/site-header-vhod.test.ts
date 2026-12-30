@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.stubGlobal("React", React);   // vitest собирает .tsx классическим JSX — React нужен глобально
 
 // Правка владельца 7 (TG 5225/5762, Z143): кнопка «Войти в кабинет» видна в шапке сайта на /try (ПК — в верхней строке, телефон — первым пунктом ряда ниже).
-// Шапку рисует корневой layout через SiteChrome → SiteHeader; кабинет (/lk, /admin) и «Документация API» — со своим каркасом, там сквозной шапки нет.
+// Шапку рисует корневой layout через SiteChrome → SiteHeader; кабинет (/lk, /admin) и «Инструкция для программиста» — со своим каркасом, там сквозной шапки нет.
 let pathname = "/try";
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
 vi.mock("@/components/ZoomControl", () => ({ ZoomControl: () => null }));
