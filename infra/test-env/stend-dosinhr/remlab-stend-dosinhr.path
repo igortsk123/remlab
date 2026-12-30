@@ -1,0 +1,9 @@
+[Unit]
+Description=Запрос досинхронизации стенда (файл кладут publish_rt.sh и mesh_publish.py после выкладки на прод)
+
+[Path]
+PathChanged=/home/pakar/scout-scenes/stend-dosinhr.zapros
+Unit=remlab-stend-dosinhr.service
+
+[Install]
+WantedBy=multi-user.target

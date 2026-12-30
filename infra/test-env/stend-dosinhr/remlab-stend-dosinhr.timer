@@ -1,0 +1,10 @@
+[Unit]
+Description=Досинхронизация стенда: страховка раз в 15 минут (основной запуск — по запросу publish_rt.sh / mesh_publish.py)
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

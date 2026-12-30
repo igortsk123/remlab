@@ -1,0 +1,18 @@
+[Unit]
+Description=Досинхронизация «прод → тестовый стенд» файлов моделей (только добавление; Z183-sinhr)
+Documentation=file:///home/pakar/igor/remlab/tools/assets/stend_dosinhr.py
+
+[Service]
+Type=oneshot
+# root: читает галерею из /home/pakar (она 0750) и пишет на стенд, владельца новых файлов ставит как у корня стенда (remlab-test); больше ничего не трогает
+User=root
+ExecStart=/usr/bin/python3 -B /home/pakar/igor/remlab/tools/assets/stend_dosinhr.py --max-gb 3 --zhurnal /var/log/remlab-stend-dosinhr.log
+Nice=10
+IOSchedulingClass=idle
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/mnt/test-sreda/stend /var/log
+PrivateTmp=yes
+NoNewPrivileges=yes
+# коды 3 (потолок ГБ) и 4 (нет файла, нужного туру) — не сбой службы: строка в журнале
+SuccessExitStatus=3 4
