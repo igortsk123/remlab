@@ -570,12 +570,14 @@ def kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=True):
         e = sost.get(k)
         if isinstance(e, dict) and e.get('n') in ved and 0 <= teper - float(e.get('t', 0) or 0) <= KESH_CHAS * 3600:
             s['kesh'], s['kesh_src'] = e['n'], e.get('src', 'sl')      # записи без источника — слабые
+            if s['kesh_src'] == 'sil' and not e.get('v'):
+                s['kesh_src'] = 'hod'      # 1ч: «sil» без версии писал прежний код и в том числе из ХОД (a15/a16/a11/d1/r14 → №4): читаем как память из ХОД, шапка перепишет её с v=2
         else:
             e = None
         adr, src = adresat_src(s, ved, hod)
         if not zapis or not adr or src in ('sam', 'kesh', 'kesh-sl'):
             continue
-        sost[k] = dict(n=adr[0], t=teper, src=src)      # слабый (реестр) сюда попадает только когда сильного в памяти нет — иначе адресат вернул бы запомненного ('kesh')
+        sost[k] = dict(n=adr[0], t=teper, src=src, **({'v': 2} if src == 'sil' else {}))      # слабый (реестр) сюда попадает только когда сильного в памяти нет — иначе адресат вернул бы запомненного ('kesh')
     if zapis:
         for k in [k for k, e in sost.items() if k.startswith('ved ') and isinstance(e, dict) and teper - float(e.get('t', 0) or 0) > 2 * KESH_CHAS * 3600]:
             del sost[k]
@@ -711,6 +713,8 @@ def prichina(s):
     """Почему окно стоит — для строки ведущему и директору."""
     if OTVET.search(s['last']):
         return f'ждёт ответа на вопрос — «{s["last"]}»'
+    if s.get('zhdet_s'):
+        return f'ждёт ввода, строки «done» нет (после сжатия контекста?) — последняя строка: «{s["last"]}»'
     if s.get('shell_mertv'):
         return f'в подвале «shell», но он мёртв ({s["shell_mertv"]}); сдал, новой задачи нет — последняя строка: «{s["last"]}»'
     if s.get('fon_srok') is not None and s['fon_srok'] <= 0:
@@ -723,6 +727,36 @@ def sbros_lestnicy(stroki, sost):
     for s in stroki:
         if s['vid'] != 'prostoj':
             sost.pop(f'lest {s["mashina"]} {s["okno"]}', None)
+
+
+def zhdet_v_prostoj(stroki, sost, teper):
+    """Z180-n33 1ц (r14, a3/a4/a5w1 04:02–05:00): после авто-сжатия контекста строки «done ЧЧ:ММ» в окне нет — окно было zhdet («время неизвестно»): ни фон, ни лестница, ❗ без минут по 12 прогонов.
+    Теперь такое окно — простой: минуты от ПЕРВОГО вида (ключ «zh <машина> <окно>» в состоянии), смена экрана — начинается заново, как у остальных. Лестница 6/12/20 и защиты пинка те же (код 5/6 — занято/набран текст).
+    Окно не в zhdet (работает, есть done…) — ключ сбрасывается. → число окон, ставших простоем."""
+    n = 0
+    for s in stroki:
+        k = f'zh {s["mashina"]} {s["okno"]}'
+        if s['vid'] != 'zhdet' or not s.get('ekran'):
+            if s['vid'] != 'prostoj' or not s.get('zhdet_s'):
+                sost.pop(k, None)
+            continue
+        z = sost.get(k)
+        if not (isinstance(z, dict) and z.get('sig') == s['ekran'] and z.get('t')):
+            z = {'t': teper, 'sig': s['ekran']}
+            sost[k] = z
+        s['vid'], s['minuty'], s['zhdet_s'] = 'prostoj', int((teper - z['t']) // 60), True
+        n += 1
+    return n
+
+
+def primenit_zhdet(stroki, teper, zapis=True):
+    """zhdet_v_prostoj по состоянию обхода; записывает состояние только при zapis и только если ключи «zh …» изменились. → число окон, ставших простоем."""
+    sost = sostoyanie_pinkov()
+    do = json.dumps({k: v for k, v in sost.items() if k.startswith('zh ')}, sort_keys=True)
+    n = zhdet_v_prostoj(stroki, sost, teper)
+    if zapis and do != json.dumps({k: v for k, v in sost.items() if k.startswith('zh ')}, sort_keys=True):
+        zapisat_pinki(sost)
+    return n
 
 
 def lestnica(stroki, ved, hod, zapusk, teper, sost):
@@ -914,7 +948,7 @@ def zapisat_zhdet(d):
 
 
 def podpis(s):
-    vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин' + (f' — фоновый шелл мёртв ({s["shell_mertv"]})' if s.get('shell_mertv') else ''), 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
+    vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин' + (' (строки «done» нет — минуты от первого вида)' if s.get('zhdet_s') else '') + (f' — фоновый шелл мёртв ({s["shell_mertv"]})' if s.get('shell_mertv') else ''), 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
            'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'sudo': 'ПОМЕХА: ждёт пароль sudo', 'szhatie': 'сжимает контекст (не простой)',
            'vvod': 'в строке ввода набран текст — не трогаю', 'hook': f'ЗАВИС ХУК ({s["minuty"]} мин «running … hook») — Esc окну и ❗ директору', 'fon': 'фоновая работа' + (f' до срока (осталось {s["fon_srok"]} мин)' if s.get('fon_srok') is not None else ' — срок не записан (записать срок и % в ХОД)'), 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
     return vid
@@ -1046,6 +1080,7 @@ def main(argv=None):
                                         wait=s.get('wait'), fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
         return 0
     itogi = []
+    primenit_zhdet(stroki, teper, '--bez-pinkov' not in argv and '--snimok' not in argv)      # сухие режимы минут «с первого вида» не копят
     spisok = prostoi(stroki)
     ved = vedushchie()
     hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}

@@ -1304,7 +1304,7 @@ def test_silnyj_istochnik_perezapisyvaet_pamyat_a_slabyj_tolko_esli_silnogo_net(
     shapka = stroka('algor', 'work:remlab-a13', n=None, z='')
     shapka['vedN'] = '3'      # шапка теперь называет другого — сильный новый выигрывает
     O.kesh_vedushchih([shapka], VED7, {}, sost, 1_000_500)
-    assert O.adresat(shapka, VED7)[0] == '3' and sost['ved algor a13'] == {'n': '3', 't': 1_000_500, 'src': 'sil'}
+    assert O.adresat(shapka, VED7)[0] == '3' and sost['ved algor a13'] == {'n': '3', 't': 1_000_500, 'src': 'sil', 'v': 2}
     sl = {'ved algor a9': {'n': '2', 't': 1_000_000, 'src': 'sl'}}
     s = stroka('algor', 'work:remlab-a9', n='6')
     O.kesh_vedushchih([s], VED7, {}, sl, 1_000_100)      # слабая память — реестр её обновляет
@@ -1752,11 +1752,11 @@ def test_1ch_hod_ne_zatiraet_pamyat_iz_shapki_i_pomechen_istochnikom_hod():
     s['vedN'] = '3'      # шапка в панели: №3
     sost = {}
     O.kesh_vedushchih([s], VED7, {}, sost, 1_000_000)
-    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil'}
+    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil', 'v': 2}
     bez_shapki = stroka('algor', 'work:remlab-a14', n='3', z='')
     O.kesh_vedushchih([bez_shapki], VED7, {'a14': '4'}, sost, 1_000_600)      # шапка ушла, ХОД называет №4 — память из шапки выше
     assert O.adresat_src(bez_shapki, VED7, {'a14': '4'}) == ((('3', 'common', 'common:remlab-c2')), 'kesh')
-    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil'}      # ХОД её не затёр и срок не продлил
+    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil', 'v': 2}      # ХОД её не затёр и срок не продлил
     novyj = stroka('algor', 'work:remlab-a15', n='6', z='')
     sost2 = {}
     O.kesh_vedushchih([novyj], VED7, {'a15': '3'}, sost2, 1_000_000)
@@ -1766,3 +1766,100 @@ def test_1ch_hod_ne_zatiraet_pamyat_iz_shapki_i_pomechen_istochnikom_hod():
     pust = stroka('algor', 'work:remlab-a15', n='6', z='')
     O.kesh_vedushchih([pust], VED7, {}, sost2, 1_000_400)
     assert O.adresat_src(pust, VED7, {}) == (('7', 'algor', 'work:remlab-a5'), 'kesh')      # ХОД ушёл из окна обзора — память из ХОД выше реестра (№6)
+
+
+# ───────────── Z180-n33 1ц (r14, a3/a4/a5w1): «ждёт ввода» без done после сжатия контекста — простой от первого вида ─────────────
+def _zh(okno_='work:remlab-a3', ekran='e1'):
+    s = stroka('algor', okno_, mins=None, n='7', z='', vid='zhdet')
+    s['ekran'], s['last'] = ekran, 'Task still running'
+    return s
+
+
+def test_1ts_zhdet_minuty_ot_pervogo_vida_smena_ekrana_nachinaet_zanovo():
+    sost = {}
+    s = _zh()
+    assert O.zhdet_v_prostoj([s], sost, 1_000_000) == 1
+    assert (s['vid'], s['minuty'], s['zhdet_s']) == ('prostoj', 0, True) and sost['zh algor work:remlab-a3'] == {'t': 1_000_000, 'sig': 'e1'}
+    s2 = _zh()
+    O.zhdet_v_prostoj([s2], sost, 1_000_000 + 7 * 60 + 30)
+    assert s2['minuty'] == 7 and sost['zh algor work:remlab-a3']['t'] == 1_000_000      # первый вид не двигается
+    s3 = _zh(ekran='e2')
+    O.zhdet_v_prostoj([s3], sost, 1_000_000 + 9 * 60)
+    assert s3['minuty'] == 0 and sost['zh algor work:remlab-a3'] == {'t': 1_000_000 + 9 * 60, 'sig': 'e2'}      # экран изменился — окно шевелилось
+
+
+def test_1ts_zhdet_bez_ekrana_ostaetsya_zhdet_a_rabota_sbrasyvaet_klyuch():
+    sost = {}
+    bez = _zh(ekran=None)
+    assert O.zhdet_v_prostoj([bez], sost, 1e6) == 0 and bez['vid'] == 'zhdet' and sost == {}
+    O.zhdet_v_prostoj([_zh()], sost, 1e6)
+    zanyat = stroka('algor', 'work:remlab-a3', vid='zanyat', mins=None)
+    O.zhdet_v_prostoj([zanyat], sost, 1e6 + 60)
+    assert sost == {}      # окно поработало — следующий вид «ждёт ввода» снова с нуля
+    s = _zh()
+    O.zhdet_v_prostoj([s], sost, 1e6 + 600)
+    assert s['minuty'] == 0
+    drugoe = stroka('algor', 'work:remlab-a4', vid='prostoj', mins=9)
+    O.zhdet_v_prostoj([drugoe], sost, 1e6 + 600)      # обычный простой чужого окна ключей не создаёт
+    assert set(sost) == {'zh algor work:remlab-a3'} and drugoe['minuty'] == 9
+
+
+def test_1ts_zhdet_idet_po_lestnice_okno_potom_vedushchij_i_podpis():
+    vyz, zapusk = _vyz()
+    sost = {}
+    st = {}
+    s = _zh()
+    O.zhdet_v_prostoj([s], st, 1e6)
+    assert O.lestnica([s], VED7, {}, zapusk, 1e6, sost) == [] or not vyz      # 0 мин — рано
+    s7 = _zh()
+    O.zhdet_v_prostoj([s7], st, 1e6 + 7 * 60)
+    r = O.lestnica([s7], VED7, {}, zapusk, 1e6 + 7 * 60, sost)[0]
+    assert r['okno'] == 'отправлено' and r['min'] == 7 and len(vyz) == 1      # шестая минута пройдена — пинок окну
+    assert 'строки «done» нет' in O.podpis(s7) and 'после сжатия контекста' in O.prichina(s7)
+
+
+def test_1ts_main_v_suhom_rezhime_zh_ne_pishet_a_tablica_pokazyvaet_prostoj(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    out = vyvod('18:05', okno('work', 'remlab-a3', ['● Task "x" still running in background', '❯ ', '  ⏵⏵ auto mode on (shift+tab to cycle)']))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: (0, out, ''))
+    assert O.main(['--bez-pinkov']) == 0
+    assert 'remlab-a3' in capsys.readouterr().out
+    assert not any(k.startswith('zh ') for k in json.load(open(O.STATE))) if os.path.exists(O.STATE) else True      # --bez-pinkov минуты «с первого вида» не копит
+
+
+def test_1ch_staraya_pamyat_sil_bez_versii_chitaetsya_kak_iz_hod_a_shapka_pishet_s_versiej():
+    legacy = {'ved algor a15': {'n': '4', 't': 1_000_000, 'src': 'sil'}}      # так писал прежний код из ХОД (c1 №4 → …, a15)
+    s = stroka('algor', 'work:remlab-a15', n='6', z='')
+    O.kesh_vedushchih([s], VED7, {}, legacy, 1_000_100)
+    assert s['kesh_src'] == 'hod' and O.adresat_src(s, VED7, {})[1] == 'kesh'      # памяти уже нет шапки — ХОД/реестр не затираются старой записью
+    s2 = stroka('algor', 'work:remlab-a15', n='6', z='')
+    O.kesh_vedushchih([s2], VED7, {'a15': '3'}, legacy, 1_000_200)
+    assert O.adresat_src(s2, VED7, {'a15': '3'}) == (('3', 'common', 'common:remlab-c2'), 'hod')      # свежий ХОД выше старой sil без версии
+    assert legacy['ved algor a15'] == {'n': '3', 't': 1_000_200, 'src': 'hod'}
+    sh = stroka('algor', 'work:remlab-a15', n='6', z='')
+    sh['vedN'] = '7'
+    O.kesh_vedushchih([sh], VED7, {}, legacy, 1_000_300)
+    assert legacy['ved algor a15'] == {'n': '7', 't': 1_000_300, 'src': 'sil', 'v': 2}      # шапка пишет с версией
+    novaya = {'ved algor a15': {'n': '7', 't': 1_000_000, 'src': 'sil', 'v': 2}}
+    s3 = stroka('algor', 'work:remlab-a15', n='6', z='')
+    O.kesh_vedushchih([s3], VED7, {'a15': '4'}, novaya, 1_000_100)
+    assert O.adresat_src(s3, VED7, {'a15': '4'}) == (('7', 'algor', 'work:remlab-a5'), 'kesh')      # версия 2 — настоящая память из шапки, выше ХОД
+
+
+
+def test_1ts_primenit_zhdet_pishet_tolko_pri_zapis_i_tolko_pri_izmenenii(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    zapisi = []
+    monkeypatch.setattr(O, 'zapisat_pinki', lambda d: zapisi.append(dict(d)))
+    assert O.primenit_zhdet([_zh()], 1e6, zapis=False) == 1 and zapisi == []      # сухой режим — ни строки в состояние
+    assert O.primenit_zhdet([_zh()], 1e6, zapis=True) == 1 and len(zapisi) == 1 and 'zh algor work:remlab-a3' in zapisi[0]
+    monkeypatch.setattr(O, 'sostoyanie_pinkov', lambda: dict(zapisi[0]))
+    assert O.primenit_zhdet([_zh()], 1e6 + 120, zapis=True) == 1 and len(zapisi) == 1      # тот же первый вид и экран — ничего не меняется, не пишем
+    s = _zh()
+    O.primenit_zhdet([s], 1e6 + 120, zapis=True)
+    assert s['minuty'] == 2
+    assert O.primenit_zhdet([stroka('algor', 'work:remlab-a3', vid='zanyat', mins=None)], 1e6 + 180, zapis=True) == 0 and len(zapisi) == 2 and 'zh algor work:remlab-a3' not in zapisi[1]      # окно поработало — ключ ушёл
