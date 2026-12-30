@@ -975,7 +975,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       const key = await partner("p-ping", 2);
       const ping = () => L.ping.POST(new Request("http://app/api/partner/v1/ping", { method: "POST", headers: { authorization: `Bearer ${key}`, "x-forwarded-for": "10.1.252.2" } }));
       const no = await ping();
-      expect([no.status, await no.json()]).toEqual([409, { error: "no_webhook", message: "адрес для сообщений не задан — его задаёт remont-lab при подключении" }]);
+      expect([no.status, await no.json()]).toEqual([409, { error: "no_webhook", message: "адрес для сообщений не задан — задайте его в кабинете: «Подключение сайта» → «Адрес для сообщений»" }]);
       const set = await L.wh.setWebhook("p-ping", "https://hooks.partner.example/remlab");
       expect(set.ok).toBe(true);
       const r = await ping();

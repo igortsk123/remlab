@@ -133,7 +133,7 @@ export const PARTNER_API_ERRORS = {
   // проба связи (П5)
   bad_size: "проба: mb — 1 или 15; тело — от 1 байта до 15 МБ",
   too_many_probes: "уже идут две пробы этого партнёра — дождитесь их конца (Retry-After)",
-  no_webhook: "адрес для сообщений не задан — его задаёт remont-lab при подключении",
+  no_webhook: "адрес для сообщений не задан — задайте его в кабинете: «Подключение сайта» → «Адрес для сообщений»",
   internal: "внутренняя ошибка, повторите позже",
 } as const;
 export type PartnerApiError = keyof typeof PARTNER_API_ERRORS;
