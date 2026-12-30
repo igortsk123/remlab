@@ -7,6 +7,15 @@
 
 import { useEffect, useState } from "react";
 
+/** Обработчик «фокус / смена видимости»: проверять версию, только когда страницу видно. При уходе со страницы (`visibilitychange` → hidden)
+ *  запрос всё равно оборвался бы переходом — лишний запрос, а Safari пишет в консоль «… due to access control checks» (Z177-n56у, d1). */
+export function kogdaVidno(check: () => void): () => void {
+  return () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    check();
+  };
+}
+
 export function VersionWatcher({ current }: { current: string }) {
   const [stale, setStale] = useState(false);
 
@@ -24,7 +33,7 @@ export function VersionWatcher({ current }: { current: string }) {
       }
     }
     const id = setInterval(check, 60_000);
-    const onFocus = () => check();
+    const onFocus = kogdaVidno(() => void check());
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
