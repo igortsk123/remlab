@@ -1450,7 +1450,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
                 z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
         except Q.OcheredError as e:
             row['itog'] = f'не выдана: {e}'
-            if isinstance(e, Q.UzheVzyataError) and not suho:
+            if isinstance(e, (Q.UzheVzyataError, Q.PetlyaError)) and not suho:
                 sost[kv] = teper      # строка отказа — один раз, дальше пауза VYDACHA_PAUZA_VZYATA_MIN
             continue
         if not z:
@@ -1510,6 +1510,36 @@ def git_config_strazh(zapusk_vyvod):
         return None
     return ('dir git-config', '❗ ОБЩИЙ git config pakardev (/home/pakar/igor/remlab/.git/config) изменён: ' + ', '.join(bad)
             + ' — git во всех копиях может читать и писать чужую папку; не коммитить и не пушить, снять: git config --unset <ключ> (правило директора 30.12: общий config не менять никогда)')
+
+
+PETLYA_STROKA_MIN = 30      # Z180-ochered-s20: строка ведущему «окно крутит vzyat/osvobodit» — не чаще раза в 30 мин на окно
+
+
+def petlya_stroki(c, ved, teper):
+    """Z180-ochered-s20: события «petlya» очереди (vzyat отказал окну: 3+ освобождений за 5 мин) за последние 30 мин → [(ключ, строка ведущему направления)]; одна строка на окно."""
+    import ochered_rabochih as Q
+    rows, videno = [], set()
+    for e in c.execute("SELECT kto, napr, z, t FROM sobytiya WHERE dejstvie='petlya' AND t>? ORDER BY id DESC", (int(teper) - PETLYA_STROKA_MIN * 60,)):
+        kto = Q.kto_norm(e['kto'])
+        if kto in videno:
+            continue
+        videno.add(kto)
+        vv = ved.get(str(e['napr']))
+        komu = korotkoe(vv[1]) if vv else f'ведущему №{e["napr"]}'
+        rows.append((f'petlya {kto}', f'→ {komu} · окно {kto} крутит vzyat/osvobodit: проверь цикл (3 и более освобождений за 5 мин, последняя {e["z"]}; vzyat окну на паузе 10 мин; '
+                                      f'«для aN» чужие окна не берут)'))
+    return rows
+
+
+def petlya_obhoda(ved, teper):
+    """Обёртка для main: очередь — только на router (читаем, не пишем); любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return petlya_stroki(Q.otkryt_chtenie(), ved, teper), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
 
 
 def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, zapusk_vyvod=None):
@@ -2347,6 +2377,12 @@ def main(argv=None):
     for kl, tx, raz in vydacha_suho_trevoga(vyd_rows, sost, teper):
         print(f'выдача (тревога): {tx}')
         dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=raz)
+    pl_rows, pl_osh = petlya_obhoda(ved, teper)      # Z180-ochered-s20: окно крутит vzyat/osvobodit — строка ведущему, не чаще раза в 30 мин на окно
+    for kl, tx in pl_rows:
+        print(f'петля vzyat/osvobodit: {tx}')
+        dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=PETLYA_STROKA_MIN)
+    if pl_osh:
+        print(f'петля vzyat/osvobodit: ОШИБКА {pl_osh} — обход продолжается')
     sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk)      # Z180-f3-svodka-prostoev: замер простоев; строка в ХОД — раз в час, без пинков
     if sp_res and sp_res['zapisano']:
         print('простои: строка за час записана в ХОД')

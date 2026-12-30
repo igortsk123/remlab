@@ -53,6 +53,10 @@ class OcheredError(Exception):
     """Нарушено правило очереди (дубль, не то состояние, не тот исполнитель…) — код 4."""
 
 
+class PetlyaError(OcheredError):
+    """Z180-ochered-s20: окно крутит vzyat/osvobodit (3 и более освобождений за 5 мин) — vzyat ему на паузе 10 мин."""
+
+
 class UzheVzyataError(OcheredError):
     """У окна уже есть взятая задача без пометки «жду» (Z180-f2-pauza-vzyata: обход по ней даёт окну паузу, а не строку каждый круг)."""
 
@@ -207,6 +211,42 @@ def _predel_vzyatyh(c, kto, z):
         raise PredelVzyatyhError(f'{kto}: у окна уже {len(vz)} взятых (из них ждут {sum(1 for _, zh in vz if zh)}), предел {VZYATO_PREDEL_OKNA} — сдай, освободи (osvobodit) или верни лишние')
 
 
+# Z180-ochered-s20 (директор 20:55, Z177-q74: окно d1 взяла и освободила одну задачу 12 раз за 5 с — «не моя, для a14», и тут же снова брала): три правила КОДОМ в vzyat.
+SVOYA_OSVOB_MIN = 60       # (1) Z, которую окно само освободило, оно не берёт 60 мин
+PETLYA_N = 3               # (2) столько и больше освобождений ОДНИМ окном…
+PETLYA_OKNO_S = 300        #     …за 5 мин → отказ «петля» и пауза
+PETLYA_PAUZA_MIN = 10
+PETLYA_ZHURNAL_MIN = 30    # событие «petlya» (его читает обход — строка ведущему) — не чаще раза в 30 мин на окно
+ADRES_RE = re.compile(r'^\s*(?:бриф\s+)?для\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])', re.I)      # (3) «для a14 …», «бриф для a14 …» в НАЧАЛЕ текста; --kto у dobavit — автор, не адрес
+
+
+def adresat_zadachi(tekst):
+    """«для a14: …» / «Бриф для a14 …» в начале текста → 'a14'; иначе None (слово «для» в середине текста адресом не служит)."""
+    m = ADRES_RE.match(str(tekst or ''))
+    return kto_norm(m.group(1)) if m else None
+
+
+def _adres_snyat(c, z, adres):
+    """Адрес «для aN» перестаёт действовать, когда адресат освободил Z сам или её освободили у него (журнал: osvobozhdena kto=aN либо «была у aN») после последнего добавления Z."""
+    posl = c.execute("SELECT MAX(id) FROM sobytiya WHERE z=? AND dejstvie='dobavlena'", (z,)).fetchone()[0] or 0
+    for e in c.execute("SELECT kto, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND id>?", (z, posl)):
+        byl = kto_norm((e['tekst'] or '')[7:].split(';')[0]) if (e['tekst'] or '').startswith('была у ') else None
+        if kto_norm(e['kto']) == adres or byl == adres:
+            return True
+    return False
+
+
+def _petlya_pauza(c, kto, t):
+    """→ (секунд паузы, последняя освобождённая Z): паузa PETLYA_PAUZA_MIN мин после ПЕРВОЙ же тройки освобождений окном kto в пределах PETLYA_OKNO_S сек; 0 — паузы нет.
+    Считаются только освобождения самим окном (kto=окно); освобождения обходом и директором (kto=obhod/…) окно не штрафуют."""
+    rows = c.execute("SELECT t, z FROM sobytiya WHERE dejstvie='osvobozhdena' AND kto=? AND t>=? ORDER BY t, id", (kto, t - PETLYA_PAUZA_MIN * 60 - PETLYA_OKNO_S)).fetchall()
+    konec, zz = 0, ''
+    for i in range(PETLYA_N - 1, len(rows)):
+        if rows[i]['t'] - rows[i - PETLYA_N + 1]['t'] <= PETLYA_OKNO_S and rows[i]['t'] + PETLYA_PAUZA_MIN * 60 > konec:
+            konec, zz = rows[i]['t'] + PETLYA_PAUZA_MIN * 60, rows[i]['z']
+    return max(0, konec - t), zz
+
+
 def vzyat(c, kto, napr=None, teper=None, metka=''):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
@@ -216,19 +256,37 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
         raise OcheredError("укажи --kto (своё окно, например a8)")
     if not napr or not str(napr).isdigit() or int(napr) not in NAPR:
         raise OcheredError("укажи --napr N (своё направление 1–7): без него берётся чужое")
+    pauza = 0
     with _Tx(c):
-        svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
-        if svoi:
-            raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
-        kand = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id", (int(napr),)).fetchall()
-        r = next((x for x in kand if avtor_priemki(c, x['z']) != kto), None)      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
-        if not r:
-            return None
-        _predel_vzyatyh(c, kto, r['z'])
-        n = _vzyat_stroku(c, kto, r['id'], t)
-        if n != 1:
-            return None
-        _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
+        pauza, zz = _petlya_pauza(c, kto, t)
+        if pauza:      # (2) петля: отказ; событие «petlya» — чтобы обход написал ведущему (не чаще раза в 30 мин на окно); пишем внутри транзакции, исключение — после неё (иначе откат стёр бы запись)
+            if not c.execute("SELECT 1 FROM sobytiya WHERE dejstvie='petlya' AND kto=? AND t>?", (kto, t - PETLYA_ZHURNAL_MIN * 60)).fetchone():
+                _log(c, t, zz, int(napr), kto, 'petlya', f'{PETLYA_N}+ освобождений за {PETLYA_OKNO_S // 60} мин; пауза {PETLYA_PAUZA_MIN} мин')
+        else:
+            svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
+            if svoi:
+                raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
+            kand = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id", (int(napr),)).fetchall()
+            sama = {x['z'] for x in c.execute("SELECT DISTINCT z FROM sobytiya WHERE dejstvie='osvobozhdena' AND kto=? AND t>=?", (kto, t - SVOYA_OSVOB_MIN * 60))}      # (1)
+
+            def mozhno(x):
+                if avtor_priemki(c, x['z']) == kto:      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
+                    return False
+                if x['z'] in sama:
+                    return False
+                adres = adresat_zadachi(x['tekst'])      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес
+                return not (adres and adres != kto and not _adres_snyat(c, x['z'], adres))
+            r = next((x for x in kand if mozhno(x)), None)
+            if not r:
+                return None
+            _predel_vzyatyh(c, kto, r['z'])      # Z180-ochered-s17: предел взятых на окно — после выбора задачи, до UPDATE
+            n = _vzyat_stroku(c, kto, r['id'], t)
+            if n != 1:
+                return None
+            _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
+    if pauza:
+        raise PetlyaError(f'{kto}: петля: пауза {PETLYA_PAUZA_MIN} мин (ещё {-(-pauza // 60)} мин) — {PETLYA_N} и более освобождений за {PETLYA_OKNO_S // 60} мин; '
+                          'не бери и не освобождай по кругу: чужая задача «для aN» — оставь её адресату и возьми следующую свою, нет своей — сообщи ведущему')
     return dict(_zadacha(c, r['z']))
 
 
