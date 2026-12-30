@@ -137,7 +137,7 @@ LAB_STEND = """\t# проверка конвейера (только стенд,
 \t\t\timport retry_restart
 \t\t}
 \t}
-\t# просмотрщик 3D: обе страницы /lab грузят `/vendor/model-viewer.min.js` (app/lab/mesh-audit/page.tsx, mesh-check/page.tsx); без него «крутить 3D» — пустой квадрат (чужой глаз a11, Z177-q10)
+\t# просмотрщик 3D: страница /lab/mesh-check грузит `/vendor/model-viewer.min.js` (app/lab/mesh-check/page.tsx; /lab/mesh-audit с Z177-q32 только перенаправляет на неё); без него «крутить 3D» — пустой квадрат (чужой глаз a11, Z177-q10)
 \t@lab_viewer {
 \t\tmethod GET HEAD
 \t\tpath /vendor/model-viewer.min.js
