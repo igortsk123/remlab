@@ -798,7 +798,7 @@ def test_with_cookie_site_works_and_csp_self_only(caddy):
     assert "connect-src 'self'" in csp and "img-src 'self'" in csp and "default-src 'self'" in csp
     assert not re.search(r"https?://", csp), "в CSP нет чужих адресов"
     # закрытое по Д1 остаётся закрытым и за ссылкой (тот же список «разрешено»)
-    st, _, _ = caddy.ask("GET", "/lab", headers=COOKIE)
+    st, _, _ = caddy.ask("GET", "/calc", headers=COOKIE)   # (/lab с 30.12 12:55 открыт — решает приложение)
     assert st == 404
     st, _, _ = caddy.ask("POST", "/api/leads/x", headers=COOKIE, body=b"{}")
     assert st == 404, "приёмное (заявки, вебхуки) на основном имени закрыто и на стенде"
