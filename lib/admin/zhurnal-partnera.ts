@@ -32,11 +32,16 @@ export type ZhurnalStroka = {
 };
 export type ZhurnalOtvet = { partner_id: string; vid: ZhurnalVid; items: ZhurnalStroka[]; total: number; page: number; pages: number };
 
-const CHTO: Record<string, string> = {
+/** «Что» словами для каждого кода, который пишется в журнал с партнёром (тест z177-n56r сверяет с кодом записи: новый код без подписи — красный). */
+export const ZHURNAL_CHTO: Record<string, string> = {
   "partner.invoice": "Счёт", "partner.paid": "Оплата", "partner.upd": "УПД", "partner.package": "Пакет", "partner.create": "Партнёр создан",
   "partner.adjust": "Начисление", "partner.stop": "Остановка", "partner.resume": "Возобновление", "partner.predely": "Пределы", "partner.phone": "Телефон",
   "partner.code": "Код", "partner.code_revoke": "Код отозван", "partner.dogovor_zagruzka": "Договор", "partner.dogovor_podstavit": "Договор",
   "partner.dogovor_otklonen": "Договор", "partner.dogovor_ubran": "Договор", "uploads.test_mark": "Метка «тест»",
+  // кабинет партнёра и доступ (lib/access/events.ts, lib/lk/company.ts), тур владельцем (app/api/admin/zagruzki/[id]/tour)
+  "login.success": "Вход в кабинет", "api_key.created": "Ключ API", "api_key.revoked": "Ключ API отозван",
+  "perm_code.revoked": "Постоянный код отозван", "lk.staff.add": "Сотрудник добавлен", "lk.staff.change": "Сотрудник изменён",
+  "lk.company": "Реквизиты", "admin.tour_open": "Тур открыт",
 };
 
 const isView = (action: string): boolean => viewAction(action) !== null;
@@ -114,7 +119,7 @@ export async function zhurnalPartnera(partnerId: string, vidIn: string | null, p
     const d = detailOf(x.detail);
     return {
       id: Number(x.id), kogda: x.at, kto: x.actor, kod: x.action,
-      chto: va ? (va === "export" ? "Выгрузка" : "Просмотр") : (CHTO[x.action] ?? x.action.replace(/^partner\./, "")),
+      chto: va ? (va === "export" ? "Выгрузка" : "Просмотр") : (ZHURNAL_CHTO[x.action] ?? x.action.replace(/^partner\./, "")),
       vid: v ? "prosmotry" : "nastrojki",
       podrobno: podrobnoOf(x.action, d),
       zadanie: zadanieOf(x.action, d),
