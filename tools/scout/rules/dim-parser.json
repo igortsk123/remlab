@@ -21,5 +21,12 @@
   "klyuch": "Диаметр",
   "dopusk_kruglogo": 0.06,
   "dopusk_pasport": 0.06
+ },
+ "edinica_po_chertezhu": {
+  "_why": "Z476/Z483/Z485: у диванов mnogomebeli и divanboss единица «см» у ширины и высоты угадана приором (`prior`), хотя чертёж-размерник магазина (`drawing_dims`, кэш) читает ту же ширину с подписанной единицей и `decide` принимает его только при совпадении с карточкой (|Δ| ≤ max(3 см, 2 %)). Правило: чертёж принят ⇒ единица ширины подтверждена (`unit_source` = drawing), высоты — если она тоже прочитана на чертеже и совпала. Значения размеров НЕ меняются, только доказательство единицы и счётчик `dims_source` (`prior:2 drawing:1` → `drawing:3`). Код — tools/scout/drawing_dims.py: unit_rule_on / confirm_units, вызывается из overlay. Выкл по умолчанию: при включении меняется отпечаток правил (rules_fingerprint) — поднять load3.HASH_VERSION и записать RULES_FINGERPRINT; включать — решение директора.",
+  "vklyucheno": false,
+  "vid": "edinica_po_chertezhu",
+  "magaziny": [114667, 114082],
+  "roli": ["диван"]
  }
 }

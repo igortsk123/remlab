@@ -1548,6 +1548,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_dim_parser_rules.py   # Z308: правило парсера «стул divan.ru: Ш = Ширина габаритная» за рубильником (выкл по умолчанию), сверка с паспортом ≤6 %, отпечаток правил
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_z485_edinica_chertezh.py   # Z485: чертёж принят ⇒ единица ширины/высоты подтверждена (за рубильником, выкл по умолчанию): принят/нет, нет чертежа, конфликт, divan.ru, mnogomebeli, divanboss
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_z195_klassifikaciya.py   # Z195: классификация по фидам — слово типа в названии/«Тип», вердикты, примеры (только чтение, фиктивные названия)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_z195_tip_magazina.py   # Z195 п.4: слово типа из «Тип/Вид» магазина для «только по категории» — предложение, только чтение, фиктивные данные

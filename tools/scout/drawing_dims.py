@@ -426,6 +426,66 @@ def loader_cache() -> dict:
     return _LOADER_CACHE
 
 
+UNIT_RULE_VID = 'edinica_po_chertezhu'     # Z485: правило в rules/dim-parser.json (vklyucheno=false по умолчанию)
+
+
+def unit_rule_on(mid: int, role: str | None) -> bool:
+    """Z485: включено ли правило «чертёж принят ⇒ единица ширины и высоты подтверждена» для этого магазина и роли.
+    Выключено (по умолчанию) — `overlay` работает ровно как раньше."""
+    import dim_resolver as DR
+    return any(r.get('vid') == UNIT_RULE_VID and mid in (r.get('magaziny') or ()) and role in (r.get('roli') or ())
+               for r in DR.parser_rules().values())
+
+
+def drawing_h(read: dict) -> list[float]:
+    """Общие высоты чертежа, см (как их собирает `decide`)."""
+    return clusters([ln['value'] * UNITS[ln['unit']] for ln in read['lines']
+                     if SEM[(ln['view'], ln['axis'])] == 'h' and ln['type'] == 'overall' and ln['unit'] is not None])
+
+
+def _shift_token(toks: list[str], old: str, new: str) -> list[str] | None:
+    """`old:N` → `old:N-1` (или убрать при 1), `new:M` → `new:M+1` (или добавить `new:1`). Нет токена `old:N` — None (рассинхрон, не трогаем)."""
+    out, hit = [], False
+    for t in toks:
+        k, _, n = t.partition(':')
+        if not hit and k == old and n.isdigit() and int(n) >= 1:
+            hit = True
+            if int(n) > 1:
+                out.append(f'{k}:{int(n) - 1}')
+            continue
+        out.append(t)
+    if not hit:
+        return None
+    for i, t in enumerate(out):
+        k, _, n = t.partition(':')
+        if k == new and n.isdigit():
+            out[i] = f'{k}:{int(n) + 1}'
+            return out
+    return out + [f'{new}:1']
+
+
+def confirm_units(ev: dict, dsrc: str | None, read: dict, dims: dict, sha: str) -> tuple[dict, str | None]:
+    """Z485: принятый чертёж ⇒ ЕДИНИЦА ширины и высоты карточки подтверждена (значения НЕ меняются). Ширина: `decide` принял чертёж только когда
+    общая ширина на нём (число с подписанной единицей) совпала с карточкой в пределах `tol` — значит единица, принятая для карточки, верна.
+    Высота: только если общая высота прочитана на чертеже и совпала с карточкой. Берём оси, чья единица была УГАДАНА (`prior`/`plaus`);
+    `param`/`title`/`scrape` не трогаем. Ось получает `source`/`unit_source` = `drawing` (`value_source` прежний), счётчик `dims_source`
+    пересчитывается: `prior:N` → `prior:N-1`, `drawing:M` → `drawing:M+1`."""
+    ev, toks = dict(ev), (dsrc or '').split()
+    hs = drawing_h(read)
+    for ax in ('w', 'h'):
+        e, v = ev.get(ax), dims.get(ax)
+        if not isinstance(e, dict) or e.get('unit_source') not in ('prior', 'plaus') or e.get('source') != e.get('unit_source') or not v:
+            continue
+        if ax == 'h' and not any(abs(h - v) <= tol(v) for h in hs):
+            continue
+        new_toks = _shift_token(toks, e['source'], 'drawing')
+        if new_toks is None:
+            continue
+        toks = new_toks
+        ev[ax] = {**e, 'source': 'drawing', 'unit_source': 'drawing', 'unit_was': e['unit_source'], 'unit_rule': UNIT_RULE_VID, 'unit_sha': sha}
+    return ev, ' '.join(toks) or None
+
+
 def overlay(mid: int, name: str, params: dict | None, role: str | None, dims: dict, ev: dict | None, dsrc: str | None,
             cache: dict | None = None, today: str | None = None, eid: str | None = None) -> tuple[dict, dict | None, str | None]:
     """Принятая глубина с чертежа поверх разбора карточки (`load3.assign` после `resolve_dims`), сети нет. Ничего не меняет:
@@ -463,7 +523,10 @@ def overlay(mid: int, name: str, params: dict | None, role: str | None, dims: di
             'sha': ix['sha'], 'url': ix.get('url', url), 'basis': basis, 'model': rd['model'], 'prompt_ver': rd['prompt_ver'],
             'schema_ver': rd['schema_ver'], 'policy_ver': POLICY_VER, 'w_read': r['w_read'], 'w_card': dims['w'],
             'dw': r['dw'], 'dw_pct': r['dw_pct'], 'status': 'accepted', 'checked': ix.get('at')}
-    return {**dims, 'd': r['d']}, {**(ev or {}), 'd': ev_d}, ((dsrc or '') + ' drawing:1').strip()
+    ev2, src2 = {**(ev or {}), 'd': ev_d}, ((dsrc or '') + ' drawing:1').strip()
+    if unit_rule_on(mid, role):                 # Z485: рубильник выкл по умолчанию — тогда эта ветка не исполняется
+        ev2, src2 = confirm_units(ev2, src2, rd, dims, ix['sha'])
+    return {**dims, 'd': r['d']}, ev2, src2
 
 
 def loader_preflight() -> str | None:

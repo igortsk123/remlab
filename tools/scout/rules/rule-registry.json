@@ -1602,6 +1602,32 @@
       "check_field": null,
       "enabled": false,
       "note": "Условие на итог разбора (магазин 99272 × роли торшер/люстра/кашпо × диаметр прочитан из «Диаметр» × Ш и Г пусты, либо одна пуста, а другая = диаметру ±6 %), не на артикулы. Диаметр, отличающийся от dia паспорта больше чем на 6 %, не принимается (resolve(passport=)). Паспорт модели у круглых хранит dia при пустых Ш/Г — сторона паспорта (plan_depth: w от dia) НЕ сделана, см. отчёт Z309. Включение меняет геометрию: HASH_VERSION + RULES_FINGERPRINT."
+    },
+    {
+      "rule_id": "R-DIM-EDINICA-CHERTEZH",
+      "title": "Размеры: принятый чертёж-размерник подтверждает единицу ширины и высоты дивана mnogomebeli/divanboss (сейчас «см» угадана приором, хотя чертёж читает те же числа с подписанной единицей). Значения не меняются. Выключено до решения директора",
+      "state": "proposed",
+      "source": [
+        "Z476 (a3: 203 из 321 «угадана» уже имеют принятый чертёж)",
+        "Z483 (a3: цепочка Z414→Z423 единицу не подтверждает — нужен этот рычаг)",
+        "Z485 (a3): код за рубильником"
+      ],
+      "applies": {
+        "types": [
+          "диван"
+        ]
+      },
+      "executor": "a3 (Z485, ветка a3/z485-edinica-chertezh)",
+      "consumer": "tools/scout/drawing_dims.py:confirm_units",
+      "runtime": "off",
+      "test": "tools/scout/tests/test_z485_edinica_chertezh.py",
+      "test_positive": "tools/scout/tests/test_z485_edinica_chertezh.py::test_mnogomebeli_chertezh_prinyat_edinica_podtverzhdena",
+      "test_negative": "tools/scout/tests/test_z485_edinica_chertezh.py::test_chertezh_ne_prinyat_edinica_ostayotsya",
+      "run_id": null,
+      "flag": "tools/scout/rules/dim-parser.json#edinica_po_chertezhu.vklyucheno",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие: магазин 114667/114082 × роль диван × чертёж принят `drawing_dims.decide` (общая ширина на чертеже = карточке, |Δ| ≤ max(3 см, 2 %)). Единица ширины подтверждена принятым чертежом; высоты — только если и она прочитана на чертеже и совпала. Оси с единицей param/title/scrape не трогаем. Включение меняет отпечаток правил (HASH_VERSION + RULES_FINGERPRINT) — решение директора."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",
