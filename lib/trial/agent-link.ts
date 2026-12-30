@@ -14,7 +14,9 @@ import { rows } from "@/lib/trial/sql";
 
 export type AgentRole = "admin" | "accountant" | "agent";
 /** Кто открывает: вошедший сотрудник компании. */
-export type AgentActor = { partnerId: string; staffId: number | null; role: AgentRole };
+export type AgentActor = { partnerId: string; staffId: number | null; role: AgentRole;
+  /** Флаг «/try» сотрудника (`lib/lk/auth.ts`, у агента — из базы на запросе; у админа и бухгалтера всегда false — смотреть только у агента). Нет значения — экран не решает по нему (решает ручка). */
+  canTry?: boolean };
 
 export type EditJob = {
   id: string; status: string; partner_id: string | null; source_channel: string | null; created_by_staff_id: number | null;

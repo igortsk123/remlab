@@ -21,12 +21,13 @@ export default async function TryPage({ searchParams }: { searchParams: Search }
   const login = tryLoginOn();
   const actor = login ? await agentActorOfSession() : null;
   const stopped = login && !actor && (await companyStoppedOfSession());
-  const screen = tryScreen(login, actor, actor && actor.role !== "accountant" ? await companyRemaining(actor.partnerId) : null);   // K02: остаток 0 — форма недоступна, сказано что делать
+  const first = tryScreen(login, actor, null);                                                       // Z456: «нет права» (бухгалтер, агент без «/try») решается без остатка
+  const screen = first === "form" && actor ? tryScreen(login, actor, await companyRemaining(actor.partnerId)) : first;   // K02: остаток 0 — форма недоступна, сказано что делать
   return (
     <TryShell lang={lang} explicit={explicit} path="/try" fill cabinet signedIn={actor !== null || stopped}>
       {stopped ? <AgentGate lang={lang} kind="stopped" />
         : login && !actor ? <AgentGate lang={lang} kind="login" />
-        : login && actor?.role === "accountant" ? <AgentGate lang={lang} kind="noright" />
+        : screen === "noright" ? <AgentGate lang={lang} kind="noright" />
         : screen === "limit-admin" || screen === "limit-other" ? <AgentGate lang={lang} kind={screen} />
         : <LandingHero lang={lang} signedIn={login} />}
     </TryShell>

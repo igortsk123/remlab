@@ -5,8 +5,8 @@ import { partnerOfRequest, partnerSession } from "@/lib/lk/auth";
 import type { AgentActor } from "@/lib/trial/agent-link";
 
 // `role` у LkPartner — прежний вид для старых экранов (агент там «accountant»); настоящая роль — `staffRole` (a6, G03: агент видел «Нет права создавать задания»).
-const toActor = (p: { id: string; staffId: number; staffRole: string }): AgentActor => ({
-  partnerId: p.id, staffId: p.staffId, role: p.staffRole === "admin" || p.staffRole === "agent" ? p.staffRole : "accountant",
+const toActor = (p: { id: string; staffId: number; staffRole: string; canTry: boolean }): AgentActor => ({
+  partnerId: p.id, staffId: p.staffId, role: p.staffRole === "admin" || p.staffRole === "agent" ? p.staffRole : "accountant", canTry: p.canTry,
 });
 
 /** Для ручек `/api/*`: вошедший по cookie запроса или null. */
