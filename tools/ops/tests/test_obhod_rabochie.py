@@ -1868,3 +1868,16 @@ def test_1ts_primenit_zhdet_pishet_tolko_pri_zapis_i_tolko_pri_izmenenii(tmp_pat
     O.primenit_zhdet([s], 1e6 + 120, zapis=True)
     assert s['minuty'] == 2
     assert O.primenit_zhdet([stroka('algor', 'work:remlab-a3', vid='zanyat', mins=None)], 1e6 + 180, zapis=True) == 0 and len(zapisi) == 2 and 'zh algor work:remlab-a3' not in zapisi[1]      # окно поработало — ключ ушёл
+
+
+def test_1ch_b_metka_u_ne_vedushchego_okna_sama_ego_napravlenie():
+    assert O.ucheniki_iz_hod('[04:20] c1 №4 → c8 №7, директору: влито', VED7) == {'c8': '7'}      # r14 otchet-c8, вид 1
+    assert O.ucheniki_iz_hod('[04:21] c8 №7 → a5, a5w1, c1: готово', VED7) == {'c8': '7'}      # вид 3: метка слева
+    # метка сильнее строки ведущего независимо от порядка по времени
+    tekst = '[04:20] c1 №4 → c8 №7, директору\n[04:22] c1 №4 → c8, a14: влито\n'
+    assert O.ucheniki_iz_hod(tekst, VED7) == {'c8': '7', 'a14': '4'}
+    assert O.ucheniki_iz_hod('[04:20] c1 №4 → a14, c8\n[04:22] c1 №4 → c8 №7\n', VED7) == {'a14': '4', 'c8': '7'}
+    # метка у ведущего не меняет карту (рассылка), метка с неизвестным направлением игнорируется
+    assert O.ucheniki_iz_hod('[04:20] c1 №4 → c2 №3, a14\n', VED7) == {}
+    assert O.ucheniki_iz_hod('19:00 c2 → a14, a8 №9\n', VED7) == {'a14': '3', 'a8': '3'}
+    assert O.ucheniki_iz_hod('[04:21] a8 №9 → a5, a5w1\n', VED7) == {'a8': '7'}      # №9 нет среди ведущих — метка не читается, обычное правило рабочего
