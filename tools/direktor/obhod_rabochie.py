@@ -1676,6 +1676,13 @@ def zagolovok_progona(now=None):
     return f'[{(hod_vremya._aware(now) if now else hod_vremya.seychas()).strftime("%H:%M")}] обход'
 
 
+SUHIE_REZHIMY = ('--bez-pinkov', '--vydacha-suho', '--snimok', '--sbornaya-suho')      # сухие режимы: замер диска (du-mb) в состояние не пишут (Z180-f2-du-mb); память о ведущих — осознанное исключение (pomnit_vedushchih)
+
+
+def suhoj_rezhim(argv):
+    return any(k in argv for k in SUHIE_REZHIMY)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     bez_pinkov = '--bez-pinkov' in argv
@@ -1693,7 +1700,7 @@ def main(argv=None):
     nuzhno = tuple(m for m in MASHINY if teper - sost_du.get(f'du {m}', 0) >= DU_RAZ_MIN * 60)
     du = {}
     stroki, oshibki = opros(zapusk_vyvod, nuzhno, du)
-    if du:
+    if du and not suhoj_rezhim(argv):      # проба не должна сдвигать «последний замер» — иначе живой обход пропустит свой (Z180-f2-du-mb)
         sost_du = sostoyanie_pinkov()
         for m in du:
             sost_du[f'du {m}'] = teper

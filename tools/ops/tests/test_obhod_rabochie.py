@@ -567,11 +567,54 @@ def test_du_meryaetsya_raz_v_15_min_i_mezhdu_zameramy_beretsya_staroe(monkeypatc
         return 0, "@@@NOW 18:05\n" + ("@@@DU 1500 /tmp/claude-1000\n" if "@@@DU" in vhod else "") + okno("work", "remlab-a1", prostoj("5:40 PM"))
     monkeypatch.setattr(O, "MASHINY", ("algor",))
     sys.modules["napr"] = types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=0: zv(m, k, v) + ("",))
-    assert O.main(["--bez-pinkov"]) == 0
+    assert O.main(["--json"]) == 0      # живой замер пишет состояние (сухие режимы — нет, см. следующий тест)
     assert O.main(["--bez-pinkov"]) == 0
     assert otvety == [True, False]      # второй обход через секунды — du не мерим
     teksty = capsys.readouterr().out
-    assert teksty.count("1500 МБ") == 2      # но прошлое значение в сводке остаётся
+    assert teksty.count("1500 МБ") == 1      # но прошлое значение в сводке остаётся
+
+
+def test_suhoj_rezhim_du_mb_ne_pishetsya_v_sostoyanie_i_zhivoj_zamer_ne_sbivaetsya(tmp_path, monkeypatch, capsys):
+    """Z180-f2-du-mb: --bez-pinkov мерит du, печатает, но ключи «du …»/«du-mb …» в pinki.json не пишет; следующий живой обход меряет сам."""
+    otvety = []
+
+    def zv(m, kom, vhod):
+        if kom == "bash -s":
+            otvety.append("@@@DU" in vhod)
+        return 0, "@@@NOW 18:05\n" + ("@@@DU 1500 /tmp/claude-1000\n" if "@@@DU" in vhod else "") + okno("work", "remlab-a1", prostoj("5:40 PM"))
+    monkeypatch.setattr(O, "MASHINY", ("algor",))
+    monkeypatch.setattr(O, "STATE", str(tmp_path / "st.json"))
+    sys.modules["napr"] = types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=0: zv(m, k, v) + ("",))
+    assert O.main(["--bez-pinkov"]) == 0
+    assert O.main(["--bez-pinkov"]) == 0
+    assert otvety == [True, True]      # состояния нет — каждая проба меряет заново
+    assert capsys.readouterr().out.count("1500 МБ") == 2      # но печатает замер
+    sost = json.loads((tmp_path / "st.json").read_text(encoding="utf-8")) if (tmp_path / "st.json").exists() else {}
+    assert not [k for k in sost if k.startswith("du")]
+    assert O.main(["--json"]) == 0      # живой обход: замер и запись
+    assert otvety == [True, True, True]
+    sost = json.loads((tmp_path / "st.json").read_text(encoding="utf-8"))
+    assert sost["du-mb algor"][0] == 1500 and sost["du algor"] > 0
+    assert O.main(["--bez-pinkov"]) == 0 and otvety[-1] is False      # свежий замер живого обхода проба читает, не мерит
+
+
+@pytest.mark.parametrize("rezhim", ["--vydacha-suho", "--snimok"])
+def test_drugie_suhie_rezhimy_du_mb_tozhe_ne_pishut(tmp_path, monkeypatch, capsys, rezhim):
+    monkeypatch.setenv("OCHERED_DB", str(tmp_path / "o.sqlite"))
+    monkeypatch.setattr(O, "MASHINY", ("algor",))
+    monkeypatch.setattr(O, "STATE", str(tmp_path / "st.json"))
+    monkeypatch.setattr(O, "vedushchie", lambda put=None: VED7)
+    monkeypatch.setattr(O, "zapisat_snimok", lambda *a, **k: 0)
+    sys.modules["napr"] = types.SimpleNamespace(zapusk=lambda m, k, v="", taimaut=0: (0, "@@@NOW 18:05\n" + ("@@@DU 1500 /tmp/claude-1000\n" if "@@@DU" in v else "") + okno("work", "remlab-a1", prostoj("5:40 PM")), "") if k == "bash -s" else (0, "", ""))
+    O.main([rezhim])
+    sost = json.loads((tmp_path / "st.json").read_text(encoding="utf-8")) if (tmp_path / "st.json").exists() else {}
+    assert not [k for k in sost if k.startswith("du")]
+
+
+def test_suhoj_rezhim_spisok_rezhimov():
+    for k in ("--bez-pinkov", "--vydacha-suho", "--snimok", "--sbornaya-suho"):
+        assert O.suhoj_rezhim([k]) and O.suhoj_rezhim(["--json", k])
+    assert not O.suhoj_rezhim([]) and not O.suhoj_rezhim(["--json"]) and not O.suhoj_rezhim(["--suho-net"])
 
 
 def test_marker_du_ne_popadaet_v_okno():
