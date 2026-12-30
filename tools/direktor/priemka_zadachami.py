@@ -11,12 +11,14 @@
   • приёмка приёмки не создаётся;
   • исполнитель своей задачи приёмку не берёт ни до, ни после возврата: автор — из события «sdana» основной задачи (оно не стирается), очередь (`vzyat`, `vzyat_z`) и пул (`ne_okno`) его пропускают;
   • приоритет = приоритету сданной задачи; не более PRIEMKA_ZA_KRUG новых за круг — СРЕЗ ПОСЛЕ фильтра «направление включено в vydacha-napr»: невключённые квоту не едят и в сводке — одной строкой со счётом;
+  • включение — СВОЙ файл `~/.local/state/remlab/priemka-napr.txt` (номера направлений через пробел или `all`; нет файла, пусто или мусор — выключено): vydacha-napr.txt приёмку НЕ включает —
+    он уже `all` для выдачи кодом;
   • --suho / направление не включено — очередь на запись не открывается, ничего не создаётся и не снимается;
   • (s3b) предел: на направлении не больше PREDEL_NA_OKNO × (число его рабочих окон) ГОТОВЫХ приёмок (не меньше PREDEL_MIN; окон не знаем — тоже PREDEL_MIN); остальное ждёт следующего
     круга, старейшая сдача — первой: 33 приёмки на очередь разом не валятся;
   • (s3b) автоснятие: готовая приёмка снимается (snyat), когда её сдача уже не ждёт приёмки: исходная Z принята / возвращена / снята, либо есть приёмка с бо́льшим номером.
     Взятую окном приёмку не трогаем (окно её доведёт).
-Откат: `ochered-rabochih snyat <Z>-priemka …` по каждой созданной (создаёт их автор события «obhod») либо `vydacha-vkl off`; поведение остальной очереди модуль не меняет."""
+Откат: `: > ~/.local/state/remlab/priemka-napr.txt` (пустой файл — выключено; уже созданные готовые приёмки снимает `ochered-rabochih snyat <Z>-priemka …`, их создаёт автор события «obhod»); поведение остальной очереди модуль не меняет."""
 import os
 import re
 import sys
@@ -27,6 +29,7 @@ import obhod_rabochie as O  # noqa: E402
 PRIEMKA_MIN = 15
 PRIEMKA_MAX_H = 48
 PRIEMKA_ZA_KRUG = 20
+PRIEMKA_VKL = '~/.local/state/remlab/priemka-napr.txt'      # свой флаг: vydacha-napr.txt включает ВЫДАЧУ кодом (на router уже all), приёмку по нему не включаем
 PREDEL_NA_OKNO = 2
 PREDEL_MIN = 2
 KTO = 'obhod'      # = ochered_rabochih.KTO_PRIEMKI: автор события «dobavlena», по которому приёмка отличается от обычной задачи с похожим именем
@@ -65,6 +68,19 @@ def nuzhnye(c, Q, teper, minut=PRIEMKA_MIN, maks_chasov=PRIEMKA_MAX_H):
             imya = f'{z}-priemka{n}'
         out.append(dict(z=z, napr=int(r['napr']), prioritet=int(r['prioritet']), kto=Q.kto_norm(ev['kto'] or r['ispolnitel']), t=int(ev['t']), rezultat=ev['tekst'] or r['rezultat'] or '', imya=imya))
     return out
+
+
+def vkl_priemki(put=None):
+    """→ множество номеров направлений ('1'…'7') или {'all'}; None — файла нет. Файл — ТОЛЬКО такие слова через пробел/запятую/перевод строки: любой мусор рядом или пусто → пустое множество (выключено)."""
+    try:
+        with open(os.path.expanduser(put or PRIEMKA_VKL), encoding='utf-8') as f:
+            slova = re.split(r'[\s,]+', f.read().strip().lower())
+    except (OSError, ValueError):
+        return None
+    slova = [w for w in slova if w]
+    if not slova or any(not re.fullmatch(r'all|[1-7]', w) for w in slova):
+        return set()
+    return set(slova)
 
 
 def okna_po_napravleniyam(stroki, ved):
@@ -114,7 +130,7 @@ def _vklyucheno(razresheno, napr):
 def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna=None):
     """→ [dict(z, imya, napr, kto, itog)]: сперва автоснятие ненужных, потом новые приёмки в пределах. Пишет в очередь только когда не suho; трогает только включённые направления
     (остальные — одна итоговая строка со счётом). okna — {напр: число рабочих окон} (okna_po_napravleniyam) для предела готовых приёмок."""
-    razresheno = vkl if vkl is not None else O.vydacha_vkl()
+    razresheno = vkl if vkl is not None else vkl_priemki()
     rows = []
     ne_vkl = {}      # {напр: [новых, снятий]} — невключённые направления: одной строкой в конце
     ne_snyaty = set()      # «снял бы» без записи (проба) — в пределе считаем их снятыми: он показывает, что будет
@@ -169,7 +185,7 @@ def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna
         novyh = sum(v[0] for v in ne_vkl.values())
         snyatij = sum(v[1] for v in ne_vkl.values())
         rows.append(dict(z='—', imya='—', napr=','.join(str(n) for n in sorted(ne_vkl)), kto='',
-                         itog=f'сухо: направления не включены в vydacha-napr — новых приёмок {novyh}, снятий {snyatij} (не трогаю)'))
+                         itog=f'сухо: направления не включены в priemka-napr — новых приёмок {novyh}, снятий {snyatij} (не трогаю)'))
     return rows
 
 

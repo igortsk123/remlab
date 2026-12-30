@@ -21,6 +21,7 @@ def mir(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path / 'dom'))
     monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
     monkeypatch.setattr(O, 'VYDACHA_VKL', str(tmp_path / 'napr.txt'))
+    monkeypatch.setattr(PZ, 'PRIEMKA_VKL', str(tmp_path / 'priemka.txt'))
     return tmp_path
 
 
@@ -174,7 +175,7 @@ def test_obertka_proglatyvaet_sboj(monkeypatch):
 
 
 def test_vklyuchyonnaya_obertka_sozdayot(c, mir):
-    (mir / 'napr.txt').write_text('3\n', encoding='utf-8')
+    (mir / 'priemka.txt').write_text('3\n', encoding='utf-8')
     sdana(c, 'Z900', napr=3)
     c.close()
     rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN)
@@ -311,7 +312,8 @@ def test_obhod_vyzyvaet_modul_priemki():
 
 def test_modul_ne_pishet_v_zhivye_puti():
     src = open(PZ.__file__, encoding='utf-8').read()
-    assert 'ochered-rabochih.sqlite' not in src and '.local/state' not in src
+    assert 'ochered-rabochih.sqlite' not in src
+    assert all('priemka-napr.txt' in ln for ln in src.splitlines() if '.local/state' in ln)      # единственный путь вне репозитория — свой флаг
 
 
 # --- s3b: предел готовых приёмок на направление ---------------------------------------------------------------------------------------------
@@ -599,7 +601,7 @@ def test_snyat_ne_udalsya_stroka_oshibki(c, monkeypatch):
 
 
 def test_obertka_peredayot_okna_v_predel(c, mir):
-    (mir / 'napr.txt').write_text('3\n', encoding='utf-8')
+    (mir / 'priemka.txt').write_text('3\n', encoding='utf-8')
     for i in range(4):
         sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i)
     c.close()
@@ -615,3 +617,56 @@ def test_predel_ne_schitaet_chelovecheskuyu_zadachu_s_imenem_priemka(c):
         sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i)
     PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
     assert [z for z in gotovye_priemki(c, 3) if z != 'Z700-priemka'] == ['Z980-priemka', 'Z981-priemka']
+
+
+# --- s3c: свой флаг включения (priemka-napr.txt), vydacha-napr.txt приёмку не включает ------------------------------------------------------
+
+def _flag(mir, tekst):
+    (mir / 'priemka.txt').write_text(tekst, encoding='utf-8')
+    return PZ.vkl_priemki()
+
+
+@pytest.mark.parametrize('tekst,ozhid', [('1', {'1'}), ('1\n', {'1'}), ('1 3', {'1', '3'}), ('1,3', {'1', '3'}), ('all', {'all'}), ('ALL\n', {'all'}), (' 7 \n', {'7'}),
+                                         ('', set()), ('   \n', set()), ('on', set()), ('1 on', set()), ('13', set()), ('8', set()), ('0', set()), ('1x', set()), ('all 9', set()),
+                                         ('# 1', set())])
+def test_flag_priemki_tolko_chistye_nomera(mir, tekst, ozhid):
+    assert _flag(mir, tekst) == ozhid
+
+
+def test_flag_priemki_net_faila_ili_nechitaemyj_vyklyuchen(mir):
+    assert PZ.vkl_priemki() is None
+    (mir / 'priemka.txt').write_bytes(b'\xff\xfe\x00')
+    assert PZ.vkl_priemki() in (None, set())
+
+
+def test_vydacha_napr_all_priemku_ne_vklyuchaet(c, mir):
+    (mir / 'napr.txt').write_text('all\n', encoding='utf-8')      # так сейчас на router: выдача кодом включена везде
+    sdana(c, 'Z900', napr=1)
+    c.close()
+    rows, osh = PZ.priemka_obhoda(T0 + 30 * MIN)
+    assert osh is None and len(rows) == 1 and rows[0]['itog'].startswith('сухо: направления не включены в priemka-napr')
+    assert nazv(Q.otkryt_chtenie()) == ['Z900']
+
+
+def test_flag_priemki_1_vklyuchaet_tolko_pervoe(c, mir):
+    (mir / 'priemka.txt').write_text('1\n', encoding='utf-8')
+    sdana(c, 'Z900', napr=1)
+    sdana(c, 'Z901', kto='a6', napr=3)
+    c.close()
+    rows, osh = PZ.priemka_obhoda(T0 + 30 * MIN)
+    assert osh is None
+    assert 'Z900-priemka' in nazv(Q.otkryt_chtenie()) and 'Z901-priemka' not in nazv(Q.otkryt_chtenie())
+    assert any('новых приёмок 1' in r['itog'] for r in rows)
+
+
+def test_flag_priemki_posle_otkata_pustoj_fajl_nichego_ne_pishet(c, mir):
+    (mir / 'priemka.txt').write_text('1\n', encoding='utf-8')
+    sdana(c, 'Z900', napr=1)
+    c.close()
+    PZ.priemka_obhoda(T0 + 20 * MIN)
+    (mir / 'priemka.txt').write_text('', encoding='utf-8')
+    c2 = Q.otkryt()
+    sdana(c2, 'Z901', kto='a6', napr=1, t=T0 + 25 * MIN)
+    c2.close()
+    PZ.priemka_obhoda(T0 + 60 * MIN)
+    assert nazv(Q.otkryt_chtenie()) == ['Z900', 'Z900-priemka', 'Z901']
