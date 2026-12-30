@@ -565,17 +565,17 @@ def _utc(den: str) -> float:                       # полдень по UTC у�
 
 
 def test_vremennoe_taucloud_zelenyj_do_sroka_i_vidno_v_itoge():
-    for den, ost in (("2026-12-24", 7), ("2026-12-31", 0)):
+    for den, ost in (("2026-12-30", 7), ("2027-01-06", 0)):
         ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU), ISKL, now=_utc(den))
         assert ok, (den, t)
-        assert f"ВРЕМЕННО допущено до 2026-12-31 (осталось {ost} дн.)" in t and "TAUCLOUD_REAL_IP" in t, t
+        assert f"ВРЕМЕННО допущено до 2027-01-06 (осталось {ost} дн.)" in t and "TAUCLOUD_REAL_IP" in t, t
 
 
 def test_vremennoe_taucloud_posle_sroka_krasnyj_s_napominaniem():
-    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU), ISKL, now=_utc("2027-01-01"))
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(ENV_TEST_TAU), ISKL, now=_utc("2027-01-07"))
     assert not ok
     assert "только на стенде: TAUCLOUD_IP_HEADER, TAUCLOUD_NODES, TAUCLOUD_NODE_FACTOR, TAUCLOUD_REAL_IP" in t, t
-    assert "срок временного исключения вышел 2026-12-31" in t and "снять после выкладки на прод" in t
+    assert "срок временного исключения вышел 2027-01-06" in t and "снять после выкладки на прод" in t
 
 
 def test_vremennoe_tolko_chetyre_imeni_ostalnye_tauclud_krasnye():
@@ -636,7 +636,7 @@ def test_vremennoe_zhdet_vykladki_partner_trial_imena_v_oboih_compose_i_dopuskay
     ZHDUT = {"PARTNER_API", "PARTNER_LIMIT_COPY_TO", "PARTNER_QUEUE_MAX", "PARTNER_QUEUE_PER_PARTNER", "PARTNER_SECRET_KEY", "PARTNER_SECRET_KEY_PREV",
              "TRIAL_ACCESS_LOG", "TRIAL_ACCESS_LOG_DAYS", "TRIAL_ADMIN_KEY_HASH", "TRIAL_KEY_SECRET", "TRIAL_KEY_SECRET_PREV", "TRIAL_WORKER_LEGACY"}   # снимок Г1 26.12
     assert set(e["imena"]) == ZHDUT and len(e["imena"]) == len(ZHDUT), sorted(set(e["imena"]) ^ ZHDUT)
-    assert e["spisok"] == "tolko_test" and "ждёт выкладки на прод" in e["prichina"] and e["s"] == "2026-12-26" and e["do"] == "2027-01-02"
+    assert e["spisok"] == "tolko_test" and "ждёт выкладки на прод" in e["prichina"] and e["s"] == "2026-12-30" and e["do"] == "2027-01-06"
     assert (datetime.date.fromisoformat(e["do"]) - datetime.date.fromisoformat(e["s"])).days <= G.VREMENNOE_MAKS_DNEJ
     for compose in (TE.parents[1] / "docker-compose.yml", TE / "compose.yml"):
         c = compose.read_text(encoding="utf-8")
@@ -658,8 +658,8 @@ def test_vremennoe_zhdet_vykladki_partner_trial_imena_v_oboih_compose_i_dopuskay
     assert not ok and all(x in t or "и ещё" in t for x in e["imena"][:6]), t
     stend = ENV_TEST + "".join(f"{x}=\n" for x in e["imena"])
     ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2026-12-30"))
-    assert ok and "ВРЕМЕННО допущено до 2027-01-02" in t, t
-    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2027-01-03"))
+    assert ok and "ВРЕМЕННО допущено до 2027-01-06" in t, t
+    ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend), ISKL, now=_utc("2027-01-07"))
     assert not ok and "PARTNER_API" in t and "срок временного исключения вышел" in t, t
     ok, t = G.sverit_env(G.imena(ENV_PROD), G.imena(stend + "PARTNER_NOVOE=\n"), ISKL, now=_utc("2026-12-30"))
     assert not ok and "PARTNER_NOVOE" in t, "чужое новое имя временная строка не прячет"
@@ -673,8 +673,8 @@ def test_vremennoe_taucloud_cherez_sverku_stenda(mir):
     p.write_text(json.dumps(d))
     sh = Sh(env_test=ENV_TEST_TAU)
     ok, t = P(mir, sh, now=lambda: _utc("2026-12-26")).sverka_env()
-    assert ok and "ВРЕМЕННО допущено до 2026-12-31" in t, t
-    ok, t = P(mir, sh, now=lambda: _utc("2027-01-02")).sverka_env()
+    assert ok and "ВРЕМЕННО допущено до 2027-01-06" in t, t
+    ok, t = P(mir, sh, now=lambda: _utc("2027-01-07")).sverka_env()
     assert not ok and "TAUCLOUD_REAL_IP" in t and "срок временного исключения вышел" in t, t
 
 
