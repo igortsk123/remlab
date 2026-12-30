@@ -64,7 +64,6 @@
 | `tools/scout/flat215_page.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/hub_page.py` | 22 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/layout10_page.py` | 22 | known_hosts pakardev (`ask` + `BatchMode`) |
-| `tools/scout/lk_thumbs.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/mesh_audit_posters.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/mesh_audit_publish.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/mesh_audit_sync.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
