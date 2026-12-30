@@ -83,7 +83,7 @@ OT_VEDUSHCHEGO = re.compile(r'\bот\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?
 HOD_CMD = 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt'
 HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»; слева может быть и рабочее окно
 HOD_DLYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?\d{1,2}:\d{2}\]?\s+\[?(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s+для\s+(?P<ved>[a-z]\d{1,2})(?![\w-])')      # Z180-n30: «19:42 a9 №7 для a5 Z264 готово» — рабочий пишет «для» своего ведущего
-HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
+HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<nn>\d))?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
 
 
 def _okna_imena():
@@ -444,7 +444,7 @@ def ucheniki_iz_hod(tekst, ved):
         m = HOD_STROKA.match(ln)
         if not m:
             continue
-        rest, pos, okna = m.group('rest'), 0, []
+        rest, pos, okna, rassylka = m.group('rest'), 0, [], False
         while True:
             c = HOD_CEL.match(rest, pos)
             if not c or c.end() == pos:
@@ -452,6 +452,10 @@ def ucheniki_iz_hod(tekst, ved):
             pos = c.end()
             if c.group('w'):
                 okna.append(c.group('w'))
+                if c.group('nn') and c.group('w') in po_oknu and m.group('ved') in po_oknu:      # «c1 №4 → c2 №3, a14, a16, r14»: ведущий шлёт ведущему с номером — рассылка (c1 об очереди в main), а не раздача окон (Z180-n33 1ч, r14)
+                    rassylka = True
+        if rassylka:
+            continue
         sleva = m.group('ved')
         if sleva in po_oknu:
             for w in okna:
@@ -504,9 +508,9 @@ def prostoi(stroki, porog=PORIG_MIN):
 
 
 def adresat_src(s, ved, hod=None):
-    """→ ((N, машина, 'сессия:окно') | None, источник): 'sam' — окно само ведущее; 'sil' — сильный (шапка «[ведущий №K]», «[рабочий … от aM]», помощник aNwK, строка ХОД ведущего);
-    'kesh' — запомненный сильный; 'sl' — слабый (Z → направление по реестру: Z163 в панели у a13 даёт №6, а ведущий a2 — r14, Z180-n28-2); 'kesh-sl' — запомненный слабый.
-    Порядок: сильные, запомненный сильный, реестр, запомненный слабый."""
+    """→ ((N, машина, 'сессия:окно') | None, источник): 'sam' — окно само ведущее; 'sil' — сильный (шапка «[ведущий №K]», «[рабочий … от aM]», помощник aNwK); 'hod' — строка ХОД ведущего (ниже шапки и её памяти, выше реестра);
+    'kesh' — запомненный сильный или из ХОД; 'sl' — слабый (Z → направление по реестру: Z163 в панели у a13 даёт №6, а ведущий a2 — r14, Z180-n28-2); 'kesh-sl' — запомненный слабый.
+    Порядок: сильные (шапка), запомненный сильный, ХОД, запомненный из ХОД, реестр, запомненный слабый."""
     for n, (m, ok) in ved.items():
         if m == s['mashina'] and ok == s['okno']:
             return (n, m, ok), 'sam'
@@ -522,11 +526,14 @@ def adresat_src(s, ved, hod=None):
         for n, (m, ok) in ved.items():
             if m == s['mashina'] and ok == mw.group(1):
                 return (n, m, ok), 'sil'
+    n = s.get('kesh')
+    if n and n in ved and s.get('kesh_src') == 'sil':                    # запомненный из шапки/«от aM»/помощника — выше ХОД: ХОД её не затирает (1ч: у a14/a15/a8 ведущий прыгал №3↔№4↔№7)
+        return (n, *ved[n]), 'kesh'
     n = (hod or {}).get(korotkoe(s['okno']))                             # ХОД: кого ведущий называл после стрелки
     if n and n in ved:
-        return (n, *ved[n]), 'sil'
+        return (n, *ved[n]), 'hod'
     n = s.get('kesh')
-    if n and n in ved and s.get('kesh_src') == 'sil':                    # запомненный СИЛЬНЫЙ выше реестра
+    if n and n in ved and s.get('kesh_src') == 'hod':                    # запомненный из ХОД — выше реестра
         return (n, *ved[n]), 'kesh'
     n = s.get('napravlenie')                                             # слабый: направление Z по реестру
     if n and n in ved:

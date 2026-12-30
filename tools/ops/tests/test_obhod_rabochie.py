@@ -247,7 +247,7 @@ HOD_STROKI = [
     ('19:51 c2 → директору · a11 не стоял: сделал защиту', {}),                                                 # «·» обрывает список
     ('19:47 c2 → директору, a14, ведущим, a16 · итог', {'a14': '3', 'a16': '3'}),                               # адресные слова не рвут список
     ('[19:57] №90 · c2 → a14 · n17 готово', {'a14': '3'}),                                                      # номер сообщения перед ведущим
-    ('[19:43] c1 №4 → r13 №1, r14: n18б уже внутри пакета C', {'r14': '4'}),                                    # r13 №1 — ведущий
+    ('[19:43] c1 №4 → r13 №1, r14: n18б уже внутри пакета C', {}),                                    # ведущий шлёт ведущему r13 №1 — рассылка; r14 ему не ученик (1ч, r14: ложное «r14 → №4»)
     ('[19:52] c1 №4 → c3 №6, a5 №7, c2 №3: порядок очередей изменён', {}),                                     # одни ведущие
     ('19:31 c1 → a1: принято в очередь', {'a1': '4'}),
     ('19:20 a5 №7 → a9, a12, a3 · очередь на вечер', {'a9': '7', 'a12': '7', 'a3': '7'}),
@@ -1289,14 +1289,14 @@ def test_main_vvod_enter_okno_a5_i_stroka_direktoru(tmp_path, monkeypatch, capsy
 def test_a13_reestr_dayot_6_a_khod_i_pamyat_govoryat_2_vedushchij_2():
     a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')      # в панели Z163, реестр даёт направление 6
     assert O.adresat(a13, VED7, {'a13': '2'})[0] == '2'      # ХОД «a2 → a13» — прямое назначение ведущего — выше реестра
-    assert O.adresat_src(a13, VED7, {'a13': '2'})[1] == 'sil' and O.adresat_src(a13, VED7, {})[1] == 'sl'
+    assert O.adresat_src(a13, VED7, {'a13': '2'})[1] == 'hod' and O.adresat_src(a13, VED7, {})[1] == 'sl'
     sost = {}
     O.kesh_vedushchih([a13], VED7, {'a13': '2'}, sost, 1_000_000)      # увидели ХОД — запомнили сильного
-    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sil'}
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'hod'}
     a13b = stroka('algor', 'work:remlab-a13', n='6', z='Z163')      # ХОД из окна обзора ушёл, остался только реестр
     O.kesh_vedushchih([a13b], VED7, {}, sost, 1_000_000 + 3600)
     assert O.adresat(a13b, VED7, {})[0] == '2' and O.adresat_src(a13b, VED7, {})[1] == 'kesh'      # запомненный сильный выше реестра
-    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sil'}      # слабый источник память не перезаписал и срок не продлил
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'hod'}      # слабый источник память не перезаписал и срок не продлил
 
 
 def test_silnyj_istochnik_perezapisyvaet_pamyat_a_slabyj_tolko_esli_silnogo_net():
@@ -1735,3 +1735,34 @@ def test_n35_myortvyj_shell_srok_s_ekrana_ne_zashchishchaet_r14_n1r1():
         assert s['vid'] == 'prostoj' and 'cat' in s['shell_mertv'], sroka
         z = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a4', _fon(sroka)) + _sh(('sleep 2580', 100, '0.0'))))[0]
         assert z['vid'] == 'fon' and z['shell_mertv'] == '', sroka      # живой шелл со сроком — по-прежнему фон
+
+
+# ───────────── Z180-n33 1ч (r14): ведущий a14/a15/a8 прыгал №3↔№4↔№7 ─────────────
+def test_1ch_rassylka_c1_o_vlitii_ne_razdacha_okon():
+    rassylka = '[04:02] c1 №4 → c2 №3, a14, a16, r14: КОПИЯ ГОТОВА, жду К ВЛИВАНИЮ\n'
+    assert O.ucheniki_iz_hod(rassylka, VED7) == {}      # ведущий №3 с номером в адресах — рассылка коллегам
+    assert O.ucheniki_iz_hod('[04:08] c1 №4 → c2 №3, a1, a8, a10, d1, a11, a16: ЛК-добавки собраны\n', VED7) == {}
+    assert O.ucheniki_iz_hod('19:00 c2 №3 → a14, a8\n', VED7) == {'a14': '3', 'a8': '3'}      # номер у отправителя — обычная раздача
+    assert O.ucheniki_iz_hod('19:00 c2 → a14, a8 №9\n', VED7) == {'a14': '3', 'a8': '3'}      # «№9» у рабочего — не ведущий, не рассылка
+    assert O.ucheniki_iz_hod(rassylka + '19:10 c2 → a14\n', VED7) == {'a14': '3'}      # раздача после рассылки — берём её, рассылка не мешает
+
+
+def test_1ch_hod_ne_zatiraet_pamyat_iz_shapki_i_pomechen_istochnikom_hod():
+    s = stroka('algor', 'work:remlab-a14', n='3', z='')
+    s['vedN'] = '3'      # шапка в панели: №3
+    sost = {}
+    O.kesh_vedushchih([s], VED7, {}, sost, 1_000_000)
+    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil'}
+    bez_shapki = stroka('algor', 'work:remlab-a14', n='3', z='')
+    O.kesh_vedushchih([bez_shapki], VED7, {'a14': '4'}, sost, 1_000_600)      # шапка ушла, ХОД называет №4 — память из шапки выше
+    assert O.adresat_src(bez_shapki, VED7, {'a14': '4'}) == ((('3', 'common', 'common:remlab-c2')), 'kesh')
+    assert sost['ved algor a14'] == {'n': '3', 't': 1_000_000, 'src': 'sil'}      # ХОД её не затёр и срок не продлил
+    novyj = stroka('algor', 'work:remlab-a15', n='6', z='')
+    sost2 = {}
+    O.kesh_vedushchih([novyj], VED7, {'a15': '3'}, sost2, 1_000_000)
+    assert sost2['ved algor a15'] == {'n': '3', 't': 1_000_000, 'src': 'hod'}      # из ХОД — помечено «hod», не «sil»
+    O.kesh_vedushchih([novyj], VED7, {'a15': '7'}, sost2, 1_000_300)
+    assert sost2['ved algor a15'] == {'n': '7', 't': 1_000_300, 'src': 'hod'}      # новый ХОД перезаписывает память из ХОД
+    pust = stroka('algor', 'work:remlab-a15', n='6', z='')
+    O.kesh_vedushchih([pust], VED7, {}, sost2, 1_000_400)
+    assert O.adresat_src(pust, VED7, {}) == (('7', 'algor', 'work:remlab-a5'), 'kesh')      # ХОД ушёл из окна обзора — память из ХОД выше реестра (№6)
