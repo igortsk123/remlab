@@ -942,16 +942,31 @@ def vydacha_vkl(put=None):
         return None
 
 
+HOD_SDAL = re.compile(r'\b(?:СДАЛ[АИ]?|СДАН[АОЫ]?|ГОТОВО)\b', re.I)      # окно сообщило, что сдало
+HOD_Z = re.compile(r'\bZ\d+[\w-]*', re.I)
+
+
 def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
-    """Есть ли в ХОД за последние minut мин строка с «ВЫДАЧА» или «ВЗЯЛ» и именем окна (целым словом)."""
+    """Есть ли в ХОД за последние minut мин строка с «ВЫДАЧА» или «ВЗЯЛ» и именем окна (целым словом).
+    Z180-f2 (ретро выдачи 09:23–10:25: 12 кругов простоя из 57 подавлены зря): строка ВЗЯЛ/ВЫДАЧА больше не держит окно, если ПОСЛЕ неё само окно (автор строки)
+    написало СДАЛ/СДАНО/СДАН/ГОТОВО про ту же Z (в строке ВЗЯЛ нет Z — про любую); ВЗЯЛ другой Z и СДАЛ без Z или с другой Z — держат, как раньше."""
     seichas = minuta_londona(teper)
     rx = re.compile(r'(?<![\w-])' + re.escape(imya) + r'(?![\w-])')
+    aktivnye = []      # по строке ВЗЯЛ/ВЫДАЧА: множество её Z (пустое — «про любую»)
     for ln in (hod_tekst or '').splitlines():
-        if ('ВЫДАЧА' in ln.upper() or 'ВЗЯЛ' in ln.upper()) and rx.search(ln):
-            m = HOD_VREMYA.match(ln.strip())
-            if m and (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 <= minut:
-                return True
-    return False
+        m = HOD_VREMYA.match(ln.strip())
+        if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
+            continue
+        up = ln.upper()
+        if ('ВЫДАЧА' in up or 'ВЗЯЛ' in up) and rx.search(ln):
+            aktivnye.append({z.upper() for z in HOD_Z.findall(ln)})
+            continue
+        tek = ln.strip()[m.end():]
+        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        if aktivnye and avtor and avtor.group(1).lower() == imya.lower() and HOD_SDAL.search(tek):
+            zs = {z.upper() for z in HOD_Z.findall(tek)}
+            aktivnye = [a for a in aktivnye if not (a and zs & a) and a]
+    return bool(aktivnye)
 
 
 ZHDU_SROK = re.compile(r'\bдо\s+(?:\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})[\s.;)]*$', re.I)      # только «до ЧЧ:ММ» В КОНЦЕ строки (не «срок», не из середины текста: «срок 09:00» чужой приёмки — не ожидание)
