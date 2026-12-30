@@ -17,7 +17,7 @@ Fail-closed: нет конфига пула / нет данных о ресур�
 --suho (obhod `--vydacha-suho`, suho=True): строки «сухо: выдал бы Z → окно», ничего не берётся, не шлётся и не пишется; очередь открывается ТОЛЬКО ДЛЯ ЧТЕНИЯ
 (ochered_rabochih.otkryt_chtenie: ни индекса, ни схемы), замок заливки не берётся и файл замка не создаётся.
 Откат: выдача — `printf off > ~/.local/state/remlab/vydacha-pul.txt` (прежняя выдача, одна команда); откат КОДА (старый sdat/zhdet без защиты индекса) — сперва снять индекс:
-`sqlite3 /home/common/.local/share/remlab/ochered-rabochih.sqlite 'DROP INDEX IF EXISTS u_okno_aktivnaya'` (данные не трогает; новый otkryt поставит его снова)."""
+`python3 -c "import sqlite3; d=sqlite3.connect('/home/common/.local/share/remlab/ochered-rabochih.sqlite'); d.execute('DROP INDEX IF EXISTS u_okno_aktivnaya'); d.commit()"` (утилиты sqlite3 на машинах нет; данные не трогает; новый otkryt поставит индекс снова)."""
 import fcntl
 import os
 import sys
