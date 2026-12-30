@@ -643,6 +643,9 @@ def test_render_secrets_not_inlined():
     assert TOKEN not in R.render() and "{$TEST_ACCESS_TOKEN}" in R.render()
 
 
+KADRY_ID = 'AbCdEfGhIjKlMnOpQrStUv'
+
+
 class TlsCaddy:
     """Настоящий Caddy (host-сеть) с тестовым файлом, свой сертификат и подставной app."""
 
@@ -650,7 +653,11 @@ class TlsCaddy:
         self.tmp = tmp
         self.name = f"te-caddy-{uuid.uuid4().hex[:8]}"
         self.port = STAND.free_port()
+        self.kport = STAND.free_port()      # Z183: блок статуса тура (8099 на pakardev занят настоящей службой кадров)
         self.app = STAND.service("app")
+        (tmp / "kadry").mkdir()
+        (tmp / "kadry" / f"{KADRY_ID}.json").write_text('{"total":2,"ready":1,"rooms":[]}')
+        (tmp / "kadry" / "sekret.json").write_text("SEKRET-KADRY")
         (tmp / "stubs" / "GET" / "api").mkdir(parents=True)
         (tmp / "stubs" / "POST" / "api" / "render").mkdir(parents=True)
         (tmp / "stubs" / "GET" / "api" / "job.json").write_text('{"status":"done","zapis":true}')
@@ -667,7 +674,7 @@ class TlsCaddy:
         for p in (tmp / "certs").iterdir():
             # внутри контейнера Caddy читает от другого uid; ТОЛЬКО файлам: каталоги ca/ и proba/ с 0644 теряли `x` — в них не зайти и не удалить (24.12)
             p.chmod(0o644 if p.is_file() else 0o755)
-        conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"], gate=gate)
+        conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"], gate=gate, kadry_port=self.kport)
         conf = conf.replace("remlab-app:3000", f"127.0.0.1:{self.app.server_port}")
         (tmp / "Caddyfile").write_text(conf)
         self.token, self.expires = token, expires
@@ -677,7 +684,7 @@ class TlsCaddy:
     def start(self):
         t = self.tmp
         r = run(["docker", "run", "-d", "--rm", "--name", self.name, "--network", "host", "-e", f"TEST_ACCESS_TOKEN={self.token}", "-e", f"TEST_ACCESS_EXPIRES={self.expires}",
-                 "-v", f"{t}/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", f"{t}/certs:/certs:ro", "-v", f"{t}/stubs:/srv/stubs:ro", "-v", f"{t}/test:/srv/test:ro", STAND.IMAGE,
+                 "-v", f"{t}/Caddyfile:/etc/caddy/Caddyfile:ro", "-v", f"{t}/certs:/certs:ro", "-v", f"{t}/stubs:/srv/stubs:ro", "-v", f"{t}/test:/srv/test:ro", "-v", f"{t}/kadry:/srv/kadry:ro", STAND.IMAGE,
                  "caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"])
         assert r.returncode == 0, r.stderr
         for _ in range(100):
@@ -691,6 +698,15 @@ class TlsCaddy:
     def stop(self):
         run(["docker", "rm", "-f", self.name])
         self.app.shutdown()
+
+    def ask_kadry(self, method, path):
+        c = http.client.HTTPConnection("127.0.0.1", self.kport, timeout=10)
+        c.request(method, path)
+        r = c.getresponse()
+        data = r.read().decode("utf-8", "replace")
+        out = (r.status, {k.lower(): v for k, v in r.getheaders()}, data)
+        c.close()
+        return out
 
     def logs(self) -> str:
         r = run(["docker", "logs", self.name])
@@ -1887,3 +1903,70 @@ def test_lab_rsc_prefetch_of_calc_reaches_app_behind_gate_only(caddy):
 def test_lab_rsc_gate_off_without_key(caddy_bez_klyucha):
     st, _, body = caddy_bez_klyucha.ask("GET", "/calc?_rsc=abc12")
     assert st == 200 and body.startswith("UP:app GET /calc?_rsc=abc12")
+
+
+
+
+# ── Z183: «готово N из M» на стенде — Caddy отдаёт готовые файлы моста (только чтение), псевдоним `draft` ──────────────────────
+def test_compose_draft_alias_and_kadry_volume_readonly():
+    c = compose_config()
+    caddy = c["services"]["caddy"]
+    assert caddy["networks"]["internal"]["aliases"] == ["draft"], "приложение спрашивает http://draft:8099 (адрес по умолчанию в коде)"
+    assert "draft" not in c["services"], "службы кадров на стенде по-прежнему нет — имя только у Caddy"
+    vols = [v for v in caddy["volumes"] if "/srv/kadry" in v]
+    assert len(vols) == 1 and vols[0].endswith("/kadry-status:/srv/kadry:ro"), vols
+    assert all(int(p["published"]) != 8099 for p in caddy["ports"]), "порт статуса наружу не публикуется"
+    assert "kadry" not in json.dumps({n: s.get("volumes") for n, s in c["services"].items() if n != "caddy"}), "папку статуса видит только Caddy"
+
+
+def test_caddyfile_kadry_block_one_handle_only():
+    txt = R.render(kadry_port=18099)
+    i = txt.index("http://:18099 {")
+    blok = txt[i:]
+    assert blok.count("file_server") == 1 and "reverse_proxy" not in blok and "root * /srv/kadry" in blok
+    assert "path /render/cycles/tour-status" in blok and "method GET" in blok and "[A-Za-z0-9_-]{22}" in blok
+    assert 'respond "Нет записи" 404' in blok
+    assert "http://:8099 {" in R.render(), "по умолчанию — 8099"
+    assert "{$TEST_ACCESS_TOKEN}" not in blok, "секретов в блоке статуса нет"
+
+
+@needs_caddy
+def test_kadry_answers_only_one_handle_by_id(caddy):
+    s, h, body = caddy.ask_kadry("GET", f"/render/cycles/tour-status?trial={KADRY_ID}")
+    assert s == 200 and json.loads(body) == {"total": 2, "ready": 1, "rooms": []}
+    assert h["content-type"].startswith("application/json") and h["cache-control"] == "no-store"
+    other = "ZyXwVuTsRqPoNmLkJiHgFe"
+    for method, path in [
+        ("GET", f"/render/cycles/tour-status?trial={other}"),                     # номер правильный, файла нет
+        ("GET", "/render/cycles/tour-status?trial=sekret"),                       # чужой файл папки по имени — нет (не 22 знака)
+        ("GET", "/render/cycles/tour-status?trial=../../etc/passwd"),
+        ("GET", "/render/cycles/tour-status?trial=..%2F..%2Fsekret"),
+        ("GET", "/render/cycles/tour-status?trial=" + KADRY_ID[:21]),
+        ("GET", "/render/cycles/tour-status?trial=" + KADRY_ID + "x"),
+        ("GET", f"/render/cycles/tour-status?trial={KADRY_ID}&x=1"),              # лишний параметр
+        ("GET", f"/render/cycles/tour-status?x=1&trial={KADRY_ID}"),
+        ("GET", f"/render/cycles/tour-status?trial={KADRY_ID}&trial={other}"),
+        ("GET", f"/render/cycles/tour-status/?trial={KADRY_ID}"),
+        ("GET", f"/render/cycles/tour-status/x?trial={KADRY_ID}"),
+        ("GET", f"/{KADRY_ID}.json"),                                              # файл напрямую по пути — нет
+        ("GET", "/sekret.json"),
+        ("GET", "/"),
+        ("POST", f"/render/cycles/tour-status?trial={KADRY_ID}"),
+        ("PUT", f"/render/cycles/tour-status?trial={KADRY_ID}"),
+        ("GET", "/render/cycles"),
+    ]:
+        s, h, body = caddy.ask_kadry(method, path)
+        assert s == 404 and "SEKRET" not in body and "passwd" not in body, (method, path, s)
+
+
+# ── Z426 (слияние моста кадров Z183 с TEST_GATE Z177-n88): оба блока в одном Caddyfile ───────────────────────────────
+
+def test_gate_off_i_blok_kadry_rabotayut_vmeste():
+    """Режим ворот (on|off) не трогает блок статуса кадров, а блок кадров — ворота: в обоих режимах он один, в конце и одинаковый."""
+    off, on = R.render(gate="off", kadry_port=18099), R.render(gate="on", kadry_port=18099)
+    assert "X-Test-Gate" in off and "rt_k=" not in off and "Нет доступа" not in off, "off: ворота сняты, как у a10"
+    assert "rt_k=" in on and "Нет доступа" in on and "X-Test-Gate" not in on, "on: ворота как были"
+    for txt in (on, off):
+        assert txt.count("http://:18099 {") == 1, "блок статуса кадров ровно один"
+    assert off[off.index("http://:18099 {"):] == on[on.index("http://:18099 {"):], "блок кадров от режима ворот не зависит"
+    assert R.render(gate="off") == R.render(gate="off", kadry_port=R.KADRY_PORT), "порт по умолчанию — 8099"

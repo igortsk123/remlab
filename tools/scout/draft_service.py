@@ -1257,7 +1257,7 @@ def _render_prewarm_start(prewarm: bool = True, tourwarm: bool = True) -> None:
             pw.start()
         if tourwarm:
             import render_tour as RT                          # фото всех комнат и стилей тура + выключение машины, включённой туром (T-20261118-20/13): запросы воркера — файлами в `RT.SPOOL`
-            tw = RT.TourWarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order)
+            tw = RT.TourWarmer(cy['q'], cy['ex'], cy['versions'], machine, _legacy_order, machine_python=sys.executable)
             cy['q'].tourwarm = tw
             tw.start()
     except Exception as e:  # noqa: BLE001

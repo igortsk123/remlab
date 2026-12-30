@@ -266,13 +266,18 @@ def recent_job_bundles(root: str = TRIAL_ROOT, max_age_s: float = 86400.0, max_j
 class TourWarmer:
     """Поток сервиса кадров: запросы воркера → заготовки рендеров тура; выключение машины, включённой туром. Всё внешнее — параметры (очередь, машина, часы) — проверяется без сети."""
 
-    def __init__(self, queue, executor, versions: dict, machine, legacy_fn, spool: str = SPOOL, now=time.time, sleep=time.sleep, log=print, rules_fn=None):
+    machine_python = None                      # Z87 п.3: не None — служба сама включает машину при заказе с новым ключом (`_machine_for_new`); None — выключено (тесты, прежнее поведение)
+    machine_runner = None                      # подмена запуска `render_machine.py on` для проверки без сети (как `runner` у `machine_on`)
+
+    def __init__(self, queue, executor, versions: dict, machine, legacy_fn, spool: str = SPOOL, now=time.time, sleep=time.sleep, log=print, rules_fn=None, machine_python=None):
         self.q, self.ex, self.versions, self.m, self.legacy_fn = queue, executor, versions, machine, legacy_fn
+        self.machine_python = machine_python
         self.spool, self.now, self.sleep, self.log = spool, now, sleep, log
         self.rules_fn = rules_fn or (lambda: tour_rules(self.m.rules()))
         self.stop = False
         self.status: dict = {}                 # jid → последний итог постановки (для журнала и статуса)
         self.keys: dict = {}                   # jid → {вариант: ключ кадра} последней постановки (для «готово N из M», шаг 4)
+        self.limits: dict = {}                 # jid → потолок вариантов из запроса (поле `limit`: мост тест-сайта держит «кадров в сутки»), только меньше `max_variants`
 
     # ——— постановка
     def ingest(self, jid: str, bundle_path: str, ttl_s: float, limit: int) -> dict:
@@ -316,11 +321,63 @@ class TourWarmer:
                 res['skipped'] += 1
                 self.log(f'тур {label}: не поставлена — {e!r}')
         self.log(f'тур {jid}: фото в заготовки — вариантов {res["variants"]}, уже готово/в очереди {res["have"]}, поставлено {res["queued"]}, пропущено {res["skipped"]}')
+        if res['queued']:
+            self._machine_for_new(jid)
         return res
 
-    def status_of(self, jid: str) -> dict:
-        """«Готово N из M» для страницы (шаг 4): статус комнат воркера + что из кадров уже лежит в кэше (и имена предметов без модели из меты кадра). Нет статуса — пусто."""
-        st = status_read(jid, self.spool)
+    def _machine_for_new(self, jid: str):
+        """Z87 п.3 (путь Б, решение ведущего 28.12): воркер СТЕНДА машину включить не может (ключа Salad и состояния машины у него нет — и не должно быть), а заказ с новым ключом без машины
+        не нарисуется. Служба кадров стоит там же, где машина, — включает её сама, когда приняла заказ, в котором есть кадр не из кэша (`queued` > 0). Включение — тем же `machine_on` (метка тура,
+        потолок дня, отказ «Не включаю» → `refused`), в фоне. НЕ включает: выключено (`machine_python` не задан, `enabled`/`on_claim` = 0); воркер уже включил (`machine` в метке тура —
+        started | already | pending) или получил отказ по потолку (refused: второй раз не пробуем). Нет метки, `error` (воркер стенда не смог) — включает. → поток (None — не включали). Не бросает."""
+        try:
+            py = self.machine_python
+            if not py:
+                return None
+            try:
+                r = {**DEFAULTS, **self.rules_fn()}           # rules_fn уже отдаёт правила тура (в службе — tour_rules(правила машины))
+            except Exception:  # noqa: BLE001
+                r = tour_rules()
+            if not int(r['enabled']) or not int(r['on_claim']):
+                return None
+            spool = getattr(self, 'spool', SPOOL)
+            try:
+                mark = json.load(open(os.path.join(spool, f'{jid}.active'), encoding='utf-8'))
+            except (OSError, ValueError):
+                mark = {}
+            if str(mark.get('machine') or '') in ('started', 'already', 'pending', 'refused'):
+                return None
+            self.log(f'тур {jid}: есть кадры не из кэша, а машину никто не включил (метка: {mark.get("machine") or "нет"}) — включаю из службы кадров')
+            t = threading.Thread(target=machine_on, args=(jid, py, self.log, self.machine_runner, spool), name=f'tour-svc-on-{jid[:6]}', daemon=True)
+            t.start()
+            return t
+        except Exception as e:  # noqa: BLE001 — включение машины не должно ронять постановку заказа
+            self.log(f'тур {jid}: включение машины из службы не сработало: {e!r}')
+            return None
+
+    def peek(self, jid: str, bundle_path: str, limit: int = 80) -> dict:
+        """Z183 «только посмотреть»: ключи кадров вариантов тура по данным версии — БЕЗ постановки в очередь, БЕЗ потолка дня, ничего платного. Нужен мосту стенда:
+        по этим ключам `status_of` считает «готово N из M» из кэша. → {'jid', 'variants', 'have', 'state'}; state: ok | no_data."""
+        import render_exec as RX
+        try:
+            data = json.load(open(bundle_path, encoding='utf-8'))
+        except (OSError, ValueError):
+            return {'jid': jid, 'state': 'no_data', 'variants': 0, 'have': 0}
+        keys, have = {}, 0
+        for label, snap in eligible_snaps(data, f'tour:{jid}', lambda *_: None, limit):
+            try:
+                key = RX.frame_key_of(snap, self.versions)
+            except RX.RenderError:
+                continue
+            keys[label.split('/')[-1]] = key
+            have += self.q.store.cached(key) is not None
+        self.keys[jid] = keys
+        return {'jid': jid, 'state': 'ok', 'variants': len(keys), 'have': have}
+
+    def status_of(self, jid: str, st: dict | None = None) -> dict:
+        """«Готово N из M» для страницы (шаг 4): статус комнат воркера + что из кадров уже лежит в кэше (и имена предметов без модели из меты кадра). Нет статуса — пусто.
+        `st` — уже прочитанный статус (мост стенда сам проверяет файл воркера); не задан — читается из спула."""
+        st = st if st is not None else status_read(jid, self.spool)
         ready, no_model = {}, {}
         for vid, key in (self.keys.get(jid) or {}).items():
             try:
@@ -371,6 +428,12 @@ class TourWarmer:
         if not TOKEN_RE.match(jid) or not (b.startswith(jid + '.') and b.endswith('.bundle.json')):
             self.log(f'тур: запрос {name} с неверным номером/файлом — пропуск')
             return None
+        try:
+            lim = int(req.get('limit') or 0)
+        except (TypeError, ValueError):
+            lim = 0
+        if lim > 0:
+            self.limits[jid] = lim
         return jid, os.path.join(self.spool, b)
 
     # ——— выключение
@@ -411,7 +474,7 @@ class TourWarmer:
             got = self.take(name)
             if got:
                 jid, path = got
-                done.append(self.ingest(jid, path, float(tr['ttl_s']), int(tr['max_variants'])))
+                done.append(self.ingest(jid, path, float(tr['ttl_s']), min(int(tr['max_variants']), self.limits.pop(jid, 10 ** 9))))
                 self.status[jid] = done[-1]
                 try:
                     os.remove(path)

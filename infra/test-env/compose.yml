@@ -1,6 +1,6 @@
 # Z101 · план А (А1, А2, А4, А5, А6): тестовый сайт на pakardev — compose-проект `remlab-test` в rootless-Docker под пользователем `remlab-test`
 # (юнит `remlab-test-docker.service`, диск `/mnt/test-sreda`). Запуск — только `infra/test-env/stend.sh` (он проверяет диск, образ по digest и пишет окружение).
-# Состав как на проде: caddy, app, db (pg17 + pgvector), imagor, traces-init. НЕТ: `draft` и `mesh-receiver` (А1; пять ручек кадров — записанные ответы в Caddy),
+# Состав как на проде: caddy, app, db (pg17 + pgvector), imagor, traces-init. НЕТ: `draft` и `mesh-receiver` (А1; пять ручек кадров — записанные ответы в Caddy; имя `draft` у Caddy — только статус тура, Z183),
 # ключей Gemini/Vercel/платёжных/Telegram (А4 а), внешнего выхода (сети ниже). Воркер /try — служба на pakardev, не контейнер (v3.5 п. 2.3).
 #
 # Лимиты (А5): всего 3,5 ГБ на среду (юнит MemoryMax) — app 1, db 1, imagor 0,25, caddy 0,13, остальное — демон и запас; 2 ядра (юнит CPUQuota=200%).
@@ -35,9 +35,15 @@ services:
       # статика, которая уходит на сайт (А5): демо и проверочные страницы по списку; `/test/` целиком НЕ переносим
       - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/demo:/srv/demo:ro
       - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/test:/srv/test:ro
+      # Z183: готовые ответы «готово N из M» от моста с pakardev (`tools/scout/stend_most_kadry.py`) — только чтение; отдаёт их блок `http://:8099` Caddyfile
+      - ${TEST_ENV_DIR:-/mnt/test-sreda/stend}/kadry-status:/srv/kadry:ro
       - caddy-data:/data
       - caddy-config:/config
-    networks: [front, internal]
+    # Z183: имя `draft` в сети internal — приложение берёт статус тура у `http://draft:8099` (адрес по умолчанию в коде); отвечает Caddy из тома kadry-status, службы кадров на стенде нет
+    networks:
+      front: {}
+      internal:
+        aliases: [draft]
     mem_limit: 130m
     cpus: 0.5
     logging: &log

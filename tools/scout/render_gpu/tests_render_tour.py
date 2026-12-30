@@ -264,6 +264,18 @@ try:
     ok(tw.take(f'{JID}.req.json') is None and any('неверным' in x for x in LOG), 'запрос с путём вне папки обмена — отказ со строкой')
     q.close()
 
+    # ——— Z183: поле limit в запросе — потолок вариантов (мост тест-сайта держит «кадров в сутки»); негодное значение — как без него
+    for lim, want in ((2, 2), (1, 1), ('abc', 5), (-1, 5), (0, 5), (None, 5), (999, 5)):
+        st, ex, q, m, tw, spool = build()
+        b = put_bundle(spool, JID, tour_data(True), f'{JID}.1.bundle.json')
+        req = {'jid': JID, 'tag': 't', 'bundle': os.path.basename(b), 'ts': 1}
+        if lim is not None:
+            req['limit'] = lim
+        json.dump(req, open(os.path.join(spool, f'{JID}.req.json'), 'w'))
+        out = tw.once()
+        ok(out['ingested'][0]['variants'] == want and out['ingested'][0]['queued'] == want and not tw.limits, f'limit {lim!r}: вариантов и заготовок {want}: {out["ingested"]}')
+        q.close()
+
     # ——— ③ выключение машины, включённой туром
     def fresh(by, active=False, queued=False, human=False, recent=False):
         st, ex, q, m, tw, spool = build()
@@ -314,6 +326,31 @@ try:
     ok(len(miss) == 5 and all(k == RX.frame_key_of(s, {'preset': 3}) for _, s, k in miss), 'заготовка витрины берёт ключ через `frame_key_of`')
     bad = [(lb, dict(s, frame_inputs={'missing': ['x']})) for lb, s in sn[:1]]
     ok(PW.Prewarmer(q, ex, {'space': 'room-frame/v2', 'preset': 3}, m, lambda s: {}, scenes_fn=lambda pw: bad, log=log).missing(bad, {'fail_max': 2}) == [], 'ключ v2: сцене не хватает файла — комната пропускается, проход не падает')
+    q.close()
+
+    # ——— Z183 «только посмотреть»: ключи кадров без постановки; «готово N из M» из кэша (мост тест-сайта)
+    st, ex, q, m, tw, spool = build()
+    p = put_bundle(spool, JID, tour_data(True))
+    m.spent = 99.0                                             # потолок дня исчерпан: постановка отказала бы, «посмотреть» на него не смотрит
+    ok(tw.ingest(JID, p, 1800, 80)['state'] == 'cap', 'контроль: при исчерпанном потолке постановка отказывает')
+    r = tw.peek(JID, p, 80)
+    ok(r == {'jid': JID, 'state': 'ok', 'variants': 5, 'have': 0}, f'peek: пять вариантов, в кэше пока нет: {r}')
+    ok(not st.jobs and q.warm_counts() == {'queued': 0, 'running': 0}, 'peek ничего не ставит в очередь (платного нет)')
+    rooms = {'rooms': {'living': {'variants': ['set1', 'set2']}, 'bedroom-1': {'variants': ['b-a', 'b-b', 'b-c']}}}
+    pub = tw.status_of(JID, rooms)
+    ok(pub['total'] == 2 and pub['ready'] == 0 and [x['state'] for x in pub['rooms']] == ['waiting', 'waiting'], f'статус до кадров: 0 из 2, обе ждут: {pub}')
+    d = st.result_dir(tw.keys[JID]['set1'])
+    os.makedirs(d)
+    for c in RJ.CAMS:
+        open(os.path.join(d, f'{c}.jpg'), 'wb').write(b'\xff\xd8x')
+    json.dump({'cams': list(RJ.CAMS)}, open(os.path.join(d, 'meta.json'), 'w'))
+    r = tw.peek(JID, p, 80)
+    pub = tw.status_of(JID, rooms)
+    ok(r['have'] == 1 and pub['ready'] == 1 and {x["room"]: x["state"] for x in pub["rooms"]} == {"living": "ready", "bedroom-1": "waiting"}, f'кадр гостиной в кэше: 1 из 2 готово: {r} {pub}')
+    ok(not st.jobs, 'после второго peek очередь по-прежнему пуста')
+    bad = tw.peek(JID, os.path.join(spool, 'нет-такого.json'), 80)
+    ok(bad['state'] == 'no_data' and tw.keys[JID], f'нет файла данных — no_data, прежние ключи не стёрты: {bad}')
+    ok(tw.status_of(JID)['total'] == 0, 'status_of без st — по-прежнему из спула (там статуса нет — пусто)')
     q.close()
 finally:
     pass

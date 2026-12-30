@@ -657,6 +657,67 @@ try:
     res3, keys3, sent3 = tour_order(mut(lambda d: next(v for v in d['variants'] if v['id'] == V0)['items'][0].__setitem__('x', 77)))
     check('заказ тура: сдвинут один предмет одного варианта — в очередь уходит один кадр этого варианта, соседний вариант той же комнаты и другие комнаты — нет',
           sent3 == [keys3[V0]] and res3['queued'] == 1 and {v for v in VIDS if keys3[v] != keys0[v]} == {V0})
+    # ——— Z87 п.3 (путь Б): служба кадров сама включает машину, когда приняла заказ с новым ключом, а воркер (воркер стенда — без ключа Salad) её не включил
+    on_calls, spool_t = [], os.path.join(TMP, 'tour-spool-machine')
+    os.makedirs(spool_t, exist_ok=True)
+    tw.spool, tw.machine_python = spool_t, 'py-test'
+    tw.rules_fn = lambda: dict(RT.DEFAULTS)
+
+    def fake_on(cmd):
+        on_calls.append(cmd)
+        return 'Машина включена'
+    tw.machine_runner = fake_on
+
+    def order_on(jid, mark, data):
+        for f in os.listdir(spool_t):
+            if f.startswith(jid):
+                os.remove(os.path.join(spool_t, f))
+        if mark is not None:
+            wj(os.path.join(spool_t, f'{jid}.active'), {'machine': mark})
+        on_calls.clear()
+        d = copy.deepcopy(data)
+        d['apartment_rooms'] = [{'id': r, 'photo_ok': True} for r in rooms]
+        p = os.path.join(TMP, 'tour-bundle-on.json')
+        wj(p, d)
+        st.have = set()
+        res = tw.ingest(jid, p, 60.0, 80)
+        for t_ in [t_ for t_ in __import__('threading').enumerate() if t_.name.startswith('tour-svc-on-')]:
+            t_.join(5)
+        return res, list(on_calls)
+    r1, c1 = order_on('Tsvc1', None, DATA)
+    check('машина из службы: новые ключи, метки воркера нет — включена ровно один раз, с меткой тура', r1['queued'] > 0 and len(c1) == 1 and c1[0][1:3] == [RT.RM_SCRIPT, 'on'] and c1[0][-1] == RT.by_label('Tsvc1'))
+    r2, c2 = order_on('Tsvc2', 'error', DATA)
+    check('машина из службы: воркер не смог (метка error — воркер стенда без ключа) — служба включает', r2['queued'] > 0 and len(c2) == 1)
+    for mk in ('started', 'already', 'pending', 'refused'):
+        r_, c_ = order_on('Tsvc3', mk, DATA)
+        check(f'машина из службы: воркер уже включил/получил отказ (метка {mk}) — служба второй раз не включает', r_['queued'] > 0 and c_ == [])
+    r4 = order_on('Tsvc4', 'error', DATA)[0]                # метка error есть: если бы «все в кэше» не останавливало, служба включила бы
+    for f_ in [f_ for f_ in os.listdir(spool_t) if f_.startswith('Tsvc4')]:
+        os.remove(os.path.join(spool_t, f_))
+    wj(os.path.join(spool_t, 'Tsvc4.active'), {'machine': 'error'})
+    st.have = set(keys0.values())
+    d4 = copy.deepcopy(DATA)
+    d4['apartment_rooms'] = [{'id': r, 'photo_ok': True} for r in rooms]
+    p4 = os.path.join(TMP, 'tour-bundle-on.json')
+    wj(p4, d4)
+    on_calls.clear()
+    r4b = tw.ingest('Tsvc4', p4, 60.0, 80)
+    check('машина из службы: все кадры уже в кэше (queued 0) — машину не включает', r4['queued'] > 0 and r4b['queued'] == 0 and on_calls == [])
+    tw.rules_fn = lambda: {**RT.DEFAULTS, 'on_claim': 0}
+    r5, c5 = order_on('Tsvc5', None, DATA)
+    check('машина из службы: правило on_claim=0 (включение по заказу выключено) — не включает', r5['queued'] > 0 and c5 == [])
+    tw.rules_fn = lambda: dict(RT.DEFAULTS)
+    tw.machine_python = None
+    r6, c6 = order_on('Tsvc6', None, DATA)
+    check('машина из службы: не подключена (machine_python не задан — тесты, прежнее поведение) — не включает', r6['queued'] > 0 and c6 == [])
+    tw.machine_python = 'py-test'
+
+    def boom(cmd):
+        raise OSError('нет контроллера')
+    tw.machine_runner = boom
+    r7, _ = order_on('Tsvc7', None, DATA)
+    check('машина из службы: сбой запуска не роняет постановку заказа — кадры в очереди', r7['state'] == 'ok' and r7['queued'] > 0)
+    tw.machine_python = None
     st.have = have_before_tour
     os.environ['RENDER_KEY_V2'] = '0'
     ver0 = RX.render_version('/opt/blender-5.3.0-linux-x64/blender')

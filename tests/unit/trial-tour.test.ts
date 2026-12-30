@@ -84,6 +84,14 @@ describe("тур пробы: вставка песочницы", () => {
     expect((await f(`/api/trial/${OTHER}/rebuild`)).status).toBe(403);
     expect((await f(`/api/trial/${ID}/rebuild?x=1`)).status).toBe(403);
     expect((await f(`/api/trial/${ID}`)).status).toBe(403);
+    // Д1-хвост 1: страница тура (и агента с ключом, и покупателя) НЕ читает `result` и `bundle` своего задания из браузера — песочница отвечает 403 `{"error":"trial"}` сама,
+    // до сервера; те же адреса по cookie без страницы тура (curl, другая страница того же сайта) отвечает сервер. Данные тура страница берёт файлом `demo-data.json`, не этими ручками
+    const KR = "K".repeat(22);
+    for (const p of [`/api/trial/${ID}/result`, `/api/trial/${ID}/result?k=${KR}`, `/api/trial/${ID}/bundle`, `/api/trial/${ID}/bundle?k=${KR}`]) {
+      const r = await f(p);
+      expect(r.status, p).toBe(403);
+      expect(await r.json(), p).toEqual({ ok: false, error: "trial" });
+    }
     expect((await f(`/api/trial/${ID}/listing`)).status).toBe(200);
     expect((await f(`/api/trial/${OTHER}/listing`)).status).toBe(403);
     expect((await f(`/api/trial/${ID}/listing?x=1`)).status).toBe(403);

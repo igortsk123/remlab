@@ -21,6 +21,8 @@
      (`reviewerOk`: админ при флаге или кука проверяющего; машинные ручки — Bearer); публичные `/api/lab/count`, `/api/lab/review` и страница `/lab` остаются 404. Боевой `caddy/Caddyfile.rem-lab` не тронут.
  10. модели страниц /lab/* (Z177-q10): `/test/mesh-audit/releases/<токен 16 hex>/<папка>/model.glb` отдаются из `/srv/test/mesh-audit/releases` — только `.glb`, GET/HEAD, после ворот; в боевом файле их нет
      (на проде `/test/*` — 404, Д2). Файлы и строку в базу стенда кладёт `tools/ops/stend_lab_modeli.py` (лист директору).
+  11. «готово N из M» (Z183, мост кадров): второй адрес `http://:8099` внутри сети стенда (в compose у Caddy псевдоним `draft` в `internal`) отдаёт ТОЛЬКО чтение из `/srv/kadry`
+     (файлы кладёт мост с pakardev `tools/scout/stend_most_kadry.py`): ровно `GET /render/cycles/tour-status?trial=<22 знака>`, остальное — 404; ручек платного чтения нет.
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -67,6 +69,29 @@ STARYJ_TRY = (
     + "".join(f"\thandle_path /test/{p}/* {{\n\t\troot * /srv/test/{p}\n\t\theader X-Robots-Tag \"noindex, nofollow\"\n"
                    f"\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}}\n" for p in STARYJ_TRY_PAPKI)
 )
+
+# статус «готово N из M» для приложения стенда (Z183): приложение спрашивает `http://draft:8099/render/cycles/tour-status?trial=<номер>`; здесь это Caddy с папкой `/srv/kadry` (только чтение).
+# Одна ручка, один параметр, номер — ровно 22 знака `A-Za-z0-9_-` (в имя файла `..`, `/` и точка не попадут); нет файла или иной запрос — 404 без тела. Ключа и токена не проверяем: данных там нет, кроме готового ответа.
+KADRY = """# статус «готово N из M» (Z183): только чтение из /srv/kadry, файлы кладёт мост с pakardev
+http://:__PORT__ {
+	@tour_status {
+		method GET
+		path /render/cycles/tour-status
+		expression `{http.request.uri.query}.matches('^trial=[A-Za-z0-9_-]{22}$')`
+	}
+	handle @tour_status {
+		rewrite * /{http.request.uri.query.trial}.json
+		root * /srv/kadry
+		header Cache-Control "no-store"
+		file_server
+	}
+	handle {
+		header Cache-Control "no-store"
+		respond "Нет записи" 404
+	}
+}
+"""
+KADRY_PORT = 8099
 
 # ворота личной ссылки (А6, Г1): ключ в адресе → кука → редирект без ключа; без куки — 403 на всё; срок — {$TEST_ACCESS_EXPIRES} (секунды Unix)
 # Последний обработчик основного имени в боевом файле: «всё остальное — закрыто»
@@ -191,7 +216,7 @@ def split_blocks(text: str) -> list[tuple[str, str]]:
     return out
 
 
-def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: str = "/certs/key.pem", gate: str = "on") -> str:
+def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: str = "/certs/key.pem", gate: str = "on", kadry_port: int = KADRY_PORT) -> str:
     assert gate in ("on", "off"), f"gate: on | off, не {gate!r}"
     text = SRC.read_text(encoding="utf-8")
     blocks = split_blocks(text)
@@ -233,7 +258,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
         glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE_OFF if gate == "off" else GATE, "\n",
         f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", STARYJ_TRY, body, "}\n",
-        "\n", chuzhoj,
+        "\n", chuzhoj, "\n", KADRY.replace("__PORT__", str(int(kadry_port))),
     ]
     # draft_stub использован в сниппетах до объявления — Caddy это допускает (сниппеты собираются до разбора сайтов)
     return "".join(out)

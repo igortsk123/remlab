@@ -208,6 +208,58 @@ def test_zakaz_kadrov_rasstavil_zakaz_est_odna_obshchaya_funktsiya():
     assert {r['id']: r['photo_ok'] for r in sent['apartment_rooms']} == {'living': True, 'hall-1': True, 'other-1': False}
 
 
+# ——— Z87 п.4 (28.12): машина включается ТОЛЬКО если есть кадр не из кэша (живая проба: заказ без новых ключей включил её и сжёг прогрев)
+def _kadry(monkeypatch, digs, gotovo):
+    """Подмена: что за кадры ждёт заказ (`frames_of`) и какие из них уже лежат в кэше (`ready_keys`)."""
+    monkeypatch.setattr(RF, 'frames_of', lambda data, name, log=print: (dict(digs), {}))
+    monkeypatch.setattr(RF, 'ready_keys', lambda d, results, jobs: {v: 'k' + v for v in d if v in gotovo})
+
+
+def test_est_novye_klyuchi_vse_v_kehshe_net_i_est_novyj_da(monkeypatch):
+    digs = {'v1': 'd1', 'v2': 'd2', 'v3': 'd3'}
+    _kadry(monkeypatch, digs, {'v1', 'v2', 'v3'})
+    assert RF.est_novye_klyuchi('J' * 22, {}, log=lambda *a: None) is False
+    _kadry(monkeypatch, digs, {'v1', 'v2'})                    # одна комната правлена — её кадра в кэше нет
+    assert RF.est_novye_klyuchi('J' * 22, {}, log=lambda *a: None) is True
+    _kadry(monkeypatch, digs, set())
+    assert RF.est_novye_klyuchi('J' * 22, {}, log=lambda *a: None) is True
+
+
+def test_est_novye_klyuchi_snimkov_net_ili_sboj_schita_vklyuchaet_kak_ranshe(monkeypatch):
+    _kadry(monkeypatch, {}, set())
+    assert RF.est_novye_klyuchi('J' * 22, {}, log=lambda *a: None) is True       # ни один снимок не принят (сбой сборки?) — «всё готово» не доказано, как раньше
+    logs = []
+
+    def boom(data, name, log=print):
+        raise RuntimeError('нет модулей')
+    monkeypatch.setattr(RF, 'frames_of', boom)
+    assert RF.est_novye_klyuchi('J' * 22, {}, log=logs.append) is True           # не посчитали — как раньше, включаем
+    assert logs and 'как раньше' in logs[0]
+
+
+def test_zakaz_kadrov_vse_kadry_v_kehshe_mashinu_ne_vklyuchaet_zakaz_ushel(monkeypatch):
+    _kadry(monkeypatch, {'opus-living': 'd1', 'opus-hall-1': 'd2'}, {'opus-living', 'opus-hall-1'})
+    rt, logs = _RT(), []
+    n = RF.zakaz_kadrov('J' * 22, copy.deepcopy(DATA), rt, 'py', RULES, log=logs.append)
+    assert [c[0] for c in rt.calls] == ['publish'] and n == 2                    # begin нет; публикация есть: служба ответит «готово» из кэша, статус комнат ведётся
+    assert any('машину не включаю' in x for x in logs)
+
+
+def test_zakaz_kadrov_est_novyj_klyuch_mashina_vklyuchena_rovno_odin_raz(monkeypatch):
+    _kadry(monkeypatch, {'opus-living': 'd1', 'opus-hall-1': 'd2'}, {'opus-living'})   # прихожая правлена: её кадра нет
+    rt = _RT()
+    n = RF.zakaz_kadrov('J' * 22, copy.deepcopy(DATA), rt, 'py', RULES, log=lambda *a: None)
+    assert [c[0] for c in rt.calls] == ['begin', 'publish'] and n == 2
+    assert sum(1 for c in rt.calls if c[0] == 'begin') == 1
+
+
+def test_zakaz_kadrov_mashina_reshaetsya_posle_pary_i_storozha_do_publikatsii():
+    src = (ROOT / 'tools' / 'floorplan' / 'etazhi' / 'render_foto.py').read_text(encoding='utf-8')
+    body = src[src.index('def zakaz_kadrov'):]
+    assert body.index('dopisat_rakursy(') < body.index('est_novye_klyuchi(') < body.index('rt.begin(') < body.index('rt.publish(')
+    assert body.count('rt.begin(') == 1
+
+
 def test_zakaz_kadrov_kontroli_net_predmetov_vyklyuchen_ili_net_modulya():
     pustaya = {'apartment_rooms': [{'id': 'living'}], 'variants': [{'id': 'v', 'room_id': 'living', 'items': []}]}
     rt = _RT()

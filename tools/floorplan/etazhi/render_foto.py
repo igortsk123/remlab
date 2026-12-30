@@ -278,6 +278,28 @@ def ready_keys(digs: dict, results: str, jobs_path: str) -> dict:
     return out
 
 
+def cache_paths() -> tuple:
+    """Где лежат готовые кадры и записи службы: (папка кэша, файл заданий). Одно место для `main` и `est_novye_klyuchi`."""
+    return (os.environ.get('RENDER_RESULTS') or os.path.expanduser('~/scout-scenes/render-cycles'),
+            os.environ.get('RENDER_JOBS') or os.path.expanduser('~/scout-scenes/render-jobs.json'))
+
+
+def est_novye_klyuchi(jid: str, prep: dict, log=print) -> bool:
+    """Z87 п.4 (28.12, живая проба: заказ без единого нового ключа всё равно включил машину — платный прогрев впустую): нужна ли машина рендера этому заказу.
+    Да — если у какого-то варианта кадр (ключ по отпечатку СВОЕЙ комнаты) ещё не лежит в кэше службы; нет — все кадры готовы (правка не тронула комнаты, повторный заказ того же тура).
+    Экономим только при ПОЛОЖИТЕЛЬНО подтверждённом полном кэше. Не удалось посчитать (нет модулей, нет node, служба не отвечает, ни один снимок не принят) — ДА, как было: лишний прогрев
+    дешевле тура без кадров, а «нечего снимать» из-за сбоя сборки снимка нельзя принять за «всё готово»."""
+    try:
+        digs, _skip = frames_of(prep, jid, lambda *a, **k: None)
+        if not digs:
+            return True
+        results, jobs_path = cache_paths()
+        return len(ready_keys(digs, results, jobs_path)) < len(digs)
+    except Exception as e:  # noqa: BLE001 — решение «нужна ли машина» не должно ронять заказ
+        log(f'{jid}: нужна ли машина — не посчитано ({e!r}), включаю как раньше')
+        return True
+
+
 def copy_frames(name: str, digs: dict, skip: dict, results: str, out: str, jobs_path: str) -> dict:
     """Готовые кадры → <out>/<лист>/<вариант>-C1|C2.jpg; → запись манифеста листа (кадры, пропуски с причиной, «не дождались»)."""
     rec = {'frames': {}, 'skip': skip, 'missing': []}
@@ -342,7 +364,10 @@ def zakaz_kadrov_ex(jid: str, data: dict, rt, python: str, r: dict | None = None
         return _itog(itog, jid, prep, net, 0, report, log, ok=True)
     if not wrote:
         status_komnat_zapisat(jid, prep, net, rt, log)
-    rt.begin(jid, python, log)
+    if est_novye_klyuchi(jid, prep, log):                  # Z87 п.4: машина — только если есть кадр не из кэша (иначе платный прогрев впустую); заказ службе уходит в любом случае (статус комнат, «готово N из M»)
+        rt.begin(jid, python, log)
+    else:
+        log(f'{jid}: все кадры уже в кэше — машину не включаю')
     if not rt.publish(jid, json.dumps(prep, ensure_ascii=False).encode('utf-8'), 'etazhi', log):
         return _itog(itog, jid, prep, net, 0, report, log, ok=False)
     log(f'фото комнат: заказ кадров {jid} — комнат с предметами {len(have)}, машина Salad')
@@ -542,8 +567,7 @@ def main(argv: list) -> int:
     os.environ.setdefault('RENDER_EXECUTOR', EXECUTOR)
     import render_tour as RT
     src_dir, out = opt.get('--src') or os.environ['ETAZHI_TOUR_DATA'], opt.get('--out') or os.environ['ETAZHI_FOTO_OUT']
-    results = os.environ.get('RENDER_RESULTS') or os.path.expanduser('~/scout-scenes/render-cycles')
-    jobs_path = os.environ.get('RENDER_JOBS') or os.path.expanduser('~/scout-scenes/render-jobs.json')
+    results, jobs_path = cache_paths()
     os.makedirs(out, exist_ok=True)
     plan, total = {}, 0
     for name in names:
