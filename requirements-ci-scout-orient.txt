@@ -9,3 +9,5 @@ shapely
 pyyaml
 pydantic
 fast-simplification
+# pytest: Z1632 test_drawing_mebel.py идёт в этом job через python -m pytest (без него CI main красный с 19:03 30.12)
+pytest
