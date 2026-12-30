@@ -429,7 +429,7 @@ def test_uslovie_6_printf_off_iz_pamyatki_vozvrashchaet_prezhnyuyu_vydachu(mir, 
     assert rows and all('из пула окон' in r['hod'] for r in rows if r['hod'])
     # команда из памятки — как есть, только файл пула во временной папке (~ = HOME теста)
     monkeypatch.setattr(R, 'VKL', '~/.local/state/remlab/vydacha-pul.txt')
-    (mir / 'dom' / '.local' / 'state' / 'remlab').mkdir(parents=True)
+    (mir / 'dom' / '.local' / 'state' / 'remlab').mkdir(parents=True, exist_ok=True)      # s23: журнал мерила пула уже мог создать папку
     (mir / 'dom' / '.local' / 'state' / 'remlab' / 'vydacha-pul.txt').write_text('on\n', encoding='utf-8')
     assert R.pul_vkluchen()
     r = subprocess.run(['bash', '-c', kom], env=dict(os.environ, HOME=str(mir / 'dom')), capture_output=True, text=True, timeout=30)

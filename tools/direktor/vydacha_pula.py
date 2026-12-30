@@ -149,9 +149,13 @@ def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mes
     return gody, otsev
 
 
-def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None, mesto_gb=None, karta=None):
+def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None, mesto_gb=None, karta=None, svodka=None):
     """Один круг выдачи по пулу. → [dict(okno, napr, z, itog, hod, pusta)] как у vydacha_kruga, или None — пул не включён/нет данных: вызывающий выдаёт по-старому.
-    Окно получает ровно ту Z, которую назначил расчёт; несколько окон за круг — по очереди назначений."""
+    Окно получает ровно ту Z, которую назначил расчёт; несколько окон за круг — по очереди назначений.
+    Z180-ochered-s23: svodka — словарь, который круг заполняет для мерила (pul_merilo): kandidatov (окон в расчёте), gotovyh (готовых задач), nazn (назначений расчёта), vkl (выдача направлений
+    включена и круг не сухой — выдача по-настоящему идёт); строки назначений помечены nazn=True."""
+    svodka = {} if svodka is None else svodka
+    svodka.update(kandidatov=0, gotovyh=0, nazn=0, vkl=False)
     if Q is None or c is None or not R.pul_vkluchen():
         return None
     if konf is None or not resursy:
@@ -169,12 +173,14 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         zad = otkrytye(c)
         s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
         plan = R.raspredelit(zad, gody, ved, resursy, konf, propusk=propusk)
+        svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
+                      vkl=bool(razresheno) and not suho)
         rows = []
         for a in plan['naznacheniya']:
             s = by_okno[a['okno']]
             kto = O.korotkoe(s['okno'])
             napr = a['napr']
-            row = dict(okno=a['okno'], napr=napr, z=a['z'], itog='', hod=None, pusta=False)
+            row = dict(okno=a['okno'], napr=napr, z=a['z'], itog='', hod=None, pusta=False, nazn=True)
             rows.append(row)
             if a['z'] in zapret_pary_okna(sost, s, teper):      # Z180-ochered-s21: недоставка < 15 мин назад — эту пару не повторяем
                 row['itog'] = f'не выдаю: пара окно+{a["z"]} в запрете {O.PARA_ZAPRET_MIN} мин (недоставка)'
@@ -274,6 +280,21 @@ def vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost,
             return None, None
         konf, _pochemu = R.chitat_konfig()
         resursy = resursy_mashin(zapusk_vyvod) if zapusk_vyvod else {}
-        return vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), konf=konf, resursy=resursy, mesto_gb=mesto_gb), None
+        c = Q.otkryt_chtenie() if suho else Q.otkryt()
+        svodka = {}
+        rows = vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=c, konf=konf, resursy=resursy, mesto_gb=mesto_gb, svodka=svodka)
+        if rows is not None:
+            rows += merilo_kruga(rows, stroki, ved, svodka, c, teper, suho)
+        return rows, None
     except Exception as e:      # noqa: BLE001
         return None, f'пул: {type(e).__name__}: {e}'[:200]
+
+
+def merilo_kruga(rows, stroki, ved, svodka, c, teper, suho):
+    """Z180-ochered-s23 (Astra п.5): мерило пула — после каждого круга запись в журнал, строка «мерило» за 30 мин / 6 кругов и ОТКАТ (pul_merilo): при первом дубле, назначении ведущему, второй активной,
+    петле, двух кругах подряд без выдач при свободных окнах и задачах пул выключается сам (`off` в vydacha-pul.txt; журнал и закрепления SQLite остаются). Сбой мерила круг не роняет — строка с причиной."""
+    try:
+        import pul_merilo as PM
+        return PM.krug(rows, stroki, ved, svodka, c, teper, suho)
+    except Exception as e:      # noqa: BLE001
+        return [dict(okno='пул: мерило', napr='?', z=None, itog=f'мерило не посчитано: {type(e).__name__}: {e}'[:200], hod=None, pusta=False)]

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Z180-ochered-s23 (c7; Astra astra-vydacha-2-1230/otvet.md п.5): мерило общего пула окон за 30 минут / шесть обходов и ОТКАТ.
+
+Что считает (после каждого боевого круга vydacha_pula; сухой круг журнал не пишет, откат не делает — только печатает, что сделал бы):
+  • окон с объяснённым результатом — каждое окно круга имеет строку в итогах (цель 100 %);
+  • выдано из назначенных расчётом (цель ≥ 90 %); при ≥ 8 назначениях за круг — выдано ≥ 7;
+  • дубли (одна Z двум окнам за круг), петли (одна пара окно+Z выдана ≥ 2 раз за окно мерила), вторые активные у окна (SQLite), назначения окну ведущего (цель — 0).
+ОТКАТ (пул сам пишет `off` в vydacha-pul.txt — та же одна команда, что у директора; журнал и закрепления в SQLite НЕ трогаются; выдача идёт по-старому):
+  первый дубль, назначение ведущему, вторая активная у окна, петля — сразу; два круга подряд без единой выдачи при включённой выдаче направлений, назначенной работе и свободных окнах.
+Журнал — `~/.local/state/remlab/pul-zhurnal.jsonl` (PUL_ZHURNAL), по строке на круг: t, окон, с результатом, кандидатов, готовых, назначено, выдано, пары; запись «otkat» отсекает прежние круги (после повторного
+включения счёт идёт заново, иначе старые круги откатили бы пул сразу).
+Не доказано кодом: «подходящая работа» = назначение расчёта raspredelit (если расчёт не нашёл работы окну, это не считается невыдачей)."""
+import json
+import os
+import sys
+import time
+from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import raspredelenie_okon as R  # noqa: E402
+
+ZHURNAL = '~/.local/state/remlab/pul-zhurnal.jsonl'
+OKNO_MIN = 30
+KRUGOV = 6
+CHITAT_STROK = 400
+DOLYA_VYDACH = 0.9
+VOSEM = (8, 7)      # при ≥ 8 назначений за круг — не меньше 7 выдач
+
+
+def put_zhurnala(put=None):
+    return os.path.expanduser(put or os.environ.get('PUL_ZHURNAL') or ZHURNAL)
+
+
+def vydannye(rows):
+    return [r for r in rows if r.get('nazn') and r.get('z') and (r['itog'] == 'выдана' or str(r['itog']).startswith('ответ не получен'))]
+
+
+def vtorye_aktivnye(c):
+    return [r[0] for r in c.execute("SELECT ispolnitel FROM zadachi WHERE sost='vzyata' AND ispolnitel IS NOT NULL AND COALESCE(zhdet_prichina,'')='' GROUP BY ispolnitel HAVING COUNT(*)>1")]
+
+
+def zapis_kruga(rows, stroki, ved, svodka, c, teper):
+    """→ dict записи журнала по итогам круга."""
+    nm_okon = {f'{s["mashina"]} {s["okno"]}' for s in stroki}
+    okna_ved = {f'{m} {o}' for m, o in (ved or {}).values()}
+    vyd = vydannye(rows)
+    zs = Counter(r['z'] for r in vyd)
+    return dict(t=int(teper), okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
+                nazn=svodka.get('nazn', 0), vkl=bool(svodka.get('vkl')), vydano=len(vyd),
+                dubli=sorted(z for z, k in zs.items() if k > 1), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
+                pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd))
+
+
+def chitat(teper, put=None, minut=OKNO_MIN, krugov=KRUGOV):
+    """Круги журнала за последние `minut` минут (не больше krugov), строго после последнего отката; нет файла/битые строки — пусто/пропуск."""
+    try:
+        with open(put_zhurnala(put), encoding='utf-8') as f:
+            stroki = f.read().splitlines()[-CHITAT_STROK:]
+    except OSError:
+        return []
+    res = []
+    for ln in stroki:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        if 'otkat' in d:
+            res = []
+        elif isinstance(d.get('t'), int) and d['t'] >= int(teper) - minut * 60:
+            res.append(d)
+    return res[-krugov:]
+
+
+def zapisat(d, put=None):
+    p = put_zhurnala(put)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(d, ensure_ascii=False) + '\n')
+
+
+def proverka(zap, ran):
+    """zap — круг сейчас, ran — прежние круги окна мерила (по времени). → (причины отката [строки], мерило dict)."""
+    vse = list(ran) + [zap]
+    prich = []
+    if zap['dubli']:
+        prich.append('дубль: ' + ', '.join(zap['dubli']) + ' выдана нескольким окнам за один круг')
+    if zap['ved']:
+        prich.append('выдача окну ведущего: ' + ', '.join(zap['ved']))
+    if zap['vtoraya']:
+        prich.append('у окна две активные задачи: ' + ', '.join(zap['vtoraya']))
+    cnt = Counter(p for r in vse for p in r.get('pary', []))
+    petli = sorted(p for p, k in cnt.items() if k >= 2)
+    if petli:
+        prich.append('петля (пара окно+Z выдана повторно): ' + ', '.join(petli[:3]))
+    if len(vse) >= 2 and all(r.get('vkl') and r.get('nazn', 0) > 0 and r.get('vydano', 0) == 0 for r in vse[-2:]):
+        prich.append('два круга подряд без выдач при свободных окнах и назначенной работе')
+    okon = sum(r['okon'] for r in vse)
+    nazn = sum(r['nazn'] for r in vse)
+    vyd = sum(r['vydano'] for r in vse)
+    m = dict(krugov=len(vse), okon=okon, s_rez=sum(r['s_rez'] for r in vse), nazn=nazn, vydano=vyd, dubli=len(zap['dubli']), petel=len(petli), vtoryh=len(zap['vtoraya']), ved=len(zap['ved']))
+    m['dolya_rez'] = (m['s_rez'] / okon) if okon else 1.0
+    m['dolya_vyd'] = (vyd / nazn) if nazn else None
+    nenorma = []
+    if m['dolya_rez'] < 1:
+        nenorma.append(f'окон с объяснённым результатом {m["dolya_rez"] * 100:.0f} % < 100 %')
+    if m['dolya_vyd'] is not None and m['dolya_vyd'] < DOLYA_VYDACH:
+        nenorma.append(f'выдано {m["dolya_vyd"] * 100:.0f} % назначенного < 90 %')
+    if any(r['nazn'] >= VOSEM[0] and r['vydano'] < VOSEM[1] for r in vse):
+        nenorma.append(f'при {VOSEM[0]}+ назначениях выдано меньше {VOSEM[1]}')
+    m['nenorma'] = nenorma
+    return prich, m
+
+
+def stroka_merila(m, suho):
+    dv = 'нет назначений' if m['dolya_vyd'] is None else f'{m["dolya_vyd"] * 100:.0f} %'
+    return (f'мерило пула{" (сухо — журнал не пишется)" if suho else ""}: {m["krugov"]} кр. за ≤{OKNO_MIN} мин · окон с объяснённым результатом {m["dolya_rez"] * 100:.0f} % · выдано {m["vydano"]} из {m["nazn"]} назначенных ({dv}) · '
+            f'дублей {m["dubli"]}, петель {m["petel"]}, вторых активных {m["vtoryh"]}, назначений ведущим {m["ved"]}' + (' · НИЖЕ НОРМЫ: ' + '; '.join(m['nenorma']) if m['nenorma'] else ''))
+
+
+def vykl_pul(put=None):
+    """`off` в vydacha-pul.txt (временный файл + переименование). → '' или текст ошибки."""
+    p = os.path.expanduser(put or R.VKL)
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + f'.tmp{os.getpid()}'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write('off\n')
+        os.replace(tmp, p)
+        return ''
+    except OSError as e:
+        return f'{type(e).__name__}: {e}'[:120]
+
+
+def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
+    """Итоги круга для obhod: → [dict-строки] (мерило + при откате ❗ в ХОД). В боевом круге пишет журнал и при причине выключает пул."""
+    zap = zapis_kruga(rows, stroki, ved, svodka, c, teper)
+    ran = chitat(teper, put)
+    prich, m = proverka(zap, ran)
+    itog = stroka_merila(m, suho)
+    out = [dict(okno='пул: мерило', napr='?', z=None, itog=itog, hod=None, pusta=False)]
+    if not suho:
+        zapisat(zap, put)
+    if not prich:
+        return out
+    tx = '; '.join(prich)
+    if suho:
+        out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'в боевом режиме пул выключился бы сам: {tx}', hod=None, pusta=False))
+        return out
+    osh = vykl_pul()
+    if osh:
+        out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'ОТКАТ НУЖЕН, но vydacha-pul.txt не записан ({osh}): {tx}', hod=f'❗ ПУЛ: нужен откат, но выключить не удалось ({osh}): {tx} — выключите вручную: printf off > ~/.local/state/remlab/vydacha-pul.txt', pusta=False))
+        return out
+    zapisat(dict(otkat=int(teper), prichina=tx), put)
+    out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'ПУЛ ВЫКЛЮЧЕН САМ: {tx}',
+                    hod=f'❗ ПУЛ ВЫКЛЮЧЕН САМ (откат по мерилу, Astra п.5): {tx}. Выдача идёт по-старому; журнал {ZHURNAL} и закрепления в очереди сохранены. Включить снова — после разбора: printf on > ~/.local/state/remlab/vydacha-pul.txt',
+                    pusta=False))
+    return out

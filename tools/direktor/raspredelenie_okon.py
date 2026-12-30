@@ -33,7 +33,7 @@ OTKRYTYE = ('gotova', 'vozvrashchena', 'vzyata')      # части работы:
 GOTOVYE = ('gotova', 'vozvrashchena')
 SLOT = re.compile(r'\.\d+$')
 
-UMOLCHANIE = dict(minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, imena={}, vneshnee=[])
+UMOLCHANIE = dict(minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
 
 
 def kto_norm(s):
@@ -64,7 +64,7 @@ def proverit_konfig(d):
     if not isinstance(d, dict):
         raise ValueError('корень конфига — не словарь')
     k = json.loads(json.dumps(UMOLCHANIE))
-    nezn = set(d) - {'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'imena', 'vneshnee'}
+    nezn = set(d) - {'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
     if nezn:
         raise ValueError('неизвестные ключи: ' + ', '.join(sorted(map(str, nezn))))
     if 'minimum' in d:
@@ -98,6 +98,11 @@ def proverit_konfig(d):
         if not isinstance(v, list) or any(napr_str(x) is None for x in v):
             raise ValueError('vneshnee: нужен список направлений 1–7, чьи ведущие разрешают внешнее исполнение')
         k['vneshnee'] = sorted({napr_str(x) for x in v})
+    if 'vneshnee_s_fajlami' in d:      # Z180-ochered-s23: направления, чьи задачи уходят ЧУЖОМУ окну только с отметкой «файлы: …» (можно проверить пересечение), напр. [3]
+        v = d['vneshnee_s_fajlami']
+        if not isinstance(v, list) or any(napr_str(x) is None for x in v):
+            raise ValueError('vneshnee_s_fajlami: нужен список направлений 1–7, чьи задачи чужому окну отдаются только с отметкой «файлы: …»')
+        k['vneshnee_s_fajlami'] = sorted({napr_str(x) for x in v})
     if 'imena' in d:
         if not isinstance(d['imena'], dict):
             raise ValueError('imena: нужен словарь направление → имя')
@@ -297,6 +302,9 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def vydat(n, raund):
         for i, zz in enumerate(ostalos[n]):      # первая задача, которую есть кому дать (приёмку своей сдачи окно не получает)
             w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3)      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего
+            if w is not None and w[0]['napr'] is not None and w[0]['napr'] != n and napr_str(n) in set((konf or {}).get('vneshnee_s_fajlami') or ()) and not fajly_zadachi(zz):
+                otkazy.append((zz['z'], f'направление {n}: чужому окну — только с отметкой «файлы: …» (пересечение не проверить) — не отдаю'))      # s23: №3 после проверки совместимости файлов
+                continue
             if w is not None and w[1] in ('сверх', 'из минимума') and any(peresechenie_faylov(fajly_zadachi(zz), f) for f in zanyatye_fajly):
                 otkazy.append((zz['z'], 'пересечение файлов с задачей в работе — чужому окну не отдаю'))
                 continue      # пересечение — отказ чужому окну; задача остаётся готовой (своё/резервное окно её возьмёт позже)
