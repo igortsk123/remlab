@@ -26,7 +26,7 @@ export function ShopsList({ data, now }: { data: MagaziniOtvet; now?: Date }) {
       ]} />
 
       {data.fidy_bez_magazina.length > 0 && (
-        <p className="text-sm text-tertiary">{data.fidy_bez_magazina.map((f) => `Фид без магазина: ${f.offerov === 0 ? "пусто" : `${num(f.offerov)} предложений`} (${f.fid.slice(0, 8)}…)`).join(" · ")}</p>
+        <p className="text-sm text-tertiary" data-testid="fidy-bez-magazina">{`${data.fidy_bez_magazina.length > 1 ? "Фиды" : "Фид"} без магазина: ${data.fidy_bez_magazina.map((f) => (f.offerov === 0 ? "пусто" : `${num(f.offerov)} предложений`)).join(" · ")}`}</p>
       )}
       {magaziny.length === 0 ? (
         noSnapshot

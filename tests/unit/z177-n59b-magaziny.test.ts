@@ -457,6 +457,15 @@ describe("карточка фида", () => {
     expect(l).toContain("Давно не обновлялся");
     expect(l).toContain("Фид без магазина: пусто");
   });
+  it("«Фид без магазина» — без куска ключа фида; несколько фидов — «Фиды»", () => {
+    const fid = "e2fccbea46aa11";
+    const one = html(createElement(ShopsList, { data: { ...shops, fidy_bez_magazina: [{ fid, offerov: 0, data_fajla: null }] } }));
+    expect(one).toContain("Фид без магазина: пусто");
+    expect(one).not.toContain("e2fccbea");
+    const two = html(createElement(ShopsList, { data: { ...shops, fidy_bez_magazina: [{ fid, offerov: 0, data_fajla: null }, { fid: "ab12cd34ef56", offerov: 1200, data_fajla: null }] } }));
+    expect(two).toContain("Фиды без магазина: пусто · 1");
+    expect(two).not.toContain("ab12cd34");
+  });
   it("баллы стилей подписаны «сырой балл»", () => {
     const m = Z.karta(102, Z.queryTovary(102, M.DEFAULT_QUERY).items[0]!.id)!;
     expect(html(createElement(StylesPanel, { t: m }))).toContain("сырой балл");
