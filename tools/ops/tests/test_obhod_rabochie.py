@@ -1550,3 +1550,29 @@ def test_n7_okno_s_imenem_remlab_i_brifom_v_chuzhoj_papke_vidno_a_bez_brifa_net(
 def test_n7_obhod_vidit_okno_s_brifom_v_chuzhoj_papke():
     out = vyvod('18:05', okno('common', 'remlab-c5', prostoj('5:40 PM'), z='[рабочий c5 common] Z177', cwd='/home/common', i='@1'), okno('common', 'remlab-c9', prostoj('5:40 PM'), cwd='/home/common', i='@2'))
     assert [s['okno'] for s in O.sobrat('common', out)] == ['common:remlab-c5']
+
+
+def test_lestnica_staryj_sig_v_sostoyanii_no_done_svezhee_zamera_prostoj_idyot_s_done_a_ne_s_nulya():
+    vyz, zapusk = _vyz()
+    sost = {}
+    s = stroka(mins=7)
+    s['ekran'] = 'aaa'
+    assert O.lestnica([s], VED7, {}, zapusk, 1e6, sost)[0]['okno'] == 'отправлено'      # простой №1, пинок окну
+    s2 = stroka(mins=10)      # потом окно поработало, закончило 10 мин назад; прошлый замер — 20 мин назад (обход его не видел: окно не стояло ≥6 мин)
+    s2['ekran'] = 'bbb'
+    r = O.lestnica([s2], VED7, {}, zapusk, 1e6 + 20 * 60, sost)[0]
+    assert r['min'] == 10 and r['okno'] == 'отправлено'      # прошло ≥15 мин с прошлого пинка: простой идёт 10 мин, а не 0 (круг 02:15 30.12: c2, c5)
+
+
+def test_lestnica_novyj_ekran_srazu_posle_zamera_vse_ravno_s_nulya_kak_ran_she():
+    vyz, zapusk = _vyz()
+    sost = {}
+    s = stroka(mins=7)
+    s['ekran'] = 'aaa'
+    O.lestnica([s], VED7, {}, zapusk, 1e6, sost)
+    s2 = stroka(mins=40)
+    s2['ekran'] = 'bbb'
+    assert O.lestnica([s2], VED7, {}, zapusk, 1e6 + 300, sost)[0]['min'] == 0      # done не обновилось (40 мин при 5 мин с замера) — работа без «done», с нуля
+    s3 = stroka(mins=7)      # 7 мин при 5 мин с замера: «done» старше прошлого замера — работа без свежего «done», с нуля
+    s3['ekran'] = 'ccc'
+    assert O.lestnica([s3], VED7, {}, zapusk, 1e6 + 600, sost)[0]['min'] == 0
