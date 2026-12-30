@@ -29,7 +29,7 @@ exit-fi (2 vCPU/3.7G/38G), `/opt/remlab`, swap 4G; SSH root@ :22222 (депло�
 nginx :80. Секреты — `/opt/remlab/.env`.
 
 ## Деплой (ADR-0179; с 21.12 — ADR-0571)
-**С 21.12:** `deploy.yml` выключен; правка → тест → прод ТОЛЬКО кнопкой владельца в ботах (@remlabpush_bot); домены `rem-lab.online`, `api.`, `ruapi.`;
+**С 21.12:** `deploy.yml` выключен; правка → тест → прод по команде владельца `/vylozhit` (ADR-0592); домены `rem-lab.online`, `api.`, `ruapi.`;
 шаги на сервере — директор по одному с откатом (ADR-0571, урок 1382). Прежний путь (до замка): сервер — `infra/server/deploy-remote.sh` под
 `.deploy.lock`; `tools/ops/deploy-need.sh --status` (ADR-0360); образ — `tools/ops/ci-status.sh` (урок 713).
 **Выкладка с новыми именами env (26.12, Z134/Z130/Z120):** имена, порядок и строка `vremennye` Г1 до 02.01.2027 — Tier 2, `domain/deployment-details.md` § «Выкладка с новыми именами env».

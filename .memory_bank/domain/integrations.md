@@ -498,7 +498,7 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 
 ## Прод: Hetzner API, бот выкладки, DNS (21.12, ADR-0571)
 - Hetzner cax11 hel1; ключ API (пишущий) — только на common `~/.config/hetzner-rescale/token` (600, не копировать, не печатать); сторож расширения `hetzner-rescale-storozh` + `hetzner-rescale.timer` (08:05/20:05 Лондон), расширять только словом владельца.
-- Бот-ключ выкладки @remlabpush_bot — токен на common `~/.config/remlab-push-bot/token` (600).
+- Бот-ключ выкладки @remlabpush_bot — токен на common `~/.config/remlab-push-bot/token` (600). С 30.12 16:48 бот НЕ используется (ADR-0592: команда `/vylozhit` в нашем боте); ворота на Hetzner сняты, копия на сервере стёрта.
 - DNS `rem-lab.online`, `api.`, `ruapi.`, `remont-lab.online` — у владельца (GoDaddy), сами не правим; api → 89.167.127.0, ruapi → русский вход 193.187.96.6.
 
 ## Azure (22.12, Z113, ADR-0575)
