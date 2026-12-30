@@ -19,7 +19,7 @@ export type PrimeryKodaProps = {
   serverNone: boolean;
   /** Можно создать ключ отсюда (администратор компании). */
   canCreate: boolean;
-  /** Куда ведёт «Ключи →» (раздел «Ключи и секрет»); без входа — null. */
+  /** Куда ведёт «Ключи →» (раздел «Подключение сайта»); без входа — null. */
   keysHref: string | null;
   initialLang?: Lang;
   initialStep?: Step;
