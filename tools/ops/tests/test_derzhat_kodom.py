@@ -170,3 +170,35 @@ def test_spisok_azure_run_daet_tot_zhe_schet_chto_disk(monkeypatch, tmp_path):
     po_disku = proverit(est_na_diske())
     monkeypatch.setenv('DERZHAT_KODOM_SPISOK', str(sp))
     assert proverit(est_na_diske()) == po_disku and po_disku[0] > 100, po_disku[0]
+
+
+# ── мутации (c1 12:40, 13:12): страж обязан краснеть, а не пропускать, когда список/диск есть, но проверка пустая или нашла дыру ──
+
+def test_mutaciya_podmena_spiska_malo_imyon_krasnyj(tmp_path, monkeypatch):
+    sp = tmp_path / 'spisok.log'
+    sp.write_text('etazhi-walls\nT-net-takogo\n')
+    monkeypatch.setenv('DERZHAT_KODOM_SPISOK', str(sp))
+    with pytest.raises(AssertionError, match='подозрительно мало'):
+        test_kazhdyj_put_iz_koda_v_spiske()
+
+
+def test_mutaciya_rabochij_disk_malo_putej_krasnyj(monkeypatch):
+    monkeypatch.delenv('DERZHAT_KODOM_SPISOK', raising=False)
+    monkeypatch.setattr(sys.modules[__name__], 'est_na_diske', lambda: (lambda key: False))     # рабочий диск, но путей из кода на нём нет
+    with pytest.raises(AssertionError, match='подозрительно мало'):
+        test_kazhdyj_put_iz_koda_v_spiske()
+
+
+def test_mutaciya_put_est_a_v_spiske_zashchity_net_krasnyj(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], 'est_na_diske', lambda: (lambda key: True))
+    monkeypatch.setattr(sys.modules[__name__], 'zapisi', lambda: ([], {}))                   # derzhat_kodom.txt пуст — каждый путь из кода дыра
+    with pytest.raises(AssertionError, match='нет в tools/ops/derzhat_kodom.txt'):
+        test_kazhdyj_put_iz_koda_v_spiske()
+
+
+def test_mutaciya_chuzhoj_disk_bez_spiska_propusk_ne_zelenyj(tmp_path, monkeypatch):
+    (tmp_path / 'remlab-logs').mkdir()
+    monkeypatch.delenv('DERZHAT_KODOM_SPISOK', raising=False)
+    monkeypatch.setattr(sys.modules[__name__], 'LOGS', str(tmp_path / 'remlab-logs'))
+    with pytest.raises(pytest.skip.Exception, match='НЕ зелёный'):
+        test_kazhdyj_put_iz_koda_v_spiske()
