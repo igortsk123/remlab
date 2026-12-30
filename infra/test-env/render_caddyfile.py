@@ -82,15 +82,26 @@ LAB_MODELI = ("\t# модели страниц /lab/* (только стенд, 
               "\thandle @lab_modeli {\n\t\turi strip_prefix /test/mesh-audit/releases\n\t\troot * /srv/test/mesh-audit/releases\n"
               "\t\theader X-Robots-Tag \"noindex, nofollow\"\n\t\theader Cache-Control \"public, max-age=3600\"\n\t\tfile_server\n\t}\n")
 
-LAB_STEND = """\t# проверка конвейера (только стенд, Z177-n54щ): решает приложение (`reviewerOk`), здесь — только дорога до него
+LAB_STEND = """\t# проверка конвейера (только стенд, Z177-n54щ; все `/lab*` и `/api/lab/*` — директор 12:55): решает приложение (`reviewerOk`), здесь — только дорога до него
 \t@lab_proverka {
-\t\tpath /lab/mesh-audit /lab/mesh-audit/* /lab/mesh-check /lab/mesh-check/* /lab/cutout-check /lab/cutout-check/* /lab/z44-nekorrektnye /lab/z44-nekorrektnye/* /api/lab/mesh-audit/* /api/lab/cutout-check/* /api/lab/mesh-review/* /api/lab/z44-nekorrektnye/*
+\t\tpath /lab /lab/* /api/lab/*
 \t\tnot header Next-Action *
 \t}
 \thandle @lab_proverka {
 \t\trequest_body {
 \t\t\tmax_size 1MB
 \t\t}
+\t\treverse_proxy remlab-app:3000 {
+\t\t\timport retry_restart
+\t\t}
+\t}
+\t# подсказки меню Next (`/calc?_rsc=…`; `/lab?_rsc=…` уже идёт выше): без ответа приложения они 404 в консоли каждой страницы /lab (директор 12:55). Только GET/HEAD с `_rsc`, самой страницы /calc на стенде по-прежнему нет
+\t@lab_rsc {
+\t\tmethod GET HEAD
+\t\tpath /calc /calc/*
+\t\tquery _rsc=*
+\t}
+\thandle @lab_rsc {
 \t\treverse_proxy remlab-app:3000 {
 \t\t\timport retry_restart
 \t\t}

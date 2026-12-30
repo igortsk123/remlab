@@ -1740,8 +1740,10 @@ def test_gate_on_po_umolchaniyu_nastoyashchij_caddy_ne_pomenyalsya(caddy):
 
 # ── Z177-n54щ: страницы проверки конвейера (/lab/*) на стенде идут к приложению; в боевом файле их нет ──────────────────────────────────────────────────
 LAB_OTKRYTO = ["/lab/mesh-audit", "/lab/mesh-check", "/lab/cutout-check", "/lab/z44-nekorrektnye", "/lab/mesh-audit/x",
-               "/api/lab/mesh-audit/marks", "/api/lab/cutout-check/marks", "/api/lab/mesh-review/tasks", "/api/lab/z44-nekorrektnye/1"]
-LAB_ZAKRYTO = ["/lab", "/lab/", "/lab/mesh-review", "/lab/mesh-auditX", "/api/lab/count", "/api/lab/review", "/api/lab/demo-modeli/marks", "/api/lab/mesh-auditX/x", "/api/lab"]
+               "/api/lab/mesh-audit/marks", "/api/lab/cutout-check/marks", "/api/lab/mesh-review/tasks", "/api/lab/z44-nekorrektnye/1",
+               # директор 12:55: открыты ВСЕ /lab* и /api/lab/* (страницы зовут /api/lab/count; решает приложение)
+               "/lab", "/lab/", "/lab/mesh-review", "/lab/mesh-auditX", "/api/lab/count", "/api/lab/review", "/api/lab/demo-modeli/marks", "/api/lab/mesh-auditX/x"]
+LAB_ZAKRYTO = ["/api/lab", "/labX", "/lab-x", "/api/labX/count", "/calc", "/calc/remont", "/calc?x=1"]
 
 
 def test_render_lab_proverka_only_in_stand_file_before_catch_all():
@@ -1753,10 +1755,7 @@ def test_render_lab_proverka_only_in_stand_file_before_catch_all():
     assert out.index("import test_gate") < out.index("@lab_proverka"), "после ворот (ворота — сниппет сайта)"
     m = re.search(r"@lab_proverka \{\n\t\tpath ([^\n]+)\n\t\tnot header Next-Action \*\n\t\}", out)
     assert m, "матчер: пути и запрет серверных действий"
-    paths = m.group(1).split()
-    for p in ("/lab", "/lab/", "/api/lab/count", "/api/lab/review", "/api/lab/*", "/lab/*", "/api/lab/demo-modeli/*", "/lab/mesh-review", "/lab/mesh-review/*"):
-        assert p not in paths, f"не открываем: {p}"
-    assert all(re.fullmatch(r"/(api/)?lab/(mesh-audit|mesh-check|cutout-check|mesh-review|z44-nekorrektnye)(/\*)?", p) for p in paths), paths
+    assert m.group(1).split() == ["/lab", "/lab/*", "/api/lab/*"], m.group(1)
 
 
 def test_render_without_lab_block_if_prod_catch_all_changes(monkeypatch):
@@ -1868,3 +1867,23 @@ def test_render_lab_viewer_only_in_stand_file():
     assert "lab_viewer" not in prod, "боевой файл не трогаем"
     out = R.render()
     assert out.count("\n\t@lab_viewer {\n") == 1 and out.index("import test_gate") < out.index("@lab_viewer")
+
+
+@needs_caddy
+def test_lab_rsc_prefetch_of_calc_reaches_app_behind_gate_only(caddy):
+    # подсказки меню Next: `?_rsc=…` к /calc (директор 12:55) — к приложению, но только они: сама страница /calc на стенде закрыта
+    p = "/calc?_rsc=abc12"
+    assert caddy.ask("GET", p)[0] == 403, "без ссылки закрыто"
+    st, _, body = caddy.ask("GET", p, headers=COOKIE)
+    assert st == 200 and body.startswith("UP:app GET /calc?_rsc=abc12"), (st, body[:40])
+    assert caddy.ask("GET", "/lab?_rsc=abc12", headers=COOKIE)[1:][1].startswith("UP:app GET /lab?_rsc=abc12")
+    for bad in ("/calc", "/calc/remont", "/calc?x=1", "/calcX?_rsc=1", "/estimates?_rsc=1"):
+        st, _, body = caddy.ask("GET", bad, headers=COOKIE)
+        assert st == 404 and "UP:" not in body, (bad, st)
+    assert caddy.ask("POST", p, headers=COOKIE, body=b"{}")[0] == 404, "только GET/HEAD"
+
+
+@needs_caddy
+def test_lab_rsc_gate_off_without_key(caddy_bez_klyucha):
+    st, _, body = caddy_bez_klyucha.ask("GET", "/calc?_rsc=abc12")
+    assert st == 200 and body.startswith("UP:app GET /calc?_rsc=abc12")
