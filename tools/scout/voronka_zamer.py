@@ -142,7 +142,7 @@ def razobrat_tovar(v: dict, d: dict, kesh: str, est=os.path.exists) -> list:
         e4, c4 = False, 'часть мер'
     else:
         e4, c4 = False, 'размеров нет'
-    e5 = bool(d['job']) or bool(d['generation_key']) or d['mesh_status'] in STATUSY_MESHA or d['demand_status'] == 'wanted'
+    e5 = d['job'] not in ('', 'superseded') or bool(d['generation_key']) or d['mesh_status'] in STATUSY_MESHA or d['demand_status'] == 'wanted'
     fajl = (bool(muri) and est(_put(muri))) or (bool(gp) and est(gp))
     e6 = bool(fajl)
     gotovo_bez = (d['mesh_status'] == 'ready' or d['machine_verdict'] in ('web_ready', 'scene_ready')) and not fajl
