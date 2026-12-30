@@ -481,7 +481,7 @@ def sobrat(mashina, vyvod, udal=None):
                 mins = min(mins, -ost)      # срок прошёл — зависание, простой считаем от срока
         shell_mertv = ''
         podval = '\n'.join([x for x in o['tail'] if x.strip()][-3:])
-        if SZ and vid == 'fon' and ost is None and o.get('sh') and {m.group(1) for m in FON.finditer(podval)} == {'shell'}:      # срок в ХОД есть — верим сроку; только шеллы в подвале (монитор/агент — настоящая работа)
+        if SZ and vid == 'fon' and o.get('sh') and {m.group(1) for m in FON.finditer(podval)} == {'shell'}:      # мёртвый шелл срок с экрана не защищает (a4 03:2x: «срок 01:00 уже прошёл» читался как завтрашний, cat ждал stdin 9 ч); только шеллы в подвале (монитор/агент — настоящая работа)
             tx = '\n'.join(o['sh'])
             try:
                 verd, prich = SZ.zhiv_ili_mertv(SZ.razbor_derevo(tx), udalennye=(udal() if udal and 'ssh' in tx else None))

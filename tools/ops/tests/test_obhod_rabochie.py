@@ -1675,9 +1675,7 @@ def test_n35_myortvyj_shell_v_podvale_delaet_fon_prostoem_s_prichinoj_a_zhivoj_o
     assert O.sobrat('algor', mlad)[0]['vid'] == 'fon'
 
 
-def test_n35_srok_v_khod_i_podval_s_monitorom_ne_perebivayutsya_myortvym_shellom():
-    s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a3', _fon(', до 18:30')) + _sh(('cat', 10800, '0.0'))))[0]
-    assert s['vid'] == 'fon' and s['shell_mertv'] == ''      # срок записан и не вышел — верим сроку
+def test_n35_podval_s_monitorom_ne_perebivaetsya_myortvym_shellom():
     mon = _fon('')
     mon[3] = '  ⏵⏵ auto mode on · 1 shell · 1 monitor · ↓ to manage'
     s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a3', mon) + _sh(('cat', 10800, '0.0'))))[0]
@@ -1729,3 +1727,11 @@ def test_n35_ps_pakardev_ne_otvetil_ssh_ostaetsya_neizvestnym_a_ne_mertvym(monke
         return 0, okna
     st, _ = O.opros(zapusk, (), None)
     assert [s['vid'] for s in st] == ['fon']
+
+
+def test_n35_myortvyj_shell_srok_s_ekrana_ne_zashchishchaet_r14_n1r1():
+    for sroka in (', до 18:30', ' (пересчёт, срок 01:00 уже прошёл)'):
+        s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a4', _fon(sroka)) + _sh(('cat', 10800, '0.0'))))[0]
+        assert s['vid'] == 'prostoj' and 'cat' in s['shell_mertv'], sroka
+        z = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a4', _fon(sroka)) + _sh(('sleep 2580', 100, '0.0'))))[0]
+        assert z['vid'] == 'fon' and z['shell_mertv'] == '', sroka      # живой шелл со сроком — по-прежнему фон
