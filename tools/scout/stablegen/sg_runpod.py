@@ -55,11 +55,22 @@ def load_key() -> str:
     return m.group(1)
 
 
+def _stop_all() -> str:
+    """Общий рубильник платного (`rules/paid-steps.json: stop_all`, Z512): причина отказа или ''."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if here not in sys.path:
+        sys.path.append(here)
+    import paid_control
+    return paid_control.stop_all()
+
+
 class Api:
     def __init__(self, key: str):
         self._key = key
 
     def call(self, method: str, path: str, body: dict | None = None, timeout: int = 60):
+        if method == 'POST' and path.rstrip('/').endswith('/pods') and _stop_all():   # Z512: общий рубильник платного — под не создаётся
+            return -1, {'error': _stop_all()}
         req = urllib.request.Request(API + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                      headers={'Authorization': 'Bearer ' + self._key, 'Content-Type': 'application/json', 'User-Agent': 'remlab-mesh/1.0'})
         try:

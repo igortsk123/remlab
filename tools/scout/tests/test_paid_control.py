@@ -297,3 +297,99 @@ def test_orient_vlm_упал_ключ_снят_ответил_ключ_держ�
     assert _orient(monkeypatch, tmp_path, O, False) == [True]                                  # VLM упал — повтор той же пачки с VLM прошёл
     assert _orient(monkeypatch, tmp_path, O, True) == [True]
     assert _orient(monkeypatch, tmp_path, O, True) == [False]                                  # ответил — повтор того же входа: без VLM (duplicate_send)
+
+
+# ── Z512: общий рубильник платного (stop_all) — Salad, Clore, RunPod и LLM; тесты на подмене, сети нет ─────────────────────────
+def _stop_rules(tmp_path, monkeypatch, **kw):
+    p = tmp_path / 'paid-steps.json'
+    p.write_text(json.dumps({'steps': {'a': {'allowed': True}}, **kw}), encoding='utf-8')
+    monkeypatch.setattr(PC, 'RULES', str(p))
+    return p
+
+
+@pytest.fixture
+def bez_seti(monkeypatch):
+    import urllib.request
+
+    def net(*a, **k):
+        raise AssertionError('при stop_all в сеть ходить нельзя')
+    monkeypatch.setattr(urllib.request, 'urlopen', net)
+
+
+def test_stop_all_в_реестре_выключен_по_умолчанию():
+    assert REAL['stop_all'] is False and PC.stop_all() == ''                              # настоящий файл репозитория: рубильник ВЫКЛ
+
+
+def test_stop_all_llm_главнее_всего_и_ключ_не_false_это_стоп():
+    for v in (True, 'да', 1):
+        r = PC.decide('a', 1.0, rules={**RULES, 'stop_all': v})
+        assert not r.allowed and r.reason == 'stop_all', v
+    assert PC.decide('нет-такого', 1.0, rules={**RULES, 'stop_all': True}, kill=True).reason == 'stop_all'
+    assert PC.decide('a', 1.0, rules={**RULES, 'stop_all': False}).allowed
+    assert PC.decide('a', 1.0, rules=RULES).allowed                                       # старая копия реестра без ключа — не стоп
+
+
+def test_stop_all_читается_для_каналов_с_воротами(tmp_path, monkeypatch):
+    p = _stop_rules(tmp_path, monkeypatch, stop_all=False)
+    assert PC.stop_all() == ''
+    p = _stop_rules(tmp_path, monkeypatch)
+    assert PC.stop_all() == ''                                                            # ключа нет
+    _stop_rules(tmp_path, monkeypatch, stop_all=True)
+    assert 'рубильник' in PC.stop_all()
+    (tmp_path / 'paid-steps.json').write_text('{', encoding='utf-8')
+    assert 'не прочитан' in PC.stop_all()                                                 # битый реестр — стоп, не «можно»
+    assert 'не прочитан' in PC.stop_all(str(tmp_path / 'нет.json'))
+
+
+def test_stop_all_check_не_пишет_ключ_партии(tmp_path, monkeypatch):
+    p = _stop_rules(tmp_path, monkeypatch, stop_all=True)
+    sent = tmp_path / 'sent.jsonl'
+    d = PC.check('a', 1.0, key='k1', rules_path=str(p), kill_path=str(tmp_path / 'нет'), sent_path=str(sent))
+    assert d.reason == 'stop_all' and not sent.exists()
+
+
+def test_stop_all_ворота_salad_не_создают_группу(tmp_path, monkeypatch):
+    sys.path.insert(0, str(SCOUT / 'salad'))
+    import salad_ceiling as SC
+
+    class MG:
+        calls = 0
+
+        def api(self, *a, **k):
+            MG.calls += 1
+            raise OSError('сети нет')
+    _stop_rules(tmp_path, monkeypatch, stop_all=True)
+    ok, why = SC.admit(MG(), 'g1', 1, d=str(tmp_path))
+    assert not ok and 'рубильник' in why and MG.calls == 0                                # до списка групп и резерва не дошли
+    _stop_rules(tmp_path, monkeypatch, stop_all=False)
+    ok, why = SC.admit(MG(), 'g1', 1, d=str(tmp_path))
+    assert not ok and 'рубильник' not in why and MG.calls == 1                            # рубильник выключен — ворота работают как раньше (тут откажут по чтению списка)
+
+
+def test_stop_all_clore_create_order_до_сети(tmp_path, monkeypatch, bez_seti):
+    sys.path.insert(0, str(SCOUT / 'clore'))
+    import clore_api as CA
+    calls = []
+    c = CA.Clore('k', transport=lambda *a, **k: calls.append(a) or (200, {'code': 0}), sleep=lambda s: None, papka_spiskov=str(tmp_path))
+    _stop_rules(tmp_path, monkeypatch, stop_all=True)
+    with pytest.raises(CA.CloreError, match='рубильник'):
+        c.create_order({'renting_server': 1})
+    assert not calls
+    _stop_rules(tmp_path, monkeypatch, stop_all=False)
+    with pytest.raises(CA.CloreError, match='нет белой'):                                 # дальше работает прежний замок белого списка
+        c.create_order({'renting_server': 1})
+
+
+def test_stop_all_runpod_под_не_создаётся(tmp_path, monkeypatch, bez_seti):
+    sys.path.insert(0, str(SCOUT / 'stablegen'))
+    sys.path.insert(0, str(SCOUT / 'runpod' / 'ultratex'))
+    import runpod_trial as RT
+    import sg_runpod as SG
+    calls = []
+    rt = RT.Api('k', transport=lambda *a: calls.append(a) or (200, b'{}'))
+    sg = SG.Api('k')
+    _stop_rules(tmp_path, monkeypatch, stop_all=True)
+    assert rt.call('POST', '/pods', {})[0] == -1 and sg.call('POST', '/v2/pods', {})[0] == -1 and not calls
+    assert 'рубильник' in rt.call('POST', '/pods', {})[1]['raw'] and 'рубильник' in sg.call('POST', '/v2/pods', {})[1]['error']
+    assert rt.call('GET', '/pods')[0] == 200 and calls                                    # чтение и остановка пода не блокируются
+    assert rt.call('DELETE', '/pods/1')[0] == 200

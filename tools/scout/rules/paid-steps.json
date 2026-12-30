@@ -1,5 +1,7 @@
 {
  "_about": "why: единый реестр платных шагов конвейера товаров (Z184, №7): шаг без записи или с allowed=false не отправляет ни одного платного запроса (tools/scout/paid_control.py, вызывает openai_budget.allow). Нынешние шаги внесены как были — они и так шли под дневным лимитом 5 долл. (владелец 17.08); новый платный шаг — только записью сюда и словом владельца в owner_word. | provenance: internal: список шагов — note= у всех allow() в tools/scout на 28.12 (grep «allow(»), решения владельца — openai_prices.json и ответ Astra 28.12 (astra-napr7-dyry/otvet.md, «Отдельно — деньги») | checked_at: 2026-12-28",
+ "stop_all": false,
+ "_stop_all": "why: ОБЩИЙ рубильник платного (Z512, по Z468). true — paid_control отказывает всем LLM-шагам, ворота Salad (salad_ceiling.admit) не создают и не стартуют группы, Clore не делает create_order, RunPod не создаёт под. Включает директор/владелец одним словом; остановленное ранее не гасит (только новые траты). Нет файла/битый — тоже стоп.",
  "steps": {
   "enrich":         {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
   "enrich_judge":   {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},

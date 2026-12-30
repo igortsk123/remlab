@@ -183,6 +183,15 @@ def _tier_refusal(name: str, tier) -> str | None:
     return kit_driver.group_tier_forbidden(name, str(tier).lower())
 
 
+def _stop_all() -> str:
+    """Общий рубильник платного (`rules/paid-steps.json: stop_all`, Z512): причина отказа или ''."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if here not in sys.path:
+        sys.path.append(here)
+    import paid_control
+    return paid_control.stop_all()
+
+
 def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: dict | None = None, clock=time.time, series: str | None = None,
           replacing: str = '', dry: bool = False) -> tuple[bool, str]:
     """Можно ли создать/стартовать группу `name` с `need` машинами (None — взять из резерва или из GET группы). → (да/нет, строка для журнала).
@@ -190,6 +199,9 @@ def admit(MG, name: str, need: int | None = None, d: str | None = None, rules: d
     `replacing` — группа, которую вызывающий погасит ДО создания этой (подъём тарифа, T-20261205-19): её в счёт не берём. `dry` — только проверка, резерв не пишется."""
     if _test_process(d):
         return True, 'ворота выключены в тестовом процессе'
+    why_all = _stop_all()                                                      # Z512: общий рубильник платного — ни создания, ни старта
+    if why_all:
+        return False, f'Salad: {why_all} — группу {name} не создаю'
     why_stop = series_stopped(series, None, d)                                 # T-58/3: серия остановлена — ни создание, ни пересоздание `…m`, ни старт
     if why_stop:
         return False, f'Salad: {why_stop} — группу {name} не создаю'

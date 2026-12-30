@@ -41,6 +41,15 @@ ZASHCHISHCHENO = '~/.local/state/remlab/clore-zashchishcheno'
 ZASHCHITA_OTKAZ = 'заказ под защитой (clore-zashchishcheno): отмена и сокращение срока запрещены'
 
 
+def _stop_all() -> str:
+    """Общий рубильник платного (`rules/paid-steps.json: stop_all`, Z512): причина отказа или ''."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if here not in sys.path:
+        sys.path.append(here)
+    import paid_control
+    return paid_control.stop_all()
+
+
 class CloreError(RuntimeError):
     pass
 
@@ -115,6 +124,8 @@ class Clore:
     def call(self, method: str, path: str, body=None, timeout: int = 60, retries: int = 4, _otmena=None) -> dict:
         """Один вызов с паузой между запросами и повтором при коде 5 / HTTP 429. Ответ с code != 0 → CloreError (без ключа в тексте).
         `cancel_order` — только через `Clore.cancel_order` (правила отмены там)."""
+        if path == 'create_order' and _stop_all():                            # Z512: общий рубильник платного — заказа нет, до сети не доходим
+            raise CloreError(f'create_order: {_stop_all()}')
         if path == 'create_order':                                            # Z163 (владелец TG 6732): заказ ТОЛЬКО на белый сервер; чужой, чёрный, карантин, без номера — отказ ДО сети
             otkaz = self.ne_belyj(body)
             if otkaz:

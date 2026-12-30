@@ -2,6 +2,8 @@
 """ЕДИНЫЙ КОНТРОЛЬ ПЛАТНЫХ ВЫЗОВОВ конвейера товаров (Z184, направление №7; ответ Astra 28.12: «единое разрешение на все платные дороги не доказано»).
 
 Одно решение перед КАЖДОЙ платной отправкой: `check(step, план_usd, key=…)` → разрешено или отказ с причиной. Порядок проверок:
+  0. `stop_all`      — в `rules/paid-steps.json` ключ `stop_all` не `false` (Z512): ОБЩИЙ рубильник всех платных каналов. Его же читают через `stop_all()` ворота Salad
+                      (`salad_ceiling.admit`), заказ Clore (`Clore.call create_order`) и создание пода RunPod: включили — ни одной новой платной машины и запроса. Выключен по умолчанию.
   1. `kill_switch`   — есть файл `openai.off` (тот же, что смотрит `refresh_daily.sh`): ничего платного.
   2. `step_unknown` / `step_not_allowed` — шаг не внесён в `rules/paid-steps.json` или в нём `allowed=false`: БЕЗ РАЗРЕШЕНИЯ — 0 платных запросов.
      Новый платный шаг сначала вносится в реестр (код + слово владельца в `owner_word`), потом работает.
@@ -37,7 +39,7 @@ SENT_LOG = env_keys.shared('paid-sent.jsonl', HERE)
 @dataclass(frozen=True)
 class Decision:
     allowed: bool
-    reason: str          # ok | kill_switch | step_unknown | step_not_allowed | duplicate_send | daily_cap | step_cap
+    reason: str          # ok | stop_all | kill_switch | step_unknown | step_not_allowed | duplicate_send | daily_cap | step_cap
     detail: str = ''
 
 
@@ -52,6 +54,8 @@ def step_of(note: str = '', step: str | None = None) -> str:
 def decide(step: str, plan_usd: float, *, rules: dict, kill: bool = False, spent_today: float = 0.0, daily_cap: float = 5.0,
            step_spent_today: float = 0.0, key: str | None = None, sent_keys=frozenset()) -> Decision:
     """Чистое решение. Порядок проверок — в докстринге модуля; первая сработавшая и есть причина отказа."""
+    if rules.get('stop_all', False) is not False:                          # любое значение, кроме false (true, «да», 1), — стоп; ключа нет — не стоп
+        return Decision(False, 'stop_all', 'общий рубильник rules/paid-steps.json: stop_all — платное выключено на всех каналах')
     if kill:
         return Decision(False, 'kill_switch', 'файл openai.off: платные шаги выключены')
     reg = (rules.get('steps') or {}).get(step)
@@ -74,6 +78,16 @@ def load_rules(path: str | None = None) -> dict:
         return json.load(open(path or RULES, encoding='utf-8'))
     except Exception:  # noqa: BLE001 — нет или сломан реестр: пустой реестр = ни один шаг не разрешён (отказ, а не «можно всё»)
         return {'steps': {}}
+
+
+def stop_all(path: str | None = None) -> str:
+    """Общий рубильник для каналов со своими воротами (Salad, Clore, RunPod): причина отказа или '' (можно). Не читается реестр или в нём `stop_all` не `false` — стоп (деньги: «не знаю» = отказ);
+    ключа нет — не стоп (старая копия реестра). Платного не делает и не разрешает сама."""
+    try:
+        v = json.load(open(path or RULES, encoding='utf-8')).get('stop_all', False)
+    except Exception as e:  # noqa: BLE001
+        return f'общий рубильник платного: реестр rules/paid-steps.json не прочитан ({type(e).__name__}) — стоп'
+    return '' if v is False else 'общий рубильник платного (rules/paid-steps.json: stop_all) включён — новых платных машин и запросов нет'
 
 
 def sent_today(path: str | None = None) -> set[str]:

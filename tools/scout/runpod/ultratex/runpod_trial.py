@@ -39,6 +39,15 @@ def redact(text: str) -> str:
     return text
 
 
+def _stop_all() -> str:
+    """Общий рубильник платного (`rules/paid-steps.json: stop_all`, Z512): причина отказа или ''."""
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if here not in sys.path:
+        sys.path.append(here)
+    import paid_control
+    return paid_control.stop_all()
+
+
 class Api:
     """Тонкий клиент REST RunPod (https://api.runpod.io/v2, Bearer). transport подменяется в тестах: transport(method, url, headers, data) -> (status, bytes)."""
 
@@ -57,6 +66,8 @@ class Api:
             return -1, str(e).encode()
 
     def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        if method == 'POST' and path.rstrip('/').endswith('/pods') and _stop_all():   # Z512: общий рубильник платного — под не создаётся
+            return -1, {'raw': _stop_all()}
         data = json.dumps(body).encode() if body is not None else None
         st, raw = self.transport(method, f'{API}{path}', {'Authorization': f'Bearer {self.key}', 'Content-Type': 'application/json'}, data)
         try:
