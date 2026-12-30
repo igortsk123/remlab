@@ -212,3 +212,10 @@ def test_partiya_proba_writes_nothing_and_vypolnit_one_transaction():
     assert rc == 0 and "партия 3 → 1" in out and "failed: 1" in out and s.sql == []
     rc, out = run(D.vypolnit_partii, s)
     assert rc == 0 and len(s.sql) == 1 and s.sql[0].count("begin;") == 1 and "delete" not in s.sql[0] and "номер 3 → 1" in out
+
+
+def test_sql_vstavit_skips_empty_table():
+    sql = D.sql_vstavit([("mesh_audit_items", ["id", "sku"], "1\tx\n"), ("mesh_audit_cancellations", ["id", "sku"], "")], False)
+    assert "copy mesh_audit_items (id, sku) from stdin;" in sql and "copy mesh_audit_cancellations" not in sql
+    assert "\n\n\\." not in sql and "\\.\n\\." not in sql, "пустого COPY нет"
+    assert "pg_get_serial_sequence('mesh_audit_cancellations', 'id')" in sql, "последовательность выровнена и для пустой таблицы"

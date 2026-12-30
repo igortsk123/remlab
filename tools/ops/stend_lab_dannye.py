@@ -161,8 +161,10 @@ def sql_vstavit(parts: list[tuple[str, list[str], str]], zameni: bool) -> str:
     for t, cols, data in parts:
         if any(ln == "\\." for ln in data.split("\n")):
             raise Otkaz(f"в данных {t} строка «\\.» — отказ")
+        if not data.strip():                                    # 0 строк у партии: пустой COPY читается как одна строка из пустых полей → отказ; таблицу пропускаем
+            continue
         out.append(f"copy {t} ({', '.join(cols)}) from stdin;")
-        out.append(data.rstrip("\n") if data.strip() else "")
+        out.append(data.rstrip("\n"))
         out.append("\\.")
     for t in TABLES:
         out.append(f"select setval(pg_get_serial_sequence('{t}', 'id'), coalesce((select max(id) from {t}), 1), (select count(*) > 0 from {t}));")
