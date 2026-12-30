@@ -50,6 +50,64 @@ CASES = [
 ]
 
 
+FIXT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'z1654_osi_iz_poley.json')
+
+
+def _stat(cards, force=None):
+    """По карточкам: (сработало, Ш = чертёж, Г = чертёж, чертёж Ш есть, чертёж Г есть, [не сработало])."""
+    fired = wok = dok = nw = nd = 0
+    silent = []
+    for c in cards:
+        d, ev, _ = DR.resolve(c['mid'], c['name'], c['params'], c['role'], shop_rules=force)
+        if ev.get('w', {}).get('shop_rule') and ev.get('d', {}).get('shop_rule') and ev.get('h', {}).get('shop_rule'):
+            fired += 1
+        else:
+            silent.append(c)
+        if c['chertezh_w'] is not None:
+            nw += 1
+            wok += d.get('w') == c['chertezh_w']
+        if c['chertezh_g'] is not None:
+            nd += 1
+            dok += d.get('d') == c['chertezh_g']
+    return fired, wok, dok, nw, nd, silent
+
+
+def osi_iz_poley_188():
+    """Z1644/Z1654: 188 реальных карточек кресел, стульев, комодов и пуфов mnogomebeli (114667) и divanboss (114082), у которых в фиде «Длина» и «Ширина»
+    (фикстура — поля и чертёж Z1641). «Длина» фида = Ш, «Ширина» = Г, «Высота» = В; паспорт модели не спрашиваем."""
+    cards = json.load(open(FIXT, encoding='utf-8'))
+    check(len(cards) == 188 and {c['mid'] for c in cards} == {114667, 114082} and {c['role'] for c in cards} == {'кресло', 'стул', 'комод', 'пуф'}, 'фикстура Z1644: 188 карточек, два магазина, четыре роли')
+    off = _stat(cards)
+    check(off[0] == 0 and off == _stat(cards, {}), 'выключено (как в файле): ни одной оси по правилу, разбор прежний')
+    fired, wok, dok, nw, nd, silent = _stat(cards, 'all')
+    check(fired == 184, f'правило сработало на 184 из 188 (получилось {fired})')
+    check(all(not str(c['params'].get('Высота') or '').strip() for c in silent) and len(silent) == 4, 'молчат 4 «накладки»: у них нет «Высоты» — размеров не выдумываем')
+    check(nw == 93 and wok == 93, f'Ш по правилу = чертёж у 93 из 93 (получилось {wok} из {nw})')
+    check(nd == 93 and dok == 92, f'Г по правилу = чертёж у 92 из 93 (кроме «Денди Слим», получилось {dok} из {nd})')
+    per = {m: sum(1 for c in cards if c['mid'] == m) for m in (114667, 114082)}
+    got = {m: sum(1 for c in cards if c['mid'] == m and c not in silent) for m in per}
+    check(got == {114667: 92, 114082: 92}, f'оба магазина по 92 карточки (получилось {got})')
+    # не затронуто: тот же набор полей у другого магазина и другая роль у этих магазинов
+    c0 = next(c for c in cards if c not in silent)
+    alien = DR.resolve(99999, c0['name'], c0['params'], c0['role'], shop_rules='all')[0]
+    check(alien == DR.resolve(99999, c0['name'], c0['params'], c0['role'])[0], 'другой магазин (99999): правило не действует')
+    for mid in (114667, 114082):
+        for role in ('диван', 'шкаф'):
+            p = {'Длина': '200', 'Ширина': '90', 'Высота': '80'}
+            check(DR.resolve(mid, 'X', p, role, shop_rules='all')[0] == DR.resolve(mid, 'X', p, role)[0], f'{mid}: роль «{role}» правилом не затронута')
+    # контроль теста: те же правила с ПЕРЕПУТАННЫМИ осями (Ш = Ширина, Г = Длина) тест ловит
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'r.json')
+        bad = {k: dict(v, vkl=True, osi={'w': 'Ширина', 'd': 'Длина', 'h': 'Высота'}) for k, v in DSR.load().items() if v['tip'] == 'osi_iz_poley'}
+        json.dump({'pravila': bad}, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
+        os.environ['SCOUT_DIM_SHOP_RULES'] = p
+        try:
+            sw = _stat(cards)
+        finally:
+            del os.environ['SCOUT_DIM_SHOP_RULES']
+    check(sw[1] < 93 and sw[2] < 92, f'контроль: правило с перепутанными осями даёт Ш {sw[1]}/93, Г {sw[2]}/93 — тест красный на таком правиле')
+
+
 def main():
     remlab_tmp.use('test_dim_shop_rules')
     check(DSR.active() == {} and DSR.signature() is None, 'по умолчанию все правила выключены, отпечаток не меняется')
@@ -68,7 +126,7 @@ def main():
         json.dump({'pravila': rules}, open(p, 'w', encoding='utf-8'), ensure_ascii=False)
         os.environ['SCOUT_DIM_SHOP_RULES'] = p
         try:
-            check(len(DSR.active()) == 4 and DSR.signature() is not None, 'vkl=true в файле → 4 правила действуют')
+            check(len(DSR.active()) == 5 and DSR.signature() is not None, 'vkl=true в файле → 5 правил действуют')
             check(DR.rules_fingerprint() != __import__('load3').RULES_FINGERPRINT, 'включённое правило меняет отпечаток → селфтест потребует HASH_VERSION (решение директора)')
             c = CASES[0]
             check(whd(c[1], c[3], c[4], c[2])[0] == (140, 85, 76), 'раздвижной стол Rio: Ш=140 по файлу vkl=true без force')
@@ -79,9 +137,15 @@ def main():
     check(whd(MM, 'Стул АСТИ', {'Ширина': '47', 'Высота': '103'}, 'стул', 'all')[0] == whd(MM, 'Стул АСТИ', {'Ширина': '47', 'Высота': '103'}, 'стул')[0], 'mnogomebeli стул без «Длины»: разбор прежний')
     check(whd(MM, 'Стул', {'Длина': 'нет', 'Ширина': '47', 'Высота': '103'}, 'стул', 'all')[0] == whd(MM, 'Стул', {'Длина': 'нет', 'Ширина': '47', 'Высота': '103'}, 'стул')[0], 'Длина не число: правило молчит')
     check(whd(MM, 'Диван', {'Длина': '200', 'Ширина': '90', 'Высота': '80'}, 'диван', 'all')[0] == whd(MM, 'Диван', {'Длина': '200', 'Ширина': '90', 'Высота': '80'}, 'диван')[0], 'другая роль (диван) правилом mnogomebeli не затронута')
-    # пуф: только модель из списка
+    # пуф: любая модель (Z1644 снял список моделей — чертёж подтвердил порядок осей по всем пуфам); без «Высоты» — молчит
     other = {'Длина': '60', 'Ширина': '40', 'Высота': '40', 'Тип габарита': 'Пуф Другой'}
-    check(whd(MM, 'Пуф Другой', other, 'пуф', 'all')[0] == whd(MM, 'Пуф Другой', other, 'пуф')[0], 'пуф не из списка моделей: правило молчит до проверки страницы')
+    check(whd(MM, 'Пуф Другой', other, 'пуф', 'all')[0] == (60.0, 40.0, 40.0), 'пуф любой модели (Z1644): Ш = Длина, Г = Ширина, В = Высота')
+    nohigh = {'Длина': '60', 'Ширина': '40', 'Тип габарита': 'Пуф Другой'}
+    check(whd(MM, 'Пуф Другой', nohigh, 'пуф', 'all')[0] == whd(MM, 'Пуф Другой', nohigh, 'пуф')[0], 'пуф без «Высоты»: правило молчит, разбор прежний')
+    # правило по списку моделей (`modeli`) в коде осталось — проверяем на подставном правиле
+    sp = {'modeli': {'param': 'Тип габарита', 'znacheniya': ['Пуф BOSS XL Soro']}}
+    check(DSR.model_ok(sp, {'Тип габарита': 'Пуф BOSS XL Soro'}) and not DSR.model_ok(sp, {'Тип габарита': 'Пуф Другой'}) and not DSR.model_ok(sp, {}) and DSR.model_ok({}, {}), 'modeli: только модель из списка; списка нет — не ограничено')
+    osi_iz_poley_188()
     # раздвижной стол: карточка не повторяет название — молчим
     nm = 'Стол раздвижной X 140+70х85х76'
     check(whd(TD, nm, {'Длина': '190', 'Высота': '76', 'Ширина': '85'}, 'стол садовый', 'all')[0] == whd(TD, nm, {'Длина': '190', 'Высота': '76', 'Ширина': '85'}, 'стол садовый')[0], 'Длина карточки ≠ A+B (190 ≠ 210): правило молчит')

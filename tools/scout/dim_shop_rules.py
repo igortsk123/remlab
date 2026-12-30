@@ -109,7 +109,9 @@ def _selftest() -> int:
     check(list(pick(on)) == ['a'] and signature(rules=on) is not None, 'vkl=true → правило активно и есть отпечаток')
     check(signature(rules=on) != signature(rules={'a': dict(on['a'], osi={'w': 'Ширина', 'd': 'Длина', 'h': 'Высота'})}), 'смена содержимого включённого правила меняет отпечаток')
     check(load('/нет/такого/файла.json') == {}, 'файла нет → правил нет')
-    check(model_ok(r['mnogomebeli_puf'], {'Тип габарита': 'Пуф BOSS XL Soro'}) and not model_ok(r['mnogomebeli_puf'], {'Тип габарита': 'Пуф Другой'}) and not model_ok(r['mnogomebeli_puf'], {}), 'пуф: только модель из списка')
+    sp = {'modeli': {'param': 'Тип габарита', 'znacheniya': ['Пуф BOSS XL Soro']}}
+    check(model_ok(sp, {'Тип габарита': 'Пуф BOSS XL Soro'}) and not model_ok(sp, {'Тип габарита': 'Пуф Другой'}) and not model_ok(sp, {}) and model_ok(r['mnogomebeli_puf'], {}), 'modeli: только модель из списка; у пуфа списка нет (Z1644) — любая модель')
+    check({'mnogomebeli_stul_komod', 'mnogomebeli_puf', 'divanboss_osi_iz_poley'} <= set(r) and applies_to(r['divanboss_osi_iz_poley'], 114082, 'пуф') and applies_to(r['mnogomebeli_stul_komod'], 114667, 'кресло') and not applies_to(r['divanboss_osi_iz_poley'], 114667, 'пуф'), 'Z1654: правила осей из полей — mnogomebeli (+кресло) и divanboss (114082)')
     check(skip_title(99272, 'стул', 'Стул TC Sweden разобранный 100х41х40', 'all') == 'tvoydom_razobrannyj' and skip_title(99272, 'стул', 'Стул TC Sweden разобранный 100х41х40') is None, 'R1: «разобранный» — только когда правило включено')
     return bad
 

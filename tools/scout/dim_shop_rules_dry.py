@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Сухой прогон правил размеров по магазинам (Z236) по живой выборке — ТОЛЬКО ЧТЕНИЕ базы, записей нет.
 
-Для каждого sku магазинов 114667 и 99272: разбор без правил (как сейчас) и с правилами (force='all'), сравнение с тем, что лежит в каталоге.
+Для каждого sku магазинов 114667, 114082 и 99272: разбор без правил (как сейчас) и с правилами (force='all'), сравнение с тем, что лежит в каталоге.
   python3 tools/scout/dim_shop_rules_dry.py [папка_для_tsv]
 Печатает: сколько sku затронуто каждым правилом, сколько изменит Ш/Г/В против разбора без правил и против записанного в каталоге, примеры.
 """
@@ -19,7 +19,7 @@ import mesh_queue as MQ  # noqa: E402
 
 SQL = ("select p.shop_mid||':'||p.external_id, p.shop_mid, p.name, coalesce(p.cat_role,''), coalesce(p.params::text,'{}'), "
        "coalesce(p.w_cm::text,''), coalesce(p.d_cm::text,''), coalesce(p.h_cm::text,''), coalesce(p.in_stock::text,''), coalesce(p.status,'') "
-       "from products p where p.shop_mid in (114667, 99272) order by 1")
+       "from products p where p.shop_mid in (114667, 114082, 99272) order by 1")
 
 
 def _f(x):
