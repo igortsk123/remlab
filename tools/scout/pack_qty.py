@@ -278,7 +278,8 @@ def main() -> int:
     print(f'к разметке: {len(items)} (роли: {", ".join(roles)})', flush=True)
     if not items:
         return 0
-    out, need_vision = [], []
+    out, need_vision, pkey = [], [], None
+    import paid_control as _PC
     for it in items:
         n = parse_pack(it['name'])
         if n:
@@ -294,26 +295,36 @@ def main() -> int:
           f'останется модели: {len(need_vision)}', flush=True)
     if need_vision and not dry:
         from openai_budget import allow
-        from paid_control import partiya_key
-        if not allow(MODEL, len(need_vision), note='pack_qty', key=partiya_key('pack_qty', MODEL, [f'{it["mid"]}:{it["eid"]}' for it in need_vision])):
+        pkey = _PC.partiya_key('pack_qty', MODEL, [f'{it["mid"]}:{it["eid"]}' for it in need_vision])
+        if not allow(MODEL, len(need_vision), note='pack_qty', key=pkey):
+            pkey = None   # допуск отказал (в т.ч. duplicate_send) — чужой ключ не снимаем
             print('дневной лимит не пускает — разметку по фото отложил', flush=True)
             need_vision = []
     # ПИШЕМ ПАЧКАМИ, А НЕ В КОНЦЕ. Проход по 900 карточкам — это ~45 минут сетевых вызовов;
     # одна запись в самом конце означала бы, что обрыв стирает всю ОПЛАЧЕННУЮ работу.
     save(out)
     out, batch = [], []
-    for i, it in enumerate(need_vision, 1):
-        if dry:
-            break
-        r = ask_vision(it['name'], it['img'])
-        if not r:
-            batch.append({**it, 'pack': 1, 'src': 'default'})
-        else:
-            batch.append({**it, 'pack': int(r['pack_qty']), 'src': 'vision', 'model': MODEL,
-                          'confidence': r.get('confidence'), 'why': r.get('why')})
-        if len(batch) >= 25:
-            save(batch); out += batch; batch = []
-            print(f'    по фото {i}/{len(need_vision)} (записано {len(out)})', flush=True)
+    answered = 0   # ответов модели; 0 к концу или к обрыву — платного не вышло, ключ снимаем
+    try:
+        for i, it in enumerate(need_vision, 1):
+            if dry:
+                break
+            r = ask_vision(it['name'], it['img'])
+            if not r:
+                batch.append({**it, 'pack': 1, 'src': 'default'})
+            else:
+                answered += 1
+                batch.append({**it, 'pack': int(r['pack_qty']), 'src': 'vision', 'model': MODEL,
+                              'confidence': r.get('confidence'), 'why': r.get('why')})
+            if len(batch) >= 25:
+                save(batch); out += batch; batch = []
+                print(f'    по фото {i}/{len(need_vision)} (записано {len(out)})', flush=True)
+    except BaseException:
+        if not answered:
+            _PC.forget(pkey)
+        raise
+    if not answered:
+        _PC.forget(pkey)
     if batch:
         save(batch); out += batch
     if dry:

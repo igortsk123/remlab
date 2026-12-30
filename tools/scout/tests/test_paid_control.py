@@ -189,3 +189,111 @@ def test_пакетные_шаги_передают_key_в_allow():
     for rel in ('enrich.py', 'pack_qty.py', 'orient_worker.py'):
         lines = [ln for ln in _src(rel).splitlines() if re.search(r'(?<![A-Za-z_])_?(budget_)?allow\(', ln) and 'def ' not in ln and 'import' not in ln]
         assert lines and all('key=' in ln for ln in lines), (rel, lines)
+
+
+# ── Z487: обрыв/отказ ДО платного ответа снимает ключ партии (повтор проходит), ответ модели — ключ держит ───────────────────
+@pytest.fixture
+def dup_on(gate, monkeypatch):
+    reg = {'steps': {k: {'allowed': True} for k in ('enrich', 'pack_qty', 'orient')},
+           'duplicate_key': {'enabled': True, 'steps': ['enrich', 'pack_qty', 'orient']}}
+    monkeypatch.setattr(PC, 'load_rules', lambda path=None: reg)
+    return gate[0]
+
+
+ITEMS = [{'mid': 1, 'eid': 'a', 'name': 'Стул Венский', 'desc': '', 'img': ''}]
+
+
+def test_enrich_sync_все_отказали_ключ_снят_ответ_есть_ключ_держит(dup_on, monkeypatch):
+    import enrich as E
+    seen = []
+    monkeypatch.setattr(E, '_key', lambda: 'k')
+    monkeypatch.setattr(E, 'save', lambda *a, **k: None)
+    monkeypatch.setattr(E, 'extract', lambda it: {})
+    monkeypatch.setattr(E, 'quality', lambda a, b: 1.0)
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: seen.append(1))               # все запросы отказали: None
+    E.run_sync(ITEMS, 'gpt-5-mini'); E.run_sync(ITEMS, 'gpt-5-mini')
+    assert len(seen) == 2                                                                      # ключ снят — повтор прошёл
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: seen.append(1) or {'ok': 1})   # ответ получен
+    E.run_sync(ITEMS, 'gpt-5-mini'); E.run_sync(ITEMS, 'gpt-5-mini')
+    assert len(seen) == 3                                                                      # второй раз — duplicate_send, запроса нет
+
+
+def test_enrich_sync_обрыв_до_ответа_снимает_ключ(dup_on, monkeypatch):
+    import enrich as E
+    monkeypatch.setattr(E, '_key', lambda: 'k')
+    def boom(it, key, model, vision):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(E, 'ask', boom)
+    with pytest.raises(KeyboardInterrupt):
+        E.run_sync(ITEMS, 'gpt-5-mini')
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: None)
+    E.run_sync(ITEMS, 'gpt-5-mini')                                                            # не отказ duplicate_send
+    assert not [b for b in blocked(dup_on) if b.get('reason') == 'duplicate_send']
+
+
+def test_enrich_batch_обрыв_до_первой_части_снимает_ключ_после_неё_держит(dup_on, monkeypatch, tmp_path):
+    import enrich as E
+    monkeypatch.setattr(E, 'HERE', str(tmp_path))
+    def not_sent(items, pkey, ids):
+        raise RuntimeError('нет сети')
+    monkeypatch.setattr(E, '_batch_send', not_sent)
+    for _ in range(2):                                                                         # оба раза допуск пройден: ключ снимается
+        with pytest.raises(RuntimeError):
+            E.run_batch(ITEMS)
+    def half_sent(items, pkey, ids):
+        ids.append('batch_1')                                                                  # первая часть ушла и оплачена
+        raise RuntimeError('обрыв на второй части')
+    monkeypatch.setattr(E, '_batch_send', half_sent)
+    with pytest.raises(RuntimeError):
+        E.run_batch(ITEMS)
+    with pytest.raises(SystemExit) as e:
+        E.run_batch(ITEMS)                                                                     # ключ держит: duplicate_send → sys.exit(3)
+    assert e.value.code == 3
+
+
+def _pack(monkeypatch, P, answer):
+    monkeypatch.setattr(P, 'db', lambda *a, **k: [])
+    monkeypatch.setattr(P, 'candidates', lambda *a, **k: [dict(x) for x in ITEMS])
+    monkeypatch.setattr(P, 'save', lambda *a, **k: None)
+    monkeypatch.setattr(P, 'report', lambda *a, **k: None)
+    monkeypatch.setattr(P, 'ask_vision', answer)
+    monkeypatch.setattr(sys, 'argv', ['pack_qty'])
+    return P.main()
+
+
+def test_pack_qty_без_ответа_ключ_снят_с_ответом_держит(dup_on, monkeypatch):
+    import pack_qty as P
+    calls = []
+    _pack(monkeypatch, P, lambda name, img: calls.append(1))                                   # модель молчит
+    _pack(monkeypatch, P, lambda name, img: calls.append(1))
+    assert len(calls) == 2
+    good = lambda name, img: calls.append(1) or {'pack_qty': 2, 'confidence': 0.9, 'why': 'x'}
+    _pack(monkeypatch, P, good); _pack(monkeypatch, P, good)
+    assert len(calls) == 3
+
+
+def _orient(monkeypatch, tmp_path, O, vlm_answers):
+    use = []
+    res_dir = tmp_path / 'shadow'
+    monkeypatch.setattr(O, 'pending_meshes', lambda *a, **k: [('rk', 'sku', 'g1')])
+    monkeypatch.setattr(O.subprocess, 'run', lambda *a, **k: (res_dir.mkdir(exist_ok=True), (res_dir / '_batch.json').write_text('{"g1": {"R": 1}}'),
+                                                              type('R', (), {'returncode': 0, 'stderr': ''})())[2])
+    monkeypatch.setattr(O, 'published_orient', lambda: None)
+    monkeypatch.setattr(O, 'state_index', lambda: (set(), set(), {}))
+    monkeypatch.setattr(O, 'yaw_guard', lambda res, *a: res)
+    monkeypatch.setattr(O, 'store', lambda *a, **k: None)
+    monkeypatch.setattr(O, 'overlay_row', lambda res: [])
+    def decide(sku, glb, inf, use_vlm):
+        use.append(use_vlm)
+        return {'status': 'auto_resolved', 'evidence': {'vlm': {'side': 'перед' if vlm_answers and use_vlm else None}}}
+    monkeypatch.setattr(O, 'decide', decide)
+    O.run(10, True, shadow=str(res_dir))
+    return use
+
+
+def test_orient_vlm_упал_ключ_снят_ответил_ключ_держит(dup_on, monkeypatch, tmp_path):
+    import orient_worker as O
+    assert _orient(monkeypatch, tmp_path, O, False) == [True]
+    assert _orient(monkeypatch, tmp_path, O, False) == [True]                                  # VLM упал — повтор той же пачки с VLM прошёл
+    assert _orient(monkeypatch, tmp_path, O, True) == [True]
+    assert _orient(monkeypatch, tmp_path, O, True) == [False]                                  # ответил — повтор того же входа: без VLM (duplicate_send)

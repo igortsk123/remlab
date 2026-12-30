@@ -335,16 +335,23 @@ def run_sync(items: list[dict], model: str = MODEL) -> None:
     key = _key()
     got: list[tuple[dict, dict, dict]] = []
     t0 = time.time()
-    with cf.ThreadPoolExecutor(8) as ex:
-        vision = '--vision' in sys.argv
-        futs = {ex.submit(ask, it, key, model, vision): it for it in items}
-        for i, f in enumerate(cf.as_completed(futs), 1):
-            it = futs[f]
-            m = f.result()
-            if m:
-                got.append((it, extract(it), m))
-            if i % 50 == 0:
-                print(f'  {i}/{len(items)}', flush=True)
+    try:
+        with cf.ThreadPoolExecutor(8) as ex:
+            vision = '--vision' in sys.argv
+            futs = {ex.submit(ask, it, key, model, vision): it for it in items}
+            for i, f in enumerate(cf.as_completed(futs), 1):
+                it = futs[f]
+                m = f.result()
+                if m:
+                    got.append((it, extract(it), m))
+                if i % 50 == 0:
+                    print(f'  {i}/{len(items)}', flush=True)
+    except BaseException:
+        if not got:
+            _PC.forget(pkey)   # ни одного ответа модели до обрыва — ключ снять
+        raise
+    if not got:
+        _PC.forget(pkey)   # ни одного ответа модели (все запросы отказали) — повтор того же входа не блокируем
     save(got, model, '--vision' in sys.argv)
     qs = [quality(r0, m) for _, r0, m in got]
     low = sum(1 for q in qs if q < 0.65)
@@ -398,6 +405,17 @@ def run_batch(items: list[dict]) -> None:
         print('СТОП: предыдущий пакет не забран (enrich-batch-id.txt не пуст) — сначала --fetch')
         _PC.forget(pkey)   # не отправляли — ключ снять
         sys.exit(1)
+    ids: list = []   # id отправленных частей: пока пусто — платного запроса не было
+    try:
+        _batch_send(items, pkey, ids)
+    except BaseException:
+        if not ids:
+            _PC.forget(pkey)   # ни одна часть не ушла (обрыв, нет картинок, пакет не забран) — ключ снять
+        raise
+
+
+def _batch_send(items: list[dict], pkey: str | None, ids: list) -> None:
+    """Остаток `run_batch` после допуска: картинки, строки, загрузка частей. `ids` пополняется по мере ухода частей."""
     key = _key()
     vision = '--vision' in sys.argv
     if vision:
@@ -426,7 +444,6 @@ def run_batch(items: list[dict]) -> None:
               f"за {(time.time() - t0)/60:.1f} мин", flush=True)
         if got < len(items) * 0.9:
             print('  СТОП: картинок меньше 90% — прогон вслепую не отправляю', flush=True)
-            _PC.forget(pkey)   # не отправляли — ключ снять
             sys.exit(1)
     # T2 truth-first (фикс слияния): в vision-режиме шлём ПАРУ запросов на товар — текстовый
     # (#t) и с фото (#v). Раньше слияние опиралось на УЖЕ лежащий в БД текстовый payload,
@@ -449,7 +466,6 @@ def run_batch(items: list[dict]) -> None:
                              'url': '/v1/chat/completions', 'body': body_for(it, MODEL, vision)},
                             ensure_ascii=False) for it in items]
         step = CHUNK
-    ids = []
     for i in range(0, len(lines), step):
         ids.append(_submit(lines[i:i + step], key, str(i // step + 1)))
     open(os.path.join(HERE, 'enrich-batch-id.txt'), 'w').write('\n'.join(ids))

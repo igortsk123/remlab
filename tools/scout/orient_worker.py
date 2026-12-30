@@ -57,7 +57,7 @@ from mesh_front import NONDIRECTIONAL, SEAT_ROLES, infer_seat_front  # noqa: E40
 from mesh_queue import DIRECTED, db, q  # noqa: E402
 import asset_strategy as AS  # noqa: E402 — канон переда роли и подсказок VLM
 from openai_budget import allow, log_spend, price_of  # noqa: E402 — учёт и дневной лимит платных вызовов (T-56/7)
-from paid_control import partiya_key  # noqa: E402 — ключ партии против повторной отправки (Z475, рубильник duplicate_key)
+from paid_control import partiya_key, forget  # noqa: E402 — ключ партии против повторной отправки (Z475, рубильник duplicate_key)
 import bed_headboard as HB  # noqa: E402 — изголовье кровати по геометрии (T-20261110-20/3)
 import korpus_pered as KP  # noqa: E402 — перед корпусной мебели по форме: дверцы, ящики, ручки (Z95 п.7, TG 5786)
 
@@ -890,30 +890,41 @@ def run(limit: int, use_vlm: bool, recheck_roles: bool = False, shadow: str | No
         return
     inf_all = json.load(open(outp))
     # дневной лимит ДО платных вызовов: верхняя граница — по запросу на меш; не влезает — без VLM (vlm_pending), не упасть
-    if use_vlm and not allow(VLM_MODEL, len(todo), note=f'orient vlm ≤{len(todo)}', key=partiya_key('orient', VLM_MODEL, [g for _, _, g in todo], role_policy())):
+    okey = partiya_key('orient', VLM_MODEL, [g for _, _, g in todo], role_policy()) if use_vlm else None
+    if use_vlm and not allow(VLM_MODEL, len(todo), note=f'orient vlm ≤{len(todo)}', key=okey):
         use_vlm = False
+        okey = None
     done, overlay = {}, {}
     published = published_orient()
     meta = state_index()[2]
-    for rk, sku, glb in todo:
-        inf = inf_all.get(glb) or {}
-        if 'error' in inf or 'R' not in inf:
-            res = {'contract': CONTRACT, 'sku': sku, 'status': 'review_pending',
-                   'source': 'infer_error', 'error': inf.get('error', 'нет результата')}
-        else:
-            try:
-                res = yaw_guard(decide(sku, glb, inf, use_vlm), rk, published, meta.get(rk))
-            except Exception as e:  # noqa: BLE001 — один меш не валит пакет
+    vlm_ok = 0   # ответов VLM; 0 к концу или к обрыву — платного не вышло (VLM упал/не звали), ключ снимаем
+    try:
+        for rk, sku, glb in todo:
+            inf = inf_all.get(glb) or {}
+            if 'error' in inf or 'R' not in inf:
                 res = {'contract': CONTRACT, 'sku': sku, 'status': 'review_pending',
-                       'source': 'cascade_error', 'error': str(e)[:200]}
-        store(rk, sku, res, res_dir, to_db=not shadow)
-        if shadow:
-            overlay[rk] = overlay_row(res)
-        done[res['status']] = done.get(res['status'], 0) + 1
-        print(f"  {os.path.basename(glb)}: {res['status']} ({res.get('source', '')}) роль {res.get('role', '')}", flush=True)
-        # Каскад одного меша (trimesh, рендер) оставляет циклы ссылок: без сборки процесс рос на 70–150 МБ за меш —
-        # 3,5 ГБ к 38-му, тень 152 меша снял earlyoom на 6,5 ГБ; с gc.collect() пик 405 МБ на тех же мешах (T-56/6)
-        gc.collect()
+                       'source': 'infer_error', 'error': inf.get('error', 'нет результата')}
+            else:
+                try:
+                    res = yaw_guard(decide(sku, glb, inf, use_vlm), rk, published, meta.get(rk))
+                except Exception as e:  # noqa: BLE001 — один меш не валит пакет
+                    res = {'contract': CONTRACT, 'sku': sku, 'status': 'review_pending',
+                           'source': 'cascade_error', 'error': str(e)[:200]}
+            vlm_ok += bool(((res.get('evidence') or {}).get('vlm') or {}).get('side'))   # модель ответила (платный запрос дошёл)
+            store(rk, sku, res, res_dir, to_db=not shadow)
+            if shadow:
+                overlay[rk] = overlay_row(res)
+            done[res['status']] = done.get(res['status'], 0) + 1
+            print(f"  {os.path.basename(glb)}: {res['status']} ({res.get('source', '')}) роль {res.get('role', '')}", flush=True)
+            # Каскад одного меша (trimesh, рендер) оставляет циклы ссылок: без сборки процесс рос на 70–150 МБ за меш —
+            # 3,5 ГБ к 38-му, тень 152 меша снял earlyoom на 6,5 ГБ; с gc.collect() пик 405 МБ на тех же мешах (T-56/6)
+            gc.collect()
+    except BaseException:
+        if not vlm_ok:
+            forget(okey)
+        raise
+    if not vlm_ok:
+        forget(okey)
     if shadow:
         op = os.path.join(shadow, 'index-overlay.json')
         json.dump(overlay, open(op + '.tmp', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
