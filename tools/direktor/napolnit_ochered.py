@@ -359,7 +359,7 @@ def stroka(k, brief):
 STAROST_SUT = 3     # реестр zadachi.tsv давно не обновлялся: задача, чей бриф не менялся дольше этого, считается неподтверждённой
 
 
-def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset()):
+def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset(), snyatye=frozenset()):
     """→ (polozhit [kand + 'tekst'], otsecheno [(z, источник, причина)]). Порядок причин: закрыта → взята окном (ХОД) → у окна на панели → закрыта в ХОД → направление → ворота плана → нет брифа → устарел бриф → требует владельца → длина → дубль → лимит."""
     pol, ots, schet = [], [], {}
     import time
@@ -398,6 +398,8 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
                 t = stroka(k, brief)
                 if not t:
                     ots.append((z, ist, 'путь брифа не лезет в 300 знаков'))
+                elif z in snyatye:
+                    ots.append((z, ist, 'дубль, снята (snyata) — повторно не кладу'))
                 elif zhivye is not None and z in zhivye:
                     ots.append((z, ist, 'дубль: Z уже в очереди'))
                 elif schet.get(nap, 0) >= po:
@@ -430,17 +432,32 @@ def ssh(args, vyvod=None):
     return r.returncode, r.stdout
 
 
-def zhivye_z(ssh_run=None):
-    """Множество Z, уже лежащих в очереди (любое состояние); None — очередь недоступна (дубли не проверены)."""
+def _z_ochered(ssh_run=None, snyatye_tolko=False):
+    """Z из очереди. Снятые (snyata) `spisok` по умолчанию не показывает, а `dobavit` той же Z после снятия пишет новую запись — поэтому их читаем отдельно:
+    локально `spisok(c, snyatye=True)`, по ssh — второй вызов `spisok --sost snyata --json`. None — очередь недоступна (дубли не проверены)."""
     try:
         if Q.dostupna():
-            return {r['z'] for r in Q.spisok(Q.otkryt())}
-        rc, out = (ssh_run or ssh)(['spisok', '--json'])
-        if rc != 0:
-            return None
-        return {r['z'] for r in json.loads(out)}
+            c = Q.otkryt()
+            return {r['z'] for r in (Q.spisok(c, sost=Q.SNYATA) if snyatye_tolko else Q.spisok(c, snyatye=True))}
+        zs = set()
+        for args in ((['spisok', '--sost', 'snyata', '--json'],) if snyatye_tolko else (['spisok', '--json'], ['spisok', '--sost', 'snyata', '--json'])):
+            rc, out = (ssh_run or ssh)(args)
+            if rc != 0:
+                return None
+            zs |= {r['z'] for r in json.loads(out)}
+        return zs
     except Exception:  # noqa: BLE001
         return None
+
+
+def zhivye_z(ssh_run=None):
+    """Множество Z, уже лежащих в очереди в ЛЮБОМ состоянии, в т.ч. снятых; None — очередь недоступна (дубли не проверены)."""
+    return _z_ochered(ssh_run)
+
+
+def snyatye_z(ssh_run=None):
+    """Множество снятых Z (sost=snyata); None — очередь недоступна."""
+    return _z_ochered(ssh_run, snyatye_tolko=True)
 
 
 def zapisat(pol, kto='c7', ssh_run=None):
@@ -498,7 +515,10 @@ def main(argv=None):
     vz, zk = hod_z(hod)
     pan, dyra = chitat_paneli()
     zhiv = zhivye_z()
-    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan)
+    snyat = snyatye_z() if zhiv is not None else None
+    if zhiv is not None and snyat is None:
+        zhiv = None                                   # снятые не прочитались — дубли проверены не полностью: как «очередь недоступна»
+    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset())
     if '--json' in a:
         print(json.dumps({'polozhit': pol, 'otsecheno': ots, 'paneli_dyra': dyra}, ensure_ascii=False))
     else:

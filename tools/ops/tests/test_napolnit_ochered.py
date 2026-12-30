@@ -407,3 +407,49 @@ def test_london_seychas_s_poyasom_london():
 
 def test_hod_data_otsekaet_vcherashnyuyu_stroku_s_pohozhim_vremenem():
     assert N.hod_z('Tue 29.12 08:30 a1 → ВЗЯЛ Z960 · вчера\n[08:50] a2 → ВЗЯЛ Z961\n', SEJCHAS)[0] == {'Z961'}
+
+
+# ───────── снятые задачи очереди (r14: команда snyat, sost=snyata) ─────────
+
+
+def test_snyataya_z_ne_kladetsya_povtorno_lokalno(vremennoe, monkeypatch, capsys):
+    b = brief(vremennoe)
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z901', 3, kto='c7', tekst='старая')
+    Q.snyat(c, 'Z901', 'r13', 'ложная')
+    assert Q.spisok(c) == []                                                        # обычный spisok снятую не видит — ровно та дыра, что закрываем
+    assert N.zhivye_z() == {'Z901'} and N.snyatye_z() == {'Z901'}
+    podmena(monkeypatch, vremennoe, [kand('Z901', brief_raw=b), kand('Z902', brief_raw=b)])
+    assert N.main(['--zapisat']) == 0
+    out = capsys.readouterr().out
+    assert 'дубль, снята' in out and 'ЗАПИСАНО: 1 (Z902)' in out
+    assert [r['z'] for r in Q.spisok(Q.otkryt(), sost='snyata')] == ['Z901']          # строка не перезаписана новой
+    assert [r['z'] for r in Q.spisok(Q.otkryt())] == ['Z902']
+
+
+def test_snyatye_po_ssh_vtoroj_vyzov_i_otkaz(monkeypatch):
+    monkeypatch.setattr(Q, 'dostupna', lambda: False)
+    vyzovy = []
+
+    def ssh_ok(args):
+        vyzovy.append(args)
+        return (0, '[{"z": "Z902"}]') if '--sost' in args else (0, '[{"z": "Z903"}]')
+
+    assert N.zhivye_z(ssh_run=ssh_ok) == {'Z902', 'Z903'}
+    assert vyzovy == [['spisok', '--json'], ['spisok', '--sost', 'snyata', '--json']]
+    assert N.snyatye_z(ssh_run=ssh_ok) == {'Z902'}
+    assert N.zhivye_z(ssh_run=lambda a: (255, '') if '--sost' in a else (0, '[]')) is None        # снятые не прочитались — дубли не проверены
+    assert N.snyatye_z(ssh_run=lambda a: (255, '')) is None
+
+
+def test_otobrat_snyatye_prichina(vremennoe):
+    b = brief(vremennoe)
+    pol, ots = N.otobrat([kand('Z901', brief_raw=b), kand('Z902', brief_raw=b)], zhivye=set(), snyatye={'Z901'})
+    assert [x['z'] for x in pol] == ['Z902'] and 'снята' in prichiny(ots)['Z901']
+
+
+def test_main_snyatye_ne_prochitalis_kak_ochered_nedostupna(vremennoe, monkeypatch, capsys):
+    b = brief(vremennoe)
+    podmena(monkeypatch, vremennoe, [kand('Z901', brief_raw=b)])
+    monkeypatch.setattr(N, 'snyatye_z', lambda ssh_run=None: None)
+    assert N.main(['--zapisat']) == 6 and Q.spisok(Q.otkryt(), snyatye=True) == []
