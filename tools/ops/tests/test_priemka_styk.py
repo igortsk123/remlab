@@ -295,7 +295,7 @@ def krug(c, stroki, vkl=('3',), sost=None, teper=None, suho=False, rc=0, calls=N
     return VP.vydacha_pula(stroki, VED7, {}, HOD_TIHIJ, zapusk, {} if sost is None else sost, teper or _t(7, 30), suho=suho, vkl=set(vkl), Q=Q, c=c, konf=KONF, resursy=RES)
 
 
-def sdana_pul(c, z='Z900', kto='a5', napr=3, prioritet=3):
+def sdana_pul(c, z='Z900', kto='a8', napr=3, prioritet=3):
     sdana(c, z, kto=kto, napr=napr, t=_t(7, 0), prioritet=prioritet)
     PZ.priemka_zadachami(c, Q, _t(7, 20), vkl={'all'})
 
@@ -306,7 +306,7 @@ def vkl_priemku(mir, tekst='all\n'):
 
 def test_pul_s_vklyuchyonnoj_priemkoj_daet_okny_sdachu_cherez_vzyat_priemku(c, mir):
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     calls = []
     rows = krug(c, [okno_s(A(6))], calls=calls)
     vyd = [r for r in rows if r['itog'] == 'выдана']
@@ -319,15 +319,26 @@ def test_pul_s_vklyuchyonnoj_priemkoj_daet_okny_sdachu_cherez_vzyat_priemku(c, m
 
 def test_pul_ne_daet_avtoru_svoyu_sdachu_i_ne_dubliruet(c, mir):
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
-    assert [r for r in krug(c, [okno_s(A(5))]) if r['itog'] == 'выдана'] == []
+    sdana_pul(c, 'Z900', kto='a8')
+    assert [r for r in krug(c, [okno_s(A(8))]) if r['itog'] == 'выдана'] == []
     rows = krug(c, [okno_s(A(6)), okno_s(A(7))])
     assert len([r for r in rows if r['itog'] == 'выдана']) == 1                             # одна версия — один проверяющий
     assert Q.priemka_sostoyanie(c)['aktivno'] == 1
 
 
+def test_pul_avtoru_vmesto_svoej_sdachi_dayot_druguyu_zadachu(c, mir):
+    vkl_priemku(mir)
+    sdana_pul(c, 'Z900', kto='a8', prioritet=1)
+    Q.dobavit(c, 'Z951', 3, prioritet=5, teper=_t(7, 21))
+    zad = VP.otkrytye(c)
+    assert [z['ne_okno'] for z in zad if z['z'] == 'Z900-priemka'] == ['a8']
+    rows = krug(c, [okno_s(A(8))])
+    assert [r['z'] for r in rows if r['itog'] == 'выдана'] == ['Z951']
+    assert Q.priemka_sostoyanie(c)['aktivno'] == 0
+
+
 def test_pul_bez_vklyuchennoj_priemki_vydayot_s3_zadachu_po_staromu(c, mir):
-    sdana_pul(c, 'Z900', kto='a5')                                                          # файла priemka-napr нет
+    sdana_pul(c, 'Z900', kto='a8')                                                          # файла priemka-napr нет
     zad = VP.otkrytye(c)
     assert any(z['z'] == 'Z900-priemka' and not z.get('s5') for z in zad)
     rows = krug(c, [okno_s(A(6))])
@@ -338,14 +349,31 @@ def test_pul_bez_vklyuchennoj_priemki_vydayot_s3_zadachu_po_staromu(c, mir):
 
 def test_pul_priemka_vklyuchena_dlya_drugogo_napravleniya_s3_kak_ranshe(c, mir):
     vkl_priemku(mir, '4\n')
-    sdana_pul(c, 'Z900', kto='a5', napr=3)
+    sdana_pul(c, 'Z900', kto='a8', napr=3)
     rows = krug(c, [okno_s(A(6))])
     assert [r['z'] for r in rows if r['itog'] == 'выдана'] == ['Z900-priemka']
     assert c.execute('SELECT COUNT(*) FROM priemka_proverka').fetchone()[0] == 0
 
 
+def test_pul_gotovaya_s3_priemka2_posle_vozvrata_ne_ostayotsya_v_pule(c, mir):
+    """Вернули, сдали заново, обход создал «Z900-priemka2»: при включённой приёмке в пуле она не нужна — вместо неё сдача s5 (иначе двум окнам ушла бы одна версия)."""
+    sdana_pul(c, 'Z900', kto='a8')
+    Q.vzyat_z(c, 'a6', 'Z900-priemka', teper=_t(7, 22))
+    Q.sdat(c, 'Z900-priemka', 'a6', 'CHANGES REQUIRED', teper=_t(7, 25))
+    Q.prinyat(c, 'Z900-priemka', 'r13', teper=_t(7, 26))
+    Q.vernut(c, 'Z900', 'r13', 'правь', teper=_t(7, 27))
+    Q.vzyat_z(c, 'a8', 'Z900', teper=_t(7, 28))
+    Q.sdat(c, 'Z900', 'a8', 'SHA new', teper=_t(7, 29))
+    PZ.priemka_zadachami(c, Q, _t(7, 50), vkl={'all'})
+    assert {r['z']: r['sost'] for r in Q.spisok(c)}.get('Z900-priemka2') == 'gotova'
+    vkl_priemku(mir)
+    zad = VP.otkrytye(c)
+    gotovye = [z['z'] for z in zad if z['sost'] == 'gotova' and z['z'].startswith('Z900-priemka')]
+    assert gotovye == ['Z900-priemka'] and [bool(z.get('s5')) for z in zad if z['z'] == 'Z900-priemka'] == [True]
+
+
 def test_pul_vzyataya_s3_priemka_ostayotsya_u_okna(c, mir):
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     Q.vzyat_z(c, 'a6', 'Z900-priemka', teper=_t(7, 25))
     vkl_priemku(mir)
     zad = VP.otkrytye(c)
@@ -355,7 +383,7 @@ def test_pul_vzyataya_s3_priemka_ostayotsya_u_okna(c, mir):
 
 def test_pul_bez_tablicy_s5_priemka_idyot_po_s3(c, mir):
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     c.execute('DROP TABLE priemka_proverka')
     zad = VP.otkrytye(c)
     assert any(z['z'] == 'Z900-priemka' and z['sost'] == 'gotova' and not z.get('s5') for z in zad)
@@ -363,7 +391,7 @@ def test_pul_bez_tablicy_s5_priemka_idyot_po_s3(c, mir):
 
 def test_pul_suho_nichego_ne_beryot_i_ne_pishet(c, mir):
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     do = snimok(c)
     calls = []
     rows = krug(c, [okno_s(A(6))], suho=True, calls=calls)
@@ -372,7 +400,7 @@ def test_pul_suho_nichego_ne_beryot_i_ne_pishet(c, mir):
 
 def test_pul_ne_doshlo_proverka_otpuskaetsya_i_sdacha_snova_v_ocheredi(c, mir):
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     rows = krug(c, [okno_s(A(6))], rc=1)
     assert [r for r in rows if r['itog'] == 'выдана'] == [] and any('не дошла' in r['itog'] for r in rows)
     assert Q.priemka_sostoyanie(c)['aktivno'] == 0 and [x['z'] for x in Q.priemka_ochered(c)] == ['Z900']
@@ -386,7 +414,7 @@ def test_pul_ne_doshlo_proverka_otpuskaetsya_i_sdacha_snova_v_ocheredi(c, mir):
 def test_pul_vyrabotka_vydachi_do_verdikta_v_pachku_vedushchemu(c, mir):
     """Сквозной путь: сдача → пул даёт окну проверку → окно сдаёт вердикт priemka_verdikt → вердикт уходит ведущему пачкой."""
     vkl_priemku(mir)
-    sdana_pul(c, 'Z900', kto='a5')
+    sdana_pul(c, 'Z900', kto='a8')
     krug(c, [okno_s(A(6))])
     Q.priemka_verdikt(c, 'Z900', 'a6', 'PASS', SHA, PUNKTY, teper=_t(7, 50))
     z, sost = Zapusk(), {}

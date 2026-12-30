@@ -91,7 +91,7 @@ def otkrytye(c, pvkl=None):
         if not vkl(x['napr']):
             continue
         ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (x['z'],)).fetchone()
-        rows.append(dict(id=x['versiya'], z=x['z'] + '-priemka', napr=x['napr'], prioritet=x['prioritet'], sost='vzyata' if x['proveryayushchij'] else 'gotova', ispolnitel=x['proveryayushchij'] or '',
+        rows.append(dict(id=10 ** 9 + int(x['versiya']), z=x['z'] + '-priemka', napr=x['napr'], prioritet=x['prioritet'], sost='vzyata' if x['proveryayushchij'] else 'gotova', ispolnitel=x['proveryayushchij'] or '',
                          sozd_t=x['sdana_t'], tekst='', ne_okno=Q.kto_norm(ev['kto']) if ev and ev['kto'] else None, s5=x))
     return rows
 
