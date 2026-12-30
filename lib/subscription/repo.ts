@@ -288,11 +288,16 @@ export async function runSubscriptions(o: { now?: Date; send?: Mailer; alert?: b
     const att: MailAttachment[] | undefined = pdf && pdf.length > 0 && pdf.length <= MAIL_PDF_MAX
       ? [{ filename: invoiceFileName(d.invoice_no, d.invoice_date), content: pdf, contentType: "application/pdf" }] : undefined;
     const m = invoiceMail({ id: Number(d.sid), partnerName: d.name, invoiceNo: d.invoice_no, invoiceDate: d.invoice_date, qty: d.qty, sumKop: Number(d.sum_kop), advanceKop: Number(d.advance_kop), purpose: d.purpose, attached: !!att });
-    const ok = await send(d.email, m.subject, m.text, att).catch(() => false);
-    if (ok) {
-      r.mailed++;
-      await db().execute(sql`update partner_sub_invoices set mailed_at = now() where id = ${Number(d.id)}`);
-    } else r.mailFailed++;
+    // Z130-n2 М2: письмо со счётом шлёт ТОЛЬКО тот запуск, что взял строку (`for update skip locked`) и отметит её в той же транзакции: два одновременных запуска одно письмо не дублируют
+    const res = await db().transaction(async (tx) => {
+      const [mine] = await q<{ id: string }>(tx, sql`select id from partner_sub_invoices where id = ${Number(d.id)} and mailed_at is null for update skip locked`);
+      if (!mine) return "taken" as const;
+      const ok = await send(d.email, m.subject, m.text, att).catch(() => false);
+      if (ok) await tx.execute(sql`update partner_sub_invoices set mailed_at = now() where id = ${Number(d.id)}`);
+      return ok ? ("sent" as const) : ("failed" as const);
+    });
+    if (res === "sent") r.mailed++;
+    else if (res === "failed") r.mailFailed++;
   }
   return r;
 }

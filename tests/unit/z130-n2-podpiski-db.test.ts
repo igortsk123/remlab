@@ -223,4 +223,23 @@ describe.skipIf(!URL)("Z130-n2: журнал «кто» у денежных де
     expect(inv).toMatchObject({ adv: 500000, sum: Number(inv!.gross) - 500000 });
     expect(await advance(id)).toBe(0);
   });
+
+  it("М2: два одновременных запуска суточного таймера — письмо со счётом уходит один раз, отметка стоит; упавшая отправка отметки не ставит и повторится", async () => {
+    const id = await partner();
+    const r = await L.repo.requestSubscription({ partnerId: id, qty: 100, day: 15, firstMonth: "2027-02", invoiceEmail: `${id}@buh.test`, source: "admin", now: at("2027-01-20") });
+    if (!r.ok) throw new Error(r.error);
+    await L.repo.confirmSubscription(r.id, { now: at("2027-01-20"), send: async () => true });
+    const sent: string[] = [];
+    const slow = async (to: string) => { sent.push(to); await new Promise((res) => setTimeout(res, 300)); return true; };
+    const [a, b] = await Promise.all([L.repo.runSubscriptions({ now: at("2027-02-15"), send: slow }), L.repo.runSubscriptions({ now: at("2027-02-15"), send: slow })]);
+    expect(sent.filter((to) => to === `${id}@buh.test`)).toHaveLength(1);
+    expect(a.mailed + b.mailed).toBe(1);
+    expect(a.issued + b.issued).toBe(1);                                  // и счёт один
+    expect((await pg`select mailed_at from partner_sub_invoices where partner_id = ${id}`)[0]!.mailed_at).not.toBeNull();
+    // сбой отправки: отметки нет, следующий запуск (в пределах 3 суток) пробует снова
+    await pg`update partner_sub_invoices set mailed_at = null where partner_id = ${id}`;
+    expect(await L.repo.runSubscriptions({ now: at("2027-02-16"), send: async () => false })).toMatchObject({ mailed: 0, mailFailed: 1 });
+    expect((await pg`select mailed_at from partner_sub_invoices where partner_id = ${id}`)[0]!.mailed_at).toBeNull();
+    expect(await L.repo.runSubscriptions({ now: at("2027-02-17"), send: async () => true })).toMatchObject({ mailed: 1, mailFailed: 0 });
+  });
 });

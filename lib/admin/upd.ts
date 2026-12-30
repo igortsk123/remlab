@@ -119,7 +119,7 @@ export async function updBuild(invoiceId: number, input: { nomer?: unknown; data
     let f: { imya: string; tip: string; bajty: Buffer };
     if (format === "xml") {
       const x = updXml(v);
-      f = { imya: x.imya, tip: "application/xml; charset=windows-1251", bajty: x.bajty };
+      f = { imya: bezRusskih(x.imya), tip: "application/xml; charset=windows-1251", bajty: x.bajty };
     } else {
       f = { imya: `upd-${bezRusskih(nomer)}-${data}.pdf`, tip: "application/pdf", bajty: await updPdf(v, schet) };
     }
