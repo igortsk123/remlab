@@ -1564,6 +1564,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_mesh_bind_args.py   # mesh_bind: неизвестный ключ (--selftest…) — отказ rc 2 до базы (T-20261023-10)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_chain_mesh_req_v2.py   # Z1645: проверка «нужен меш» — тот же предикат, что пометка (mesh_bind.required_where), выключатель ВЫКЛ; фикстура на базе — при TEST_DATABASE_URL
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_room_scores.py   # оценки стиля комнат не смешиваются: выборка близнецов — только своя комната room_catalog (T-20261105-34/2)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_style_calib.py   # поправка балла стиля по признакам фида: правила, текстиль не судим по металлу, метка версии, включён вариант А (T-20261112-119)

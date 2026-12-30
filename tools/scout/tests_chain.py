@@ -179,8 +179,42 @@ def mesh_roles() -> list[str]:
     return [k for k, v in roles.items() if not k.startswith('_') and v == 'hunyuan3d']
 
 
+MESH_REQ_V2_ENV = 'CHAIN_MESH_REQ_V2'
+CHAIN_RULES = os.path.join(HERE, 'rules', 'chain-checks.json')
+
+
+def mesh_req_v2_on(env=None, path: str | None = None) -> bool:
+    """Z1645: проверка «нужен меш» по предикату пометки. ВКЛ — `CHAIN_MESH_REQ_V2=1` или `mesh_required_v2: true` в
+    `rules/chain-checks.json`; иначе (и при нечитаемом файле) — прежняя проверка."""
+    if (os.environ if env is None else env).get(MESH_REQ_V2_ENV) == '1':
+        return True
+    try:
+        with open(path or CHAIN_RULES, encoding='utf-8') as f:
+            return json.load(f).get('mesh_required_v2') is True
+    except (OSError, ValueError):
+        return False
+
+
+def mesh_required_v2_sql() -> tuple[str, str]:
+    """(без пометки при всех условиях, вне спроса из-за мёртвого фото) — условие ТО ЖЕ, что ставит пометку
+    (`mesh_bind.required_where`): роли канона вместе с ролями по умолчанию, фото скачивается, `dimless`, квадратные роли."""
+    import mesh_bind as MB
+    need, _, square = MB.need_and_square()
+    lit = ', '.join("'" + x.replace("'", "''") + "'" for x in need) or "''"
+    frm = ("from products p join product_enrichment e on e.shop_mid = p.shop_mid and e.external_id = p.external_id "
+           f"where {MB.required_where(need, square)}")
+    return (f"select count(*) {frm}\n   and not coalesce(p.mesh_required, false)",
+            f"select count(*) from products p where p.in_stock and p.photo_alive is false and p.cat_role in ({lit})")
+
+
 def live_mesh_required(r: Report) -> None:
     """Товар с ролью, габаритами, фото и обогащением обязан быть помечен «нужен меш»."""
+    if mesh_req_v2_on():
+        q_miss, q_dead = mesh_required_v2_sql()
+        n, dead = int(sql(q_miss) or 0), int(sql(q_dead) or 0)
+        r.warn('mesh_required', n == 0, f'товаров, прошедших все условия пометки (как mesh_bind), но без неё: {n} '
+                                        f'(должно быть 0); вне спроса из-за мёртвого фото (справка): {dead}')
+        return
     lit = ', '.join("'" + x.replace("'", "''") + "'" for x in mesh_roles())
     n = int(sql(f"""select count(*) from products p join product_enrichment e using (shop_mid, external_id)
                     where p.in_stock and p.cat_role in ({lit}) and p.image_url is not null

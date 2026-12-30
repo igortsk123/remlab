@@ -93,6 +93,16 @@ def catalog_gates_sql(need: list, square: list) -> str:
    """
 
 
+# Обогащение со стилями — последняя часть предиката «требуется меш» (alias обогащения — `e`).
+ENRICHED_SQL = "e.enriched_at is not null and e.payload->'model'->'styles' is not null"
+
+
+def required_where(need: list, square: list) -> str:
+    """ВЕСЬ предикат «требуется меш» (каталожная часть + обогащение) — ОДИН источник для пометки (`mark_required`) и для
+    ночной проверки `tests_chain.live_mesh_required` (Z1645: своя копия условия в проверке дала 627 ложных тревог 30.12)."""
+    return f"{catalog_gates_sql(need, square)}\n   and {ENRICHED_SQL}"
+
+
 def awaiting_enrichment() -> set:
     """SKU, прошедшие каталожную часть предиката `mesh_required`, но без обогащения со стилями: мешепригодными их сделает
     обогащение — ночная порция берёт сперва товары банков и кандидата (`enrich.py:pool_first`). Только чтение."""
@@ -139,8 +149,7 @@ update products set mesh_required = false, mesh_policy_version = {ver}
 update products p set mesh_required = true, mesh_policy_version = {ver}
   from product_enrichment e
  where e.shop_mid = p.shop_mid and e.external_id = p.external_id
-   and {catalog_gates_sql(need, square)}
-   and e.enriched_at is not null and e.payload->'model'->'styles' is not null;
+   and {required_where(need, square)};
 commit;""")
     return len(need), len(skip)
 
