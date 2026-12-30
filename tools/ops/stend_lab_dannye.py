@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Z177-n88л · данные страниц /lab/mesh-* на тест-стенде: ТОЛЬКО карточки АКТИВНОЙ партии (минимум; владелец 13:34) — строки таблиц + постеры.
+
+Зачем. После `stend_lab_modeli.py` на стенде лежат модели партии и её строка в `mesh_audit_batches`, но таблицы `mesh_audit_items` и остальные пусты — страницы /lab пустые.
+Здесь переносятся (прод — ТОЛЬКО чтение; запись на стенд — одна транзакция) строки ТОЛЬКО тех карточек, чьи sku стоят в `mesh_audit_batches.skus` активной партии (≈200):
+`mesh_audit_items`, `mesh_audit_marks`, `mesh_audit_notes`, `mesh_audit_decisions`, `mesh_audit_cancellations` (по `sku`) + файлы постеров этих карточек (`poster_url`, `poster_hd_url`).
+
+  python3 stend_lab_dannye.py tablicy proba [--tolko-prod] [--bez-tekstov]   # ничего не пишет: колонки, число строк, что будет записано
+  python3 stend_lab_dannye.py tablicy vypolnit [--zameni] [--bez-tekstov]    # одна транзакция: copy … from stdin, setval(id), сверка чисел
+  python3 stend_lab_dannye.py tablicy otkat                                  # очистить эти 5 таблиц на стенде (одна транзакция)
+  python3 stend_lab_dannye.py postery proba|vypolnit|otkat                   # файлы по списку из базы прода → <стенд>/test/mesh-audit/posters[-hd]
+  python3 stend_lab_dannye.py --selftest
+
+ПРАВИЛА. Прод: белый список команд (`prod_cmd_ok`): `psql` с `default_transaction_read_only=on` и ТОЛЬКО точными запросами (колонки, счётчики, `copy (select явные колонки … where sku in (sku активной партии))`,
+список `poster_url`), `du -sb` каталогов постеров, `tar -cf - -T -` со списком имён из базы. Любой `select *`, любая другая таблица, `;` `&` `|` `>` `<` `$` — отказ до запуска.
+Колонки = пересечение «прод ∩ стенд» (на проде нет миграции 105 — её колонки остаются по умолчанию), без колонок с именами секрет/пароль/токен/почта/телефон/ip. Не копируются: данные /try, ключи, партии, кроме активной.
+`--bez-tekstov`: тексты владельца (`notes.body`, `items.note`) переносятся пустыми. Стенд непуст — отказ, замена только с `--zameni`. Постеры — только имена из базы по регулярке (без `/`, `..`).
+От root (лист sudo): ssh к проду — от `SUDO_USER`, запись на стенд — от `remlab-test` (как в stend_lab_modeli.py).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stend_lab_modeli as M  # noqa: E402  (рядом лежащий модуль q10: Sreda, Otkaz, партия активная)
+from stend_lab_modeli import Otkaz  # noqa: E402
+
+TABLES = ("mesh_audit_items", "mesh_audit_marks", "mesh_audit_notes", "mesh_audit_decisions", "mesh_audit_cancellations")
+COL_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+DENY_COL = re.compile(r"secret|passw|token|e_?mail|phone|cookie|authorization|(^|_)ip($|_)", re.I)
+TEKSTY = {("mesh_audit_notes", "body"): "''::text as body", ("mesh_audit_items", "note"): "null::text as note", ("mesh_audit_decisions", "comment"): "null::text as comment"}
+POSTERS = ("posters", "posters-hd")
+POSTER_COL = {"posters": "poster_url", "posters-hd": "poster_hd_url"}
+POSTER_RE = {k: re.compile(r"^(?:https?://[^/\s]+)?/test/mesh-audit/" + k + r"/([A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(?:png|jpg|jpeg|webp))$") for k in POSTERS}
+POSTERS_LIMIT = 1 * 2**30
+PSQL = "docker exec -e PGOPTIONS='-c default_transaction_read_only=on' -i " + M.PROD_DB + " psql -U remlab -d remlab -tA -c \""
+
+
+# ───────────────────────── запросы (строятся только здесь; белый список проверяет их же вид) ─────────────────────────
+
+def _t(token: str) -> str:
+    if not M.token_ok(token):
+        raise ValueError("токен не из 16 hex")
+    return token
+
+
+def sql_cols(tbl: str) -> str:
+    assert tbl in TABLES
+    return f"select column_name from information_schema.columns where table_schema = 'public' and table_name = '{tbl}' order by ordinal_position"
+
+
+def _filtr(token: str) -> str:
+    return f"sku in (select jsonb_array_elements_text(skus) from mesh_audit_batches where token = '{_t(token)}')"
+
+
+def sql_count_prod(tbl: str, token: str) -> str:
+    assert tbl in TABLES
+    return f"select count(*) from {tbl} where {_filtr(token)}"
+
+
+def sql_copy(tbl: str, cols: list[str], token: str, bez_tekstov: bool = False) -> str:
+    assert tbl in TABLES and cols
+    ex = []
+    for c in cols:
+        if not COL_RE.match(c) or DENY_COL.search(c):
+            raise ValueError(f"колонка {c!r} не годится")
+        ex.append(TEKSTY[(tbl, c)] if bez_tekstov and (tbl, c) in TEKSTY else c)
+    return f"copy (select {', '.join(ex)} from {tbl} where {_filtr(token)} order by id) to stdout"
+
+
+def sql_poster(kind: str, token: str) -> str:
+    c = POSTER_COL[kind]
+    return f"select {c} from mesh_audit_items where {c} is not null and {_filtr(token)} order by id"
+
+
+_T = "(" + "|".join(TABLES) + ")"
+_C = r"(?:[a-z][a-z0-9_]{0,40}|''::text as body|null::text as note|null::text as comment)"
+_F = r"sku in \(select jsonb_array_elements_text\(skus\) from mesh_audit_batches where token = '[0-9a-f]{16}'\)"
+SQL_FORMY = [
+    re.compile(r"^select column_name from information_schema\.columns where table_schema = 'public' and table_name = '" + _T + r"' order by ordinal_position$"),
+    re.compile(r"^select count\(\*\) from " + _T + " where " + _F + "$"),
+    re.compile(r"^copy \(select " + _C + "(?:, " + _C + ")*" + " from " + _T + " where " + _F + r" order by id\) to stdout$"),
+    re.compile(r"^select poster(?:_hd)?_url from mesh_audit_items where poster(?:_hd)?_url is not null and " + _F + " order by id$"),
+]
+
+
+def sql_ok(sql: str) -> bool:
+    if sql == M.SQL_PROD:
+        return True
+    if not any(f.match(sql) for f in SQL_FORMY):
+        return False
+    m = re.match(r"^copy \(select (.*?) from ", sql)
+    if m:
+        for c in m.group(1).split(", "):
+            if c.endswith((" as body", " as note", " as comment")):
+                continue
+            if DENY_COL.search(c):
+                return False
+    return True
+
+
+PROD_DU = re.compile(r"^du -sb /opt/remlab/test/mesh-audit/(?:posters|posters-hd)$")
+PROD_TAR = re.compile(r"^tar -C /opt/remlab/test/mesh-audit/(?:posters|posters-hd) -cf - --ignore-failed-read -T -$")
+
+
+def prod_cmd_ok(cmd: str) -> bool:
+    """Команда на прод — только чтение и только из этого списка."""
+    if M.PROD_BAD.search(cmd.replace("default_transaction_read_only", "")):
+        return False
+    if PROD_DU.match(cmd) or PROD_TAR.match(cmd):
+        return True
+    if cmd.startswith(PSQL) and cmd.endswith('"'):
+        return sql_ok(cmd[len(PSQL):-1])
+    return False
+
+
+def prod_psql(sql: str) -> str:
+    return PSQL + sql + '"'
+
+
+def kolonki(prod_cols: list[str], stend_cols: list[str]) -> list[str]:
+    """Пересечение «прод ∩ стенд» в порядке прода, без секретных имён; `id` обязателен (отметки ссылаются на `item_id`)."""
+    sc = set(stend_cols)
+    out = [c for c in prod_cols if c in sc and COL_RE.match(c) and not DENY_COL.search(c)]
+    if "id" not in out:
+        raise Otkaz("нет общей колонки id")
+    return out
+
+
+def imena_postera(kind: str, urls: list[str]) -> tuple[list[str], int]:
+    """Имена файлов из адресов; число нераспознанных. Имя — без `/`, без `..`, только png/jpg/webp."""
+    ok, bad = [], 0
+    for u in urls:
+        m = POSTER_RE[kind].match(u.strip())
+        if m and ".." not in m.group(1):
+            ok.append(m.group(1))
+        elif u.strip():
+            bad += 1
+    return sorted(set(ok)), bad
+
+
+def dest_postery(stend: str, kind: str) -> str:
+    assert kind in POSTERS
+    return f"{stend.rstrip('/')}/test/mesh-audit/{kind}"
+
+
+def deletable_postery(path: str, stend: str) -> bool:
+    return path in (dest_postery(stend, k) for k in POSTERS)
+
+
+def sql_vstavit(parts: list[tuple[str, list[str], str]], zameni: bool) -> str:
+    """Одна транзакция. parts — (таблица, колонки, текст COPY из прода). Строка `\\.` в данных невозможна (COPY экранирует), проверяем всё равно."""
+    out = ["begin;"]
+    if zameni:
+        out += [f"delete from {t};" for t in reversed(TABLES)]
+    for t, cols, data in parts:
+        if any(ln == "\\." for ln in data.split("\n")):
+            raise Otkaz(f"в данных {t} строка «\\.» — отказ")
+        out.append(f"copy {t} ({', '.join(cols)}) from stdin;")
+        out.append(data.rstrip("\n") if data.strip() else "")
+        out.append("\\.")
+    for t in TABLES:
+        out.append(f"select setval(pg_get_serial_sequence('{t}', 'id'), coalesce((select max(id) from {t}), 1), (select count(*) > 0 from {t}));")
+    out.append("commit;")
+    return "\n".join(out) + "\n"
+
+
+def sql_ochistit() -> str:
+    return "begin;\n" + "\n".join(f"delete from {t};" for t in reversed(TABLES)) + "\n" + "\n".join(
+        f"select setval(pg_get_serial_sequence('{t}', 'id'), 1, false);" for t in TABLES) + "\ncommit;\n"
+
+
+# ───────────────────────── мир ─────────────────────────
+
+class SredaD(M.Sreda):
+    def _ssh(self, cmd: str) -> list[str]:
+        if not prod_cmd_ok(cmd):
+            raise ValueError(f"ОТКАЗ: команда на прод вне белого списка: {cmd[:90]}")
+        a = ["ssh", "-p", M.PROD_PORT, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", M.PROD, cmd]
+        return (["sudo", "-n", "-u", self.kto] + a) if self.kto else a
+
+    def kopiya_postery(self, kind: str, names: list[str], dest: str) -> None:
+        src = subprocess.Popen(self._ssh(f"tar -C /opt/remlab/test/mesh-audit/{kind} -cf - --ignore-failed-read -T -"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        dst = subprocess.Popen(self._stend_argv(["tar", "-x", "-C", dest, "--no-same-owner", "-m", "-f", "-"]), stdin=src.stdout, stderr=subprocess.PIPE)
+        src.stdout.close()
+        src.stdin.write(("\n".join(names) + "\n").encode())
+        src.stdin.close()
+        d_err = dst.communicate()[1]
+        s_err = src.stderr.read()
+        src.wait()
+        if dst.returncode != 0 or src.returncode not in (0, 1, 2):          # tar: 1 — «файл изменился», 2 — не нашёл часть имён (--ignore-failed-read)
+            raise Otkaz(f"постеры {kind}: прод tar код {src.returncode} ({s_err.decode('utf-8', 'replace').strip()[:100]}), стенд tar код {dst.returncode} ({d_err.decode('utf-8', 'replace').strip()[:100]})")
+
+    def chislo_faylov(self, path: str) -> int:
+        try:
+            return len(os.listdir(path))
+        except OSError:
+            return 0
+
+
+# ───────────────────────── сценарии: таблицы ─────────────────────────
+
+def aktivnaya(s, token: str | None) -> dict:
+    row = M.vybor_partii(M.razobrat_stroki(s.prod(M.PROD_PSQL)), token)
+    if row["skus"] is None:
+        raise Otkaz(f"у партии {row['token']} нет списка sku — минимум по ней не вычислить")
+    return row
+
+
+def _stend_cols(s, t: str) -> list[str]:
+    return [x for x in s.psql(sql_cols(t)).split() if x]
+
+
+def _stend_count(s, t: str) -> int:
+    return int(s.psql(f"select count(*) from {t}").strip() or 0)
+
+
+def plan_tablic(s, token: str | None, tolko_prod: bool, bez_tekstov: bool, vyvod) -> tuple[dict, dict, dict]:
+    row = aktivnaya(s, token)
+    t = row["token"]
+    vyvod(f"партия {row['batch']}, токен {t}, sku в ней: {len(row['skus'])} (берём только их)")
+    cols, nprod, nstend = {}, {}, {}
+    for tb in TABLES:
+        pc = [x for x in s.prod(prod_psql(sql_cols(tb))).split() if x]
+        nprod[tb] = int(s.prod(prod_psql(sql_count_prod(tb, t))).strip() or 0)
+        if tolko_prod:
+            cols[tb] = [c for c in pc if COL_RE.match(c) and not DENY_COL.search(c)]
+            vyvod(f"  {tb}: колонок на проде {len(pc)}, строк партии {nprod[tb]}")
+            continue
+        sc = _stend_cols(s, tb)
+        cols[tb] = kolonki(pc, sc)
+        nstend[tb] = _stend_count(s, tb)
+        only_p, only_s = [c for c in pc if c not in sc], [c for c in sc if c not in pc]
+        vyvod(f"  {tb}: строк партии на проде {nprod[tb]}, на стенде сейчас {nstend[tb]}; общих колонок {len(cols[tb])}"
+              + (f"; только на проде: {only_p}" if only_p else "") + (f"; только у стенда (по умолчанию): {only_s}" if only_s else ""))
+    if bez_tekstov:
+        vyvod("  --bez-tekstov: notes.body и items.note будут пустыми")
+    return row, cols, {"prod": nprod, "stend": nstend}
+
+
+def proba_tablic(s, token, tolko_prod=False, bez_tekstov=False, vyvod=print) -> int:
+    row, cols, n = plan_tablic(s, token, tolko_prod, bez_tekstov, vyvod)
+    vyvod(f"будет записано строк: {sum(n['prod'].values())}")
+    if not tolko_prod:
+        have = sum(n["stend"].values())
+        if have:
+            vyvod(f"ВНИМАНИЕ: в этих таблицах стенда уже {have} строк (отметки на стенде): без --zameni не пишу; с --zameni они ИСЧЕЗНУТ")
+        act = [r for r in M.razobrat_stroki(s.psql(M.SQL_STEND)) if r["token"] == row["token"] and r["status"] == "active"]
+        if not act:
+            vyvod(f"ВНИМАНИЕ: в базе стенда нет активной партии {row['token']} — сперва лист моделей (карточки будут без 3D)")
+    vyvod("ПРОБА: ничего не записано")
+    return 0
+
+
+def vypolnit_tablic(s, token, zameni=False, bez_tekstov=False, vyvod=print) -> int:
+    row, cols, n = plan_tablic(s, token, False, bez_tekstov, vyvod)
+    have = sum(n["stend"].values())
+    if have and not zameni:
+        raise Otkaz(f"в таблицах стенда уже {have} строк — без --zameni не пишу (с ним они исчезнут)")
+    t = row["token"]
+    parts = []
+    for tb in TABLES:
+        data = s.prod(prod_psql(sql_copy(tb, cols[tb], t, bez_tekstov)), timeout=600)
+        got = len([ln for ln in data.split("\n") if ln != ""])
+        if got != n["prod"][tb]:
+            raise Otkaz(f"{tb}: на проде в запросе {got} строк, счётчик {n['prod'][tb]} — данные менялись, повторите")
+        parts.append((tb, cols[tb], data))
+    s.psql(sql_vstavit(parts, zameni))
+    for tb in TABLES:
+        now = _stend_count(s, tb)
+        if now != n["prod"][tb]:
+            raise Otkaz(f"{tb}: после записи на стенде {now}, ожидалось {n['prod'][tb]}")
+    vyvod("записано: " + ", ".join(f"{tb.removeprefix('mesh_audit_')} {n['prod'][tb]}" for tb in TABLES) + " (счётчики сверены)")
+    vyvod("ГОТОВО: таблицы. Дальше — постеры; откат: tablicy otkat")
+    return 0
+
+
+def otkat_tablic(s, vyvod=print) -> int:
+    n = {tb: _stend_count(s, tb) for tb in TABLES}
+    s.psql(sql_ochistit())
+    vyvod("очищено на стенде: " + ", ".join(f"{tb.removeprefix('mesh_audit_')} {n[tb]}" for tb in TABLES))
+    vyvod("ОТКАТ ГОТОВ (строка партии mesh_audit_batches не тронута — её снимает лист моделей)")
+    return 0
+
+
+# ───────────────────────── сценарии: постеры ─────────────────────────
+
+def spisok_posterov(s, token: str | None) -> tuple[dict, str, int]:
+    row = aktivnaya(s, token)
+    t = row["token"]
+    res, bad = {}, 0
+    for k in POSTERS:
+        names, b = imena_postera(k, s.prod(prod_psql(sql_poster(k, t))).splitlines())
+        res[k], bad = names, bad + b
+    return res, t, bad
+
+
+def proba_posterov(s, token, tolko_prod=False, vyvod=print) -> int:
+    res, t, bad = spisok_posterov(s, token)
+    vyvod(f"партия {t}: постеров {len(res['posters'])} (320), {len(res['posters-hd'])} (1024); адресов не по правилам: {bad}")
+    for k in POSTERS:
+        if res[k]:
+            du = int(s.prod(f"du -sb /opt/remlab/test/mesh-audit/{k}").split()[0])
+            vyvod(f"  прод {k}: каталог целиком {du / 2**20:.0f} МБ (копируется только список, меньше)")
+            if du > 50 * POSTERS_LIMIT:
+                raise Otkaz(f"{k}: каталог слишком велик ({du} Б)")
+    if not tolko_prod:
+        vyvod(f"на диске стенда свободно {s.svobodno() / 2**30:.1f} ГБ")
+    vyvod("ПРОБА: ничего не записано")
+    return 0
+
+
+def vypolnit_posterov(s, token, vyvod=print) -> int:
+    res, t, bad = spisok_posterov(s, token)
+    if bad:
+        vyvod(f"ЗАМЕТКА: {bad} адресов не распознаны и пропущены")
+    if s.svobodno() < M.MIN_FREE_AFTER + POSTERS_LIMIT:
+        raise Otkaz(f"на диске стенда свободно {s.svobodno() / 2**30:.1f} ГБ — меньше {(M.MIN_FREE_AFTER + POSTERS_LIMIT) / 2**30:.0f} ГБ")
+    for k in POSTERS:
+        names = res[k]
+        if not names:
+            vyvod(f"{k}: список пуст — пропуск")
+            continue
+        dest = dest_postery(s.stend, k)
+        s.stend_run(["mkdir", "-p", dest])
+        s.kopiya_postery(k, names, dest)
+        s.stend_run(["chmod", "-R", "a+rX", dest])
+        got = s.chislo_faylov(dest)
+        vyvod(f"{k}: в списке {len(names)}, на стенде файлов {got}" + ("" if got >= len(names) else f" — НЕ ХВАТАЕТ {len(names) - got} (нет на проде)"))
+    vyvod("ГОТОВО: постеры. Откат: postery otkat")
+    return 0
+
+
+def otkat_posterov(s, vyvod=print) -> int:
+    for k in POSTERS:
+        p = dest_postery(s.stend, k)
+        if not deletable_postery(p, s.stend):
+            raise Otkaz(f"ОТКАЗ: путь вне каталогов постеров: {p}")
+        if s.est(p):
+            s.stend_run(["rm", "-rf", "--", p])
+            vyvod(f"каталог снят: {p}")
+    vyvod("ОТКАТ ГОТОВ")
+    return 0
+
+
+# ───────────────────────── самопроверка ─────────────────────────
+
+def _selftest() -> int:
+    bad = []
+
+    def chk(c, n):
+        if not c:
+            bad.append(n)
+    T = "0123456789abcdef"
+    chk(prod_cmd_ok(prod_psql(sql_cols("mesh_audit_items"))), "колонки")
+    chk(prod_cmd_ok(prod_psql(sql_count_prod("mesh_audit_marks", T))), "счётчик")
+    chk(prod_cmd_ok(prod_psql(sql_copy("mesh_audit_notes", ["id", "sku", "body"], T, True))), "copy без текстов")
+    chk(prod_cmd_ok(prod_psql(sql_poster("posters-hd", T))), "список постеров")
+    chk(prod_cmd_ok(prod_psql(M.SQL_PROD)), "партии")
+    chk(prod_cmd_ok("du -sb /opt/remlab/test/mesh-audit/posters-hd") and prod_cmd_ok("tar -C /opt/remlab/test/mesh-audit/posters -cf - --ignore-failed-read -T -"), "du/tar")
+    for evil in ("select * from mesh_audit_items", "select * from trial_jobs", "copy (select * from mesh_audit_items) to stdout", "select email from partners",
+                 "copy (select id from partners where " + _filtr(T) + " order by id) to stdout",
+                 "copy (select id, email from mesh_audit_items where " + _filtr(T) + " order by id) to stdout"):
+        chk(not prod_cmd_ok(prod_psql(evil)), f"отказ: {evil[:40]}")
+    chk(not prod_cmd_ok("tar -C /opt/remlab -cf - x") and not prod_cmd_ok("rm -rf /opt") and not prod_cmd_ok("cat /etc/passwd"), "прочее")
+    chk(not prod_cmd_ok(prod_psql(sql_poster("posters", T)).replace("order by id", "order by id; drop table x")), "хвост")
+    chk(kolonki(["id", "sku", "mark_was_bad", "x_token", "note"], ["id", "sku", "note"]) == ["id", "sku", "note"], "пересечение")
+    chk(imena_postera("posters", ["/test/mesh-audit/posters/a-1.png", "/test/mesh-audit/posters/../x.png", "/test/mesh-audit/posters-hd/a.png", "https://h/test/mesh-audit/posters/b.webp", ""])
+        == (["a-1.png", "b.webp"], 2), "имена постеров")
+    chk(deletable_postery("/s/test/mesh-audit/posters", "/s") and not deletable_postery("/s/test/mesh-audit", "/s") and not deletable_postery("/s/test/mesh-audit/releases", "/s"), "deletable")
+    print("selftest: " + ("ОК" if not bad else f"ОШИБКИ: {bad}"))
+    return 0 if not bad else 1
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--selftest", action="store_true")
+    sub = ap.add_subparsers(dest="grupa")
+    for nm in ("tablicy", "postery"):
+        p = sub.add_parser(nm)
+        p.add_argument("rezhim", choices=("proba", "vypolnit", "otkat"))
+        p.add_argument("--token")
+        p.add_argument("--tolko-prod", action="store_true")
+        p.add_argument("--zameni", action="store_true")
+        p.add_argument("--bez-tekstov", action="store_true")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return _selftest()
+    if not a.grupa:
+        ap.error("нужно: tablicy|postery proba|vypolnit|otkat или --selftest")
+    try:
+        s = SredaD()
+        if a.grupa == "tablicy":
+            return proba_tablic(s, a.token, a.tolko_prod, a.bez_tekstov) if a.rezhim == "proba" else vypolnit_tablic(s, a.token, a.zameni, a.bez_tekstov) if a.rezhim == "vypolnit" else otkat_tablic(s)
+        return proba_posterov(s, a.token, a.tolko_prod) if a.rezhim == "proba" else vypolnit_posterov(s, a.token) if a.rezhim == "vypolnit" else otkat_posterov(s)
+    except (Otkaz, ValueError) as e:
+        print(f"ОТКАЗ: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

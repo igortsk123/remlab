@@ -107,6 +107,12 @@ LAB_MODELI = ("\t# модели страниц /lab/* (только стенд, 
               "\thandle @lab_modeli {\n\t\turi strip_prefix /test/mesh-audit/releases\n\t\troot * /srv/test/mesh-audit/releases\n"
               "\t\theader X-Robots-Tag \"noindex, nofollow\"\n\t\theader Cache-Control \"public, max-age=3600\"\n\t\tfile_server\n\t}\n")
 
+# постеры карточек /lab/mesh-* (Z177-n88л): рендеры 320 и 1024 px, только GET/HEAD, после ворот; имя — латиница/цифры/`._-`, расширение png/jpg/jpeg/webp, без вложенных папок.
+LAB_POSTERY = ("\t# постеры страниц /lab/mesh-* (только стенд, Z177-n88л)\n"
+               "\t@lab_postery {\n\t\tmethod GET HEAD\n\t\tpath_regexp ^/test/mesh-audit/posters(-hd)?/[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpe?g|webp)$\n\t}\n"
+               "\thandle @lab_postery {\n\t\turi strip_prefix /test/mesh-audit\n\t\troot * /srv/test/mesh-audit\n"
+               "\t\theader X-Robots-Tag \"noindex, nofollow\"\n\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}\n")
+
 LAB_STEND = """\t# проверка конвейера (только стенд, Z177-n54щ; все `/lab*` и `/api/lab/*` — директор 12:55): решает приложение (`reviewerOk`), здесь — только дорога до него
 \t@lab_proverka {
 \t\tpath /lab /lab/* /api/lab/*
@@ -234,7 +240,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     body = body.replace("\tredir / /try 302\n", "\t@kornevoj path /\n\thandle @kornevoj {\n\t\tredir * /try 302\n\t}\n")
     # страницы проверки конвейера — только на стенде (Z177-n54щ): ПЕРЕД последним «всё остальное — закрыто»; в боевом файле их нет
     assert body.count(KONEC_BLOKA) == 1, "в блоке основного имени нет единственного последнего `handle { respond 404 }` — проверить Д1"
-    body = body.replace(KONEC_BLOKA, LAB_MODELI + LAB_STEND + KONEC_BLOKA)
+    body = body.replace(KONEC_BLOKA, LAB_MODELI + LAB_POSTERY + LAB_STEND + KONEC_BLOKA)
     pat = r"reverse_proxy draft:8099 \{\n\t+import retry_restart\n\t+\}"
     body = re.sub(pat, "import draft_stub", body)
     sn, n = [], 0

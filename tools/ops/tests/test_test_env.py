@@ -1820,7 +1820,7 @@ def test_render_lab_modeli_only_in_stand_file_before_catch_all():
     assert "lab_modeli" not in prod and "mesh-audit/releases" not in "\n".join(l for l in prod.splitlines() if not l.lstrip().startswith("#")), "в боевом файле моделей /lab нет"
     out = R.render()
     assert out.count("\n\t@lab_modeli {\n") == 1 and "handle @lab_modeli {" in out
-    assert R.LAB_MODELI + R.LAB_STEND + R.KONEC_BLOKA in out, "модели — перед страницами /lab, оба перед последним «всё остальное — закрыто»"
+    assert R.LAB_MODELI + R.LAB_POSTERY + R.LAB_STEND + R.KONEC_BLOKA in out, "модели — перед страницами /lab, оба перед последним «всё остальное — закрыто»"
     assert out.index("import test_gate") < out.index("@lab_modeli"), "после ворот"
     assert "{16}" not in R.LAB_MODELI, "`{16}` Caddy прочёл бы как подстановку"
     assert R.render(gate="off").count("handle @lab_modeli {") == 1
@@ -1970,3 +1970,35 @@ def test_gate_off_i_blok_kadry_rabotayut_vmeste():
         assert txt.count("http://:18099 {") == 1, "блок статуса кадров ровно один"
     assert off[off.index("http://:18099 {"):] == on[on.index("http://:18099 {"):], "блок кадров от режима ворот не зависит"
     assert R.render(gate="off") == R.render(gate="off", kadry_port=R.KADRY_PORT), "порт по умолчанию — 8099"
+
+
+# ── Z177-n88л: постеры карточек /lab/mesh-* на стенде ────────────────────────────────────────────────────────────────────
+def test_render_lab_postery_only_in_stand_file():
+    prod = (ROOT / "caddy" / "Caddyfile.rem-lab").read_text(encoding="utf-8")
+    assert "lab_postery" not in prod
+    out = R.render()
+    assert out.count("\n\t@lab_postery {\n") == 1 and "handle @lab_postery {" in out
+    assert out.index("import test_gate") < out.index("@lab_postery"), "после ворот"
+    assert "{16}" not in R.LAB_POSTERY and R.render(gate="off").count("handle @lab_postery {") == 1
+
+
+@needs_caddy
+def test_lab_postery_behind_gate_only(caddy):
+    for kind in ("posters", "posters-hd"):
+        d = caddy.tmp / "test" / "mesh-audit" / kind
+        d.mkdir(parents=True)
+        (d / "a_1.webp").write_bytes(b"IMG-" + kind.encode())
+        (d / "secret.txt").write_text("SEKRET-TXT")
+    for kind in ("posters", "posters-hd"):
+        p = f"/test/mesh-audit/{kind}/a_1.webp"
+        st, _, body = caddy.ask("GET", p)
+        assert st == 403 and "IMG" not in body, "без ссылки закрыто"
+        st, h, body = caddy.ask("GET", p, headers=COOKIE)
+        assert st == 200 and body == "IMG-" + kind and "noindex" in h.get("x-robots-tag", "")
+        assert caddy.ask("HEAD", p, headers=COOKIE)[0] == 200
+        for bad in (f"/test/mesh-audit/{kind}/secret.txt", f"/test/mesh-audit/{kind}/", f"/test/mesh-audit/{kind}/../releases/x.webp", f"/test/mesh-audit/{kind}/sub/a_1.webp",
+                    f"/test/mesh-audit/{kind}/.hid.webp", f"/test/mesh-audit/{kind}X/a_1.webp"):
+            st, _, body = caddy.ask("GET", bad, headers=COOKIE)
+            assert st in (400, 404) and "SEKRET" not in body and "IMG" not in body, (bad, st)
+    st, _, _ = caddy.ask("POST", "/test/mesh-audit/posters/a_1.webp", headers=COOKIE, body=b"{}")
+    assert st == 404, "только GET/HEAD"
