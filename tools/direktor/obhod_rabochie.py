@@ -1913,6 +1913,12 @@ def modul_sbornoj():
     return signal_sbornoj
 
 
+def modul_zhdet():
+    """Z180-ochered-s22: автоматический zhdet по подтверждённому событию — модуль zhdet_po_sobytiyu.py (он сам импортирует этот файл, поэтому — лениво)."""
+    import zhdet_po_sobytiyu
+    return zhdet_po_sobytiyu
+
+
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     """❗ директору — строкой в ХОД (pakardev); одну и ту же — не чаще раза в raz_min мин. → [(строка, итог)]."""
     itogi = []
@@ -2221,6 +2227,13 @@ def main(argv=None):
             print(f'автосдача (сухо): {r["okno"]} {r["z"]} — {r["itog"]}: {r["tekst"]}')
         if sd_oshibka:
             print(f'автосдача: проба не удалась — {sd_oshibka}')
+        zh_rows, zh_schet, zh_oshibka = modul_zhdet().zhdet_obhoda([s for s in stroki if s['mashina'] not in propuskaemye_mashiny()], hod_tekst, None, zapusk_vyvod, teper, suho=True)      # Z180-ochered-s22: проба, в очередь не пишет
+        for r in zh_rows:
+            print(f'zhdet по событию (сухо): {r["okno"]} {r["z"]} — {r["deistvie"]}: {r["itog"]}')
+        if zh_schet:
+            print(f'взятые (сухо): {zh_schet}')
+        if zh_oshibka:
+            print(f'zhdet по событию: проба не удалась — {zh_oshibka}')
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -2253,6 +2266,15 @@ def main(argv=None):
     dir_itogi += pisat_vozvrat(vz_rows, zapusk, sost, teper)
     if vz_oshibka:
         print(f'возврат: ОШИБКА {vz_oshibka} — обход продолжается')
+    zh_rows, zh_schet, zh_oshibka = modul_zhdet().zhdet_obhoda([s for s in stroki if s['mashina'] not in propusk], hod_tekst, zapusk, zapusk_vyvod, teper)      # Z180-ochered-s22: ждёт подтверждённое событие — zhdet с причиной (слот окна свободен для выдачи); событие прошло — снят
+    for r in zh_rows:
+        print(f'zhdet по событию: {r["okno"]} {r["z"]} — {r["deistvie"]}: {r["itog"]}')
+        if r.get('hod'):
+            dir_itogi += pisat_direktoru([(f'zhdet-hod {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=60)
+    if zh_schet:
+        print(f'взятые: {zh_schet}')
+    if zh_oshibka:
+        print(f'zhdet по событию: ОШИБКА {zh_oshibka} — обход продолжается')
     pr_rows, pr_oshibka = modul_priemki().priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)      # Z180-ochered-s3: сданное без приёмки ≥15 мин → задача «<Z>-priemka» в очередь направления (до выдачи: её сразу может взять свободное окно)
     for r in pr_rows:
         print(f'приёмка задачами: {r["z"]} (№{r["napr"]}) — {r["itog"]}')
