@@ -53,6 +53,7 @@ sys.path.insert(0, HERE)
 import preprocess as PRE  # noqa: E402  (ASSESSOR_VERSION — ключ кэша оценок; цепочка вырезки — в cutout_one)
 import cutout_one as CO1  # noqa: E402  (ЕДИНЫЙ модуль вырезки, T-20261127-175/9: маска, цепочка, обрезка)
 import photo_hash as PH   # noqa: E402  (единственный писатель хеша фото, план mesh-14)
+import photo_same as PSM   # noqa: E402  («то же фото» вместо сравнения байтов, Z450; PS здесь — passport_shadow)
 import pool_gate as PG    # noqa: E402  (ворота пула и граница 0.65)
 import mesh_photo as MP    # noqa: E402  (ЕДИНОЕ правило фото меша и сторож размера, ADR-0452)
 import passport_shadow as PS  # noqa: E402  (тень паспортов типов, без torch; фаза 1)
@@ -268,10 +269,14 @@ def one(job) -> tuple[str, str | None]:
         raw = fetch(url)
         got = hashlib.sha256(raw).hexdigest()
         if got != sha:
-            # Байты разъехались с тем, что записал ingest: фото подменили между прогонами.
-            # Считать по НОВЫМ байтам нельзя — запишем результат под чужим ключом; пусть
-            # следующий ingest обновит sha, и товар вернётся сюда сам.
-            return 'moved', f'{sku}: фото изменилось (sha {sha[:8]} → {got[:8]})'
+            # Байты разъехались с тем, что записал ingest. Это ещё не «фото подменили»: divan.ru CDN пережимает фото на лету (Z450, ~/remlab-logs/T-20261230-z432/hesh-divan.md).
+            # Спрашиваем «та же картинка?» (`photo_same.unchanged`: пиксели готовой вырезки ≤ 6/255, иначе хеши кэша) — та же → считаем по новым байтам,
+            # результат пишем под ПРЕЖНИМ sha (картинка та же, ключ карточки не меняем). Нет эталона / другая картинка — как раньше: пусть следующий ingest
+            # обновит sha, и товар вернётся сюда сам (результат под чужим ключом писать нельзя).
+            same, why = PSM.unchanged(raw, sha, CACHE)
+            if not same:
+                return 'moved', f'{sku}: фото изменилось (sha {sha[:8]} → {got[:8]}; {why})'
+            print(f'  {sku}: байты другие (sha {sha[:8]} → {got[:8]}), картинка та же — {why}', flush=True)
         # «ГОТОВАЯ АЛЬФА МАГАЗИНА» (plans/divan-mcp-01.md): фото divan.ru → PNG с прозрачным фоном вместо сети; выключено (`rules/divan-alpha.json`) / не divan.ru / не вырезка / сбой сети → None → путь ниже как был
         nat = DA.native_for(url, fetch, DA_CFG) if DA.enabled(DA_CFG) else None
         if nat:

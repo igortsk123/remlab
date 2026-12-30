@@ -149,6 +149,88 @@ def rescue(cache: dict, rev_sha: str | None, cur_sha: str | None, url: str | Non
     return same_picture(get(cache, rev_sha), current(cache, cur_sha, url))
 
 
+# ------------------------------------------------------------------ Z450: «то же фото» вместо сравнения байтов (ворота Z191, cutout_sync)
+# divan.ru CDN пережимает фото на лету: одна ссылка за секунды отдаёт 2–3 набора байтов (59 ссылок × 3 загрузки, 30.12: у 36 байты плавали, все версии — одна
+# картинка; 57 из 57 «хеш ≠ БД» — то же фото, разница с вырезкой ≤ 6 из 255, настоящих замен 0; ~/remlab-logs/T-20261230-z432/hesh-divan.md). Хеш байтов даёт
+# ложное «устарело» (hesh_ne_tot, moved), поэтому спрашиваем «та же картинка?» — сперва по пикселям готовой вырезки (точно), потом по хешам кэша; нет эталона — «не знаю».
+PIXEL_TOL = 6.0     # средняя |разница| яркости (0–255) на непрозрачных пикселях вырезки: ≤ 6 — та же картинка (пережатие 0,2–5; другое фото — десятки)
+_SAMPLE = 30000     # сколько непрозрачных пикселей берём для точной сверки (равномерно, без случайности)
+
+
+def _locate(frame, tpl, opaque):
+    """Где в кадре (H×W×3) лежит вырезка (h×w×3, маска opaque h×w): грубо на уменьшенных копиях, точно ±(k+1) px. → (x, y, средняя |разница|) | None."""
+    import numpy as np
+    H, W = frame.shape[:2]
+    h, w = opaque.shape
+    if h > H or w > W or int(opaque.sum()) < 500:
+        return None
+    k = max(1, max(h, w) // 96)
+
+    def down(a):
+        n, m = a.shape[0] // k * k, a.shape[1] // k * k
+        return a[:n, :m].reshape(n // k, k, m // k, k, *a.shape[2:]).mean(axis=(1, 3))
+    gs, gt = down(frame.mean(axis=2)), down(tpl.mean(axis=2))
+    gm = down(opaque.astype(np.float64)) > 0.5
+    th, tw = gt.shape
+    if gs.shape[0] < th or gs.shape[1] < tw or not gm.any():
+        return None
+    best = None
+    for y in range(gs.shape[0] - th + 1):
+        win = np.lib.stride_tricks.sliding_window_view(gs[y:y + th], tw, axis=1)            # (th, nx, tw)
+        d = (np.abs(win.transpose(1, 0, 2) - gt[None]) * gm[None]).sum(axis=(1, 2))         # по каждому x
+        x = int(d.argmin())
+        if best is None or d[x] < best[0]:
+            best = (float(d[x]), x, y)
+    ys, xs = np.nonzero(opaque)
+    sel = slice(None, None, max(1, len(ys) // _SAMPLE))
+    ys, xs = ys[sel], xs[sel]
+    ref = tpl[ys, xs, :]
+    out = None
+    for dy in range(-k - 1, k + 2):
+        for dx in range(-k - 1, k + 2):
+            y0, x0 = best[2] * k + dy, best[1] * k + dx
+            if y0 < 0 or x0 < 0 or y0 + h > H or x0 + w > W:
+                continue
+            e = float(np.abs(frame[y0 + ys, x0 + xs, :] - ref).mean())
+            if out is None or e < out[2]:
+                out = (x0, y0, e)
+    return out
+
+
+def same_as_cutout(data: bytes, cut_path: str, tol: float = PIXEL_TOL) -> tuple[bool, str]:
+    """Та же ли картинка, из которой сделана готовая вырезка `cut_path` (PNG RGBA, обрезана по предмету, пиксели предмета = пикселям фото)?
+    Ищем вырезку в новом кадре и сверяем яркость на непрозрачных пикселях. Другой размер кадра / вырезка не найдена — (False, причина)."""
+    import numpy as np
+    from PIL import Image
+    try:
+        cut = np.asarray(Image.open(cut_path).convert('RGBA'))
+    except (OSError, ValueError):
+        return False, 'нет вырезки-эталона'
+    frame = np.asarray(_img(data), dtype=np.float64)
+    hit = _locate(frame, cut[:, :, :3].astype(np.float64), cut[:, :, 3] > 200)
+    if hit is None:
+        return False, 'вырезка в кадре не найдена (другой размер кадра)'
+    return (hit[2] <= tol), f'пиксели вырезки: разница {hit[2]:.1f}/{tol:g}'
+
+
+def unchanged(data: bytes, sha: str | None, cut_dir: str | None = None, cache: dict | None = None) -> tuple[bool, str]:
+    """Байты `data` ≠ хешу `sha`, но фото то же? Эталоны по порядку: готовая вырезка `<cut_dir>/<sha>.png` (пиксели) → хеши кэша по `sha` (форма+цвет).
+    Нет ни того ни другого — (False, 'нет эталона'): «не знаю» = как раньше (фото считается сменившимся)."""
+    if sha and cut_dir:
+        p = os.path.join(cut_dir, sha + '.png')
+        if os.path.exists(p):
+            return same_as_cutout(data, p)
+    ref = get(load_cache() if cache is None else cache, sha)
+    if ref is None:
+        return False, 'нет эталона'
+    return same_picture(ref, hashes(data))
+
+
+def same_by_sha(cache: dict, a: str | None, b: str | None) -> bool:
+    """Два sha — одна картинка по хешам кэша (для ворот, где байтов нет, только два хеша из базы)? Нет хеша у любого — False."""
+    return same_picture(get(cache, a), get(cache, b))[0]
+
+
 # ------------------------------------------------------------------ досчёт кэша (CLI)
 def _fill(limit: int, dry: bool) -> int:
     import photo_hash as PH

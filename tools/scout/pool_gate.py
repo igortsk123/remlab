@@ -33,15 +33,17 @@ PHOTO_BAD_VERDICTS = ('collage', 'bad_cutout', 'tiny_object', 'photo_too_small')
 PHOTO_WAIT_MASK = ('net_hesha', 'net_maski')                                       # «ждёт маску»: нет хеша текущего фото / нет оценки маски — отдельная строка отчёта, платного нет
 
 
-def photo_hold_reason(key_sha, cur_sha, assessed, verdict, frame_wh, min_frame=None):
+def photo_hold_reason(key_sha, cur_sha, assessed, verdict, frame_wh, min_frame=None, same_pic=None):
     """Причина, по которой задание НЕ уходит в новую генерацию, или None (пускаем). Чистая функция: тот же вход — тот же ответ, базы нет.
     key_sha — хеш фото в ключе задания/спросе; cur_sha — хеш фото в карточке (`product_photo_current`); assessed — есть ли оценка маски на cur_sha;
     verdict — её вердикт; frame_wh — (ширина, высота) кадра из метрик оценки; min_frame — порог короткой стороны кадра (None — не проверять).
     Порядок: хеш → маска → вердикт → кадр; первая сработавшая причина — главная."""
     if not cur_sha:
         return 'net_hesha'                       # хеша текущего фото в карточке нет — сравнить не с чем, оценки нет
-    if key_sha and key_sha != cur_sha:
+    if key_sha and key_sha != cur_sha and not (same_pic and same_pic(key_sha, cur_sha)):
         return 'hesh_ne_tot'                     # задание/спрос по ДРУГОМУ фото, чем в карточке сейчас — устарело
+    # same_pic(a, b) → bool (Z450): байты разные, а картинка та же (divan.ru CDN пережимает на лету — у 61 % ссылок байты плавают, замен 0) — не «устарело».
+    # Нет хеша картинки у любой стороны — False (закрыто, как до правила); None — прежнее поведение (сравнение только sha).
     if not assessed:
         return 'net_maski'                       # маска для текущего фото не считалась — «ждёт маску»
     if verdict in PHOTO_BAD_VERDICTS:

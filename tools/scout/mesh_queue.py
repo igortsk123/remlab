@@ -497,6 +497,9 @@ def photo_hold(items: dict, chunk: int = 400) -> dict:
     if not items:
         return {}
     min_frame = MP.load_rules().get('min_cut_side_px')
+    import photo_same as PSM          # Z450: байты ≠ ещё не «фото сменилось» — спрашиваем «та же картинка?» по хешам кэша (нет хеша → как раньше, держим)
+    cache = PSM.load_cache()
+    same_pic = lambda a, b: PSM.same_by_sha(cache, a, b)   # noqa: E731
     held, skus = {}, sorted(items)
     for i in range(0, len(skus), chunk):
         part = skus[i:i + chunk]
@@ -512,7 +515,7 @@ def photo_hold(items: dict, chunk: int = 400) -> dict:
         for s in part:
             r = got.get(s)
             key = items[s] if items[s] is not None else (r[6] if r else '')    # None — хеш из спроса (планировщик), строка — хеш из ключа задания (выдача)
-            why = PG.photo_hold_reason(key, r[1] if r else '', bool(r and r[2] == '1'), r[3] if r else '', (r[4], r[5]) if r else None, min_frame)
+            why = PG.photo_hold_reason(key, r[1] if r else '', bool(r and r[2] == '1'), r[3] if r else '', (r[4], r[5]) if r else None, min_frame, same_pic)
             if why:
                 held[s] = why
         if k1_blocks_hunyuan():       # Z203 ч.10: сбой запроса — исключение (как у ворот фото): деньги важнее простоя
