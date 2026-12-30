@@ -71,6 +71,10 @@ describe("блок «Ключ»", () => {
     expect(input).toMatch(/autoComplete="off"/i);
     expect(input).toContain("text-security");                               // маска точками средствами вида, а не типом поля
     expect(input).not.toMatch(/\sname="/);
+    expect(input).toMatch(/spellcheck="false"/i);                              // правка 3: не подчёркивать и не «исправлять» ключ
+    const src = read("components/lk/api-konsol/KlyuchPole.tsx");             // autocapitalize/autocorrect Input к полю не пропускает — ставим на поле сами
+    expect(src).toMatch(/setAttribute\("autocapitalize", "off"\)/);
+    expect(src).toMatch(/setAttribute\("autocorrect", "off"\)/);
     const kem = /data-testid="proverka-klyuch-kem">([^<]*)</.exec(h)?.[1] ?? "";
     expect(kem).toContain("rl_test_AbCd…");
     expect(kem).not.toContain("EfGhIjKl");

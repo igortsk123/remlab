@@ -20,6 +20,7 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
   const [pasted, setPasted] = useState(false);
   const [shown, setShown] = useState(false);
   const last = useRef(Date.now());
+  const ryad = useRef<HTMLDivElement>(null);
   const clear = useRef(onChange);
   clear.current = onChange;
 
@@ -41,6 +42,13 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
     };
   }, [value === ""]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Input не пропускает эти два признака к настоящему полю — ставим сами: без них телефон делает из «rl_» «Rl_» и «исправляет» ключ.
+  useEffect(() => {
+    const f = ryad.current?.querySelector("input");
+    f?.setAttribute("autocapitalize", "off");
+    f?.setAttribute("autocorrect", "off");
+  }, [source, ownKeyReady]);
+
   const st = keyState(value);
   const using = ownKeyReady && source === "own" && st === "ok"
     ? `Проверяем вашим ключом ${keyHint(value)}${companyName ? ` (компания «${companyName}»)` : ""}`
@@ -56,7 +64,7 @@ export function KlyuchPole({ source, onSource, value, onChange, ownKeyReady, com
       </RadioGroup>
       {source === "own" && ownKeyReady && (
         <div className="flex flex-col gap-2">
-          <div className="relative" data-testid="proverka-klyuch-ryad">
+          <div ref={ryad} className="relative" data-testid="proverka-klyuch-ryad">
             <Input aria-label="Ключ" size="md" type="text" autoComplete="off" value={value} isInvalid={st === "bad"} data-testid="proverka-klyuch-pole"
               spellCheck="false"
               inputClassName={`pr-44 ${shown ? "" : "[-webkit-text-security:disc]"}`}
