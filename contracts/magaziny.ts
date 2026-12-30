@@ -218,7 +218,7 @@ export type TovaryOtvet = z.infer<typeof tovaryOtvet>;
 
 export const tovarKarta = tovar.extend({
   /** Кто и когда отметил товар («проверен» или «брак»); `null` — отметки нет. */
-  proverka: z.object({ kto: z.string(), kogda: z.string() }).nullable(),
+  proverka: z.object({ kto: z.string(), kogda: z.string(), /** «Что не так» владельца к «Брак» (≤300, без разметки); только при браке/замене, после «Не брак» — `null`. */ brak_comment: z.string().max(300).nullable().optional() }).nullable(),
   /** Тип товара (роль): «диван», «шкаф»… */
   tip: z.string().nullable(),
   /** Габариты, см; `null` — снимок c3 пока не отдаёт (экран: «нет данных»). */

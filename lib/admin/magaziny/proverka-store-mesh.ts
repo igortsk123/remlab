@@ -6,13 +6,13 @@
 // Ключ товара: `sku = <mid>:<eid>` (`mesh_audit_items.sku`), id модели в Каталоге — `<mid>_<eid>`. Итог — `marks.ownerStatus` (единственный источник).
 // Защита «модель обновилась» (a8 п.1): экран присылает `gk` — ключ модели, которую он показал; с базой он сверяется в момент клика, расхождение — 409 `stale`, записи нет.
 
-import { eq, like } from "drizzle-orm";
+import { desc, eq, inArray, like } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { meshAuditItems } from "@/db/schema";
+import { meshAuditDecisions, meshAuditItems } from "@/db/schema";
 import { ownerStatus, type Press } from "@/lib/mesh-audit/marks";
 import { pressMark } from "@/lib/mesh-audit/repo-marks";
 import type { Itog } from "@/contracts/magaziny";
-import type { OtmetkaIskhod, ProverkaStore, ProverkaZapis } from "./proverka";
+import { prichinaBraka, type OtmetkaIskhod, type ProverkaStore, type ProverkaZapis } from "./proverka";
 
 export const skuOf = (mid: number, eid: string): string => `${mid}:${eid}`;
 const REVIEWER_MAX = 40;   // mesh_audit_marks_reviewer_len
@@ -51,10 +51,16 @@ export const meshStore: ProverkaStore = {
   async chitat(mid: number): Promise<Map<string, ProverkaZapis> | null> {
     const rows = await db().select().from(meshAuditItems).where(like(meshAuditItems.sku, `${mid}:%`));
     const out = new Map<string, ProverkaZapis>();
+    // причина брака («Что не так») лежит в журнале решений, не в карточке: одним запросом на весь магазин и только для тех, у кого сейчас брак/замена
+    const brakIds = rows.filter((i) => ["brak", "zamena"].includes(itogOf(i))).map((i) => i.id);
+    const zhurnal = brakIds.length
+      ? await db().select({ itemId: meshAuditDecisions.itemId, generationKey: meshAuditDecisions.generationKey, comment: meshAuditDecisions.comment }).from(meshAuditDecisions).where(inArray(meshAuditDecisions.itemId, brakIds)).orderBy(desc(meshAuditDecisions.id))
+      : [];
     for (const i of rows) {
       const itog = itogOf(i);
       const status = itog === "ozhidaet" ? "ozhidaet" : itog === "brak" || itog === "zamena" ? "brak" : "proveren";
-      out.set(`${mid}_${i.sku.slice(`${mid}:`.length)}`, { status, kto: i.markBy ?? "owner", kogda: kogdaOf(i), itog, gk: i.generationKey });
+      const comment = prichinaBraka(itog, i.generationKey, zhurnal.filter((z) => z.itemId === i.id));
+      out.set(`${mid}_${i.sku.slice(`${mid}:`.length)}`, { status, kto: i.markBy ?? "owner", kogda: kogdaOf(i), itog, gk: i.generationKey, comment });
     }
     return out;
   },

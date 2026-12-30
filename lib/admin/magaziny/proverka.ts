@@ -7,7 +7,8 @@ import type { Itog, Sostoyanie, StatusProverki } from "@/contracts/magaziny";
 /** Что владелец отметил: принял, брак или ещё ничего (`ozhidaet` — товар в приёмке есть, отметки нет). */
 export type Otmetka = "proveren" | "brak";
 /** Запись по товару: `status` — для трёх статусов списка, `itog` — точный итог из пяти (Z177-n99), `gk` — ключ модели, которую видит экран. */
-export type ProverkaZapis = { status: Otmetka | "ozhidaet"; kto: string; kogda: string; itog?: Itog; gk?: string };
+/** `comment` — «Что не так» владельца к «Брак» (последнее непустое по этой модели; только при браке/замене), уже без разметки, ≤300. */
+export type ProverkaZapis = { status: Otmetka | "ozhidaet"; kto: string; kogda: string; itog?: Itog; gk?: string; comment?: string | null };
 
 /** Исход записи: `ok` — применено (или уже так и было, `povtor`); иначе код отказа и HTTP для ручки (коды — `otmetkaOshibkaKod`). */
 export type OtmetkaIskhod =
@@ -61,4 +62,18 @@ export function ochistitKomment(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const t = raw.replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, KOMMENT_MAX).trim();
   return t === "" ? undefined : t;
+}
+
+/**
+ * Причина брака для карточки (Z177-n59р): последнее НЕПУСТОЕ «Что не так» из журнала решений ЭТОЙ модели (`gk`). Журнал — новыми сверху.
+ * Только при итоге «брак»/«замена»: после «Не брак» и при приёмке без причины — `null`. Разметка снимается и на чтении (запись её уже чистит).
+ */
+export function prichinaBraka(itog: Itog | undefined, gk: string | undefined, resheniya: readonly { generationKey: string; comment: string | null }[]): string | null {
+  if (itog !== "brak" && itog !== "zamena") return null;
+  for (const r of resheniya) {
+    if (r.generationKey !== gk) continue;
+    const t = ochistitKomment(r.comment);
+    if (t) return t;
+  }
+  return null;
 }

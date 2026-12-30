@@ -246,7 +246,7 @@ export function mapKarta(t: SnimokTovar, fidDomain: string, now?: number, porog:
     gabarity: null,   // снимок размеров не отдаёт (c3 § 5.3)
     stili: stiliOf(t, porog),
     stil: STIL_KEY[(t.stil ?? "").toLocaleLowerCase("ru")] ?? null,
-    proverka: zap && zap.status !== "ozhidaet" ? { kto: zap.kto, kogda: zap.kogda } : null,
+    proverka: zap && zap.status !== "ozhidaet" ? { kto: zap.kto, kogda: zap.kogda, brak_comment: zap.status === "brak" ? zap.comment ?? null : null } : null,
     nalichie_svedeniya: { osnovanie: t.proverka ? "kartochka" : t.nalichie === "unknown" ? "net" : "fid", provereno_kogda: toIso(t.proverka), fid_videl_kogda: toIso(t.videli) },
     status_kataloga: STATUS_KATALOGA.has(t.status) ? (t.status as TovarKarta["status_kataloga"]) : "active",
     fid_domain: fidDomain,

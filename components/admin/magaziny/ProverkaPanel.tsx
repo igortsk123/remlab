@@ -17,8 +17,8 @@ type Act = Deystvie;
 type Msg = { kind: "ok"; text: string } | { kind: "err"; text: string } | null;
 
 /** Чистая часть (без состояния) — проверяется тестом: плашка, кнопки по роли, вопрос подтверждения, сообщение. */
-export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, comment = "", onComment, onAsk, onYes, onNo }: {
-  status: StatusProverki | null; itog?: Itog | null; /** Ключ модели из карточки: без него отметить нельзя — кнопок нет. */ gk?: string | null; rol: Rol; ask: Act | null; msg: Msg; busy: boolean; /** Текст «Что не так» (только в окне «Брак»). */ comment?: string; onComment?: (t: string) => void; onAsk: (a: Act) => void; onYes: () => void; onNo: () => void;
+export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, comment = "", prichina = null, onComment, onAsk, onYes, onNo }: {
+  status: StatusProverki | null; itog?: Itog | null; /** Ключ модели из карточки: без него отметить нельзя — кнопок нет. */ gk?: string | null; rol: Rol; ask: Act | null; msg: Msg; busy: boolean; /** Текст «Что не так» (только в окне «Брак»). */ comment?: string; /** Причина брака, уже сохранённая (≤300): «Брак: …» под плашкой, только при браке/замене. */ prichina?: string | null; onComment?: (t: string) => void; onAsk: (a: Act) => void; onYes: () => void; onNo: () => void;
 }) {
   const v = itog ?? itogOfStatus(status);
   const knopki = v && rol === "vladelec" && gk ? ITOG_KNOPKI[v] : [];
@@ -29,6 +29,7 @@ export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, com
         <span className="text-sm text-tertiary">Проверка</span>
         <StatusPlashka status={status} itog={itog} />
       </div>
+      {prichina && (v === "brak" || v === "zamena") && <p className="text-sm text-secondary" data-testid="prichina-braka">{`Брак: ${prichina}`}</p>}
       {knopki.length > 0 && !ask && (
         <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="knopki-vladelca">
           {knopki.map((a) => <Button key={a} size="md" color={a === "brak" ? "secondary-destructive" : "secondary"} isDisabled={busy} onPress={() => onAsk(a)}>{KNOPKA_LABEL[a]}</Button>)}
@@ -83,7 +84,7 @@ export async function otmetit(api: Api, mid: number, id: string, d: Deystvie, gk
   }
 }
 
-export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = null, gk: initialGk = null, rol = "sotrudnik", api = realApi }: { mid: number; id: string; status: StatusProverki | null; itog?: Itog | null; gk?: string | null; rol?: Rol; api?: Api }) {
+export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = null, gk: initialGk = null, prichina: initialPrichina = null, rol = "sotrudnik", api = realApi }: { mid: number; id: string; status: StatusProverki | null; itog?: Itog | null; gk?: string | null; /** Причина брака из карточки (`proverka.brak_comment`). */ prichina?: string | null; rol?: Rol; api?: Api }) {
   const [status, setStatus] = useState<StatusProverki | null>(initial);
   const [itog, setItog] = useState<Itog | null>(initialItog);
   const [gk, setGk] = useState<string | null>(initialGk);
@@ -91,6 +92,7 @@ export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = nu
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState("");
+  const [prichina, setPrichina] = useState<string | null>(initialPrichina);
 
   const send = async (d: Deystvie) => {
     if (!gk) return;
@@ -100,6 +102,8 @@ export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = nu
     setItog(r.itog);
     setGk(r.gk);
     setMsg(r.msg);
+    // отметка прошла: «Брак» с причиной — показываем её сразу (повтор «Брак» сервер не перезаписывает — остаётся прежняя); любая другая отметка причину снимает
+    if (r.msg?.kind === "ok") setPrichina(d === "brak" ? (itog === "brak" || itog === "zamena" ? prichina : kommentarOf(comment) ?? null) : null);
     setBusy(false);
     setAsk(null);
     setComment("");
@@ -107,7 +111,7 @@ export function ProverkaPanel({ mid, id, status: initial, itog: initialItog = nu
 
   return (
     <ProverkaView
-      status={status} itog={itog} gk={gk} rol={rol} ask={ask} msg={msg} busy={busy} comment={comment} onComment={setComment}
+      status={status} itog={itog} gk={gk} rol={rol} ask={ask} msg={msg} busy={busy} comment={comment} prichina={prichina} onComment={setComment}
       onAsk={(a) => { setMsg(null); setComment(""); setAsk(a); }}
       onNo={() => { setAsk(null); setComment(""); }}
       onYes={() => { if (ask) void send(ask); }}
