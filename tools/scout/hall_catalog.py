@@ -101,7 +101,7 @@ def dims_of(o: dict, role: str, R: dict) -> dict:
         from dim_resolver import resolve
         import dim_passport as DP
         drole = R['dims_as'].get(role, role)
-        got, _ev, _src = resolve(o['mid'], o['name'], o['params'], drole, passport=DP.passport_for(o['mid'], o['eid'], drole, o['params']))
+        got, _ev, _src = resolve(o['mid'], o['name'], o['params'], drole, passport=DP.passport_of(o, drole))
         out.update(flat_dims(o, cfg, R.get('dims_sane', {}).get(role), got) or {})
     kit = kit_of(o, role, R)
     if kit:

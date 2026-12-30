@@ -351,8 +351,8 @@ def assign(o: dict, catrole: dict, known: set) -> dict:
         drole = 'тумба' if o['mid'] in category_map.HOFF_SHOPS and role == 'тумба под раковину' else role
         # паспорт модели — только если включённое правило парсера может сработать (иначе None, база не читается; Z326)
         import dim_passport as _DP
-        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], drole, desc=o.get('desc_full'),
-                                      passport=_DP.passport_for(o['mid'], o['eid'], drole, o['params']))
+        pasp = _DP.passport_of(o, drole)       # карточка без eid → {} (fail-closed), не KeyError (Z358)
+        dims, ev, dsrc = resolve_dims(o['mid'], o['name'], o['params'], drole, desc=o.get('desc_full'), passport=pasp)
         # ГЛУБИНА С ЧЕРТЕЖА (conv-15): диваны mnogomebeli/divanboss без глубины в карточке — принятая `drawing_dims` d из
         # кэша, без сети; только при сверенном sha чертежа, карточка главнее. Нет кэша — как раньше
         dims, ev, dsrc = _drawing_overlay(o, role, dims, ev, dsrc)

@@ -242,6 +242,33 @@ def test_passport_for_vykl_ne_chitaet_bazu():
         DP.set_source(None)
 
 
+def test_karta_bez_eid_ne_padaet_i_pasport_ne_vklyuchaet():
+    """Z358: карточка без `eid` (самопроверки, ручные карточки) — не KeyError. Правила выкл → None; вкл → `{}` (fail-closed: значение правила не принято),
+    база не читается; боевой путь (eid есть) не меняется."""
+    import room_catalog as RC
+    import hall_catalog as HC
+    o = {'mid': MID, 'name': NAME, 'params': PARAMS}                       # eid нет
+    R = {'dims_as': {}, 'bed_roles': (), 'dims_flat': {'стул': {}}}
+    boom = lambda: (_ for _ in ()).throw(AssertionError('база прочитана для карточки без eid'))  # noqa: E731
+    DP.set_source(boom)
+    try:
+        DR._PARSER_RULES = None
+        assert DP.passport_of(o, 'стул') is None                          # правила выкл
+        assert RC.dims_of(o, 'стул', R)['w'] is None
+        with _Switch(True):
+            DP.set_source(boom)
+            assert DP.passport_of(o, 'стул') == {}                         # вкл, паспорта нет → не принимать
+            assert DP.passport_for(MID, None, 'стул', PARAMS) == {} and DP.passport_for(MID, '', 'стул', PARAMS) == {}
+            assert RC.dims_of(o, 'стул', R)['w'] is None                   # ось w из ширины габаритной не принята без паспорта
+            assert HC.dims_of(o, 'стул', R)['w'] is None
+            DP.set_source(lambda: {(MID, 'x'): {'w': 50.0}})
+            assert DP.passport_of(dict(o, eid='x'), 'стул') == {'w': 50.0}  # с eid — как раньше
+            assert RC.dims_of(dict(o, eid='x'), 'стул', R)['w'] == 50.0
+    finally:
+        DP.set_source(None)
+        DR._PARSER_RULES = None
+
+
 def test_copied_d_ne_zavisit_ot_pravil():
     import room_bindings as RB
     pol = RB.policy()
