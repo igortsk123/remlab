@@ -233,6 +233,14 @@ def test_ssh_с_живой_удалённой_командой():
     assert verd((a, STAR, 0.0), ud=UD)[0] == 'zhiv'
 
 
+def test_ssh_на_другой_хост_по_ps_pakardev_не_решаем():
+    """Команды нет в ps pakardev, но ssh идёт на cpu1 — ps pakardev тут ни при чём."""
+    a = "ssh -i /h/.ssh/k remlab@10.0.0.1 bash -lc ./sborka.sh\\ --long"
+    assert verd((a, STAR, 0.0), ud=UD)[0] == 'neizvestno'
+    a2 = "ssh common@192.168.0.45 bash -lc ./sborka.sh\\ --long"
+    assert verd((a2, STAR, 0.0), ud=UD)[0] == 'neizvestno'
+
+
 def test_ssh_неизвестное_без_ps():
     assert verd(('ssh pakar@192.168.0.44 some-command', STAR, 0.0))[0] == 'neizvestno'
 

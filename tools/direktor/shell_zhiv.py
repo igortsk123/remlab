@@ -11,6 +11,7 @@ import re
 
 PORIG_MIN = 30           # лист моложе порога — не мёртв (недавно запущенное ещё может ждать)
 CPU_ZHIV = 1.0           # % CPU листа: грузит процессор — живой
+UDALENNYJ_HOST = '192.168.0.44'  # pakardev — машина, чей ps передают в udalennye (r ходит туда); ssh на другие хосты (cpu1, algor) не решаем
 ZAPAS_TIMEOUT_S = 120    # ssh с `timeout N`: мёртв, если живёт дольше N + запас
 
 # Строка bash для цикла SNIPPET обхода (там $i — id окна tmux): потомки панели одной строкой на процесс «pid|ppid|etimes|pcpu|stat|args».
@@ -183,7 +184,7 @@ def _list(lst, cep, porog_s, ud):
             return 'zhiv', 'ssh-монитор tail -F/-f'
         if star and _KONEC_CAT.search(_nachalo_komandy(a).strip()):
             return 'mertv', 'ssh: последняя команда — cat без источника ввода (%d мин)' % (v // 60)
-        if star and ud is not None:
+        if star and ud is not None and re.search(r'@' + re.escape(UDALENNYJ_HOST) + r'\b', a):     # ps — только той машины, чей он
             r, pr = _udalennaya_zhiva(a, ud)
             if r:
                 return r, pr
