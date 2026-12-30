@@ -12,6 +12,7 @@ import raspredelenie_okon as R  # noqa: E402
 import vydacha_pula as VP  # noqa: E402
 
 T0 = 1_800_000_000
+OKNA50 = {str(n): 50 for n in range(1, 8)}
 MIN = 60
 
 
@@ -132,9 +133,9 @@ def test_ne_bolshe_PRIEMKA_ZA_KRUG(c, monkeypatch):
     monkeypatch.setattr(PZ, 'PRIEMKA_ZA_KRUG', 3)
     for i in range(7):
         sdana(c, f'Z{920 + i}', kto=f'a{i + 1}')
-    assert len(PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'})) == 3
-    assert len(PZ.priemka_zadachami(c, Q, T0 + 21 * MIN, vkl={'all'})) == 3
-    assert len(PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'})) == 1
+    assert len(PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)) == 3
+    assert len(PZ.priemka_zadachami(c, Q, T0 + 21 * MIN, vkl={'all'}, okna=OKNA50)) == 3
+    assert len(PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'}, okna=OKNA50)) == 1
 
 
 def test_staruyu_sdachu_starshe_48_chasov_ne_trogaet(c):
@@ -152,7 +153,7 @@ def test_suho_nichego_ne_pishet(c):
 def test_napravlenie_ne_vklyucheno_sukho(c):
     sdana(c, 'Z900', napr=3)
     rows = PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'4'})
-    assert 'не включено' in rows[0]['itog'] and nazv(c) == ['Z900']
+    assert len(rows) == 1 and rows[0]['itog'].startswith('сухо: направления не включены') and 'новых приёмок 1' in rows[0]['itog'] and nazv(c) == ['Z900']
     assert PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl=set())[0]['itog'].startswith('сухо')
     assert nazv(c) == ['Z900']
 
@@ -304,10 +305,313 @@ def test_suho_obertka_otkryvaet_ochered_tolko_na_chtenie(c, monkeypatch):
 def test_obhod_vyzyvaet_modul_priemki():
     import inspect
     src = inspect.getsource(O)
-    assert 'priemka_obhoda(teper)' in src and 'priemka_obhoda(teper, suho=True)' in src
+    assert 'priemka_obhoda(teper, okna=okna_priemki(stroki, ved))' in src and 'priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved))' in src
     assert O.modul_priemki() is PZ
 
 
 def test_modul_ne_pishet_v_zhivye_puti():
     src = open(PZ.__file__, encoding='utf-8').read()
     assert 'ochered-rabochih.sqlite' not in src and '.local/state' not in src
+
+
+# --- s3b: предел готовых приёмок на направление ---------------------------------------------------------------------------------------------
+
+def gotovye_priemki(c, napr=None):
+    return sorted(r['z'] for r in c.execute("SELECT z, napr FROM zadachi WHERE sost IN ('gotova','vozvrashchena')") if r['z'].endswith('-priemka') and (napr is None or r['napr'] == napr))
+
+
+@pytest.mark.parametrize('okna,ozhid', [({'3': 4}, 8), ({'3': 1}, 2), ({'3': 0}, 2), ({}, 2), (None, 2), ({'4': 9}, 2), ({'3': 20}, 40)])
+def test_predel_okna_na_dva_no_ne_menshe_dvuh(okna, ozhid):
+    assert PZ.predel(3, okna) == ozhid
+
+
+def test_okna_po_napravleniyam_ne_schitaet_vedushchih_i_bez_napravleniya():
+    stroki = [dict(mashina='algor', okno='work:remlab-a1', napravlenie='3'), dict(mashina='algor', okno='work:remlab-a2', napravlenie='3'),
+              dict(mashina='router', okno='рабочие:r13', napravlenie='1'), dict(mashina='router', okno='рабочие:r14', napravlenie='1'),
+              dict(mashina='algor', okno='work:remlab-a9', napravlenie=None), dict(mashina='algor', okno='work:remlab-a8', napravlenie='')]
+    assert PZ.okna_po_napravleniyam(stroki, {'1': ('router', 'рабочие:r13')}) == {'3': 2, '1': 1}
+    assert PZ.okna_po_napravleniyam(None, None) == {}
+
+
+def test_predel_ne_bolshe_gotovyh_na_napravlenii(c):
+    for i in range(6):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})      # 1 окно × 2 = 2
+    assert gotovye_priemki(c, 3) == ['Z980-priemka', 'Z981-priemka']      # старейшие сдачи — первыми
+    assert sum(1 for r in rows if r['itog'].startswith('ждёт: у направления 3 уже 2 готовых приёмок (предел 2')) == 4
+    PZ.priemka_zadachami(c, Q, T0 + 31 * MIN, vkl={'all'}, okna={'3': 1})
+    assert len(gotovye_priemki(c, 3)) == 2      # повторный круг лишнего не создаёт
+    Q.vzyat_z(c, 'a9', 'Z980-priemka', teper=T0 + 32 * MIN)      # окно взяло — готовых стало меньше
+    PZ.priemka_zadachami(c, Q, T0 + 33 * MIN, vkl={'all'}, okna={'3': 1})
+    assert gotovye_priemki(c, 3) == ['Z981-priemka', 'Z982-priemka']
+
+
+def test_predel_bolshe_okon_bolshe_priemok(c):
+    for i in range(6):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 2})      # 4
+    assert len(gotovye_priemki(c, 3)) == 4
+
+
+def test_predel_bez_dannyh_ob_oknah_dva(c):
+    for i in range(5):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'})
+    assert len(gotovye_priemki(c, 3)) == 2
+
+
+def test_predel_u_kazhdogo_napravleniya_svoj(c):
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    for i in range(4):
+        sdana(c, f'Z99{i}', kto=f'b{i + 1}', napr=4, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1, '4': 2})
+    assert (len(gotovye_priemki(c, 3)), len(gotovye_priemki(c, 4))) == (2, 4)
+
+
+def test_predel_vzyatye_ne_schitayutsya(c):
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
+    Q.vzyat_z(c, 'a9', 'Z980-priemka', teper=T0 + 31 * MIN)
+    Q.vzyat_z(c, 'a8', 'Z981-priemka', teper=T0 + 31 * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 32 * MIN, vkl={'all'}, okna={'3': 1})
+    assert gotovye_priemki(c, 3) == ['Z982-priemka', 'Z983-priemka']
+
+
+def test_predel_v_suho_pokazyvaet_to_zhe_i_ne_pishet(c):
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, suho=True, okna={'3': 1})
+    assert sum(1 for r in rows if r['itog'].startswith('сухо: создал бы')) == 2 and sum(1 for r in rows if r['itog'].startswith('ждёт')) == 2
+    assert gotovye_priemki(c) == []
+
+
+def test_predel_ne_vklyuchennoe_napravlenie_ne_pishet(c):
+    for i in range(3):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'4'}, okna={'3': 1})
+    assert gotovye_priemki(c) == []
+
+
+# --- s3b: автоснятие ненужных готовых приёмок -----------------------------------------------------------------------------------------------
+
+def _s_priemkoj(c, z='Z900', kto='a5', napr=3):
+    sdana(c, z, kto=kto, napr=napr)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q._zadacha(c, z + '-priemka')['sost'] == 'gotova'
+
+
+def test_snyatie_esli_ishodnaya_prinyata(c):
+    _s_priemkoj(c)
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 21 * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'}, okna=OKNA50)
+    assert [r['itog'] for r in rows] == ['снята Z900-priemka (исходная Z900 уже «prinyata»)']
+    assert Q._zadacha(c, 'Z900-priemka')['sost'] == 'snyata'
+    ev = c.execute("SELECT kto, tekst FROM sobytiya WHERE z='Z900-priemka' AND dejstvie='snyata'").fetchone()
+    assert ev['kto'] == PZ.KTO and 'не нужна' in ev['tekst']
+    assert PZ.priemka_zadachami(c, Q, T0 + 23 * MIN, vkl={'all'}, okna=OKNA50) == []      # второй раз — нечего
+
+
+def test_snyatie_esli_ishodnaya_vozvrashchena(c):
+    _s_priemkoj(c)
+    Q.vernut(c, 'Z900', 'r13', 'правь', teper=T0 + 21 * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q._zadacha(c, 'Z900-priemka')['sost'] == 'snyata'
+
+
+def test_snyatie_esli_ishodnaya_snyata(c):
+    Q.dobavit(c, 'Z901', 3, teper=T0)
+    Q.dobavit(c, 'Z901-priemka', 3, kto='obhod', teper=T0)      # приёмка есть, исходную потом сняли (она ещё gotova → snyat)
+    Q.snyat(c, 'Z901', 'dir', 'ложная', teper=T0 + MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 5 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q._zadacha(c, 'Z901-priemka')['sost'] == 'snyata'
+
+
+def test_ne_snimaet_priemku_zhdushchey_sdachi(c):
+    _s_priemkoj(c)
+    assert PZ.ustarevshie(c, Q) == []
+    PZ.priemka_zadachami(c, Q, T0 + 25 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q._zadacha(c, 'Z900-priemka')['sost'] == 'gotova'
+
+
+def test_ne_snimaet_vzyatuyu_priemku(c):
+    _s_priemkoj(c)
+    Q.vzyat_z(c, 'a6', 'Z900-priemka', teper=T0 + 21 * MIN)
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 22 * MIN)
+    assert PZ.priemka_zadachami(c, Q, T0 + 23 * MIN, vkl={'all'}, okna=OKNA50) == []
+    assert Q._zadacha(c, 'Z900-priemka')['sost'] == 'vzyata'
+
+
+def test_snimaet_staruyu_priemku_esli_est_novaya_s_bolshim_nomerom(c):
+    _s_priemkoj(c)      # Z900-priemka осталась готовой, а исходную вернули и сдали заново → создана -priemka2
+    Q.vernut(c, 'Z900', 'r13', 'правь', teper=T0 + 21 * MIN)
+    Q.vzyat_z(c, 'a5', 'Z900', teper=T0 + 22 * MIN)
+    Q.sdat(c, 'Z900', 'a5', 'SHA 2', teper=T0 + 30 * MIN)
+    assert [x[0] for x in PZ.ustarevshie(c, Q)] == []      # исходная снова «на приёмке», новой с большим номером ещё нет
+    PZ.priemka_zadachami(c, Q, T0 + 50 * MIN, vkl={'all'}, okna=OKNA50)      # круг 1: создана -priemka2
+    assert Q._zadacha(c, 'Z900-priemka2')['sost'] == 'gotova' and Q._zadacha(c, 'Z900-priemka')['sost'] == 'gotova'
+    PZ.priemka_zadachami(c, Q, T0 + 55 * MIN, vkl={'all'}, okna=OKNA50)      # круг 2: старая лишняя снята
+    assert Q._zadacha(c, 'Z900-priemka2')['sost'] == 'gotova' and Q._zadacha(c, 'Z900-priemka')['sost'] == 'snyata'
+
+
+def test_snyatie_suho_ne_pishet(c):
+    _s_priemkoj(c)
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 21 * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'}, suho=True, okna=OKNA50)
+    assert rows[0]['itog'].startswith('сухо: снял бы Z900-priemka')
+    assert Q._zadacha(c, 'Z900-priemka')['sost'] == 'gotova'
+
+
+def test_snyatie_ne_vklyuchennoe_napravlenie_ne_pishet(c):
+    _s_priemkoj(c, napr=3)
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 21 * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'4'}, okna=OKNA50)
+    assert len(rows) == 1 and 'снятий 1' in rows[0]['itog'] and Q._zadacha(c, 'Z900-priemka')['sost'] == 'gotova'
+
+
+def test_snyatie_osvobozhdaet_mesto_pod_predel(c):
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
+    assert gotovye_priemki(c) == ['Z980-priemka', 'Z981-priemka']
+    Q.prinyat(c, 'Z980', 'r13', teper=T0 + 31 * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 32 * MIN, vkl={'all'}, okna={'3': 1})
+    assert gotovye_priemki(c) == ['Z981-priemka', 'Z982-priemka']      # Z980-priemka снята, на её место — следующая
+
+
+def test_snyatie_v_suho_osvobozhdaet_mesto_v_predele_tolko_na_pokaz(c):
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
+    Q.prinyat(c, 'Z980', 'r13', teper=T0 + 31 * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 32 * MIN, vkl={'all'}, suho=True, okna={'3': 1})
+    itogi = [r['itog'] for r in rows if r['itog'].startswith('сухо')]
+    assert len(itogi) == 2 and itogi[0].startswith('сухо: снял бы Z980-priemka') and itogi[1].startswith('сухо: создал бы Z982-priemka')
+    assert gotovye_priemki(c) == ['Z980-priemka', 'Z981-priemka']
+
+
+def test_okna_priemki_v_obhode_ne_roniaet_obhod(monkeypatch):
+    assert O.okna_priemki([dict(mashina='m', okno='o', napravlenie='3')], {}) == {'3': 1}
+    monkeypatch.setattr(PZ, 'okna_po_napravleniyam', lambda *a: (_ for _ in ()).throw(KeyError('x')))
+    assert O.okna_priemki([], {}) is None
+
+
+# --- s3b: дефекты чужого глаза c6 (Д1 квота после фильтра, Д2 автор из журнала, метка приёмки) --------------------------------------------
+
+def test_D1_nevklyuchyonnye_ne_edyat_kvotu_kruga(c, monkeypatch):
+    monkeypatch.setattr(PZ, 'PRIEMKA_ZA_KRUG', 3)
+    for i in range(5):
+        sdana(c, f'Z8{i}0', kto=f'b{i}', napr=4, t=T0 + i)
+    sdana(c, 'Z900', kto='a5', napr=3, t=T0 + 100)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'3'}, okna=OKNA50)
+    assert 'Z900-priemka' in nazv(c)
+    assert not any(z.endswith('-priemka') and z != 'Z900-priemka' for z in nazv(c))
+    ne_vkl = [r for r in rows if 'не включены' in r['itog']]
+    assert len(ne_vkl) == 1 and 'новых приёмок 5' in ne_vkl[0]['itog'] and ne_vkl[0]['napr'] == '4'
+    assert sum(1 for r in rows) == 2      # одна строка включённого + одна сводная, не по строке на задачу
+
+
+def test_D1_kvota_rezhet_tolko_vklyuchyonnye(c, monkeypatch):
+    monkeypatch.setattr(PZ, 'PRIEMKA_ZA_KRUG', 2)
+    for i in range(4):
+        sdana(c, f'Z7{i}0', kto=f'a{i}', napr=3, t=T0 + i)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'3'}, okna=OKNA50)
+    assert len(gotovye_priemki(c, 3)) == 2
+
+
+def test_D1_net_nevklyuchyonnyh_net_svodnoj_stroki(c):
+    sdana(c, 'Z900', napr=3)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'3'}, okna=OKNA50)
+    assert [r['itog'] for r in rows] == ['создана Z900-priemka']
+
+
+def test_D1_nevklyuchyonnye_snyatiya_tozhe_odnoj_strokoj(c):
+    for i in range(3):
+        sdana(c, f'Z9{i}0', kto=f'a{i}', napr=4)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    for i in range(3):
+        Q.prinyat(c, f'Z9{i}0', 'r13', teper=T0 + 21 * MIN)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'3'}, okna=OKNA50)
+    assert len(rows) == 1 and 'снятий 3' in rows[0]['itog']
+    assert all(Q._zadacha(c, f'Z9{i}0-priemka')['sost'] == 'gotova' for i in range(3))
+
+
+def test_D2_okno_sdavshee_ne_beryot_priemku_posle_vozvrata(c):
+    sdana(c, 'Z900', kto='a5', napr=3)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    Q.vernut(c, 'Z900', 'r13', 'правь', teper=T0 + 21 * MIN)
+    assert Q._zadacha(c, 'Z900')['ispolnitel'] is None      # поле стёрто — автор берётся из журнала
+    assert Q.avtor_priemki(c, 'Z900-priemka') == 'a5'
+    assert Q.vzyat_z(c, 'a5', 'Z900-priemka', teper=T0 + 22 * MIN) is None
+    assert Q.vzyat(c, 'a5', 3, teper=T0 + 22 * MIN)['z'] == 'Z900'      # свою возвращённую работу доделывать можно
+    assert Q.vzyat_z(c, 'a6', 'Z900-priemka', teper=T0 + 23 * MIN)['ispolnitel'] == 'a6'
+
+
+def test_D2_avtor_posle_osvobozhdeniya_i_novoj_sdachi_drugim_oknom(c):
+    sdana(c, 'Z900', kto='a5', napr=3)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    Q.vernut(c, 'Z900', 'r13', 'правь', teper=T0 + 21 * MIN)
+    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 22 * MIN)
+    Q.sdat(c, 'Z900', 'a6', 'SHA 2', teper=T0 + 40 * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q.avtor_priemki(c, 'Z900-priemka') == 'a5'      # старая приёмка — сдача a5
+    assert Q.avtor_priemki(c, 'Z900-priemka2') == 'a6'     # новая — сдача a6
+    assert Q.vzyat_z(c, 'a6', 'Z900-priemka2', teper=T0 + 61 * MIN) is None
+    assert Q.vzyat_z(c, 'a5', 'Z900-priemka2', teper=T0 + 61 * MIN)['ispolnitel'] == 'a5'
+
+
+def test_metka_obychnaya_zadacha_s_pohozhim_imenem_ne_priemka(c):
+    Q.dobavit(c, 'Z700', 3, teper=T0)
+    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0)      # человеческая задача, не от обхода
+    assert Q.eto_priemka(c, 'Z700-priemka') is False and Q.avtor_priemki(c, 'Z700-priemka') is None
+    sdana(c, 'Z701', kto='a5', napr=3)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    assert Q.eto_priemka(c, 'Z701-priemka') is True
+
+
+def test_metka_cheloveskaya_priemka_ne_snimaetsya_i_ne_schitaetsya(c):
+    sdana(c, 'Z700', kto='a5', napr=3)
+    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0 + MIN)
+    Q.prinyat(c, 'Z700', 'r13', teper=T0 + 2 * MIN)
+    assert PZ.ustarevshie(c, Q) == []
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
+    assert Q._zadacha(c, 'Z700-priemka')['sost'] == 'gotova'
+
+
+def test_metka_zadacha_s_imenem_priemka_sdannaya_poluchaet_svoyu_priemku(c):
+    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0 - 3600)      # человеческая, сдана → по ней приёмка «Z700-priemka-priemka»
+    Q.vzyat_z(c, 'a5', 'Z700-priemka', teper=T0 - 1800)
+    Q.sdat(c, 'Z700-priemka', 'a5', 'SHA', teper=T0)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
+    assert 'Z700-priemka-priemka' in nazv(c)
+
+
+def test_snyat_ne_udalsya_stroka_oshibki(c, monkeypatch):
+    _s_priemkoj(c)
+    Q.prinyat(c, 'Z900', 'r13', teper=T0 + 21 * MIN)
+
+    def plokho(*a, **k):
+        raise Q.OcheredError('занята')
+    monkeypatch.setattr(Q, 'snyat', plokho)
+    rows = PZ.priemka_zadachami(c, Q, T0 + 22 * MIN, vkl={'all'}, okna=OKNA50)
+    assert rows[0]['itog'] == 'не снята: занята' and Q._zadacha(c, 'Z900-priemka')['sost'] == 'gotova'
+
+
+def test_obertka_peredayot_okna_v_predel(c, mir):
+    (mir / 'napr.txt').write_text('3\n', encoding='utf-8')
+    for i in range(4):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i)
+    c.close()
+    rows, osh = PZ.priemka_obhoda(T0 + 30 * MIN, okna={'3': 1})
+    assert osh is None and sum(1 for r in rows if r['itog'].startswith('создана')) == 2
+    rows, osh = PZ.priemka_obhoda(T0 + 31 * MIN, okna={'3': 2})
+    assert osh is None and sum(1 for r in rows if r['itog'].startswith('создана')) == 2
+
+
+def test_predel_ne_schitaet_chelovecheskuyu_zadachu_s_imenem_priemka(c):
+    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0)      # готова, но не от обхода
+    for i in range(2):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i)
+    PZ.priemka_zadachami(c, Q, T0 + 30 * MIN, vkl={'all'}, okna={'3': 1})
+    assert [z for z in gotovye_priemki(c, 3) if z != 'Z700-priemka'] == ['Z980-priemka', 'Z981-priemka']

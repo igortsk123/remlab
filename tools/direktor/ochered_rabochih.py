@@ -151,11 +151,29 @@ def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
 PRIEMKA_RE = re.compile(r'-priemka\d*$')      # Z180-ochered-s3: «<Z>-priemka» — задача приёмки, её создаёт обход (priemka_zadachami.py)
 
 
-def avtor_priemki(c, z):
-    """Для задачи приёмки «<Z>-priemka[N]» — окно, СДАВШЕЕ <Z> (ему свою приёмку брать нельзя); для остальных и если исполнителя не видно — None."""
+KTO_PRIEMKI = 'obhod'      # автор события «dobavlena» у задач приёмки (их создаёт обход, priemka_zadachami.py); по нему, а не только по имени, приёмка отличается от обычной задачи
+
+
+def eto_priemka(c, z):
+    """Задача приёмки обхода: имя «<Z>-priemka[N]» И событие «dobavlena» от obhod (человеческая задача с похожим именем приёмкой не считается)."""
     if not PRIEMKA_RE.search(str(z)):
+        return False
+    return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND kto=? LIMIT 1", (str(z), KTO_PRIEMKI)).fetchone() is not None
+
+
+def avtor_priemki(c, z):
+    """Для задачи приёмки «<Z>-priemka[N]» — окно, СДАВШЕЕ <Z> (ему свою приёмку брать нельзя): последняя «sdana» основной задачи, случившаяся до создания приёмки (журнал не стирается:
+    после vernut/osvobodit поле ispolnitel пусто, а автор остаётся); нет такого события — последняя «sdana» вообще, потом ispolnitel. Для остальных задач и если автора не видно — None."""
+    if not eto_priemka(c, z):
         return None
-    r = c.execute('SELECT ispolnitel FROM zadachi WHERE z=?', (PRIEMKA_RE.sub('', str(z)),)).fetchone()
+    osn = PRIEMKA_RE.sub('', str(z))
+    zd = c.execute('SELECT sozd_t FROM zadachi WHERE z=?', (str(z),)).fetchone()
+    ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' AND t<=? ORDER BY id DESC LIMIT 1", (osn, int(zd['sozd_t']) if zd else 0)).fetchone()
+    if not ev:
+        ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (osn,)).fetchone()
+    if ev and ev['kto']:
+        return kto_norm(ev['kto'])
+    r = c.execute('SELECT ispolnitel FROM zadachi WHERE z=?', (osn,)).fetchone()
     return kto_norm(r['ispolnitel']) if r and r['ispolnitel'] else None
 
 
