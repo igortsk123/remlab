@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Сторож доступности тест-сайта (Z177-n83э, 30.12): открываются ли страницы стенда БЕЗ ключа и без входа.
+
+Каждый запуск (раз в 5 минут — обёрткой) делает GET по списку путей, редиректы НЕ проходит:
+  беда — 403, 404, 5xx, таймаут дольше 5 с или нет соединения; всё остальное (2xx, редирект на вход, 401) — открылось.
+В ХОД пишет только при СМЕНЕ состояния: «❗ СТЕНД НЕ ОТКРЫВАЕТСЯ: <путь> <код> <время>» или «✅ СТЕНД ОТКРЫЛСЯ».
+Состояние — JSON-файл рядом (набор «путь код» прошлого замера). Ключей, личных ссылок и cookie нет: голый GET.
+Тело ответа не читается и не печатается — только код и время.
+
+Запуск:  python3 tools/ops/stend_dostupnost.py --hod <hod.txt> --sostoyanie <state.json> [--baza URL] [--zhurnal <log>]
+Код возврата: 0 — всё открылось, 1 — беда, 2 — ошибка запуска.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import socket
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BAZA = "https://192.168.0.44:8443"
+PUTI = ("/", "/lk/vhod", "/lab/mesh-audit", "/api/health")
+TAJMAUT_S = 5.0
+KOMU = "c2, директору"
+
+
+class _BezRedirekta(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):      # редирект не проходим: «редирект на вход» — уже ответ
+        return None
+
+
+def zapros(url: str, tajmaut: float = TAJMAUT_S) -> tuple[str, float]:
+    """→ (код как строка: «200», «302», «403», «таймаут», «нет связи»; секунды). Самоподписанный сертификат стенда — без проверки."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    op = urllib.request.build_opener(_BezRedirekta(), urllib.request.HTTPSHandler(context=ctx))
+    t0 = time.monotonic()
+    try:
+        with op.open(urllib.request.Request(url, method="GET", headers={"User-Agent": "remlab-stend-dostupnost"}), timeout=tajmaut) as r:
+            kod = str(r.status)
+    except urllib.error.HTTPError as e:         # 3xx/4xx/5xx приходят сюда (редирект не пройден)
+        kod = str(e.code)
+    except (TimeoutError, socket.timeout):
+        kod = "таймаут"
+    except urllib.error.URLError as e:
+        kod = "таймаут" if isinstance(e.reason, (TimeoutError, socket.timeout)) else "нет связи"
+    except OSError:
+        kod = "нет связи"
+    dt = time.monotonic() - t0
+    if dt > tajmaut and kod not in ("таймаут", "нет связи"):
+        kod = "таймаут"
+    return kod, dt
+
+
+def beda(kod: str) -> bool:
+    """403, 404, 5xx, таймаут, нет связи — беда; 2xx, 3xx (редирект на вход), 401 — открылось."""
+    return kod in ("403", "404", "таймаут", "нет связи") or (kod.isdigit() and kod.startswith("5") and len(kod) == 3)
+
+
+def zamer(baza: str = BAZA, puti=PUTI, zapros_fn=zapros) -> list[tuple[str, str, float]]:
+    return [(p, *zapros_fn(baza.rstrip("/") + p)) for p in puti]
+
+
+def stroka(zam, prosh: list[str], vremya: str) -> tuple[str | None, list[str]]:
+    """→ (строка для ХОД или None, если состояние не сменилось; новое состояние — список «путь код» бед)."""
+    bedy = [f"{p} {k}" for p, k, _ in zam if beda(k)]
+    if bedy == prosh:
+        return None, bedy
+    if bedy:
+        return f"[{vremya}] a1 → {KOMU} · ❗ СТЕНД НЕ ОТКРЫВАЕТСЯ: {'; '.join(bedy)} {vremya} (без ключа, сторож Z177-n83э)", bedy
+    vse = ", ".join(f"{p} {k}" for p, k, _ in zam)
+    return f"[{vremya}] a1 → {KOMU} · ✅ СТЕНД ОТКРЫЛСЯ без ключа: {vse} {vremya} (сторож Z177-n83э)", bedy
+
+
+def main(argv=None, zapros_fn=zapros, seychas=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--hod", required=True, type=Path)
+    ap.add_argument("--sostoyanie", required=True, type=Path)
+    ap.add_argument("--baza", default=os.environ.get("STEND_DOSTUPNOST_BAZA", BAZA))
+    ap.add_argument("--zhurnal", type=Path)
+    a = ap.parse_args(argv)
+    if "?" in a.baza or "@" in a.baza:
+        print("ОТКАЗ: адрес стенда без ключей и логинов (без ? и @)", file=sys.stderr)
+        return 2
+    vremya = (seychas or datetime.datetime.now(datetime.timezone.utc)).astimezone(_london()).strftime("%H:%M")
+    try:
+        prosh = json.loads(a.sostoyanie.read_text(encoding="utf-8")).get("bedy")
+    except (OSError, ValueError, AttributeError):
+        prosh = None                            # первого замера ещё не было: любой итог — смена состояния
+    zam = zamer(a.baza, PUTI, zapros_fn)
+    s, bedy = stroka(zam, prosh if isinstance(prosh, list) else None, vremya)
+    if a.zhurnal:
+        with a.zhurnal.open("a", encoding="utf-8") as f:
+            f.write(vremya + " " + " ".join(f"{p}={k}/{dt:.1f}s" for p, k, dt in zam) + "\n")
+    if s:
+        with a.hod.open("a", encoding="utf-8") as f:
+            f.write(s + "\n")
+        print(s)
+    a.sostoyanie.write_text(json.dumps({"bedy": bedy, "vremya": vremya}, ensure_ascii=False), encoding="utf-8")
+    return 1 if bedy else 0
+
+
+def _london():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("Europe/London")
+    except Exception:                           # без базы зон — UTC (в Лондоне зимой то же)
+        return datetime.timezone.utc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

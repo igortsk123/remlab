@@ -1,0 +1,88 @@
+"""Z177-n83э: сторож доступности тест-сайта без ключа — классы ответов, строка в ХОД только на смену состояния, без сети."""
+import datetime
+import importlib.util
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+_P = Path(__file__).resolve().parents[1] / "stend_dostupnost.py"
+_spec = importlib.util.spec_from_file_location("stend_dostupnost", _P)
+S = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(S)
+
+T = datetime.datetime(2026, 12, 30, 12, 25, tzinfo=datetime.timezone.utc)
+
+
+def _fake(kody: dict):
+    def f(url):
+        put = "/" + url.split("://", 1)[1].split("/", 1)[1] if url.count("/") > 2 else "/"
+        return kody.get(put, "200"), 0.1
+    return f
+
+
+@pytest.mark.parametrize("kod,plokho", [("200", False), ("302", False), ("307", False), ("401", False), ("403", True), ("404", True),
+                                        ("500", True), ("502", True), ("503", True), ("таймаут", True), ("нет связи", True)])
+def test_beda_po_kodu(kod, plokho):
+    assert S.beda(kod) is plokho
+
+
+def test_vse_puti_iz_brifa():
+    assert set(S.PUTI) == {"/", "/lk/vhod", "/lab/mesh-audit", "/api/health"} and S.TAJMAUT_S == 5.0
+
+
+def _run(tmp_path, kody):
+    hod, st = tmp_path / "hod.txt", tmp_path / "st.json"
+    rc = S.main(["--hod", str(hod), "--sostoyanie", str(st), "--zhurnal", str(tmp_path / "z.log")], zapros_fn=_fake(kody), seychas=T)
+    return rc, (hod.read_text(encoding="utf-8").splitlines() if hod.exists() else [])
+
+
+def test_403_na_vsjo_kak_seychas_vidit_bedu_odin_raz_potom_otkrylsya(tmp_path):
+    vse403 = {"/": "403", "/lk/vhod": "403", "/lab/mesh-audit": "403"}
+    rc, h = _run(tmp_path, vse403)
+    assert rc == 1 and len(h) == 1 and "❗ СТЕНД НЕ ОТКРЫВАЕТСЯ: / 403; /lk/vhod 403; /lab/mesh-audit 403 12:25" in h[0], h
+    rc, h = _run(tmp_path, vse403)
+    assert rc == 1 and len(h) == 1, "то же состояние — не спамить"
+    rc, h = _run(tmp_path, {"/": "200", "/lk/vhod": "200", "/lab/mesh-audit": "307"})
+    assert rc == 0 and len(h) == 2 and "✅ СТЕНД ОТКРЫЛСЯ" in h[1] and "/lab/mesh-audit 307" in h[1], h
+    rc, h = _run(tmp_path, {"/lab/mesh-audit": "307"})
+    assert len(h) == 2, "открыт и дальше — тишина"
+
+
+def test_smena_bedy_novaya_stroka_i_tajmaut(tmp_path):
+    _run(tmp_path, {"/": "403"})
+    rc, h = _run(tmp_path, {"/": "403", "/api/health": "таймаут"})
+    assert rc == 1 and len(h) == 2 and "/api/health таймаут" in h[1]
+    assert json.loads((tmp_path / "st.json").read_text(encoding="utf-8"))["bedy"] == ["/ 403", "/api/health таймаут"]
+
+
+def test_adres_s_klyuchom_ili_loginom_otkaz(tmp_path):
+    for baza in ("https://x:8443/?k=1", "https://u:p@x:8443"):
+        rc = S.main(["--hod", str(tmp_path / "h"), "--sostoyanie", str(tmp_path / "s"), "--baza", baza], zapros_fn=_fake({}), seychas=T)
+        assert rc == 2 and not (tmp_path / "h").exists()
+
+
+class _H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        kod = {"/r": 302, "/z": 403, "/o": 500}.get(self.path, 200)
+        self.send_response(kod)
+        if kod == 302:
+            self.send_header("Location", "/lk/vhod")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def test_zapros_nastoyashchij_http_redirekt_ne_prohodit():
+    srv = HTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        b = f"http://127.0.0.1:{srv.server_port}"
+        assert [S.zapros(b + p, 2)[0] for p in ("/", "/r", "/z", "/o")] == ["200", "302", "403", "500"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert S.zapros(f"http://127.0.0.1:{srv.server_port}/", 1)[0] == "нет связи"
