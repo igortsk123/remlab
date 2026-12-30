@@ -23,6 +23,7 @@ MASHINY = ('router', 'algor', 'common', 'pakardev')
 PORIG_MIN = 5          # директор 19:12 (владелец TG 865): порог простоя 5 мин
 POVTOR_MIN = 20
 STATE = '~/.local/state/remlab/obhod-rabochie-pinki.json'
+PROPUSK = '~/.local/state/remlab/pinok-propusk.txt'      # как у временного pinok-pustym-v2 (директор 29.12 23:47): строка «algor до 03:00» → машину не пинать (лимит недели ≥97 %, ночное правило TG 852/853)
 ZADACHI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab/zadachi.tsv')
 
 SNIPPET = r'''echo "@@@NOW $(date +%H:%M)"
@@ -623,6 +624,16 @@ def komanda_diag(okno):
             f'ps -eo pid,ppid,etimes,cmd --forest 2>/dev/null | grep -E "session-reminder|stop_own_edits|stop-gate| r node|ssh .*192\\.168|memory-audit|precompact" | grep -v grep | cut -c1-120 | head -5')
 
 
+def propuskaemye_mashiny(put=None):
+    """Машины, окнам которых не пишем (первое слово каждой строки файла; чужие слова и пустые строки — не в счёт). Нет файла — никого."""
+    try:
+        with open(os.path.expanduser(put or PROPUSK), encoding='utf-8') as f:
+            slova = [(s.split() or [''])[0] for s in f.read().splitlines()]
+    except OSError:
+        return set()
+    return {w for w in slova if w in MASHINY}
+
+
 def sostoyanie_pinkov():
     try:
         return json.load(open(os.path.expanduser(STATE), encoding='utf-8'))
@@ -995,7 +1006,10 @@ def main(argv=None):
     sost = sostoyanie_pinkov()
     sbros_lestnicy(stroki, sost)
     kesh_vedushchih(stroki, ved, hod, sost, teper)
-    rows = lestnica(stroki, ved, hod, zapusk, teper, sost)
+    propusk = propuskaemye_mashiny()
+    if propusk:
+        print('пинки не шлём (лимит недели, pinok-propusk.txt): ' + ', '.join(sorted(propusk)))
+    rows = lestnica([s for s in stroki if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost)
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
     vv_rows = neotpravlennyj_vvod(stroki, zapusk, sost, teper)

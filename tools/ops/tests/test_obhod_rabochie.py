@@ -1512,3 +1512,28 @@ def test_n1_dialog_na_korotkoj_paneli_pustye_stroki_ne_schitayutsya(fake_tmux):
     assert vypolnit(fake_tmux, O.komanda_enter('work:remlab-a8'), pane='\n'.join(trust + pusto)) == 3
     spinner = ['✻ Thinking… (3m 4s · esc to interrupt)', '❯ ']
     assert vypolnit(fake_tmux, O.komanda_pinka('work:remlab-a8', 'x'), pane='\n'.join(spinner + pusto)) == 5      # занято видно и под пустыми строками
+
+
+def test_propuskaemye_mashiny_chitaet_pervoe_slovo_i_ne_padaet_bez_fajla(tmp_path):
+    f = tmp_path / 'propusk.txt'
+    f.write_text('algor до 03:00\n# common\n\n  router\nneizvestnaya до 01:00\n', encoding='utf-8')
+    assert O.propuskaemye_mashiny(str(f)) == {'algor', 'router'}
+    assert O.propuskaemye_mashiny(str(tmp_path / 'net.txt')) == set()
+
+
+def test_main_mashina_iz_propuska_ne_poluchaet_pinkov_a_drugie_poluchayut(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286')]
+    f = tmp_path / 'propusk.txt'
+    f.write_text('algor до 03:00\n', encoding='utf-8')
+    monkeypatch.setattr(O, 'PROPUSK', str(f))
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert not [c for c in calls if 'send-keys' in c[1] or 'стоит' in c[1]]      # лимит ≥97 % — окну, ведущему и директору про этот простой не пишем
+    assert 'пинки не шлём' in out and 'algor' in out
+    f.write_text('# никого\n', encoding='utf-8')
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert [c for c in calls2 if 'send-keys' in c[1]] and 'пинки не шлём' not in out2
+
+
+@pytest.fixture(autouse=True)
+def _bez_boevogo_propuska(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, "PROPUSK", str(tmp_path / "net-propuska.txt"))      # боевой pinok-propusk.txt машины тестам не мешает
