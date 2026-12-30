@@ -2,7 +2,7 @@
 """Включение/откат выдачи задач кодом (Z180-n33ф2 → Z180-f2-vkl-pravki: правки r14 из отчёта по включению; только на router, перенос из ~/.local/bin в репозиторий).
   vydacha-vkl status               — что понимает обход: файл, «эффективно», мусор, с какого часа, очередь по направлениям, кто получит выдачу, предупреждения, живой ли обход
   vydacha-vkl 7 [--slovo «TG …»]   — включить выдачу на №7 (несколько: 7,3 · 7 3 · 7;3; все: all; допустимо только 1–7 и all) + строка «ПРОБА выдачи» в ХОД
-  vydacha-vkl off                  — откат: файл удалён, выдача сухая; печатает «взято выдачей и не сдано» готовыми командами osvobodit; строка «ОТКАТ выдачи» в ХОД
+  vydacha-vkl off                  — откат: файл удалён, выдача сухая; печатает «взято ВЫДАЧЕЙ и не сдано» (только с отметкой выдачи в событии и после включения; рабочие, взявшие сами, — не в списке) готовыми командами osvobodit; строка «ОТКАТ выдачи» в ХОД
 Файл — тот, что читает obhod_rabochie.vydacha_vkl(). Включать — только по слову директора. Ключи окружения для проб: VYDACHA_FILE, VYDACHA_PINKI, VYDACHA_LOG, VYDACHA_HOD_KOM (команда записи в ХОД, текст — в stdin)."""
 import datetime
 import json
@@ -21,7 +21,6 @@ import ochered_rabochih as Q  # noqa: E402
 
 MALO_GOTOVYH = 3             # меньше готовых на включённом направлении — предупреждение (план пробы: ≥3)
 OBHOD_STAROJ_MIN = 12        # последний круг старше — ❗ обход не идёт
-ODIN_OTKAT_CHAS = 2          # «взято выдачей» — события vzyata за столько часов
 HOD_ZAPIS_PO_UMOLCHANIYU = 'r /home/pakar/igor/remlab/tools/direktor/bin/hod-zapis'
 TOKEN = re.compile(r'^(all|[1-7])$')
 
@@ -158,10 +157,13 @@ def vkluchit(argv, teper=None):
     if '--slovo' in argv:
         i = argv.index('--slovo')
         slovo = ' '.join(argv[i + 1:i + 2]).strip()
+        if not slovo or slovo.startswith('--'):
+            return 2, ['не включено: после --slovo нужно слово директора в кавычках (--slovo "TG 782"); без слова выдачу не включаю']
         argv = argv[:i] + argv[i + 2:]
     ok, musor = razbor(' '.join(argv))
     if musor or not ok:
-        return 2, [f'не включено: допустимы номера 1–7 и all (через запятую, «;» или пробел), получено «{" ".join(argv)}»' + (f'; не понял: {" ".join(musor)}' if musor else '')]
+        return 2, [f'не включено: допустимы номера 1–7 и all (через запятую, «;» или пробел), получено «{" ".join(argv)}»' + (f'; не понял: {" ".join(musor)}' if musor else '')
+                   + ('; слово директора — в кавычках одним аргументом: --slovo "TG 782"' if slovo else '')]
     F = put_fajla()
     os.makedirs(os.path.dirname(F), exist_ok=True)
     tmp = F + '.tmp'
@@ -172,7 +174,7 @@ def vkluchit(argv, teper=None):
     out = [f'ВКЛЮЧЕНО: {" ".join(ok)} · эффективно: {", ".join(sorted(vkl or []))} · со следующего круга обхода (≤5 мин)']
     poluchat, _ = adresaty(vkl)
     nomera = ' '.join(sorted(vkl or []))
-    hod = (f'ПРОБА выдачи №{nomera}: с {chm(teper)} до {chm(teper + 3600)}; окна получателей {", ".join(o for o, _, _ in poluchat) or "нет"}; '
+    hod = (f'ПРОБА выдачи №{nomera}' + (' (ВСЕ направления — all)' if 'all' in (vkl or ()) else '') + f': с {chm(teper)} до {chm(teper + 3600)}; окна получателей {", ".join(o for o, _, _ in poluchat) or "нет"}; '
            f'откат — vydacha-vkl off (директор/r13); взятое выдачей — ochered-rabochih osvobodit Z --kto direktor "откат пробы"; по слову: {slovo or "не указано"}')
     out.append(zapisat_hod(hod))
     out += status(teper)
@@ -185,6 +187,7 @@ def otkat(teper=None, c=None):
     out = []
     byl = os.path.exists(F)
     nomera = ' '.join(sorted(O.vydacha_vkl(F) or [])) if byl else ''
+    vklyucheno = os.path.getmtime(F) if byl else None      # момент включения — до удаления файла
     if byl:
         os.remove(F)
         out.append('ОТКАТ: файл удалён, выдача сухая со следующего круга (≤5 мин)')
@@ -192,17 +195,16 @@ def otkat(teper=None, c=None):
         out.append('уже сухо (файла нет)')
     try:
         c = c or Q.otkryt()
-        t0 = teper - ODIN_OTKAT_CHAS * 3600
-        videli, komandy = set(), []
-        for r in c.execute("SELECT z, kto FROM sobytiya WHERE dejstvie='vzyata' AND t>=? ORDER BY t", (t0,)):
-            z = r['z']
-            s = c.execute("SELECT sost, ispolnitel FROM zadachi WHERE z=?", (z,)).fetchone()
-            if z in videli or not s or s['sost'] != 'vzyata':
-                continue
-            videli.add(z)
-            komandy.append(f'ochered-rabochih osvobodit {z} --kto direktor "откат пробы"      # у {s["ispolnitel"]}')
-        out.append(f'взято за {ODIN_OTKAT_CHAS} ч и ещё не сдано: {len(komandy)}' + (' — освободить, если взято выдачей:' if komandy else ''))
-        out += ['  ' + k for k in komandy]
+        if vklyucheno is None:      # файла нет — момент включения неизвестен: чужие задачи отбирать нечем и не по чему
+            out.append('«взято выдачей» не определить: файла включения нет; команды освободить не печатаю — смотри ochered-rabochih spisok')
+        else:
+            komandy = []
+            for s in c.execute("SELECT z, ispolnitel FROM zadachi WHERE sost='vzyata' ORDER BY id"):
+                e = c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='vzyata' ORDER BY id DESC LIMIT 1", (s['z'],)).fetchone()      # ПОСЛЕДНЕЕ взятие: сделано обходом и после включения
+                if e and (e['tekst'] or '') == Q.METKA_VYDACHA and e['t'] >= int(vklyucheno):
+                    komandy.append(f'ochered-rabochih osvobodit {s["z"]} --kto direktor "откат пробы"      # у {s["ispolnitel"]}')
+            out.append(f'взято выдачей с {chm(vklyucheno)} и ещё не сдано: {len(komandy)}' + (' — освободить:' if komandy else ''))
+            out += ['  ' + k for k in komandy]
     except Exception as e:      # noqa: BLE001
         out.append('очередь недоступна, «взято выдачей» не проверено: ' + str(e)[:120])
     if byl:

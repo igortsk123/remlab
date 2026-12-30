@@ -1157,7 +1157,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             row['itog'] = ('сухо: выдал бы ' + gotovye[0]['z']) if gotovye else f'сухо: очередь направления {napr} пуста'
             continue
         try:
-            z = Q.vzyat(c, kto, napr=napr, teper=int(teper))
+            z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
         except Q.OcheredError as e:
             row['itog'] = f'не выдана: {e}'
             continue

@@ -121,7 +121,10 @@ def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
     return dict(_zadacha(c, z))
 
 
-def vzyat(c, kto, napr=None, teper=None):
+METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
+
+
+def vzyat(c, kto, napr=None, teper=None, metka=''):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
     t = int(teper if teper is not None else time.time())
@@ -140,7 +143,7 @@ def vzyat(c, kto, napr=None, teper=None):
         n = c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=?, shag_t=?, shag='взята', zhdet_prichina=NULL WHERE id=? AND sost IN ('gotova','vozvrashchena')", (kto, t, r['id'])).rowcount
         if n != 1:
             return None
-        _log(c, t, r['z'], r['napr'], kto, 'vzyata')
+        _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
     return dict(_zadacha(c, r['z']))
 
 

@@ -214,35 +214,82 @@ def test_zapis_atomarna_bez_vremennogo_fajla(mir):
     assert sorted(p.name for p in mir['tmp'].iterdir() if p.name.startswith('vydacha-napr')) == ['vydacha-napr.txt']
 
 
-def test_otkat_pechataet_vzyatoe_vydachej_i_pishet_hod(mir):
-    gotovy(mir, 7, 'Z701', 'Z702', 'Z703', 'Z704')
-    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30))      # свежая — в списке
-    Q.vzyat(mir['c'], 'a5w2', napr=7, teper=t(9, 0))       # старше 2 ч — нет
-    Q.vzyat(mir['c'], 'a8', napr=7, teper=t(11, 50))
-    Q.sdat(mir['c'], 'Z703', 'a8', 'ok', teper=t(12, 0))      # сдана — не в списке
-    mir['F'].write_text('7\n', encoding='utf-8')
+def vkl_s(mir, chas, minuta, tekst_='7\n'):
+    mir['F'].write_text(tekst_, encoding='utf-8')
+    os.utime(mir['F'], (t(chas, minuta), t(chas, minuta)))
+
+
+def test_otkat_pechataet_tolko_vzyatoe_vydachej_posle_vklyucheniya_i_pishet_hod(mir):
+    gotovy(mir, 7, 'Z701', 'Z702', 'Z703', 'Z704', 'Z705')
+    Q.vzyat(mir['c'], 'a5w0', napr=7, teper=t(10, 30), metka=Q.METKA_VYDACHA)      # выдача ДО включения (прошлая проба) — не в списке
+    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30), metka=Q.METKA_VYDACHA)      # выдача после включения — в списке
+    Q.vzyat(mir['c'], 'a5w2', napr=7, teper=t(11, 35))                              # рабочий взял сам после включения — НЕ в списке
+    Q.vzyat(mir['c'], 'a8', napr=7, teper=t(11, 50), metka=Q.METKA_VYDACHA)
+    Q.sdat(mir['c'], 'Z704', 'a8', 'ok', teper=t(12, 0))      # выдана, но сдана — не в списке
+    Q.vzyat(mir['c'], 'a9', napr=7, teper=t(9, 0))              # сам до включения — не в списке
+    vkl_s(mir, 11, 0)
     rc, out = V.otkat(TEPER)
     s = tekst(out)
     assert rc == 0 and not mir['F'].exists() and 'ОТКАТ: файл удалён' in s
-    assert 'ochered-rabochih osvobodit Z701 --kto direktor "откат пробы"      # у a5w1' in s and 'Z702' not in s and 'Z703' not in s
-    assert 'взято за 2 ч и ещё не сдано: 1 — освободить' in s
+    assert s.count('osvobodit') == 1 and 'ochered-rabochih osvobodit Z702 --kto direktor "откат пробы"      # у a5w1' in s
+    assert 'взято выдачей с 11:00 и ещё не сдано: 1 — освободить' in s
     assert 'ОТКАТ выдачи №7 в 12:20' in hod(mir)
 
 
-def test_otkat_zadacha_vzyata_dvazhdy_vystupaet_odin_raz(mir):
+def test_otkat_rabochij_vzyal_sam_posle_vydachi_togo_zhe_okna_ne_v_spiske(mir):
     gotovy(mir, 7, 'Z701')
-    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30))
+    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30), metka=Q.METKA_VYDACHA)
     Q.osvobodit(mir['c'], 'Z701', 'direktor', 'x', teper=t(11, 35))
-    Q.vzyat(mir['c'], 'a5w2', napr=7, teper=t(11, 40))
-    mir['F'].write_text('7\n', encoding='utf-8')
+    Q.vzyat(mir['c'], 'a5w2', napr=7, teper=t(11, 40))      # то же Z само у другого окна: последнее взятие — не выдача
+    vkl_s(mir, 11, 0)
+    s = tekst(V.otkat(TEPER)[1])
+    assert 'osvobodit Z701' not in s and 'не сдано: 0' in s
+
+
+def test_otkat_zadacha_vzyata_vydachej_dvazhdy_vystupaet_odin_raz(mir):
+    gotovy(mir, 7, 'Z701')
+    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30), metka=Q.METKA_VYDACHA)
+    Q.osvobodit(mir['c'], 'Z701', 'direktor', 'x', teper=t(11, 35))
+    Q.vzyat(mir['c'], 'a5w2', napr=7, teper=t(11, 40), metka=Q.METKA_VYDACHA)
+    vkl_s(mir, 11, 0)
     s = tekst(V.otkat(TEPER)[1])
     assert s.count('osvobodit Z701') == 1 and '# у a5w2' in s and 'не сдано: 1' in s
 
 
-def test_otkat_bez_fajla_uzhe_syho_bez_hod(mir):
+def test_otkat_bez_fajla_uzhe_syho_bez_hod_i_bez_komand(mir):
+    gotovy(mir, 7, 'Z701')
+    Q.vzyat(mir['c'], 'a5w1', napr=7, teper=t(11, 30), metka=Q.METKA_VYDACHA)
     rc, out = V.otkat(TEPER)
     assert rc == 0 and out[0] == 'уже сухо (файла нет)' and hod(mir) == ''
-    assert 'не сдано: 0' in tekst(out)
+    assert 'osvobodit Z701 ' not in tekst(out) and 'не определить' in tekst(out)      # файла нет — момент включения неизвестен
+
+
+def test_vydacha_kruga_stavit_metku_vydachi_a_rabochij_net(mir):
+    gotovy(mir, 7, 'Z701', 'Z702')
+    z = Q.vzyat(mir['c'], 'a5w1', napr=7, teper=TEPER, metka=Q.METKA_VYDACHA)
+    z2 = Q.vzyat(mir['c'], 'a5w2', napr=7, teper=TEPER)
+    tx = {r['z']: r['tekst'] for r in mir['c'].execute("SELECT z, tekst FROM sobytiya WHERE dejstvie='vzyata'")}
+    assert tx[z['z']] == 'vydacha' and not tx[z2['z']]
+    import inspect
+    assert 'metka=Q.METKA_VYDACHA' in inspect.getsource(O.vydacha_kruga)      # обход берёт с меткой
+
+
+def test_slovo_bez_znacheniya_otkaz_i_podskazka_pro_kavychki(mir):
+    rc, out = V.vkluchit(['7', '--slovo'], TEPER)
+    assert rc == 2 and 'в кавычках' in tekst(out) and not mir['F'].exists()
+    rc, out = V.vkluchit(['7', '--slovo', '--bez'], TEPER)
+    assert rc == 2 and not mir['F'].exists()
+    rc, out = V.vkluchit(['7', '--slovo', 'TG', '782'], TEPER)      # без кавычек: «782» — мусор
+    assert rc == 2 and 'не понял: 782' in tekst(out) and 'в кавычках' in tekst(out) and not mir['F'].exists()
+    assert V.vkluchit(['7', '--slovo', 'TG 782'], TEPER)[0] == 0 and mir['F'].exists()
+
+
+def test_hod_dlya_all_pomechaet_vse_napravleniya(mir):
+    V.vkluchit(['all', '--slovo', 'TG 1'], TEPER)
+    assert 'ПРОБА выдачи №' in hod(mir) and 'ВСЕ направления' in hod(mir)
+    V.otkat(TEPER)
+    V.vkluchit(['3'], TEPER)
+    assert 'ВСЕ направления' not in hod(mir).split('ОТКАТ')[-1]
 
 
 def test_main_kommandy_i_kody(mir, capsys):
