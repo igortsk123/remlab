@@ -1144,8 +1144,8 @@ def test_hook_v_mere_ustranimyj_prostoj_a_dir_stroka_bez_imeni_r13():
 def test_kesh_vedushchego_okno_bez_shapki_poluchaet_zapomnennogo_na_12_chasov():
     sost = {}
     s1 = stroka('algor', 'work:remlab-a13', n='2')
-    O.kesh_vedushchih([s1], VED7, {}, sost, 1_000_000)
-    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'sl'}
+    O.kesh_vedushchih([s1], VED7, {'a13': '2'}, sost, 1_000_000)      # ведущий назван в ХОД — запоминаем
+    assert sost['ved algor a13'] == {'n': '2', 't': 1_000_000, 'src': 'hod'}
     s2 = stroka('algor', 'work:remlab-a13', n=None, z='')      # шапка ушла из панели, строки ХОД нет
     assert O.adresat(s2, VED7) is None
     O.kesh_vedushchih([s2], VED7, {}, sost, 1_000_000 + 3 * 3600)
@@ -1156,8 +1156,9 @@ def test_kesh_vedushchego_okno_bez_shapki_poluchaet_zapomnennogo_na_12_chasov():
 
 
 def test_kesh_vidimoe_vazhnee_zapomnennogo_ved_okno_ne_zapominaetsya_i_chuzhie_okna_ne_putayutsya():
-    sost = {'ved algor a13': {'n': '2', 't': 1_000_000}}
-    s = stroka('algor', 'work:remlab-a13', n='3')      # теперь видно другого ведущего — берём его и обновляем память
+    sost = {'ved algor a13': {'n': '2', 't': 1_000_000, 'src': 'hod'}}
+    s = stroka('algor', 'work:remlab-a13', n='3')
+    s['vedN'] = '3'      # теперь шапка называет другого ведущего — берём его и обновляем память
     O.kesh_vedushchih([s], VED7, {}, sost, 1_000_500)
     assert O.adresat(s, VED7)[0] == '3' and sost['ved algor a13']['n'] == '3'
     ved_okno = stroka('algor', 'work:remlab-a2', n=None, z='')
@@ -1181,7 +1182,7 @@ def test_kesh_sukhoj_rezhim_ne_pishet_i_staroe_chistitsya():
 def test_main_ved_ne_opredelyon_zamenyaetsya_zapomnennym_i_stroka_idet_vedushchemu(tmp_path, monkeypatch, capsys):
     import time
     okna = [okno('work', 'remlab-a13', prostoj('5:40 PM'))]      # шапки нет — раньше «ведущий не определён»
-    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'ved algor a13': {'n': '2', 't': time.time() - 3600}})
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna, sost={'ved algor a13': {'n': '2', 't': time.time() - 3600, 'src': 'hod'}})
     assert 'ведущий не определён' not in out
     assert any('send-keys' in k and 'remlab-a2' in k for m, k in calls)
     assert json.loads((tmp_path / 'st.json').read_text(encoding='utf-8'))['ved algor a13']['n'] == '2'
@@ -1307,19 +1308,19 @@ def test_silnyj_istochnik_perezapisyvaet_pamyat_a_slabyj_tolko_esli_silnogo_net(
     assert O.adresat(shapka, VED7)[0] == '3' and sost['ved algor a13'] == {'n': '3', 't': 1_000_500, 'src': 'sil', 'v': 2}
     sl = {'ved algor a9': {'n': '2', 't': 1_000_000, 'src': 'sl'}}
     s = stroka('algor', 'work:remlab-a9', n='6')
-    O.kesh_vedushchih([s], VED7, {}, sl, 1_000_100)      # слабая память — реестр её обновляет
-    assert sl['ved algor a9'] == {'n': '6', 't': 1_000_100, 'src': 'sl'}
-    staraya = {'ved algor a9': {'n': '2', 't': 1_000_000}}      # запись прежнего вида (без источника) — слабая
+    O.kesh_vedushchih([s], VED7, {}, sl, 1_000_100)      # реестр по Z в память не пишется (1ч-в) и старую слабую запись не обновляет
+    assert sl['ved algor a9'] == {'n': '2', 't': 1_000_000, 'src': 'sl'} and 'kesh' not in s and O.adresat_src(s, VED7)[1] == 'sl'
+    staraya = {'ved algor a9': {'n': '2', 't': 1_000_000}}      # запись прежнего вида (без источника) — слабая, не действует
     s2 = stroka('algor', 'work:remlab-a9', n=None, z='')
     O.kesh_vedushchih([s2], VED7, {}, staraya, 1_000_100)
-    assert s2['kesh_src'] == 'sl' and O.adresat_src(s2, VED7)[1] == 'kesh-sl'
+    assert 'kesh' not in s2 and O.adresat(s2, VED7) is None
 
 
 def test_silnyj_zapomnennyj_starshe_12_chasov_ne_deistvuet_i_reestr_snova_vedet():
     sost = {'ved algor a13': {'n': '2', 't': 1_000_000, 'src': 'sil'}}
     a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')
     O.kesh_vedushchih([a13], VED7, {}, sost, 1_000_000 + 13 * 3600)
-    assert O.adresat(a13, VED7)[0] == '6' and sost['ved algor a13']['src'] == 'sl'
+    assert O.adresat(a13, VED7)[0] == '6' and 'kesh' not in a13 and 'ved algor a13' in sost      # Z163 видна — реестр на этот проход; старая сильная запись истекла
 
 
 # ───────────── Z180-n33: запрос разрешения Claude Code дольше 2 мин (директор, a10) ─────────────
@@ -1881,3 +1882,17 @@ def test_1ch_b_metka_u_ne_vedushchego_okna_sama_ego_napravlenie():
     assert O.ucheniki_iz_hod('[04:20] c1 №4 → c2 №3, a14\n', VED7) == {}
     assert O.ucheniki_iz_hod('19:00 c2 → a14, a8 №9\n', VED7) == {'a14': '3', 'a8': '3'}
     assert O.ucheniki_iz_hod('[04:21] a8 №9 → a5, a5w1\n', VED7) == {'a8': '7'}      # №9 нет среди ведущих — метка не читается, обычное правило рабочего
+
+
+def test_1ch_v_reestr_po_Z_ne_pomnitsya_a13_ne_poluchaet_lozhnyj_6_posle_uhoda_Z():
+    sost = {}
+    a13 = stroka('algor', 'work:remlab-a13', n='6', z='Z163')      # в панели Z163 (чужая задача c3) — реестр даёт №6 на этот проход
+    O.kesh_vedushchih([a13], VED7, {}, sost, 1_000_000)
+    assert O.adresat_src(a13, VED7)[1] == 'sl' and sost == {}      # слабое в память не пишем
+    a13b = stroka('algor', 'work:remlab-a13', n=None, z='')      # Z ушла из панели — адресата нет (в таблице «ведущий не определён», строка директору), c3 не будят
+    O.kesh_vedushchih([a13b], VED7, {}, sost, 1_000_000 + 600)
+    assert O.adresat(a13b, VED7) is None
+    stary = {'ved algor a13': {'n': '6', 't': 1_000_000, 'src': 'sl'}}      # слабая запись, оставшаяся от прежнего кода, не действует
+    a13c = stroka('algor', 'work:remlab-a13', n=None, z='')
+    O.kesh_vedushchih([a13c], VED7, {}, stary, 1_000_000 + 600)
+    assert O.adresat(a13c, VED7) is None

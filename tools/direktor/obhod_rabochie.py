@@ -514,8 +514,8 @@ def prostoi(stroki, porog=PORIG_MIN):
 
 def adresat_src(s, ved, hod=None):
     """→ ((N, машина, 'сессия:окно') | None, источник): 'sam' — окно само ведущее; 'sil' — сильный (шапка «[ведущий №K]», «[рабочий … от aM]», помощник aNwK); 'hod' — строка ХОД ведущего (ниже шапки и её памяти, выше реестра);
-    'kesh' — запомненный сильный или из ХОД; 'sl' — слабый (Z → направление по реестру: Z163 в панели у a13 даёт №6, а ведущий a2 — r14, Z180-n28-2); 'kesh-sl' — запомненный слабый.
-    Порядок: сильные (шапка), запомненный сильный, ХОД, запомненный из ХОД, реестр, запомненный слабый."""
+    'kesh' — запомненный сильный или из ХОД; 'sl' — слабый (Z → направление по реестру: Z163 в панели у a13 даёт №6, а ведущий a2 — r14, Z180-n28-2); слабый действует только пока Z видна в панели — в память не пишется (1ч-в).
+    Порядок: сильные (шапка), запомненный сильный, ХОД, запомненный из ХОД, реестр."""
     for n, (m, ok) in ved.items():
         if m == s['mashina'] and ok == s['okno']:
             return (n, m, ok), 'sam'
@@ -543,9 +543,6 @@ def adresat_src(s, ved, hod=None):
     n = s.get('napravlenie')                                             # слабый: направление Z по реестру
     if n and n in ved:
         return (n, *ved[n]), 'sl'
-    n = s.get('kesh')
-    if n and n in ved:
-        return (n, *ved[n]), 'kesh-sl'
     return None, None
 
 
@@ -574,13 +571,16 @@ def kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=True):
         k = f'ved {s["mashina"]} {korotkoe(s["okno"])}'
         e = sost.get(k)
         if isinstance(e, dict) and e.get('n') in ved and 0 <= teper - float(e.get('t', 0) or 0) <= KESH_CHAS * 3600:
-            s['kesh'], s['kesh_src'] = e['n'], e.get('src', 'sl')      # записи без источника — слабые
-            if s['kesh_src'] == 'sil' and not e.get('v'):
+            if e.get('src') in ('sil', 'hod'):      # слабая память (Z → реестр, в т.ч. записи прежнего вида без источника) не действует — 1ч-в: a13 держал ложный №6 из-за Z163, давно ушедшего из панели
+                s['kesh'], s['kesh_src'] = e['n'], e['src']
+            else:
+                e = None
+            if e and s['kesh_src'] == 'sil' and not e.get('v'):
                 s['kesh_src'] = 'hod'      # 1ч: «sil» без версии писал прежний код и в том числе из ХОД (a15/a16/a11/d1/r14 → №4): читаем как память из ХОД, шапка перепишет её с v=2
         else:
             e = None
         adr, src = adresat_src(s, ved, hod)
-        if not zapis or not adr or src in ('sam', 'kesh', 'kesh-sl'):
+        if not zapis or not adr or src in ('sam', 'kesh', 'sl'):      # слабое (реестр по Z) в память не пишем
             continue
         sost[k] = dict(n=adr[0], t=teper, src=src, **({'v': 2} if src == 'sil' else {}))      # слабый (реестр) сюда попадает только когда сильного в памяти нет — иначе адресат вернул бы запомненного ('kesh')
     if zapis:
