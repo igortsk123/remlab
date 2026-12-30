@@ -419,6 +419,7 @@ def _main_bez_pinkov(tmp_path, monkeypatch, capsys, hod_otvet):
     monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
     monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
     monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    monkeypatch.setattr(O, 'modul_sbornoj', lambda: types.SimpleNamespace(sbornaya_obhoda=lambda *a, **k: (None, None), pechat_adresatov=lambda r: []))      # Z180-f3: сигнал заливки читает свой файл на pakardev — здесь считаем только запросы ХОД
     out = vyvod('18:05', okno('work', 'remlab-a14', prostoj('5:40 PM')), okno('work', 'remlab-a8', prostoj('5:40 PM')), okno('work', 'remlab-a2', prostoj('5:40 PM')))
     calls = []
 
@@ -448,6 +449,7 @@ def test_main_hod_ne_zaprashivaetsya_esli_nikto_ne_stoit(tmp_path, monkeypatch, 
     monkeypatch.setattr(O, 'MASHINY', ('algor',))
     monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
     monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'modul_sbornoj', lambda: types.SimpleNamespace(sbornaya_obhoda=lambda *a, **k: (None, None), pechat_adresatov=lambda r: []))
     calls = []
     sys.modules['napr'] = types.SimpleNamespace(zapusk=lambda m, k, v='', taimaut=0: calls.append(m) or (0, vyvod('18:05', okno('work', 'remlab-a14', BUSY)), ''))
     assert O.main(['--bez-pinkov']) == 0 and calls == ['algor']

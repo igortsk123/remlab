@@ -10,6 +10,7 @@
 
 Z180-n27: ведущий окна — из живых источников, не таблицей. По силе: (1) шапки в панели окна — «[рабочий aN №K от aM] Z…» (№K — направление, aM — окно ведущего) и «[ведущий №K …]» в сообщении ведущего;
 (2) Z → направление (реестр, таблица деления); (3) ХОД на pakardev (последние ~1500 строк): «ЧЧ:ММ c2 → d1, a14 · …» — окно ведущего (из sessii.tsv) стоит перед стрелкой, рабочие — после, позднее упоминание побеждает."""
+import copy
 import datetime
 import hashlib
 import json
@@ -1410,6 +1411,12 @@ def pustaya_ochered_obhoda(zapusk, zapusk_vyvod, ved, sost, teper, suho=False):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+def modul_sbornoj():
+    """Z180-f3-avtosbornaya: сигнал заливки — отдельный модуль signal_sbornoj.py (он сам импортирует этот файл, поэтому — лениво)."""
+    import signal_sbornoj
+    return signal_sbornoj
+
+
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     """❗ директору — строкой в ХОД (pakardev); одну и ту же — не чаще раза в raz_min мин. → [(строка, итог)]."""
     itogi = []
@@ -1636,6 +1643,18 @@ def main(argv=None):
             return (print('снимок: 0 окон — обход запущен не на router, очередь рабочих только там') or 1)
         print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
         return 1 if SNIMOK_OSHIBKA else 0
+    if '--sbornaya-suho' in argv:      # проба сигнала заливки на файле-фикстуре: ничего не шлём и не пишем (время «сейчас» — необязательный ЧЧ:ММ по Лондону)
+        i = argv.index('--sbornaya-suho')
+        if i + 1 >= len(argv):
+            return (print('--sbornaya-suho ФАЙЛ [ЧЧ:ММ]') or 2)
+        tekst = open(argv[i + 1], encoding='utf-8').read()
+        if i + 2 < len(argv) and re.fullmatch(r'\d{1,2}:\d{2}', argv[i + 2]):
+            from zoneinfo import ZoneInfo
+            h, mi = (int(x) for x in argv[i + 2].split(':'))
+            teper = datetime.datetime.now(ZoneInfo('Europe/London')).replace(hour=h, minute=mi, second=0, microsecond=0).timestamp()
+        res, osh = modul_sbornoj().sbornaya_obhoda(None, zapusk_vyvod, stroki, ved, hod, {}, teper, suho=True, fajl='@@@MTIME ' + str(teper) + '\n' + tekst)
+        print('\n'.join(res['stroki'] + modul_sbornoj().pechat_adresatov(res)) if res else f'сборная: ОШИБКА {osh}')
+        return 0
     if '--vydacha-suho' in argv:      # проба фазы 2б на живом журнале (директор: «проба --suho, без выдачи»): ни окнам, ни в очередь, ни в состояние, ни в ХОД; память ведущих только читаем
         sost = sostoyanie_pinkov()
         kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=False)
@@ -1654,6 +1673,9 @@ def main(argv=None):
             print(f'очередь №{r["napr"]} пуста при {r["pct_t"]}, пинок ведущему был бы: пункты — ' + '; '.join(r['punkty']))
         if pu_oshibka:
             print(f'очередь пуста: проба не удалась — {pu_oshibka}')
+        sb_res, sb_osh = modul_sbornoj().sbornaya_obhoda(None, zapusk_vyvod, stroki, ved, hod, copy.deepcopy(sostoyanie_pinkov()), teper, suho=True)      # Z180-f3-avtosbornaya: очередь, возраст, причина, адресаты и тексты — без рассылки и без записи
+        if sb_res or sb_osh:
+            print('\n'.join(sb_res['stroki'] + modul_sbornoj().pechat_adresatov(sb_res)) if sb_res else f'сборная: проба не удалась — {sb_osh}')
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -1665,7 +1687,9 @@ def main(argv=None):
     propusk = propuskaemye_mashiny()
     if propusk:
         print('пинки не шлём (лимит недели, pinok-propusk.txt): ' + ', '.join(sorted(propusk)))
-    rows = lestnica([s for s in stroki if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost)
+    sb_res, sb_osh = modul_sbornoj().sbornaya_obhoda(zapusk, zapusk_vyvod, [s for s in stroki if s['mashina'] not in propusk], ved, hod, sost, teper)      # Z180-f3-avtosbornaya: до лестницы — окна с ждущими пачками «ждут сборную», простой им не считается
+    ozhid = sb_res['ozhidayut'] if sb_res else set()
+    rows = lestnica([s for s in modul_sbornoj().ozhidayut_sbornuyu(stroki, ozhid, sost) if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost)
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
     vv_rows = neotpravlennyj_vvod(stroki, zapusk, sost, teper)
@@ -1692,6 +1716,13 @@ def main(argv=None):
             dir_itogi += pisat_direktoru([(f'pust-dir {r["napr"]}', r['dir'])], zapusk, sost, teper, raz_min=PUSTO_PINOK_MIN)
     if pu_oshibka:
         print(f'очередь пуста: ОШИБКА {pu_oshibka} — обход продолжается')
+    if sb_res:
+        for ln in sb_res['stroki'] + modul_sbornoj().pechat_adresatov({'adresaty': sb_res['adresaty']}):
+            print(ln)
+        for kl, tx, raz in sb_res['dir']:
+            dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=raz)
+    if sb_osh:
+        print(f'сборная: ОШИБКА {sb_osh} — обход продолжается')
     gc = git_config_strazh(zapusk_vyvod)
     if gc:
         dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)

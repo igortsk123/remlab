@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""СИГНАЛ ЗАЛИВКИ (Z180-f3-avtosbornaya; владелец TG 1090/1096, 30.12; Astra: otvet.md в папке astra-n1-sbornaya (30.12); план — .memory_bank/plans/ai-direktor-ochered-sistema-01.md).
+
+ЗАЧЕМ. Готовые пачки копятся в очереди c1, а их залив в main — одна сборная; пока она не собрана, окна и ведущие не знают, что делать с пачкой (дробят, пересобирают, шлют повторно), а директор — что пора звать сборную.
+Код считает очередь c1 и сам сигналит; собирает и пушит ТОЛЬКО c1 (исполнитель заливки один).
+
+ИСТОЧНИК. Файл c1 `ochered-zhdut-c1.tsv` (одна константа SB_FAJLY, читается на pakardev): строка на пачку, колонки через TAB:
+  пачка · окно-автор · Z · SHA · сдана ЧЧ:ММ (Лондон) · состояние zhdet|v_sborke|konflikt|v_main · [сборная №] · [причина]
+Пачка = принятая задача окна (один диапазон SHA). Заголовок и «#…» пропускаются; непонятная строка — в счётчик ошибок формата. Файла нет, а в ХОД за час есть «В ОЧЕРЕДЬ c1» (старше SB_LAG_MIN мин
+и новее файла) — ❗ «очередь c1 не ведётся» (ХОД — только для этого, считать по нему пачки нельзя).
+
+ПОРОГИ (Astra). Ждущие = состояние zhdet (в сборке v_sborke — не ждут, но сборная дольше SB_ZAVISLA_MIN мин от первого вида — «зависла»).
+  уровень 1: ≥4 ждущих ИЛИ старшая ≥15 мин — строка c1 «пора собирать» (он запускает сам) + шаблон окнам-авторам и их ведущим (раз на пачку);
+  уровень 2: ≥8 ИЛИ ≥30 мин — ❗ директору (раз при переходе, повтор через 30 мин);
+  конфликты: ≥3 или один >30 мин (от первого вида) — ❗ директору; ведущему автора — «пачка вернулась» (раз на пачку);
+  снятие: уровень падает только после двух обходов подряд ниже (гистерезис: ≤3 ждущих и <15 мин → 0).
+Окно с ждущей пачкой при уровне ≥1 — «ждёт сборную»: лестница простоя (6/12/20) для него не идёт, пока пачка не v_main/konflikt.
+
+ЧЕГО НЕТ. Не собирает, не пушит, не добавляет окон; --bez-pinkov и `--sbornaya-suho ФАЙЛ [ЧЧ:ММ]` показывают всё без отправки и без записи состояния. Тесты — tools/ops/tests/test_signal_sbornoj.py."""
+import copy
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import obhod_rabochie as O  # noqa: E402
+
+SB_FAJLY = '~/remlab-logs/ochered-zhdut-c1.tsv ~/remlab-logs/T-*/ochered-zhdut-c1.tsv'      # ОДНА константа пути (c1 кладёт файл; формат сверяет r13)
+SB_KOM = ('f=$(ls -t ' + SB_FAJLY + ' 2>/dev/null | head -1); if [ -n "$f" ] && [ -f "$f" ]; then echo "@@@MTIME $(stat -c %Y "$f")"; echo "@@@PUT $f"; cat "$f"; else echo "@@@NET"; fi')
+SB_ISPOLNITEL = 'c1'
+SB_N1, SB_MIN1 = 4, 15          # сборная: ≥4 пачек или старшая ≥15 мин
+SB_N2, SB_MIN2, SB_MIN2_SBORKA = 8, 30, 45      # ❗ директору: ≥8 пачек или старшая ≥30 мин (сборки нет) / ≥45 мин (сборка идёт нормально) — Astra high
+SB_KONF_N, SB_KONF_MIN = 3, 30  # ❗ конфликты
+SB_SNYATIE = 2                  # обходов подряд ниже порога — снятие
+SB_POVTOR_MIN = 30              # повтор ❗ и строки c1 без улучшения
+SB_ZAVISLA_MIN = 45             # сборная в v_sborke дольше — зависла (Astra high: 45 мин)
+SB_LAG_MIN = 10                 # строка «В ОЧЕРЕДЬ c1» в ХОД старше 10 мин, а файл её не отразил — «не ведётся»
+SB_HOD_MIN = 60
+SB_NE_VEDETSYA_RAZ_MIN = 30
+SB_STARYJ_MIN = 15              # файл c1 не обновлялся дольше — «очередь c1 не ведётся», пустой очередью НЕ считаем (Astra high)
+SB_POPYTOK = 6                  # пинков одному окну на одну пачку, потом считаем «не дошло»
+SOSTOYANIYA = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj', 'v_main')      # ci_krasnyj — красный CI: пачка сразу возвращается на разбор (строка ведущему автора)
+RE_VREMYA = re.compile(r'(\d{1,2}):(\d{2})')
+RE_V_OCHERED = re.compile(r'(?i)\bв\s+очеред[ьи]\s+c1\b')
+SHABLON = '⏳ Ждём сборную c1. Пачку №{x} не дробить, не пересобирать и повторно не отправлять. Берите следующую независимую задачу.'
+
+
+def razbor_tsv(tekst):
+    """Вывод SB_KOM → dict(est, mtime, put, rows, oshibki). Нет файла (@@@NET) — est False."""
+    res = dict(est=False, mtime=None, put='', rows=[], oshibki=[])
+    for ln in (tekst or '').splitlines():
+        if ln.startswith('@@@NET'):
+            return res
+        if ln.startswith('@@@MTIME'):
+            try:
+                res['mtime'] = float(ln.split()[1])
+                res['est'] = True
+            except (IndexError, ValueError):
+                pass
+            continue
+        if ln.startswith('@@@PUT'):
+            res['put'] = ln[6:].strip()
+            continue
+        if not ln.strip() or ln.lstrip().startswith('#'):
+            continue
+        p = [x.strip() for x in ln.split('\t')]
+        if p[0].lower().lstrip('№#') in ('pachka', 'пачка', 'n', ''):
+            continue
+        sost = (p[5].lower().replace('-', '_').replace(' ', '_') if len(p) > 5 else '')
+        if len(p) < 6 or sost not in SOSTOYANIYA:
+            res['oshibki'].append(ln.strip()[:80])
+            continue
+        m = RE_VREMYA.search(p[4])
+        res['rows'].append(dict(pachka=p[0].lstrip('№# '), okno=O.korotkoe(p[1].split()[0]) if p[1].split() else '', z=p[2], sha=p[3][:9], t=(int(m.group(1)) * 60 + int(m.group(2))) if m else None,
+                                sost=sost, sborka=(p[6] if len(p) > 6 else ''), prichina=(p[7] if len(p) > 7 else '')))
+    res['est'] = res['est'] or bool(res['rows'] or res['oshibki'])
+    return res
+
+
+def uroven_syroj(n, vozrast, sborka_idet=False, nz=SB_N1, mz=SB_MIN1, n2=SB_N2):
+    """Уровень по порогам без памяти: 0 / 1 (≥4 или ≥15 мин) / 2 (≥8 или старшая ≥30 мин; если сборка идёт нормально — ≥45 мин). vozrast — мин старшей ждущей (None — нет ждущих)."""
+    v = vozrast or 0
+    return 2 if n >= n2 or v >= (SB_MIN2_SBORKA if sborka_idet else SB_MIN2) else 1 if n >= nz or v >= mz else 0
+
+
+def histereziz(syroj, st):
+    """Повышение — сразу, понижение — после SB_SNYATIE обходов подряд ниже текущего. st['uroven'], st['nizko']. → новый уровень."""
+    tek = st.get('uroven', 0)
+    if syroj >= tek:
+        st['nizko'] = 0
+        st['uroven'] = syroj
+        return syroj
+    st['nizko'] = st.get('nizko', 0) + 1
+    if st['nizko'] >= SB_SNYATIE:
+        st['nizko'] = 0
+        st['uroven'] = syroj
+    return st['uroven']
+
+
+def _ne_vedetsya(hod_tekst, teper):
+    """Файла нет, а в ХОД за последний час (не моложе SB_LAG_MIN мин — c1 ещё вносит) есть строка «В ОЧЕРЕДЬ c1». → текст причины | None."""
+    seichas = O.minuta_londona(teper)
+    for ln in (hod_tekst or '').splitlines():
+        m = O.HOD_VREMYA.match(ln.strip())
+        if not m or not RE_V_OCHERED.search(ln):
+            continue
+        v = (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440
+        if v < SB_LAG_MIN or v > SB_HOD_MIN:
+            continue
+        return f'файла ochered-zhdut-c1.tsv нет, а в ХОД {m.group(1).zfill(2)}:{m.group(2)} строка «В ОЧЕРЕДЬ c1»'
+    return None
+
+
+def _ispolnitel(ved):
+    for n, (m, ok) in sorted((ved or {}).items(), key=lambda kv: str(kv[0])):
+        if O.korotkoe(ok) == SB_ISPOLNITEL:
+            return n, m, ok
+    return None
+
+
+def _otpravit(zapusk, m, okno, tx, zanyato_ok, suho):
+    """→ (доставлено, итог)."""
+    if suho:
+        return False, 'сухо: не шлём'
+    rc = zapusk(m, O.komanda_pinka(okno, tx, zanyato_ok=zanyato_ok), '')
+    return rc == 0, 'отправлено' if rc == 0 else f'не дошло ({O.ITOG_KOD.get(rc, f"код {rc}")})'
+
+
+def _soobshit(st, kluch, pachki, tekst_fn, zapusk, m, okno, zanyato_ok, suho, res, kto):
+    """Раз на пачку: окно kluch ещё не знает про pachki → одна строка со всеми новыми. Не дошло — повтор в следующий обход (до SB_POPYTOK)."""
+    opov = st.setdefault('opov', {})
+    novye = [p for p in pachki if p not in opov.get(kluch, [])]
+    if not novye:
+        return
+    pop = st.setdefault('popytki', {})
+    tx = tekst_fn(novye)
+    ok, itog = _otpravit(zapusk, m, okno, tx, zanyato_ok, suho)
+    if not suho:
+        pop[kluch] = pop.get(kluch, 0) + 1
+        if ok or pop[kluch] >= SB_POPYTOK:
+            opov[kluch] = list(opov.get(kluch, [])) + novye
+            pop.pop(kluch, None)
+            if not ok:
+                itog += ' — больше не пытаюсь'
+    res['adresaty'].append(dict(kto=kto, tekst=tx, itog=itog))
+
+
+def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fajl=None):
+    """Один обход сигнала заливки. fajl — (текст вывода SB_KOM) для проб/тестов вместо чтения pakardev. Состояние — sost['sbornaya'] (пишется только без suho).
+    → dict(stroki=[печать], dir=[(ключ, текст, raz_min)], adresaty=[dict(kto, tekst, itog)], ozhidayut={(машина, окно)}, uroven, ostalnoe…). Любая ошибка наверх — вызывающий ловит (sbornaya_obhoda)."""
+    st = copy.deepcopy(sost.get('sbornaya')) if isinstance(sost.get('sbornaya'), dict) else {}
+    res = dict(stroki=[], dir=[], adresaty=[], ozhidayut=set(), uroven=st.get('uroven', 0), syroj=0, rows=[], oshibki_formata=0)
+    if fajl is None:
+        rc, fajl = zapusk_vyvod('pakardev', SB_KOM, '')
+        if rc != 0:
+            res['stroki'].append(f'сборная: файл очереди c1 не прочитан (код {rc})')
+            return res
+    rez = razbor_tsv(fajl)
+    res['oshibki_formata'] = len(rez['oshibki'])
+    st_hod = None
+    if rez['est'] and rez['mtime'] and teper - rez['mtime'] > SB_STARYJ_MIN * 60:      # устаревший файл — не пустая очередь: уровни и ожидания не трогаем, окна идут по лестнице
+        st_hod = f'файл ochered-zhdut-c1.tsv не менялся {int((teper - rez["mtime"]) // 60)} мин (порог {SB_STARYJ_MIN})'
+        res['stroki'].append(f'сборная: очередь c1 не ведётся — {st_hod}; уровни не пересчитываю')
+        res['dir'].append(('sb-ne-vedetsya', f'❗ очередь заливки c1 не ведётся: {st_hod}; сигнал сборной слеп — c1 обновляет файл при каждой перемене пачки и не реже раза в {SB_STARYJ_MIN} мин', SB_NE_VEDETSYA_RAZ_MIN))
+        return res
+    if not rez['est']:
+        st_hod = _ne_vedetsya(O.chitat_hod(zapusk_vyvod), teper)
+    if st_hod:
+        res['stroki'].append(f'сборная: очередь c1 не ведётся — {st_hod}')
+        res['dir'].append(('sb-ne-vedetsya', f'❗ очередь заливки c1 не ведётся: {st_hod}; сигнал сборной слеп — c1 пишет файл при приёмке пачки и при «В MAIN»', SB_NE_VEDETSYA_RAZ_MIN))
+    if not rez['est']:
+        if not st_hod:
+            res['stroki'].append('сборная: файла очереди c1 нет (в ХОД за час «В ОЧЕРЕДЬ c1» тоже нет) — сигнала нет')
+        return res
+    if rez['oshibki']:
+        res['stroki'].append(f'сборная: строк не разобрано {len(rez["oshibki"])} (первая: «{rez["oshibki"][0]}»)')
+        if not rez['rows']:
+            res['dir'].append(('sb-format', f'❗ очередь заливки c1: файл {rez["put"] or "ochered-zhdut-c1.tsv"} не разобран ({len(rez["oshibki"])} строк, формат: пачка · окно · Z · SHA · сдана ЧЧ:ММ · zhdet|v_sborke|konflikt|v_main) — сигнал сборной слеп', SB_NE_VEDETSYA_RAZ_MIN))
+            return res
+    seichas = O.minuta_londona(teper)
+    rows = rez['rows']
+    for r in rows:
+        r['vozrast'] = (seichas - r['t']) % 1440 if r['t'] is not None else None
+    zhd = [r for r in rows if r['sost'] == 'zhdet']
+    sbk = [r for r in rows if r['sost'] == 'v_sborke']
+    kon = [r for r in rows if r['sost'] == 'konflikt']
+    cik = [r for r in rows if r['sost'] == 'ci_krasnyj']
+    vozr = max((r['vozrast'] for r in zhd if r['vozrast'] is not None), default=None)
+    res['rows'] = rows
+    # --- первый вид: сборка и конфликты (для «зависла» и «>30 мин»)
+    sb_t, kf_t = st.setdefault('sborka_t', {}), st.setdefault('konf_t', {})
+    for r in sbk:
+        sb_t.setdefault(r['sborka'] or '?', teper)
+    for k in [k for k in sb_t if k not in {r['sborka'] or '?' for r in sbk}]:
+        sb_t.pop(k)
+    for r in kon:
+        kf_t.setdefault(r['pachka'], teper)
+    for k in [k for k in kf_t if k not in {r['pachka'] for r in kon}]:
+        kf_t.pop(k)
+    zavisli = sorted(k for k, t in sb_t.items() if teper - t >= SB_ZAVISLA_MIN * 60)
+    starye_kon = [r['pachka'] for r in kon if teper - kf_t.get(r['pachka'], teper) > SB_KONF_MIN * 60]
+    # --- уровень с гистерезисом
+    staryj = st.get('uroven', 0)
+    syroj = uroven_syroj(len(zhd), vozr, bool(sbk) and not zavisli)
+    uroven = histereziz(syroj, st)
+    res.update(syroj=syroj, uroven=uroven, n_zhd=len(zhd), n_sbk=len(sbk), n_kon=len(kon), n_ci=len(cik), vozrast=vozr)
+    pr = (f'ждут {len(zhd)}' + (f', старшая {vozr} мин' if vozr is not None else '') + f', в сборке {len(sbk)}, конфликтов {len(kon)}' + (f', красный CI {len(cik)}' if cik else ''))
+    res['stroki'].append(f'сборная: уровень {uroven}' + (f' (по порогам сейчас {syroj}, снятие — после {SB_SNYATIE} обходов подряд)' if syroj < uroven else '') + f' — {pr}')
+    for r in rows:
+        if r['sost'] != 'v_main':
+            res['stroki'].append(f'  пачка №{r["pachka"]} {r["okno"]} {r["z"]} {r["sost"]}' + (f' {r["vozrast"]} мин' if r['vozrast'] is not None else '') + (f' сборная {r["sborka"]}' if r['sborka'] else ''))
+    konf_aktiv = len(kon) >= SB_KONF_N or bool(starye_kon)
+    spisok = ', '.join('№' + r['pachka'] for r in zhd)
+    # --- ❗ директору
+    if uroven >= 2:
+        if staryj < 2 and not suho:
+            sost.pop('sb-dir', None)
+        res['dir'].append(('sb-dir', f'❗ очередь заливки c1: в очереди {len(zhd)} готовых пачек' + (f', старшая {vozr} мин' if vozr is not None else '') + f' (порог ❗: ≥{SB_N2} или ≥{SB_MIN2_SBORKA if sbk and not zavisli else SB_MIN2} мин) — собрать сборную сейчас; исполнитель заливки один, c1. Пачки: {spisok}', SB_POVTOR_MIN))
+        st['dir_poslan'] = True
+    if konf_aktiv:
+        if not st.get('konf_aktiv') and not suho:
+            sost.pop('sb-konf', None)
+        res['dir'].append(('sb-konf', f'❗ очередь заливки c1: конфликтных пачек {len(kon)}' + (f', одна из них дольше {SB_KONF_MIN} мин' if starye_kon else '') + ' — вернуть авторам с причиной; пачки: ' + ', '.join('№' + r['pachka'] for r in kon), SB_POVTOR_MIN))
+        st['dir_poslan'] = True
+    st['konf_aktiv'] = konf_aktiv
+    if zavisli:
+        res['dir'].append(('sb-zavisla', f'❗ очередь заливки c1: сборная в сборке дольше {SB_ZAVISLA_MIN} мин' + (f' (№ {", ".join(zavisli)})' if zavisli != ['?'] else '') + ' — зависла или не отметила результат; пачек в сборке ' + str(len(sbk)), SB_POVTOR_MIN))
+        st['dir_poslan'] = True
+    if staryj >= 1 and uroven == 0 and st.get('dir_poslan'):
+        res['dir'].append(('sb-snyato', 'очередь заливки c1 разобрана: перегрузка снята (ждут ≤3 пачек, старшая <15 мин)', 0))
+        st['dir_poslan'] = False
+    # --- окна и ведущие
+    idx = {O.korotkoe(s['okno']): s for s in stroki}
+    if uroven >= 1:
+        ispoln = _ispolnitel(ved)
+        if zhd:
+            povtor = (teper - st.get('c1_t', 0)) >= SB_POVTOR_MIN * 60
+            if ispoln and (st.get('c1_t') is None or (povtor and not sbk)):
+                tx = (f'[обход заливки] в очереди c1 ждут {len(zhd)} пачек' + (f', старшая {vozr} мин' if vozr is not None else '') + f' (порог сборной: ≥{SB_N1} или ≥{SB_MIN1} мин) — пора собирать сборную. Пачки: {spisok}.')
+                ok, itog = _otpravit(zapusk, ispoln[1], ispoln[2], tx, True, suho)
+                res['adresaty'].append(dict(kto=f'c1 (№{ispoln[0]})', tekst=tx, itog=itog))
+                if ok and not suho:
+                    st['c1_t'] = teper
+            elif not ispoln:
+                res['adresaty'].append(dict(kto='c1', tekst='', itog='исполнитель c1 среди ведущих не найден'))
+        avtory = {}
+        for r in zhd + sbk:
+            avtory.setdefault(r['okno'], []).append(r['pachka'])
+        po_vedushchim = {}
+        for avtor, pachki in sorted(avtory.items()):
+            s = idx.get(avtor)
+            if not s:
+                res['adresaty'].append(dict(kto=avtor, tekst='', itog='окна нет среди живых — не шлём'))
+                continue
+            res['ozhidayut'].add((s['mashina'], s['okno']))
+            _soobshit(st, f'okno {avtor}', pachki, lambda nov: '[обход заливки] ' + SHABLON.format(x=', №'.join(nov)), zapusk, s['mashina'], s['okno'], False, suho, res, f'окно {avtor}')
+            adr = O.adresat(s, ved, hod)
+            if adr and not (adr[1] == s['mashina'] and adr[2] == s['okno']):
+                po_vedushchim.setdefault((adr[1], adr[2]), {})[avtor] = pachki
+        for (m, ok_), sl in sorted(po_vedushchim.items()):
+            vse = sorted((p for ps in sl.values() for p in ps), key=lambda p: (not p.isdigit(), int(p) if p.isdigit() else 0, p))      # номера по порядку, не по алфавиту окон
+            sostav = {p: a for a, ps in sl.items() for p in ps}
+            _soobshit(st, f'ved {ok_}', vse, lambda nov, sostav=sostav: '[обход заливки] ' + SHABLON.format(x=', №'.join(nov)) + ' (окна: ' + ', '.join(f'{sostav[p]} №{p}' for p in nov) + ')',
+                      zapusk, m, ok_, True, suho, res, f'ведущий {O.korotkoe(ok_)}')
+    # красный CI — пачка сразу возвращается на разбор: строка ведущему автора (раз на пачку)
+    for r in cik:
+        s_ = idx.get(r['okno'])
+        adr = O.adresat(s_, ved, hod) if s_ else None
+        if adr:
+            _soobshit(st, f'konf ci{r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка №{r["pachka"]} ({r["okno"]}, {r["z"]}) вернулась на разбор: красный CI' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — починить на свежем main и сдать заново.',
+                      zapusk, adr[1], adr[2], True, suho, res, f'ведущий {O.korotkoe(adr[2])} (красный CI)')
+    # конфликт — ведущему автора: «пачка вернулась»
+    for r in kon:
+        s = idx.get(r['okno'])
+        adr = O.adresat(s, ved, hod) if s else None
+        if adr:
+            _soobshit(st, f'konf {r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка №{r["pachka"]} ({r["okno"]}, {r["z"]}) вернулась из сборной c1: конфликт' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — переснять на свежий main и сдать заново.',
+                      zapusk, adr[1], adr[2], True, suho, res, f'ведущий {O.korotkoe(adr[2])} (конфликт)')
+    # забыть то, чего в очереди уже нет
+    zhivye = {r['pachka'] for r in zhd + sbk}
+    for k, v in list(st.get('opov', {}).items()):
+        if k.startswith('konf '):
+            if k[5:] not in {r['pachka'] for r in kon} | {'ci' + r['pachka'] for r in cik}:
+                st['opov'].pop(k)
+            continue
+        nov = [p for p in v if p in zhivye]
+        if nov:
+            st['opov'][k] = nov
+        else:
+            st['opov'].pop(k)
+    if uroven == 0:
+        st.pop('c1_t', None)
+    if not suho:
+        sost['sbornaya'] = st
+    return res
+
+
+def pechat_adresatov(res):
+    out = []
+    for a in res.get('adresaty', []):
+        out.append(f'  → {a["kto"]}: {a["itog"]}' + (f' — «{a["tekst"]}»' if a['tekst'] else ''))
+    for kl, tx, raz in res.get('dir', []):
+        out.append(f'  → директору (ХОД, ключ {kl}, повтор не чаще {raz} мин): {tx}')
+    return out
+
+
+def ozhidayut_sbornuyu(stroki, ozhidayut, sost, suho=False):
+    """Лестница простоя не идёт для окон с ждущими пачками (при уровне ≥1): убираем их из списка и сбрасываем их ступени (после v_main/конфликта счёт простоя начнётся заново)."""
+    if not ozhidayut:
+        return list(stroki)
+    ostalnye = []
+    for s in stroki:
+        if (s['mashina'], s['okno']) in ozhidayut:
+            if not suho:
+                sost.pop(f'lest {s["mashina"]} {s["okno"]}', None)
+            continue
+        ostalnye.append(s)
+    return ostalnye
+
+
+def sbornaya_obhoda(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fajl=None):
+    """Обёртка для main: любой сбой — строка ошибки, обход идёт дальше. → (res | None, ошибка | None)."""
+    try:
+        return sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=suho, fajl=fajl), None
+    except Exception as e:      # noqa: BLE001
+        return None, f'{type(e).__name__}: {e}'[:200]
