@@ -21,7 +21,9 @@ export function dedupOf(name: string, f: UsageFields, at: Date): string | null {
     case "buyer.open": case "buyer.view_3d": case "buyer.pulse": return s && j ? [name, j, s].join("|") : null;
     case "buyer.room_view": case "buyer.photo_view": return s && j ? [name, j, s, f.roomKey ?? ""].join("|") : null;
     case "product.open": return s && j ? [name, j, s, f.itemId ?? ""].join("|") : null;
-    case "shop.click": case "product.replace": return s && j ? [name, j, s, f.itemId ?? "", minute(at)].join("|") : null;
+    // Z149-s3 (Astra, решение директора 12:40): переход в магазин и замена — один раз за визит: магазин — на товар, замена — на пару «было → стало»
+    case "shop.click": return s && j ? [name, j, s, f.itemId ?? ""].join("|") : null;
+    case "product.replace": return s && j ? [name, j, s, f.itemId ?? "", String(f.detail?.from ?? "")].join("|") : null;
     case "tour.link_copied": case "agent.open_editor": return j ? [name, j, f.staffId ?? "", minute(at)].join("|") : null;
     default: return null;
   }

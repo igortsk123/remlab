@@ -10019,7 +10019,7 @@ function decorRows(){
       `</div><div class="p">${money(p.price)}</div>`+
       // действия — своей строкой под фото и текстом (`.row>.acts`, demo-26 Г)
       `<span class="acts">${sw?'<button class="lnk swap">Заменить</button>':''}`+
-      (itemUrl(p)?`${sw?' · ':''}<a href="${itemUrl(p)}" target="_blank" rel="noopener">В магазин</a>`:'')+`</span></div>`;}).join('');
+      (itemUrl(p)?`${sw?' · ':''}<a href="${itemUrl(p)}"${usgDi(p)} target="_blank" rel="noopener">В магазин</a>`:'')+`</span></div>`;}).join('');
   return {html:html, n:d.length, sum:sum};
 }
 // КУДА СТАВИТСЯ ДЕКОР. Правило одно со сценой (`decorSupport`): журнальный столик, если он есть,
@@ -10128,7 +10128,7 @@ function basket(){                    // СПИСОК ТОВАРОВ КОМНА�
       `<div class="t"><b>${itemName(p,i.role)||i.role}</b><span>${roles} · ${dims}${itemShop(p)?' · '+itemShop(p):''}${p.basis&&p.basis!=='page'?' · <i title="наличие по данным магазина, карточка не проверена">наличие не проверено</i>':''}${cnt}${buy}</span></div>`+
       `<div class="p">${money((p.price||0)*n)}</div>`+
       `<span class="acts"><button class="lnk swap">Заменить</button>`+
-      (itemUrl(p)?` · <a href="${itemUrl(p)}" target="_blank" rel="noopener">В магазин</a>`:'')+`</span></div>`;}).join('')
+      (itemUrl(p)?` · <a href="${itemUrl(p)}"${usgDi(p)} target="_blank" rel="noopener">В магазин</a>`:'')+`</span></div>`;}).join('')
     // ДЕКОР — ТАКОЙ ЖЕ КУПЛЕННЫЙ ТОВАР (владелец 02.09: «вазы должны в списке товаров появиться,
     // не вижу»). Он лежит отдельно от расстановки, потому что места на плане у него нет — модель
     // ставит его на стол или тумбу. Но платит за него человек так же, значит и в списке, и в
@@ -12474,6 +12474,11 @@ function trRoleDup(name, role){ if(!TRIAL())return false;
   return n===w(b)||n===w(maskRoleEn(role))||(LANG==='en'&&/[а-яё]/.test(b)); }
 function itemShop(p){const m=MASK(); return m&&m.hideShops?'':String((p&&p.shop)||'');}
 function itemUrl(p){const m=MASK(); return m&&m.hideShops?'':String((p&&p.url)||'');}
+// Z149-s3: события использования покупателя (открыл товар / заменил «было → стало» / ушёл в магазин). Шлёт маяк `window.RemlabUsage` (его ставит только страница тура, `lib/usage/tour-beacon.ts`;
+// на /demo его нет — вызовы молчат). В событие идёт ТОЛЬКО номер товара (`pid`/`sid`): ни названия, ни цены, ни IP. «Один раз» — на сервере (`lib/usage/emit.ts:dedupOf`).
+function usgId(p){const v=p&&(p.pid||p.sid); return typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,64}$/.test(v)?v:null;}
+function usgDi(p){const i=usgId(p); return i?` data-item="${i}"`:'';}   // метка для маяка: клик по такой ссылке = переход в магазин
+function usg(k,a,b){try{const u=window.RemlabUsage; if(u&&typeof u[k]==='function')u[k](a,b);}catch(e){}}
 // ПРОБА С ТОВАРАМИ (T-20261110-25): на английском — та же цена, что у английского /demo: курс и наценка британского двойника
 // (`D.trial.money_en`, кладёт `trial_bundle.uk_money` из `demo-uk.json`), в виде карточки для `fxRateOf`; по-русски — рубли
 function trMoneyCard(){const m=TRIAL()&&LANG==='en'&&D.trial.goods&&D.trial.money_en; if(!m)return null;
@@ -12575,7 +12580,7 @@ function shotListHtml(s){
           // действия — своей строкой под фото и текстом: цена их не сжимает (`.row>.acts`, demo-26 Г)
           `<span class="acts">`+
             (own&&own.strategy!=='ceiling_over'&&!box?`<button class="lnk" data-rep="${k}">Заменить</button>`:'')+   // люстра — без замены (T-66); нет кнопки — нет и в карточке
-            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'&&!box?' · ':''}<a href="${itemUrl(a)}" target="_blank" rel="noopener">В магазин</a>`:'')+
+            (itemUrl(a)?`${own&&own.strategy!=='ceiling_over'&&!box?' · ':''}<a href="${itemUrl(a)}"${usgDi(a)} target="_blank" rel="noopener">В магазин</a>`:'')+
           `</span></div>`;}).join('')+
       `</div>`;
 }
@@ -12712,7 +12717,7 @@ const IC={on:false, pushed:false, eat:false, swap:null, from:null, p:null, fam:n
 function icBig(src){ return D&&D._img_large&&/(^|\/)img\/[0-9a-f]{16}\.jpg$/.test(src||'')?src.replace(/\.jpg$/,'-l.jpg'):''; }
 // товар строки → поля карточки; у ковра высоты нет (плита), как в ленте замен
 function icItem(p, role){ const r=baseRole(role), rug=r==='ковёр';
-  return {name:itemName(p,r), img:p.img, url:itemUrl(p), shop:itemShop(p), price:p.price, qty:p.qty||1, role:r, w:p.w, d:p.d, ...(p.d_catalog!=null&&!rug?{d_catalog:p.d_catalog}:{}), h:rug?null:p.h,
+  return {uid:usgId(p), name:itemName(p,r), img:p.img, url:itemUrl(p), shop:itemShop(p), price:p.price, qty:p.qty||1, role:r, w:p.w, d:p.d, ...(p.d_catalog!=null&&!rug?{d_catalog:p.d_catalog}:{}), h:rug?null:p.h,
     ...(p.in_stock===false?{in_stock:false}:{})}; }
 // ЦВЕТА МОДЕЛИ — товары ленты своей роли из той же семьи цветов, только с фото; первым — сам товар. Семья — `fam` сборки
 // (`annotate_swatch`: у цвета со своей 3D-моделью `msid` свой, а семья общая, T-20261106-77/5), иначе — модель `msid`.
@@ -12790,6 +12795,7 @@ function itemCardOpen(p, swap, opts){
   el.innerHTML=`<div class="ic-box" tabindex="-1"><div class="ic-grab"></div>`+
     `<button class="ic-x" type="button" aria-label="Закрыть">×</button><div class="ic-ph"></div><div class="ic-in"></div></div>`;
   icUpdate(el);
+  if(IC.p&&IC.p.uid)usg('product',IC.p.uid);   // Z149-s3: открыл карточку товара (смена цвета внутри карточки — не новое открытие)
   IC.from=document.activeElement;
   if(!IC.on){IC.on=true; el.classList.add('on');
     if(!window.__EMBED)try{history.pushState(Object.assign({},history.state||{},{icard:1}),''); IC.pushed=true;}catch(x){}}
@@ -12812,7 +12818,7 @@ function icUpdate(el){
       (IC.pick?`<button class="btn primary ic-pk" type="button">Заменить</button>`
        :other&&IC.save?(sold?`<span class="ic-na">Нет в наличии</span>`:`<button class="btn primary ic-sv" type="button">Сохранить</button>`)
        :IC.swap?`<button class="btn primary ic-sw" type="button">Заменить</button>`:'')+
-      (q.url?`<a class="btn" href="${e(q.url)}" target="_blank" rel="noopener">В магазин</a>`:'')+`</div>`;
+      (q.url?`<a class="btn" href="${e(q.url)}"${q.uid?` data-item="${e(q.uid)}"`:''} target="_blank" rel="noopener">В магазин</a>`:'')+`</div>`;
 }
 // фото: новая плитка встаёт, когда загрузилась (до тех пор — прежняя), крупная копия проявляется поверх
 function icPhoto(ph, q){
@@ -13382,7 +13388,7 @@ function grid(){
       `<div class="dim">${dims}${itemShop(p)?' · '+itemShop(p):''}`+
       (more.get(modelOf(p))?` · <span>${'ещё '+more.get(modelOf(p))+' '+(more.get(modelOf(p))===1?'цвет':more.get(modelOf(p))<5?'цвета':'цветов')}</span>`:'')+`</div>`+
       `<div class="acts"><button class="mini">${cur?'Выбрано':'Заменить'}</button>`+
-      (itemUrl(p)?`<a class="mini link" href="${itemUrl(p)}" target="_blank" rel="noopener">В магазин</a>`:'')+`</div>`;
+      (itemUrl(p)?`<a class="mini link" href="${itemUrl(p)}"${usgDi(p)} target="_blank" rel="noopener">В магазин</a>`:'')+`</div>`;
     // ВЫБРАЛ — ОКНО ЗАКРЫВАЕТСЯ (владелец 02.09). Раньше лист подбора оставался открытым, и
     // человек не понимал, применилась замена или нет: результат-то виден на плане и в списке,
     // которые закрыты этим же листом. `sid` переносим тоже — иначе в сцене останется меш
@@ -13409,7 +13415,7 @@ function trNowCard(g,base){
   c.innerHTML=(s.img?`<img src="${s.img}" alt="">`:u?`<img class="tr-th" src="${u}" alt="">`:'<div class="noimg tr-thph" aria-hidden="true"></div>')+
     `<span class="badge b-ok">${EN?'now':'сейчас'}</span><div class="nm">${itemName(s,base)}</div>`+
     (s.price?`<div class="pr">${money(s.price)}</div>`:'')+`<div class="dim">${dims}${itemShop(s)?' · '+itemShop(s):''}</div>`+
-    (itemUrl(s)?`<div class="acts"><a class="mini link" href="${itemUrl(s)}" target="_blank" rel="noopener">В магазин</a></div>`:'');
+    (itemUrl(s)?`<div class="acts"><a class="mini link" href="${itemUrl(s)}"${usgDi(s)} target="_blank" rel="noopener">В магазин</a></div>`:'');
   const lk=c.querySelector('.link'); if(lk)lk.onclick=e=>e.stopPropagation();
   c.onclick=e=>{if(e.target.closest('img,.nm'))itemCardOpen(icItem({...s,w:sel.w,d:sel.d,h:sel.h||s.h},base),null,{fam:[s],cur:0,at:0});};
   g.appendChild(c);
@@ -16628,7 +16634,10 @@ const TRY_PLURAL={'стул':'стулья','кресло':'кресла','пу�
     // разница — по списку покупок (`productsOf`: пара стульев, упаковки), а не по цене одной штуки (demo-19 Г1)
     const sum=()=>totalsOf(productsOf(items,[])).sum, s0=sel, before=s0?sum():0, role=s0&&s0.role;
     if(s0&&typeof LIVE!=='undefined'){const k=items.indexOf(s0); LIVE.focus=k>=0?k:null;}
+    const slotId=()=>{try{const x=s0.dec!==undefined?(((allVariants()[cur]||{}).decor||[])[s0.dec]||{}).sku:skuOf(s0); return usgId(x);}catch(e){return null;}};
+    const was=s0?slotId():null;
     const r=_try.apply(this,arguments);
+    if(s0&&r!==false){const now=slotId(); if(now&&now!==was)usg('replace',now,was||undefined);}   // Z149-s3: замена состоялась (товар в слоте сменился), «было → стало»; отказ без габаритов — не замена
     if(s0&&document.getElementById('shot').classList.contains('v2')){
       const n=TRY_LAST.n||1, d=sum()-before;
       const base=baseRole(role), what=n>1?(TRY_PLURAL[base]||base)+' ×'+n:base;

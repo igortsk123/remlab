@@ -59,7 +59,7 @@ describe("usageEvent", () => {
     expect(usageStats.failed).toBe(3);
   });
 
-  it("защита от дублей: открытие визита один раз, комната/товар — один раз на визит, переход в магазин — раз в минуту на товар", async () => {
+  it("защита от дублей: открытие визита один раз, комната/товар — один раз на визит, переход в магазин — один раз на товар за визит (Z149-s3)", async () => {
     const f = { jobId: JOB, sid: SID, channel: "buyer" as const, partnerId: "p1", staffId: null };
     await usageEvent("buyer.open", { ...f, at: T0 }); await usageEvent("buyer.open", { ...f, at: T0 });
     await usageEvent("buyer.room_view", { ...f, roomKey: "kitchen", at: T0 }); await usageEvent("buyer.room_view", { ...f, roomKey: "kitchen", at: T0 });
@@ -67,8 +67,8 @@ describe("usageEvent", () => {
     const click = { ...f, itemId: "sku-1", detail: { host: "shop.example" } };
     await usageEvent("shop.click", { ...click, at: T0 }); await usageEvent("shop.click", { ...click, at: new Date(T0.getTime() + 20_000) });
     await usageEvent("shop.click", { ...click, at: new Date(T0.getTime() + 61_000) });
-    expect(store.rows.map((r) => r.event)).toEqual(["buyer.open", "buyer.room_view", "buyer.room_view", "shop.click", "shop.click"]);
-    expect([...store.daily.values()].find((d) => d.event === "shop.click")?.n).toBe(2);   // сводка = число записанных строк
+    expect(store.rows.map((r) => r.event)).toEqual(["buyer.open", "buyer.room_view", "buyer.room_view", "shop.click"]);
+    expect([...store.daily.values()].find((d) => d.event === "shop.click")?.n).toBe(1);   // сводка = число записанных строк
     expect(dedupOf("login.success", {}, T0)).toBeNull();
     expect(dedupOf("render.ready", { dedup: "own" }, T0)).toBe("own");
   });
@@ -169,10 +169,59 @@ describe("срок хранения", () => {
     await usageEvent("login.success", { partnerId: "p1", at: day(10) });
     await usageEvent("login.success", { partnerId: "p1", at: day(800) });
     const r = await purgeUsage(undefined, T0, {});
-    expect(r).toEqual([{ kind: "usage_events", days: 365, deleted: 2 }, { kind: "usage_daily", days: 730, deleted: 1 }]);
+    expect(r).toEqual([{ kind: "usage_events", days: 365, deleted: 2 }, { kind: "usage_daily", days: 730, deleted: 1 }, { kind: "usage_actions", days: 90, deleted: 0 }]);
     expect(store.rows).toHaveLength(1);
     expect(store.daily.size).toBe(2);   // сводка за 400 и 10 дней назад осталась, за 800 — ушла
     expect((await purgeUsage(undefined, T0, { USAGE_EVENTS_DAYS: "5", USAGE_DAILY_DAYS: "bad" }))[0]).toEqual({ kind: "usage_events", days: 5, deleted: 1 });
+  });
+
+  it("Z149-s3: открытие товара, замена и переход в магазин — 90 дней; остальное по своим срокам", async () => {
+    const day = (d: number) => new Date(T0.getTime() - d * 86_400_000);
+    const f = { jobId: JOB, channel: "buyer" as const, partnerId: "p1", staffId: null };
+    let n = 0;
+    for (const [ev, d] of [["product.open", 100], ["product.open", 60], ["product.replace", 100], ["shop.click", 91], ["shop.click", 89], ["buyer.open", 100], ["buyer.pulse", 200]] as const) {
+      await usageEvent(ev, { ...f, sid: `sid${++n}sidsid`, itemId: "sku-1", detail: ev === "shop.click" ? { host: "shop.example" } : ev === "buyer.pulse" ? { activeSec: 5 } : {}, at: day(d) });
+    }
+    const r = await purgeUsage(undefined, T0, {});
+    expect(r.find((x) => x.kind === "usage_actions")).toEqual({ kind: "usage_actions", days: 90, deleted: 3 });
+    expect(store.rows.map((x) => `${x.event}`).sort()).toEqual(["buyer.open", "buyer.pulse", "product.open", "shop.click"]);   // остались: открытие визита и пульс (365 дн.), свежие действия
+    expect(r.find((x) => x.kind === "usage_events")!.deleted).toBe(0);
+    const custom = await purgeUsage(undefined, T0, { USAGE_ACTIONS_DAYS: "30", USAGE_EVENTS_DAYS: "20" });
+    expect(custom.find((x) => x.kind === "usage_actions")!.days).toBe(20);   // срок действий не длиннее общего
+  });
+});
+
+describe("Z149-s3: действия покупателя в туре", () => {
+  it("замена — один раз на пару «было → стало»; новая пара и новая вкладка — новые строки; открытие товара — один раз на визит", async () => {
+    await buy({ ev: "replace", item: "p1:b", from: "p1:a" });
+    await buy({ ev: "replace", item: "p1:b", from: "p1:a" }, null, new Date(T0.getTime() + 300_000));
+    await buy({ ev: "replace", item: "p1:a", from: "p1:b" }, null, new Date(T0.getTime() + 400_000));
+    await buy({ ev: "replace", item: "p1:b" });                                             // без «было» — своя строка
+    await buy({ ev: "product", item: "p1:b" }); await buy({ ev: "product", item: "p1:b" });
+    await buy({ ev: "shop", item: "p1:b", host: "shop.example" }); await buy({ ev: "shop", item: "p1:b", host: "shop.example" }, null, new Date(T0.getTime() + 900_000));
+    expect(store.rows.map((r) => `${r.event}:${r.itemId}:${(r.meta as { from?: string }).from ?? ""}`)).toEqual([
+      "product.replace:p1:b:p1:a", "product.replace:p1:a:p1:b", "product.replace:p1:b:", "product.open:p1:b:", "shop.click:p1:b:"]);
+    await buy({ ev: "shop", item: "p1:b", host: "shop.example", sid: "othersid12345" });       // другой визит — отдельный «раз»
+    expect(store.rows.filter((r) => r.event === "shop.click")).toHaveLength(2);
+  });
+
+  it("без IP: ни в схеме приёма, ни в маяке, ни в таблице событий; лишнее поле приём отсекает", () => {
+    const sql = readFileSync(path.join(process.cwd(), "db/init/097-usage.sql"), "utf8").split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+    expect(sql).not.toMatch(/\bip\b/i);
+    expect(buyerIn.parse({ job: JOB, sid: SID, ev: "shop", item: "x", host: "a.example", ip: "1.2.3.4", ua: "x" })).not.toHaveProperty("ip");
+    const code = readFileSync(path.join(process.cwd(), "components/usage/beacon.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");   // без комментариев
+    expect(code).not.toMatch(/forwarded|\bip\b|remoteAddr/i);
+  });
+
+  it("разметка тура: каждая ссылка «В магазин» несёт метку товара; открытие и замена зовут маяк через общую функцию", () => {
+    const html = readFileSync(path.join(process.cwd(), "tools/scout/flat215-demo/index.html"), "utf8");
+    const links = [...html.matchAll(/<a [^>]*>В магазин<\/a>/g)].map((m) => m[0]);
+    expect(links.length).toBeGreaterThanOrEqual(4);
+    for (const l of links) expect(l, l).toMatch(/usgDi\(|data-item=/);
+    expect(html).toMatch(/function usg\(k,a,b\)\{try\{const u=window\.RemlabUsage;/);
+    expect(html).toMatch(/if\(IC\.p&&IC\.p\.uid\)usg\('product',IC\.p\.uid\)/);
+    expect(html).toMatch(/if\(now&&now!==was\)usg\('replace',now,was\|\|undefined\)/);
+    expect(html).not.toMatch(/RemlabUsage\.(init|copied|editor)/);   // страница тура не управляет маяком, только шлёт события
   });
 });
 

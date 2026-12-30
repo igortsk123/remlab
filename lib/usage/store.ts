@@ -27,7 +27,8 @@ export interface UsageStore {
   put(row: UsageRow, o: PutOpts, tx?: Exec): Promise<Put>;
   job(id: string): Promise<JobInfo | null>;
   visit(jobId: string, sid: string): Promise<Visit>;
-  purge(eventsBefore: Date, dailyBefore: string, tx?: Exec): Promise<{ events: number; daily: number }>;
+  /** `actions` — события-действия покупателя со своим (коротким) сроком: удаляются раньше общего (Z149-s3). */
+  purge(eventsBefore: Date, dailyBefore: string, tx?: Exec, actions?: { before: Date; names: readonly string[] }): Promise<{ events: number; daily: number; actions: number }>;
 }
 
 export type DailyRow = { day: string; partnerId: string; staffId: number; channel: string; event: string; isTest: boolean; n: number };
@@ -60,13 +61,15 @@ export class MemoryUsageStore implements UsageStore {
     const open = mine.filter((r) => r.event === "buyer.open").map((r) => r.at.getTime());
     return { rows: mine.length, firstAt: open.length ? new Date(Math.min(...open)) : null };
   }
-  async purge(eventsBefore: Date, dailyBefore: string) {
+  async purge(eventsBefore: Date, dailyBefore: string, _tx?: Exec, actions?: { before: Date; names: readonly string[] }) {
+    const old = actions ? this.rows.filter((r) => actions.names.includes(r.event) && r.at < actions.before) : [];
+    if (old.length) this.rows.splice(0, this.rows.length, ...this.rows.filter((r) => !old.includes(r)));
     const keep = this.rows.filter((r) => r.at >= eventsBefore);
     const events = this.rows.length - keep.length;
     this.rows.splice(0, this.rows.length, ...keep);
     let daily = 0;
     for (const [k, v] of [...this.daily]) if (v.day < dailyBefore) { this.daily.delete(k); daily += 1; }
-    return { events, daily };
+    return { events, daily, actions: old.length };
   }
 }
 
@@ -116,11 +119,14 @@ export class PgUsageStore implements UsageStore {
     return { rows: r[0]?.n ?? 0, firstAt: r[0]?.first_at ? new Date(r[0].first_at) : null };
   }
 
-  async purge(eventsBefore: Date, dailyBefore: string, tx?: Exec) {
+  async purge(eventsBefore: Date, dailyBefore: string, tx?: Exec, actions?: { before: Date; names: readonly string[] }) {
     const ex = tx ?? db();
+    const a = actions && actions.names.length
+      ? ((await ex.execute(sql`with d as (delete from usage_events where event in (${sql.join(actions.names.map((n) => sql`${n}`), sql`, `)}) and at < ${actions.before.toISOString()}::timestamptz returning 1) select count(*)::int as n from d`)) as unknown as { n: number }[])
+      : [];
     const e = (await ex.execute(sql`with d as (delete from usage_events where at < ${eventsBefore.toISOString()}::timestamptz returning 1) select count(*)::int as n from d`)) as unknown as { n: number }[];
     const d = (await ex.execute(sql`with d as (delete from usage_daily where day < ${dailyBefore}::date returning 1) select count(*)::int as n from d`)) as unknown as { n: number }[];
-    return { events: e[0]?.n ?? 0, daily: d[0]?.n ?? 0 };
+    return { events: e[0]?.n ?? 0, daily: d[0]?.n ?? 0, actions: a[0]?.n ?? 0 };
   }
 }
 

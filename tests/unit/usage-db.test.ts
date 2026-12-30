@@ -131,7 +131,14 @@ describe.skipIf(!URL)("использование: журнал (real postgres)"
     await M.emit.usageEvent("login.success", { partnerId: P + "a", at: day(10) });
     await M.emit.usageEvent("login.success", { partnerId: P + "a", at: day(800) });
     const r = await M.ret.purgeUsage(undefined, T0, {});
-    expect(r.map((x) => x.deleted).every((n) => n >= 1)).toBe(true);
+    expect(r.filter((x) => x.kind !== "usage_actions").map((x) => x.deleted).every((n) => n >= 1)).toBe(true);
+    // Z149-s3: действия покупателя уходят через 90 дней (Postgres)
+    const f = { jobId: JOB, channel: "buyer" as const, partnerId: P + "s", staffId: null, itemId: "sku-1" };
+    await M.emit.usageEvent("product.open", { ...f, sid: "sidactions0001", at: new Date(T0.getTime() - 100 * 86_400_000) });
+    await M.emit.usageEvent("product.open", { ...f, sid: "sidactions0002", at: new Date(T0.getTime() - 60 * 86_400_000) });
+    const r2 = await M.ret.purgeUsage(undefined, T0, {});
+    expect(r2.find((x) => x.kind === "usage_actions")).toMatchObject({ days: 90, deleted: 1 });
+    expect(await pg`select 1 from usage_events where event = 'product.open' and item_id = 'sku-1' and sid like 'sidactions%'`).toHaveLength(1);
     expect(await pg`select 1 from usage_events where partner_id = ${P + "a"}`).toHaveLength(1);
     expect(await pg`select 1 from usage_daily where partner_id = ${P + "a"}`).toHaveLength(2);
   });
