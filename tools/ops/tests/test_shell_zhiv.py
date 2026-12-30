@@ -320,7 +320,7 @@ def test_мёртвый_и_неизвестный_лист_неизвестно(
 
 
 def test_ssh_с_живой_удалённой_командой():
-    a = "ssh pakar@192.168.0.44 cd\\ /h/remlab-logs/T-20261229-z203\\ &&\\ nohup\\ setsid\\ bash\\ nochnye_popytki_v3.sh\\ >\\ /dev/null\\ &"
+    a = "ssh pakar@192.168.0.44 cd\\ /h/remlab-logs/T-primer\\ &&\\ nohup\\ setsid\\ bash\\ nochnye_popytki_v3.sh\\ >\\ /dev/null\\ &"
     assert verd((a, STAR, 0.0), ud=UD)[0] == 'zhiv'
 
 
