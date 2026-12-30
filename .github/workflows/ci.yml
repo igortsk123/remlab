@@ -1472,6 +1472,8 @@ jobs:
       - if: matrix.part == 2
         run: python tools/scout/photo_hash.py --selftest   # хеш фото меша: адрес — то же правило mesh_photo (nullif), комнаты, гостиная
       - if: matrix.part == 2
+        run: python tools/scout/tests/test_photo_hash_vse.py   # Z473: хеш фото без платного обогащения — правило ВЫКЛ по умолчанию, бюджет в пределах лимита ночи, по магазинам по кругу (без базы и сети)
+      - if: matrix.part == 2
         run: python tools/scout/photo_same.py --selftest   # «та же картинка» для привязки меша (T-20261209-04): другой хост — та же картинка = годна, другая форма/цвет = photo_changed, нет хеша = закрыто
       - if: matrix.part == 2
         run: python tools/scout/room_bindings.py --selftest   # привязка товар→меш комнат: готовность (фото, поколение, sha, ориентация, паспорт), семья ссылкой, снимок и таблица (T-20261105-45)

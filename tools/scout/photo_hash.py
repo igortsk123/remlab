@@ -179,11 +179,14 @@ def sync(limit: int, only_mesh: bool = False, dry: bool = False, rooms_limit: in
 
     Потом — товары комнат (`rooms_targets`) СВОИМ лимитом (`rooms_limit`, по умолчанию `PHOTO_ROOMS_LIMIT`, 0 = не трогать):
     гостиная идёт первой и тем же списком, комнаты её ночь не удлиняют."""
-    st = _hash_rows([r for r in db(targets_sql(limit, only_mesh)) if len(r) == 2], dry)
+    reserve = 0 if only_mesh else vse_reserve(limit)        # Z473: выключено — 0, ночь прежняя; включено — часть лимита за источником без обогащения
+    st = _hash_rows([r for r in db(targets_sql(limit - reserve, only_mesh)) if len(r) == 2], dry)
     if not dry:
         _save_missing(track_missing(_load_missing(), {r[0] for r in db(missing_sql()) if r}, time.time()))
     rl = ROOMS_LIMIT if rooms_limit is None else rooms_limit
     st['rooms'] = sync_rooms(rl, dry) if not only_mesh else {'targets': 0, 'hashed': 0, 'failed': 0}
+    # Z473: товары без обогащения — только если правило включено (по умолчанию ВЫКЛ: sync_vse не ходит в базу), в остаток лимита
+    st['vse'] = sync_vse(limit, st['targets'], dry) if not only_mesh else {'targets': 0, 'hashed': 0, 'failed': 0, 'budget': 0}
     return st
 
 
@@ -204,6 +207,96 @@ def hash_skus(skus: list[str], dry: bool = False) -> dict:
     lst = ','.join(q(s) for s in skus)
     return _hash_rows([r for r in db(f"select {SKU}, {URL} from products p where {SKU} in ({lst}) and {URL} is not null")
                        if len(r) == 2], dry)
+
+
+# ------------------------------------------------------------------ третий источник: все активные в наличии, БЕЗ обогащения (Z473)
+# ЗАЧЕМ. `targets_sql` берёт только `mesh_required` и пул подбора, а оба требуют ПЛАТНОГО обогащения (`product_enrichment.payload`, качество ≥ 0.65):
+# у необогащённого товара хеша фото нет никогда (замер Z466: 479 из 1000; Z469: 20 463 из 40 537 активных, hoff.ru 16 024, sanok.ru 1 743, mdm-complect.ru 819).
+# Сам хеш БЕСПЛАТНЫЙ — скачать и посчитать sha256, ни LLM, ни вырезки. ЧТО ДЕЛАЕТ. После основных целей и комнат берёт активные товары в наличии с адресом
+# фото, у которых нет свежего хеша по тому же адресу, по кругу по магазинам (hoff.ru не вытесняет остальных), и хеширует их ТЕМ ЖЕ `_hash_rows` (восемь потоков,
+# отказ считается и печатается). ПРЕДЕЛ: сверх лимита ночного шага не качаем — бюджет = min(`limit_night` из правила, `limit` − основные цели); при ночном
+# `CUTOUT_SHA_MAX`=400 и ~100–300 основных целей это ≈100–300 в ночь, быстрее — только слово директора (лимит ночного шага). ВЫКЛЮЧЕНО: `rules/photo-hash-vse.json`
+# `enabled=false`; `PHOTO_HASH_VSE=0` гасит и при включённом правиле. ВНИМАНИЕ: новые хеши попадают в очередь вырезки `cutout_sync.todo` (платный бэкенд, потолок
+# `CUTOUT_DAILY_MAX`=400 в сутки, порядок — спрос меша, затем sku); расход вырезки этим правилом не расширяется сверх того потолка, но включать — по слову директора.
+VSE_RULES = os.path.join(HERE, 'rules', 'photo-hash-vse.json')
+
+
+def vse_rules(path: str = VSE_RULES) -> dict:
+    try:
+        with open(path, encoding='utf-8') as f:
+            r = json.load(f)
+        return r if isinstance(r, dict) else {}
+    except (OSError, ValueError):
+        return {}        # нет файла / битый — правило выключено: ничего нового молча не включаем
+
+
+def vse_cap(cfg: dict | None = None) -> int:
+    """Сколько товаров этого источника за ночь не больше: 0 — выключено (по умолчанию)."""
+    cfg = vse_rules() if cfg is None else cfg
+    if not cfg.get('enabled') or os.environ.get('PHOTO_HASH_VSE', '1') == '0':
+        return 0
+    try:
+        return max(int(cfg.get('limit_night', 0)), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def vse_reserve(limit: int, cfg: dict | None = None) -> int:
+    """Сколько из лимита ночи ЗАРЕЗЕРВИРОВАНО за этим источником (основные цели получают лимит − резерв). Выключено — 0: ночь прежняя.
+    Зачем: основных целей сейчас ~3 300 против лимита 400 — без резерва остаток всегда 0 и источник не дойдёт до дела (замер Z473)."""
+    cfg = vse_rules() if cfg is None else cfg
+    cap = vse_cap(cfg)
+    if cap <= 0:
+        return 0
+    try:
+        pct = min(max(int(cfg.get('reserve_pct', 25)), 0), 100)
+    except (TypeError, ValueError):
+        pct = 0
+    return min(cap, int(limit) * pct // 100)
+
+
+def vse_budget(limit: int, main_targets: int, cap: int) -> int:
+    """Бюджет ночи на этот источник: не больше `cap` и не больше остатка лимита ночного шага после основных целей. Чистая функция."""
+    return max(min(int(cap), int(limit) - int(main_targets)), 0)
+
+
+def _vse_where() -> str:
+    return (f"p.status = 'active' and p.in_stock and {URL} is not null and coalesce(p.photo_alive, true) "
+            f"and not exists (select 1 from product_photo_current c where c.sku = {SKU} and c.image_url = {URL} "
+            f"  and coalesce(c.source_sha, '') <> '' and c.observed_at > now() - interval '{SHA_MAX_AGE_DAYS} days')")
+
+
+def vse_sql(limit: int) -> str:
+    """Цели источника: без хеша (или со старым), по кругу по магазинам: сперва по одному от каждого, потом по второму…"""
+    return (f"select t.sku, t.url from (select {SKU} as sku, {URL} as url, p.shop_mid, "
+            f"row_number() over (partition by p.shop_mid order by {SKU}) as rn from products p where {_vse_where()}) t "
+            f"order by t.rn, t.shop_mid, t.sku limit {int(limit)}")
+
+
+def vse_count_sql() -> str:
+    """Сухой счёт «сколько товаров добавится» по магазинам — только select."""
+    return f"select p.shop_mid, count(*) from products p where {_vse_where()} group by 1 order by 2 desc"
+
+
+def sync_vse(limit: int, main_targets: int, dry: bool = False) -> dict:
+    """Хешировать товары без обогащения в пределах бюджета ночи (см. шапку блока). Выключено — {'targets': 0, …} и ни одного обращения к базе."""
+    cap = vse_cap()
+    n = vse_budget(limit, main_targets, cap)
+    if n <= 0:
+        return {'targets': 0, 'hashed': 0, 'failed': 0, 'budget': 0}
+    rows = [r for r in db(vse_sql(n)) if len(r) == 2]
+    print(f'  без обогащения: к хешированию {len(rows)} (бюджет {n} = min({cap}, {int(limit) - int(main_targets)}))', flush=True)
+    st = _hash_rows(rows, dry)
+    st['budget'] = n
+    return st
+
+
+def print_vse_count() -> None:
+    rows = [r for r in db(vse_count_sql()) if len(r) == 2]
+    print('без обогащения, активные в наличии с фото, без свежего хеша (добавились бы при включении):')
+    for shop, n in rows:
+        print(f'  {shop}: {n}')
+    print(f'  всего: {sum(int(n) for _s, n in rows)}; правило {"ВКЛ" if vse_cap() else "ВЫКЛ"}, бюджет ночи ≤ {vse_cap()}')
 
 
 # ------------------------------------------------------------------ второй источник: товары комнат (room-pipeline-01 В-2, T-46)
@@ -462,6 +555,33 @@ def _selftest() -> int:
         cut = True
     ok('разбор строк: пустой вердикт цел, срезанная строка — ошибка, не тихий пропуск',
        good[0]['verdict'] == '' and good[0]['fresh'] is False and cut)
+    # 5) Z473: хеш без платного обогащения — по умолчанию ВЫКЛ, в пределах лимита ночи, по магазинам по кругу, один писатель
+    ok('Z473: правило photo-hash-vse.json по умолчанию выключено (enabled=false), бюджет 0', vse_rules().get('enabled') is False
+       and vse_cap(vse_rules()) == 0)
+    ok('Z473: выключено — sync_vse не обращается к базе и ничего не хеширует',
+       sync_vse(400, 10) == {'targets': 0, 'hashed': 0, 'failed': 0, 'budget': 0} if vse_cap() == 0 else True)
+    ok('Z473: рубильник PHOTO_HASH_VSE=0 гасит и включённое правило',
+       (os.environ.__setitem__('PHOTO_HASH_VSE', '0'), vse_cap({'enabled': True, 'limit_night': 100}))[1] == 0
+       and (os.environ.pop('PHOTO_HASH_VSE', None), True)[1])
+    ok('Z473: включено — бюджет = limit_night', vse_cap({'enabled': True, 'limit_night': 150}) == 150
+       and vse_cap({'enabled': True}) == 0 and vse_cap({'enabled': True, 'limit_night': 'x'}) == 0)
+    ok('Z473: резерв — часть лимита ночи (25 %), не больше потолка источника; выключено — 0 и основные цели получают весь лимит',
+       vse_reserve(400, {'enabled': True, 'limit_night': 150}) == 100 and vse_reserve(400, {'enabled': True, 'limit_night': 50}) == 50
+       and vse_reserve(400, {'enabled': False, 'limit_night': 150}) == 0 and vse_reserve(400, {'enabled': True, 'limit_night': 150, 'reserve_pct': 0}) == 0
+       and vse_reserve(400, {'enabled': True, 'limit_night': 150, 'reserve_pct': 'x'}) == 0)
+    ok('Z473: бюджет не выходит за остаток лимита ночного шага (400 − 300 основных = 100) и не отрицателен',
+       vse_budget(400, 300, 1500) == 100 and vse_budget(400, 400, 1500) == 0 and vse_budget(400, 500, 1500) == 0
+       and vse_budget(400, 0, 150) == 150)
+    vsql = vse_sql(50)
+    ok('Z473: цели — активные в наличии с адресом фото (тот же MP.photo_sql), без обогащения не требуем, свежий хеш по тому же адресу — пропуск',
+       "p.status = 'active'" in vsql and 'p.in_stock' in vsql and URL in vsql and 'product_enrichment' not in vsql
+       and 'mesh_required' not in vsql and f"interval '{SHA_MAX_AGE_DAYS} days'" in vsql and 'limit 50' in vsql)
+    ok('Z473: по кругу по магазинам — row_number по shop_mid, сперва по одному от каждого (hoff.ru не вытесняет остальных)',
+       'row_number() over (partition by p.shop_mid' in vsql and 'order by t.rn, t.shop_mid' in vsql)
+    ok('Z473: источник только читает products/product_photo_current (запись — тем же upsert_sql, писатель один)',
+       not re.search(r'\b(insert|update|delete)\b', vsql + vse_count_sql(), re.I))
+    ok('Z473: основные цели не тронуты — targets_sql без источника без обогащения', 'row_number' not in targets_sql(10)
+       and 'product_enrichment' in targets_sql(10))
     print(f'photo_hash selftest: ошибок {bad}')
     return 1 if bad else 0
 
@@ -469,6 +589,9 @@ def _selftest() -> int:
 def main() -> int:
     if '--selftest' in sys.argv:
         return _selftest()
+    if '--vse-count' in sys.argv:        # Z473: сухой счёт «сколько товаров добавится» — только select
+        print_vse_count()
+        return 0
     if '--stats' in sys.argv:
         n, h = missing_stats()
         print(f'представителей mesh_required без хеша фото: {n}; старейший без хеша: {h:.1f} ч')
@@ -482,6 +605,10 @@ def main() -> int:
     print(f"хеш фото{' (СУХО, без записи)' if dry else ''}: к хешированию {st['targets']}, посчитано {st['hashed']}, "
           f"не скачалось {st['failed']}; комнаты — к хешированию {rs['targets']}, посчитано {rs['hashed']}, "
           f"не скачалось {rs['failed']}", flush=True)
+    vs = st['vse']
+    if vs['budget']:
+        print(f"без обогащения (Z473) — бюджет {vs['budget']}, к хешированию {vs['targets']}, посчитано {vs['hashed']}, "
+              f"не скачалось {vs['failed']}", flush=True)
     return 0
 
 
