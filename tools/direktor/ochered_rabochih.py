@@ -597,11 +597,13 @@ def _tablica_est(c):
     return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='priemka_proverka'").fetchone() is not None
 
 
-def _est_priemka_s3_novee(c, z, ver):
+def _est_priemka_s3_novee(c, z, ver, tolko_zanyatye=False):
     """Д2 глаза c6: есть «<Z>-priemka[N]» от обхода (канал s3), добавленная ПОСЛЕ последней сдачи Z, — эта сдача уже ушла в задачу-приёмку, второй независимой проверки не нужно
     (пока включён s3-путь; пул переключит s11). Сдали заново после возврата — событие сдачи новее приёмки, сдача снова наша."""
     pref = z + '-priemka'
-    for r in c.execute("SELECT z FROM zadachi WHERE substr(z, 1, ?)=?", (len(pref), pref)).fetchall():
+    for r in c.execute("SELECT z, sost FROM zadachi WHERE substr(z, 1, ?)=?", (len(pref), pref)).fetchall():
+        if tolko_zanyatye and r['sost'] not in ('vzyata', 'na_priemke'):
+            continue      # s11: готовая никем не взятая s3-приёмка сдачу НЕ скрывает — пул забирает её в очередь s5 (vzyat_priemku снимает такую приёмку)
         if not re.fullmatch(re.escape(z) + r'-priemka\d*', r['z']) or not eto_priemka(c, r['z']):
             continue
         if c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND id>?", (r['z'], ver)).fetchone():
@@ -618,9 +620,9 @@ def priemka_s5_est(c, z):
     return ver is not None and c.execute("SELECT 1 FROM priemka_proverka WHERE z=? AND versiya=? LIMIT 1", (z, ver)).fetchone() is not None
 
 
-def priemka_ochered(c, napr=None):
+def priemka_ochered(c, napr=None, tolko_zanyatye=False):
     """Сданные задачи, ждущие проверки: [dict(z, napr, versiya, sdana_t, ozhidayut, proveryayushchij, ispolniteli)] в порядке выдачи (сперва те, на кого ждут, затем старые). Только чтение.
-    Не входят: задачи-приёмки s3, версии с вердиктом, сдачи, уже ушедшие в «<Z>-priemka» s3 (одна сдача — один канал). Таблицы проверок нет (старая схема, база только для чтения) — проверок нет."""
+    Не входят: задачи-приёмки s3, версии с вердиктом, сдачи, уже ушедшие в «<Z>-priemka» s3 (одна сдача — один канал); tolko_zanyatye=True (пул s11) — скрывает лишь сдачи, чью s3-приёмку уже взяли или сдали. Таблицы проверок нет (старая схема, база только для чтения) — проверок нет."""
     ozh = _ozhidaemye(c)
     est = _tablica_est(c)
     aktivnye = {(p['z'], p['versiya']): p['proveryayushchij'] for p in c.execute("SELECT z, versiya, proveryayushchij FROM priemka_proverka WHERE status='aktivna'")} if est else {}
@@ -630,16 +632,17 @@ def priemka_ochered(c, napr=None):
         if eto_priemka(c, r['z']) or (napr is not None and str(r['napr']) != str(napr)):
             continue
         ver, t = _versiya_sdachi(c, r['z'])
-        if ver is None or (r['z'], ver) in zakryty or _est_priemka_s3_novee(c, r['z'], ver):
+        if ver is None or (r['z'], ver) in zakryty or _est_priemka_s3_novee(c, r['z'], ver, tolko_zanyatye):
             continue
         zhdut = any(re.search(re.escape(r['z']) + r'(?![\w-])', p) for p in ozh)
-        out.append(dict(z=r['z'], napr=r['napr'], versiya=ver, sdana_t=t, ozhidayut=zhdut, proveryayushchij=aktivnye.get((r['z'], ver)), ispolniteli=_ispolniteli(c, r['z'], r['ispolnitel'])))
+        out.append(dict(z=r['z'], napr=r['napr'], versiya=ver, sdana_t=t, ozhidayut=zhdut, proveryayushchij=aktivnye.get((r['z'], ver)), ispolniteli=_ispolniteli(c, r['z'], r['ispolnitel']), prioritet=int(r['prioritet'] or 5)))
     out.sort(key=lambda x: (not x['ozhidayut'], x['sdana_t'], x['z']))
     return out
 
 
-def priemka_vybrat(c, kto, napr=None):
-    """Что получил бы проверяющий kto сейчас — БЕЗ записи (для сухих проб и как ядро vzyat_priemku). → dict | None. У окна уже есть активная проверка — UzheVzyataError."""
+def priemka_vybrat(c, kto, napr=None, z=None):
+    """Что получил бы проверяющий kto сейчас — БЕЗ записи (для сухих проб и как ядро vzyat_priemku). → dict | None. У окна уже есть активная проверка — UzheVzyataError.
+    z (s11) — пул назначил именно эту сдачу: берётся только она (занята / автор / лимит — None), а не первая по очереди."""
     kto = kto_norm(kto)
     if not kto:
         raise OcheredError('укажи --kto (своё окно, например a8)')
@@ -651,23 +654,38 @@ def priemka_vybrat(c, kto, napr=None):
     if aktivno >= priemka_limit(len(spisok)):
         return None
     for x in spisok:
-        if x['proveryayushchij'] or kto in x['ispolniteli'] or (napr is not None and str(x['napr']) != str(napr)):
+        if x['proveryayushchij'] or kto in x['ispolniteli'] or (napr is not None and str(x['napr']) != str(napr)) or (z is not None and x['z'] != z):
             continue
         return x
     return None
 
 
-def vzyat_priemku(c, kto, napr=None, teper=None):
-    """Закрепить проверяющего за версией сдачи одной транзакцией. → dict сдачи | None (проверять нечего или лимит проверяющих). Двое одну версию не возьмут, одно окно — одну проверку."""
+def vzyat_priemku(c, kto, napr=None, teper=None, z=None):
+    """Закрепить проверяющего за версией сдачи одной транзакцией. → dict сдачи | None (проверять нечего или лимит проверяющих). Двое одну версию не возьмут, одно окно — одну проверку.
+    Z180-ochered-s11: взяв версию, снимает ГОТОВЫЕ (никем не взятые) s3-приёмки «<Z>-priemka[N]» этой сдачи — один путь на версию (взятую окном s3-приёмку priemka_ochered уже не показывает)."""
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         _priemka_uborka(c, t)
-        x = priemka_vybrat(c, kto, napr)
+        x = priemka_vybrat(c, kto, napr, z=z)
         if not x:
             return None
         c.execute("INSERT INTO priemka_proverka (z, versiya, proveryayushchij, vzyata_t, priznak_t, status) VALUES (?,?,?,?,?, 'aktivna')", (x['z'], x['versiya'], kto_norm(kto), t, t))
         _log(c, t, x['z'], x['napr'], kto_norm(kto), 'priemka-vzyata', f'версия сдачи {x["versiya"]}')
+        for r in c.execute("SELECT id, z, napr, sozd_t FROM zadachi WHERE z GLOB ? AND sost='gotova'", (x['z'] + '-priemka*',)).fetchall():
+            if re.fullmatch(re.escape(x['z']) + r'-priemka\d*', r['z']) and int(r['sozd_t']) >= int(x['sdana_t'] or 0) and eto_priemka(c, r['z']):
+                c.execute("UPDATE zadachi SET sost=?, shag_t=?, shag='снята' WHERE id=? AND sost='gotova'", (SNYATA, t, r['id']))
+                _log(c, t, r['z'], r['napr'], kto_norm(kto), 'snyata', f'сдачу {x["z"]} проверяет {kto_norm(kto)} через vzyat-priemku (s5), второй путь не нужен')
     return x
+
+
+def priemka_otpustit(c, z, kto, prichina, teper=None):
+    """Z180-ochered-s11: проверка не дошла до окна (пул) — закрыть её как «perenaznachena», версия снова свободна. → True, если активная проверка была."""
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        n = c.execute("UPDATE priemka_proverka SET status='perenaznachena', zakryta_t=? WHERE z=? AND proveryayushchij=? AND status='aktivna'", (t, z, kto_norm(kto))).rowcount
+        if n:
+            _log(c, t, z, None, kto_norm(kto), 'priemka-perenaznachena', str(prichina)[:200])
+    return bool(n)
 
 
 def priemka_priznak(c, kto, teper=None):

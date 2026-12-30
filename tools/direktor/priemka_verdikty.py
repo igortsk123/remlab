@@ -2,6 +2,8 @@
 """Z180-ochered-s10 (c6; план n1 п.10): вердикты приёмки — ведущему пачкой и эскалации, автопринятия по молчанию НЕТ.
 ВЕРДИКТ = сданная («на приёмке») задача «<Z>-priemka[N]» (приёмку создаёт обход, ochered_rabochih.eto_priemka), у которой исходная Z всё ещё «на приёмке»: приёмщик сказал
 «✔ PASS» / «CHANGES REQUIRED: …», а prinyat/vernut ведущий направления ещё не сделал. Возраст — от события «sdana» приёмки.
+ВТОРОЙ ИСТОЧНИК (Z180-ochered-s11): закрытые проверки s5 (таблица priemka_proverka, status zakryta; vzyat_priemku → priemka_verdikt) — те же пачка, служебная и эскалации 10/20 мин; возраст от zakryta_t, итог из JSON
+(PASS/CHANGES → PASS/CHANGES REQUIRED); ключ служебной задачи «verd sluzh s5:<Z>:<t>»; по одной Z — самый свежий вердикт из двух источников. Нет таблицы — только путь s3.
 Что делает обход (раз в круг, очередь ТОЛЬКО на чтение; состояние — то же, что у пинков, ключи «verd …»):
   • пачка (≥ PACHKA_MIN мин с прошлой): ОДНА строка ведущему направления на все его ждущие вердикты — «ждут N вердиктов: Z… PASS 3 мин, Z… CHANGES REQUIRED 12 мин»;
   • служебная (вердикт старше SLUZH_MIN): ОДНА строка «[служебная задача] прими N вердиктов…» ведущему — по каждому вердикту один раз (ключ «verd sluzh <приёмка>:<время сдачи>»),
@@ -10,8 +12,10 @@
   • счётчик «вердикты приёмки ждут: N (старше 10 мин: M, старше 20 мин: K)» — в сводку обхода.
 Сухо (--suho / проба): ничего не отправляется, состояние и очередь не пишутся. Ведущий не определён — строка «ведущий не определён», вердикт остаётся (в директору по 20 мин всё равно уйдёт).
 Любой сбой чтения очереди — строка ошибки, обход идёт дальше. Модуль очередь не меняет никогда (ни prinyat, ни vernut, ни добавления)."""
+import json
 import os
 import re
+import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,10 +57,47 @@ def verdikty(c, Q, teper, maks_chasov=MAX_H):
         if vozr > maks_chasov * 3600:
             continue
         nom = int(m.group(2) or 1)
-        d = dict(z=osn['z'], priemka=r['z'], napr=int(osn['napr']), itog=itog_verdikta(ev['tekst']), t=int(ev['t']), min=max(0, int(vozr // 60)), kto=Q.kto_norm(ev['kto'] or ''), nom=nom)
+        d = dict(z=osn['z'], priemka=r['z'], napr=int(osn['napr']), itog=itog_verdikta(ev['tekst']), t=int(ev['t']), min=max(0, int(vozr // 60)), kto=Q.kto_norm(ev['kto'] or ''), nom=nom, istochnik='s3')
         if osn['z'] not in po_z or nom > po_z[osn['z']]['nom']:
             po_z[osn['z']] = d
+    for d in verdikty_s5(c, Q, teper, maks_chasov):      # Z180-ochered-s11: второй источник — закрытые проверки s5; по одной Z остаётся самый свежий вердикт
+        if d['z'] not in po_z or d['t'] >= po_z[d['z']]['t']:
+            po_z[d['z']] = d
     return sorted(po_z.values(), key=lambda d: (d['t'], d['z']))
+
+
+def itog_s5(verdikt_json):
+    """Итог из JSON вердикта priemka_proverka: PASS | CHANGES → 'PASS' | 'CHANGES REQUIRED'; битый/пустой JSON или иной итог — «?» (как слово без вердикта у s3)."""
+    try:
+        itog = str(json.loads(verdikt_json or '')['itog']).strip().upper()
+    except (ValueError, TypeError, KeyError):
+        return '?'
+    return {'PASS': 'PASS', 'CHANGES': 'CHANGES REQUIRED'}.get(itog, '?')
+
+
+def verdikty_s5(c, Q, teper, maks_chasov=MAX_H):
+    """Z180-ochered-s11: вердикты по пути s5 — проверка priemka_proverka status='zakryta', исходная Z ещё «на приёмке», версия проверки = id ПОСЛЕДНЕГО события «sdana» этой Z (вернули и сдали заново —
+    вердикт про прежнюю версию не считается). Возраст — от zakryta_t, итог — из JSON вердикта. Ключ служебной задачи — «s5:<Z>» (не пересекается с ключами s3). Нет таблицы (старая база,
+    сухая проба только на чтение) — пусто, без падения: остаётся один путь s3. Ничего не пишет."""
+    try:
+        rows = c.execute("SELECT p.z, p.versiya, p.proveryayushchij, p.zakryta_t, p.verdikt, z.napr FROM priemka_proverka p JOIN zadachi z ON z.z=p.z "
+                         "WHERE p.status='zakryta' AND z.sost='na_priemke' ORDER BY p.id").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    out = {}
+    for p in rows:
+        if p['zakryta_t'] is None or Q.eto_priemka(c, p['z']):
+            continue
+        sd = c.execute("SELECT id FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (p['z'],)).fetchone()
+        if not sd or int(sd['id']) != int(p['versiya']):
+            continue      # вердикт про прежнюю сдачу — после возврата Z сдана заново
+        vozr = teper - int(p['zakryta_t'])
+        if vozr > maks_chasov * 3600:
+            continue
+        d = dict(z=p['z'], priemka='s5:' + p['z'], napr=int(p['napr']), itog=itog_s5(p['verdikt']), t=int(p['zakryta_t']), min=max(0, int(vozr // 60)), kto=Q.kto_norm(p['proveryayushchij'] or ''), nom=0, istochnik='s5')
+        if p['z'] not in out or d['t'] >= out[p['z']]['t']:
+            out[p['z']] = d
+    return list(out.values())
 
 
 def schetchik(vs):
