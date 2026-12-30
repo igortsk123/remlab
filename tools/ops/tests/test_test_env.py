@@ -1841,3 +1841,30 @@ def test_lab_modeli_gate_off_without_key(caddy_bez_klyucha):
     (d / "model.glb").write_bytes(b"glTF-OK")
     st, _, body = caddy_bez_klyucha.ask("GET", f"/test/mesh-audit/releases/{TOK_M}/sku_1/model.glb")
     assert st == 200 and body == "glTF-OK"
+
+
+@needs_caddy
+def test_lab_viewer_js_reaches_app_behind_gate_only(caddy):
+    p = "/vendor/model-viewer.min.js"
+    st, _, body = caddy.ask("GET", p)
+    assert st == 403 and "UP:" not in body, "без ссылки закрыто"
+    st, _, body = caddy.ask("GET", p, headers=COOKIE)
+    assert st == 200 and body.startswith("UP:app GET " + p), f"со ссылкой доходит до приложения ({st})"
+    assert caddy.ask("HEAD", p, headers=COOKIE)[0] == 200
+    for bad in ("/vendor/other.js", "/vendor/model-viewer.min.js.map", "/vendor/"):
+        st, _, body = caddy.ask("GET", bad, headers=COOKIE)
+        assert "UP:app" not in body, f"чужой файл /vendor не через этот обработчик: {bad} ({st})"
+    assert caddy.ask("POST", p, headers=COOKIE, body=b"{}")[0] == 404, "только GET/HEAD"
+
+
+@needs_caddy
+def test_lab_viewer_js_gate_off_without_key(caddy_bez_klyucha):
+    st, _, body = caddy_bez_klyucha.ask("GET", "/vendor/model-viewer.min.js")
+    assert st == 200 and body.startswith("UP:app GET /vendor/model-viewer.min.js")
+
+
+def test_render_lab_viewer_only_in_stand_file():
+    prod = (ROOT / "caddy" / "Caddyfile.rem-lab").read_text(encoding="utf-8")
+    assert "lab_viewer" not in prod, "боевой файл не трогаем"
+    out = R.render()
+    assert out.count("\n\t@lab_viewer {\n") == 1 and out.index("import test_gate") < out.index("@lab_viewer")

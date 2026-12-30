@@ -316,6 +316,11 @@ def proba(s, token: str | None, tolko_prod: bool = False, vyvod=print) -> int:
         vyvod("каталог партии на стенде уже есть: " + ("совпадает с manifest.json — копировать не будем" if not bad else f"НЕ совпадает ({len(bad)}: {bad[0]}) — выполнение откажет, сперва --otkat"))
     cur = razobrat_stroki(s.psql(SQL_STEND))
     vyvod("в базе стенда сейчас: " + (", ".join(f"{r['token']}={r['status']}" for r in cur) or "партий нет"))
+    act = [r for r in cur if r["status"] == "active" and r["token"] != t]
+    if act:
+        vyvod(f"ВНИМАНИЕ: в базе стенда сейчас активная партия {act[0]['token']}: --vypolnit сделает её retiring, а --otkat её НЕ вернёт (вручную: update mesh_audit_batches set status='active' where token='{act[0]['token']}')")
+    else:
+        vyvod("в базе стенда чужой активной партии нет — откат ничего не теряет")
     vyvod("в базу стенда будет записано (одна транзакция): прежняя активная → retiring; " + f"insert/upsert партия {p['row']['batch']} токен {t} active, files {len(p['manifest'])}, bytes {p['bytes']}, skus {'null' if p['row']['skus'] is None else str(len(p['row']['skus'])) + ' шт.'}")
     vyvod("PROBA: ничего не записано")
     return 0

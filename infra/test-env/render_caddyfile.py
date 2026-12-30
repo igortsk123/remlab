@@ -95,6 +95,16 @@ LAB_STEND = """\t# проверка конвейера (только стенд,
 \t\t\timport retry_restart
 \t\t}
 \t}
+\t# просмотрщик 3D: обе страницы /lab грузят `/vendor/model-viewer.min.js` (app/lab/mesh-audit/page.tsx, mesh-check/page.tsx); без него «крутить 3D» — пустой квадрат (чужой глаз a11, Z177-q10)
+\t@lab_viewer {
+\t\tmethod GET HEAD
+\t\tpath /vendor/model-viewer.min.js
+\t}
+\thandle @lab_viewer {
+\t\treverse_proxy remlab-app:3000 {
+\t\t\timport retry_restart
+\t\t}
+\t}
 """
 
 GATE = """(test_gate) {

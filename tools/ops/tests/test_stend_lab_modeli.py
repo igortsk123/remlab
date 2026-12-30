@@ -214,3 +214,66 @@ def test_ssh_na_prod_idet_na_port_22222_ot_uchetki_i_bez_vvoda(monkeypatch):
     assert a[:4] == ["sudo", "-n", "-u", "direktor"] and a[4] == "ssh" and a[a.index("-p") + 1] == "22222", "от root — ssh от вызвавшей учётки, порт тот же"
     with pytest.raises(ValueError, match="вне белого списка"):
         s._ssh("rm -rf /")
+
+
+def test_proba_pokazyvaet_chuzhuyu_aktivnuyu_partiyu_i_chto_otkat_ne_vernet(tmp_path):
+    m, out = Mir(tmp_path), []
+    m.db = {"f" * 16: "active"}
+    assert M.proba(m, None, vyvod=out.append) == 0
+    t = "\n".join(out)
+    assert "ВНИМАНИЕ" in t and "f" * 16 in t and "НЕ вернёт" in t
+    m2, out2 = Mir(tmp_path / "z" if (tmp_path / "z").mkdir() is None else tmp_path), []
+    M.proba(m2, None, vyvod=out2.append)
+    assert "чужой активной партии нет" in "\n".join(out2)
+
+
+# ── настоящая Postgres: только ПУСТАЯ база TEST_DATABASE_URL (не стенд, не прод); своя схема, в конце снимается. Идея — из a11/z177-q4 (чужой глаз) ──
+import os
+import shutil
+import subprocess
+import uuid
+
+URL = os.environ.get("TEST_DATABASE_URL")
+KOREN = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture
+def basa(monkeypatch):
+    if not URL or not shutil.which("psql"):
+        pytest.skip("нет TEST_DATABASE_URL или psql")
+    shema = "lmt_" + uuid.uuid4().hex[:10]
+    ddl = (KOREN / "db" / "init" / "010-mesh-audit.sql").read_text(encoding="utf-8")
+    tab = re.search(r"create table if not exists mesh_audit_batches \(.*?\n\);", ddl, re.S).group(0)
+    alt = re.search(r"alter table mesh_audit_batches add column if not exists skus jsonb;", ddl).group(0)
+
+    def psql(sql, svoya=True):
+        env = dict(os.environ, PGOPTIONS=f"-c search_path={shema}" if svoya else "")
+        r = subprocess.run(["psql", URL, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], input=sql, text=True, capture_output=True, env=env, timeout=60)
+        assert r.returncode == 0, r.stderr[:300]
+        return r.stdout
+    psql(f"create schema {shema};", False)
+    psql(tab + "\n" + alt)
+    yield psql
+    psql(f"drop schema {shema} cascade;", False)
+
+
+def test_baza_vstavka_povtor_smena_partii_i_snyatie(basa):
+    a = {"batch": 3, "token": "a" * 16, "status": "active", "files_total": 2, "bytes_total": 9, "skus": ["x:1", "y'2", 'z"3']}
+    b = {**a, "batch": 4, "token": "b" * 16, "skus": None}
+    basa(M.sql_vkl(a, 2, 9))
+    basa(M.sql_vkl(a, 2, 9))
+    assert basa("select count(*) from mesh_audit_batches;").strip() == "1", "повтор — без дублей"
+    basa(M.sql_vkl(b, 5, 50))
+    q = "select token, status, coalesce(jsonb_array_length(skus), -1) from mesh_audit_batches order by id;"
+    assert basa(q).split() == [f"{'a' * 16}|retiring|3", f"{'b' * 16}|active|-1"]
+    rows = M.razobrat_stroki(basa(M.SQL_STEND))
+    assert [(r["token"], r["status"], r["skus"]) for r in rows] == [("b" * 16, "active", None), ("a" * 16, "retiring", ["x:1", "y'2", 'z"3'])]
+    basa(M.sql_snyat("b" * 16))
+    assert basa("select token, status from mesh_audit_batches;").split() == [f"{'a' * 16}|retiring"]
+
+
+def test_baza_oshibka_vnutri_tranzakcii_nichego_ne_zapisyvaet(basa):
+    a = {"batch": 3, "token": "a" * 16, "status": "active", "files_total": 1, "bytes_total": 1, "skus": ["x"]}
+    with pytest.raises(AssertionError):
+        basa(M.sql_vkl(a, 1, 1).replace("commit;", "select 1/0;\ncommit;"))
+    assert basa("select count(*) from mesh_audit_batches;").strip() == "0"
