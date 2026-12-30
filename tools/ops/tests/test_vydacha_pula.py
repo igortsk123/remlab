@@ -45,7 +45,7 @@ def okno_s(okno_, n='3', mins=12, mashina='algor'):
 A = lambda i: f'work:remlab-a{i}'  # noqa: E731
 
 
-def krug(c, stroki, vkl=('3',), sost=None, teper=None, suho=False, rc=0, calls=None, resursy=RES, konf=KONF, zamok=None, hod_tekst=HOD_TIHIJ):
+def krug(c, stroki, vkl=('3',), sost=None, teper=None, suho=False, rc=0, calls=None, resursy=RES, konf=KONF, zamok=None, hod_tekst=HOD_TIHIJ, karta=None):
     calls = [] if calls is None else calls
 
     def zapusk(m, k, v=''):
@@ -54,7 +54,7 @@ def krug(c, stroki, vkl=('3',), sost=None, teper=None, suho=False, rc=0, calls=N
             raise rc
         return rc
 
-    return VP.vydacha_pula(stroki, VED7, {}, hod_tekst, zapusk, {} if sost is None else sost, teper or _t(7, 30), suho=suho, vkl=set(vkl), Q=Q, c=c, konf=konf, resursy=resursy, zamok=zamok)
+    return VP.vydacha_pula(stroki, VED7, {}, hod_tekst, zapusk, {} if sost is None else sost, teper or _t(7, 30), suho=suho, vkl=set(vkl), Q=Q, c=c, konf=konf, resursy=resursy, zamok=zamok, karta=karta)
 
 
 def zadachi(c, napr, *zs, prioritet=5):
@@ -256,7 +256,7 @@ def test_zamok_zalivki_zanyat_krug_propuskaetsya_potom_vydayot(mir):
     with VP.Zamok() as chuzhoj:
         assert chuzhoj.vzyat
         rows = krug(c, [okno_s(A(1)), okno_s(A(8))], calls=calls)
-        assert len(rows) == 1 and 'замок заливки занят' in rows[0]['itog'] and not calls
+        assert len(rows) == 3 and 'замок заливки занят' in rows[0]['itog'] and not calls and all('замок заливки занят' in r['itog'] for r in rows[1:])      # + строка на каждое окно (Z180-ochered-s21)
         assert sost_z(c) == {'Z500': 'gotova', 'Z501': 'gotova'}
     assert len(vydano(krug(c, [okno_s(A(1)), okno_s(A(8))], calls=calls))) == 2
 
@@ -382,7 +382,8 @@ def test_hod_ne_prochitan_vydachi_net(mir):
     c = Q.otkryt()
     zadachi(c, 3, 'Z500')
     calls = []
-    assert krug(c, [okno_s(A(1))], hod_tekst='', calls=calls) == [] and not calls and sost_z(c) == {'Z500': 'gotova'}
+    rows = krug(c, [okno_s(A(1))], hod_tekst='', calls=calls)
+    assert [r['itog'] for r in rows] == ['не выдаю: ХОД не прочитан (пусто) — выдачу не веду'] and not calls and sost_z(c) == {'Z500': 'gotova'}
 
 
 def test_zadacha_ushla_iz_pod_ruk_mezhdu_raschyotom_i_vzyatiem_propusk_bez_otpravki(mir, monkeypatch):
@@ -399,7 +400,7 @@ def test_ne_doshlo_okno_otdyhaet_5_minut_a_uspeh_15(mir):
     zadachi(c, 3, 'Z500')
     sost = {}
     krug(c, [okno_s(A(1))], rc=1, sost=sost, teper=_t(7, 30))
-    assert sost['vyd algor work:remlab-a1'] == _t(7, 30) - (O.VYDACHA_OKNU_MIN - 5) * 60
+    assert sost == {'par algor work:remlab-a1 Z500': _t(7, 30)}      # Z180-ochered-s21: пара окно+Z в запрете 15 мин, а не всё окно на 5 мин
     sost2 = {}
     krug(c, [okno_s(A(1))], rc=0, sost=sost2, teper=_t(7, 40))
     assert sost2['vyd algor work:remlab-a1'] == _t(7, 40)
@@ -415,12 +416,34 @@ def test_napravlenie_okna_beryotsya_iz_nadyozhnogo_adresa_a_ne_iz_stroki(mir):
     assert kto['algor work:remlab-a1'].startswith('Z3') and kto['algor work:remlab-a8'].startswith('Z7')
 
 
-def test_okno_so_strokoj_vydacha_v_hod_ne_poluchaet_vtoruyu(mir):
+def test_okno_so_strokoj_vydacha_v_hod_poluchaet_zadachu_esli_sqlite_chistyj(mir):
+    """Z180-ochered-s21: ХОД — журнал; занятость решает SQLite. Старая строка «ВЫДАЧА a1» окну не мешает, если активной задачи у a1 в очереди нет."""
     c = Q.otkryt()
     zadachi(c, 3, 'Z500', 'Z501')
     hod = '[07:25] r13 → ВЫДАЧА a1: Z777 (вручную)\n'
     rows = krug(c, [okno_s(A(1)), okno_s(A(8))], hod_tekst=hod)
-    assert [r['okno'] for r in vydano(rows)] == ['algor work:remlab-a8']
+    assert {r['okno'] for r in vydano(rows)} == {'algor work:remlab-a1', 'algor work:remlab-a8'}
+
+
+def test_kazhdomu_oknu_stroka_v_pule_dazhe_zanyatomu_i_bez_naznacheniya(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', 'Z501')
+    Q.vzyat(c, 'a3', napr=3, teper=int(_t(7, 0)))
+    st = [okno_s(A(1)), okno_s(A(8)), okno_s(A(3)), dict(okno_s(A(4)), vid='zanyat', minuty=None), okno_s(A(6), mins=4), okno_s('work:remlab-a2')]
+    rows = krug(c, st)
+    assert sorted(r['okno'] for r in rows) == sorted(f'algor {s["okno"]}' for s in st)      # ровно по строке на окно, включая ведущего a2
+    por = {r['okno']: r['itog'] for r in rows}
+    assert por['algor work:remlab-a3'].endswith('блокирует Z500') and 'ведущий' in por['algor work:remlab-a2'] and 'vid=zanyat' in por['algor work:remlab-a4'] and 'меньше порога' in por["algor work:remlab-a6"]
+    assert len(vydano(rows)) == 1 and ('пул не назначил' in por['algor work:remlab-a1'] or 'пул не назначил' in por['algor work:remlab-a8'] or 'вне пула' in por['algor work:remlab-a8'] or 'вне пула' in por['algor work:remlab-a1'])
+
+
+def test_pul_karta_okon_glavnee_paneli(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z300')
+    zadachi(c, 7, 'Z700')
+    s = dict(okno_s(A(1), n='7'), vedN='7')
+    rows = krug(c, [s], vkl=('all',), karta={('algor', 'a1'): dict(rol='rabochij', napr='3')})
+    assert vydano(rows)[0]['z'] == 'Z300'
 
 
 def test_vzyat_z_v_starroj_baze_bez_indeksa_proveryaet_aktivnuyu_okna(mir):
@@ -518,3 +541,15 @@ def test_suhie_obertki_obhoda_ne_zovut_otkryt_a_nastoyashchie_zovut(mir, monkeyp
     O.avtosdat_obhoda(HOD_TIHIJ, _t(7, 30))
     SP.svodka_prostoev_obhoda(st, VED7, {}, HOD_TIHIJ, zv, {}, _t(7, 30))
     assert len(zagolovki) == 2
+
+
+def test_pul_nedostavka_para_okno_z_v_zaprete_15_min(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, "Z500")
+    sost = {}
+    krug(c, [okno_s(A(1))], rc=1, sost=sost, teper=_t(7, 30))
+    assert sost == {"par algor work:remlab-a1 Z500": _t(7, 30)}      # Z180-ochered-s21: пара окно+Z, а не всё окно
+    rows = krug(c, [okno_s(A(1))], sost=sost, teper=_t(7, 40))
+    assert not vydano(rows) and "запрете" in rows[0]["itog"] and sost_z(c) == {"Z500": "gotova"}
+    rows = krug(c, [okno_s(A(1))], sost=sost, teper=_t(7, 45))
+    assert vydano(rows) and "par algor work:remlab-a1 Z500" not in sost

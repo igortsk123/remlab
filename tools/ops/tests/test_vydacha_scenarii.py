@@ -59,7 +59,7 @@ def _q(tmp_path, imya='q.sqlite'):
     return Q.otkryt(str(tmp_path / imya))
 
 
-def krug(c, stroki, hod_tekst=HOD_TIHIJ, sost=None, teper=None, vkl=None, rc=0, suho=False, propusk=(), calls=None, silno=True):
+def krug(c, stroki, hod_tekst=HOD_TIHIJ, sost=None, teper=None, vkl=None, rc=0, suho=False, propusk=(), calls=None, silno=True, vse=False):
     """Один круг выдачи на настоящей очереди c. silno=True — направление окна по шапке в панели (источник «sil»), как у настоящих рабочих. → rows."""
     if silno:
         stroki = [dict(s, vedN=s.get('napravlenie')) for s in stroki]
@@ -72,7 +72,8 @@ def krug(c, stroki, hod_tekst=HOD_TIHIJ, sost=None, teper=None, vkl=None, rc=0, 
             raise rc
         return rc
 
-    return O.vydacha_kruga(stroki, VED7, {}, hod_tekst, zapusk, sost, teper or _t(7, 30), propusk=propusk, suho=suho, vkl=vkl, Q=Q, c=c)
+    rows = O.vydacha_kruga(stroki, VED7, {}, hod_tekst, zapusk, sost, teper or _t(7, 30), propusk=propusk, suho=suho, vkl=vkl, Q=Q, c=c, karta={})
+    return rows if vse else [r for r in rows if not r.get('molch')]      # Z180-vydacha-molch: строки «не выдаю: …» — отдельные тесты (test_vydacha_molch.py), старые сценарии их не видят
 
 
 def sost_zadach(c, napr=None):
@@ -108,12 +109,13 @@ def test_s1_dva_kruga_podryad_povtor_toj_zhe_zadachi_drugomu_oknu_ne_uhodit(tmp_
     sost, calls = {}, []
     krug(c, [a1, a8], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 30))
     assert 'vyd algor work:remlab-a1' in sost and 'vyd algor work:remlab-a8' not in sost      # помнит только того, кому ушло
-    rows2 = krug(c, [a1, a8], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 35))      # через 5 мин: a1 ещё «на отдыхе», a8 снова спрашивает очередь
-    assert [r['okno'] for r in rows2] == ['algor work:remlab-a8'] and rows2[0]['pusta'] and rows2[0]['z'] is None
+    rows2 = krug(c, [a1, a8], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 35), vse=True)      # через 5 мин: у a1 своя задача (SQLite) — строка «блокирует Z500», a8 снова спрашивает очередь
+    por = {r['okno']: r for r in rows2}
+    assert por['algor work:remlab-a1']['itog'].endswith('блокирует Z500') and por['algor work:remlab-a8']['pusta'] and por['algor work:remlab-a8']['z'] is None
     assert len(calls) == 1
-    rows3 = krug(c, [a1, a8], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 50))      # a1 снова вправе, но его задача ещё у него: вторая не берётся
+    rows3 = krug(c, [a1, a8], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 50), vse=True)      # a1 вправе по времени, но его задача ещё у него: вторая не берётся
     r1 = [r for r in rows3 if r['okno'].endswith('a1')][0]
-    assert r1['itog'].startswith('не выдана:') and 'уже взята Z500' in r1['itog'] and r1['z'] is None
+    assert r1['itog'].startswith('не выдаю: у окна взята активная задача') and r1['itog'].endswith('блокирует Z500') and r1['z'] is None
     assert len(calls) == 1 and sost_zadach(c) == {'Z500': 'vzyata'} and Q.spisok(c)[0]['ispolnitel'] == 'a1'
 
 
@@ -130,16 +132,13 @@ def _okno_s_vzyatoj(tmp_path):
 
 
 def test_pauza_otkaz_uzhe_vzyata_stroka_odin_raz_potom_okno_molchit_chas(tmp_path):
+    """Z180-ochered-s21: окно с активной задачей (SQLite) не молчит — каждый круг строка «блокирует Z500»; отказа «уже взята» и ключа паузы нет, ничего не отправлено."""
     c = _okno_s_vzyatoj(tmp_path)
     sost, calls = {}, []
-    r1 = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 30))
-    assert len(r1) == 1 and r1[0]['itog'].startswith('не выдана:') and 'уже взята Z500' in r1[0]['itog'] and sost[KV] == _t(7, 30)
-    for chas, minuta in ((7, 46), (8, 0), (8, 29)):      # круги каждые ≥15 мин внутри часа — строки отказа больше нет
-        assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(chas, minuta)) == []
-    assert sost[KV] == _t(7, 30) and not calls      # время паузы не сдвигается от молчаливых кругов, ничего не отправлено
-    r2 = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(8, 31))      # час прошёл — снова один отказ
-    assert len(r2) == 1 and 'уже взята Z500' in r2[0]['itog'] and sost[KV] == _t(8, 31)
-    assert sost_zadach(c) == {'Z500': 'vzyata', 'Z501': 'gotova'}
+    for chas, minuta in ((7, 30), (7, 46), (8, 0), (8, 31)):
+        r = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(chas, minuta), vse=True)
+        assert len(r) == 1 and r[0]['itog'].startswith('не выдаю: у окна взята активная задача') and r[0]['itog'].endswith('блокирует Z500') and r[0]['molch']
+    assert sost == {} and not calls and sost_zadach(c) == {'Z500': 'vzyata', 'Z501': 'gotova'}
 
 
 def test_pauza_ne_trogaet_drugie_okna_i_drugie_otkazy(tmp_path):
@@ -171,13 +170,13 @@ def test_pauza_snimaetsya_kogda_okno_pometilo_zhdu(tmp_path):
 def test_pauza_suhoj_krug_ne_pishet_klyuch_i_chuzhie_otkazy_pauzy_ne_dayut(tmp_path):
     c = _okno_s_vzyatoj(tmp_path)
     sost = {}
-    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, suho=True, teper=_t(7, 30))
-    assert rows[0]['itog'].startswith('сухо:') and sost == {}      # сухой круг — состояния нет, отказа «уже взята» нет
+    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, suho=True, teper=_t(7, 30), vse=True)
+    assert rows[0]['itog'].endswith('блокирует Z500') and sost == {}      # сухой круг — состояния нет
     c2 = _q(tmp_path, 'q2.sqlite')
     Q.dobavit(c2, 'Z600', 3, kto='c2')
     sost2 = {}
     assert krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost=sost2, rc=1, teper=_t(7, 30))[0]['itog'].startswith('не дошла')
-    assert KV not in sost2      # не дошла — другая причина, паузы 60 мин нет (повтор через 5 мин, как раньше)
+    assert KV not in sost2 and sost2 == {'par algor work:remlab-a1 Z600': _t(7, 30)}      # не дошла — паузы 60 мин нет, пара окно+Z в запрете на 15 мин
 
 
 def test_pauza_chtenie_ocheredi_upalo_pauza_derzhitsya(tmp_path, monkeypatch):
@@ -198,7 +197,8 @@ def test_pauza_chuzhaya_vzyataya_zadacha_ne_derzhit_pauzu_okna(tmp_path):
 
 
 def test_pauza_drugaya_oshibka_ocheredi_pauzy_ne_stavit(tmp_path, monkeypatch):
-    c = _okno_s_vzyatoj(tmp_path)
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
     monkeypatch.setattr(Q, 'vzyat', lambda *a, **k: (_ for _ in ()).throw(Q.OcheredError('другое нарушение')))
     sost = {}
     rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
@@ -219,8 +219,8 @@ def test_s2_perezapusk_obhoda_vtoraya_vydacha_okny_ne_uhodit_zadacha_ne_teryaets
     assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z500' and len(calls) == 1
     c.close()
     c2 = _q(tmp_path)      # «перезапуск»: новый процесс — новое соединение с той же базой и пустое состояние обхода (sost={}: «когда выдавали» не помнится)
-    rows2 = krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost={}, calls=calls, teper=_t(7, 31))
-    assert rows2[0]['itog'].startswith('не выдана:') and 'уже взята Z500' in rows2[0]['itog'] and rows2[0]['z'] is None
+    rows2 = krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost={}, calls=calls, teper=_t(7, 31), vse=True)
+    assert rows2[0]['itog'].startswith('не выдаю: у окна взята активная задача') and rows2[0]['itog'].endswith('блокирует Z500') and rows2[0]['z'] is None
     assert len(calls) == 1 and sost_zadach(c2) == {'Z500': 'vzyata', 'Z501': 'gotova'}      # ничего не потеряно и не раздвоено
     Q.osvobodit(c2, 'Z500', 'c2', 'окно a1 упало', teper=int(_t(7, 40)))
     rows3 = krug(c2, [stroka(okno_=A8)], vkl={'3'}, sost={}, calls=calls, teper=_t(7, 45))
@@ -396,7 +396,7 @@ def test_s6_vklyuchyono_odna_zadacha_odna_stroka_oknu_odna_stroka_vydacha_v_hod_
     assert 'vyd algor work:remlab-a8' in st      # ключ повтора записан в состояние
     out2, calls2 = _main(tmp_path, monkeypatch, capsys, okna, sost=st)      # следующий обход (через минуту, не через 15)
     assert not _otpravki(calls2, 'Z501') and not _otpravki(calls2, 'Z500') and not _v_hod(calls2, 'ВЫДАЧА a8')
-    assert 'выдача: algor' not in out2 and sost_zadach(c, 3) == {'Z500': 'vzyata', 'Z501': 'gotova'}
+    assert not [ln for ln in out2.splitlines() if ln.startswith('выдача: algor') and 'не выдаю:' not in ln] and sost_zadach(c, 3) == {'Z500': 'vzyata', 'Z501': 'gotova'}
 
 
 def test_s6_vklyuchyono_a_ochered_pusta_okny_nichego_net_hod_bez_vydachi_a_v_stroke_direktoru_ochered_pusta(tmp_path, monkeypatch, capsys):
@@ -425,13 +425,18 @@ def test_s7_okno_ne_prostoj_ne_trogayem(tmp_path):
     assert sost_zadach(c) == {'Z500': 'gotova'}
 
 
-def test_s7_okna_odnomu_ne_chashche_15_min_14_net_15_da(tmp_path):
+def test_s7_okna_odnomu_ne_chashche_15_min_14_net_15_da(tmp_path, monkeypatch):
+    """Замок «не чаще раза в 15 мин» действует только когда очередь не прочиталась (aktivnye_okna → None); при чистом SQLite окно свободно сразу (Astra: SQLite определяет занятость)."""
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
     k = 'vyd algor work:remlab-a1'
     assert O.VYDACHA_OKNU_MIN == 15
-    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost={k: _t(7, 30) - 14 * 60}) == [] and sost_zadach(c) == {'Z500': 'gotova'}
-    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost={k: _t(7, 30) - 15 * 60})
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost={k: _t(7, 30) - 14 * 60})[0]['itog'] == 'выдана'
+    c2 = _q(tmp_path, 'q2.sqlite')
+    Q.dobavit(c2, 'Z500', 3, kto='c2')
+    monkeypatch.setattr(O, 'aktivnye_okna', lambda *a: None)
+    assert krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost={k: _t(7, 30) - 14 * 60}) == [] and sost_zadach(c2) == {'Z500': 'gotova'}
+    rows = krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost={k: _t(7, 30) - 15 * 60})
     assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z500'
 
 
@@ -454,10 +459,16 @@ def test_s7_pinok_propusk_mashiny_ne_trogayem_drugie_mashiny_da(tmp_path):
     assert krug(c, [c7], vkl={'3'}, propusk=())[0]['itog'] == 'выдана'
 
 
-def test_s7_hod_pro_okno_za_15_min_vzyal_ili_vydacha_ne_vydayom_staroe_i_chuzhoe_ne_meshaet(tmp_path):
+def test_s7_hod_pro_okno_za_15_min_vzyal_ili_vydacha_ne_vydayom_staroe_i_chuzhoe_ne_meshaet(tmp_path, monkeypatch):
+    """15-мин запрет по строкам ХОД — только когда очередь не прочиталась; при чистом SQLite ХОД — журнал и выдачу не держит."""
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
     t = _t(7, 30)
+    for i, ln in enumerate(('[07:20] a1: ВЗЯЛ Z1 · до 08:30\n', '[07:20] c2 → a1: ВЫДАЧА a1: Z1\n')):      # SQLite чист — выдаём
+        c1 = _q(tmp_path, f'q1-{i}.sqlite')
+        Q.dobavit(c1, 'Z500', 3, kto='c2')
+        assert krug(c1, [stroka(okno_=A1)], hod_tekst=HOD_TIHIJ + ln, vkl={'3'}, teper=t)[0]['itog'] == 'выдана', ln
+    monkeypatch.setattr(O, 'aktivnye_okna', lambda *a: None)      # очередь не прочиталась — прежний запрет по ХОД
     for ln in ('[07:20] a1: ВЗЯЛ Z1 · до 08:30\n', '[07:20] c2 → a1: ВЫДАЧА a1: Z1\n', '[07:15] a1: ВЗЯЛ Z1\n'):      # 10 мин назад и ровно 15 мин
         assert krug(c, [stroka(okno_=A1)], hod_tekst=HOD_TIHIJ + ln, vkl={'3'}, teper=t) == [], ln
     assert sost_zadach(c) == {'Z500': 'gotova'}
@@ -496,15 +507,15 @@ def test_s7_direktsiya_ne_vklyuchena_dlya_napravleniya_tolko_suho(tmp_path):
     assert sost_zadach(c) == {'Z400': 'gotova', 'Z500': 'gotova'}
 
 
-def test_s7_ne_doshlo_zadacha_snova_gotova_povtor_cherez_5_min_a_taimaut_20_zadacha_ostayotsya_u_okna(tmp_path):
+def test_s7_ne_doshlo_zadacha_snova_gotova_para_v_zaprete_15_min_a_taimaut_20_zadacha_ostayotsya_u_okna(tmp_path):
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
     sost = {}
     rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, rc=5, sost=sost, teper=_t(7, 30))
     assert rows[0]['itog'].startswith('не дошла:') and rows[0]['hod'] is None and sost_zadach(c) == {'Z500': 'gotova'} and Q.spisok(c)[0]['ispolnitel'] is None
-    assert sost['vyd algor work:remlab-a1'] == _t(7, 30) - 10 * 60      # следующая попытка через 5 мин (15 − 10)
-    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, rc=0, sost=sost, teper=_t(7, 34)) == []
-    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, rc=0, sost=sost, teper=_t(7, 35))[0]['itog'] == 'выдана'
+    assert sost == {'par algor work:remlab-a1 Z500': _t(7, 30)}      # пара окно+Z в запрете на 15 мин (само окно замком не держится)
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, rc=0, sost=sost, teper=_t(7, 44)) == []      # единственная Z в запрете
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, rc=0, sost=sost, teper=_t(7, 45))[0]['itog'] == 'выдана'
     c2 = _q(tmp_path, 'q-taimaut.sqlite')
     Q.dobavit(c2, 'Z500', 3, kto='c2')
     sost2 = {}

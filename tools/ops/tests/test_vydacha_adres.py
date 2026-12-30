@@ -266,7 +266,7 @@ def test_net_nikakih_priznakov_okno_ne_vhodit_v_stroki(tmp_path):
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2', teper=_t(10, 0))
     rows, calls = krug(c, okno_s('algor', 'work:remlab-a20'))
-    assert rows == [] and not calls
+    assert len(rows) == 1 and rows[0]['itog'].startswith('не выдаю: нет направления') and not calls      # Z180-vydacha-molch: строка вместо молчания
 
 
 def test_suho_spor_ne_pishet_v_hod(tmp_path):

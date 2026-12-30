@@ -198,14 +198,14 @@ def test_v2_zhivoj_cikl_net_fajla_vklyuchili_7_otkatili_okno_n3_ne_trogaetsya(tm
     otkat(tmp_path)
     st.pop(KL_VYD)
     out, calls, st = main_krug(tmp_path, monkeypatch, capsys, okna, sost=st)
-    assert 'сухо: выдал бы Z701' in out and 'выдана' not in out
+    assert 'блокирует Z700' in out and 'выдана' not in out      # у a9 осталась взятая Z700 — SQLite: вторую не выдаём
     assert not vydano_oknu(calls, 'Z701') and not vydano_oknu(calls, 'Z700') and not v_hod(calls, 'ВЫДАЧА a')
     assert sost_z(c) == {'Z700': 'vzyata', 'Z701': 'gotova', 'Z301': 'gotova'} and kto_z(c, 'Z700') == 'a9'      # задача не потеряна и не отозвана
     assert KL_VYD not in st
     # г) снова включили — вторая задача окну, у которого первая ещё не сдана, НЕ уходит
     vklyuchit(tmp_path, '7')
     out, calls, st = main_krug(tmp_path, monkeypatch, capsys, okna, sost=st)
-    assert 'не выдана:' in out and 'уже взята Z700' in out and not vydano_oknu(calls, 'Z701') and sost_z(c)['Z701'] == 'gotova'
+    assert 'блокирует Z700' in out and 'не выдана:' not in out and not vydano_oknu(calls, 'Z701') and sost_z(c)['Z701'] == 'gotova'
 
 
 def test_v2_vklyucheno_7_a_okno_n3_ne_trogaetsya_dazhe_pri_dlinnoj_ocheredi_n3(tmp_path, monkeypatch, capsys):

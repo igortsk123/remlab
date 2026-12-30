@@ -159,7 +159,8 @@ def test_vydacha_ne_idyot_poka_zhdu_do_sroka_i_idyot_posle(tmp_path):
     Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая')
     h = '[07:00] a1 ЖДУ слот 3 · до 08:00\n'
     rows, calls, _ = vyd(tmp_path, 'a1', h, t(7, 30), c)
-    assert rows == [] and calls == [] and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+    assert [r['itog'] for r in rows if not r.get('molch')] == [] and calls == [] and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+    assert len(rows) == 1 and rows[0]['itog'].startswith('не выдаю: окно ждёт срока')      # Z180-vydacha-molch: не молчим
     rows, calls, _ = vyd(tmp_path, 'a1', h, t(8, 5), c)      # срок прошёл — как обычно
     assert len(rows) == 1 and rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z500' and len(calls) == 1
     assert Q.spisok(c, napr=3)[0]['sost'] == 'vzyata'

@@ -288,7 +288,8 @@ def test_vydacha_kruga_bez_sdachi_zamok_derzhit(c):
     gotova(c, 'Z501')
     hod = '[10:25] ВЫДАЧА a1: Z500 (из очереди направления 3, обход) — задача\n'
     rows, vyzovy = vydacha_krug(c, hod, {K: T - 5 * MIN})
-    assert rows == [] and vyzovy == []
+    assert [r for r in rows if not r.get('molch')] == [] and vyzovy == []
+    assert len(rows) == 1 and rows[0]['itog'].startswith('не выдаю: у окна взята активная задача') and rows[0]['itog'].endswith('блокирует Z500')
 
 
 def test_pul_okna_posle_bystroj_sdachi(c):
@@ -343,4 +344,4 @@ def test_podklyucheno_v_obhode_i_pule():
     istochnik = open(os.path.join(os.path.dirname(O.__file__), 'obhod_rabochie.py'), encoding='utf-8').read()
     assert istochnik.count('bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper)') == 2      # основной круг и проба --vydacha-suho
     assert 'vydacha_derzhit(sost, k, kto, hod_tekst, teper, c)' in istochnik
-    assert 'O.vydacha_derzhit(' in open(os.path.join(os.path.dirname(O.__file__), 'vydacha_pula.py'), encoding='utf-8').read()
+    assert 'O.vydacha_prichina(' in open(os.path.join(os.path.dirname(O.__file__), 'vydacha_pula.py'), encoding='utf-8').read()

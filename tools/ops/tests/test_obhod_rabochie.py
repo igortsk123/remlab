@@ -2023,7 +2023,7 @@ def _q(tmp_path):
     return Q.otkryt(str(tmp_path / 'q.sqlite'))
 
 
-def _vyd(tmp_path, stroki, hod_tekst, c=None, vkl=None, rc=0, suho=False, sost=None, propusk=(), teper=None, calls=None, silno=True):
+def _vyd(tmp_path, stroki, hod_tekst, c=None, vkl=None, rc=0, suho=False, sost=None, propusk=(), teper=None, calls=None, silno=True, vse=False):
     c = c or _q(tmp_path)
     if silno:      # направление окна — по шапке в панели (источник sil), как у настоящих рабочих
         stroki = [dict(s, vedN=s.get('napravlenie')) for s in stroki]
@@ -2036,7 +2036,9 @@ def _vyd(tmp_path, stroki, hod_tekst, c=None, vkl=None, rc=0, suho=False, sost=N
             raise rc
         return rc
 
-    rows = O.vydacha_kruga(stroki, VED7, {}, hod_tekst, zapusk, sost, teper or _t_london(7, 30), propusk=propusk, suho=suho, vkl=vkl, Q=Q, c=c)
+    rows = O.vydacha_kruga(stroki, VED7, {}, hod_tekst, zapusk, sost, teper or _t_london(7, 30), propusk=propusk, suho=suho, vkl=vkl, Q=Q, c=c, karta={})
+    if not vse:      # Z180-ochered-s21: строки отказов («не выдаю: …», molch) — на каждое окно; старые тесты смотрят только выдачи и ошибки
+        rows = [r for r in rows if not r.get('molch')]
     return rows, calls, sost, c
 
 
@@ -2077,7 +2079,8 @@ def test_n36b_vydacha_pustaya_ochered_pomechaet_napravlenie_i_ne_shlyot(tmp_path
     assert Q.spisok(c, napr=2)[0]['sost'] == 'gotova'      # чужую не взяли
 
 
-def test_n36b_vydacha_nuzhen_vzyal_ili_vydacha_za_15_min_porog_10_ne_okna_vedushchikh_ne_propusk(tmp_path):
+def test_n36b_vydacha_nuzhen_vzyal_ili_vydacha_za_15_min_porog_10_ne_okna_vedushchikh_ne_propusk(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'aktivnye_okna', lambda *a: None)      # очередь не прочиталась — действует прежний запрет по ХОД (при чистом SQLite его нет, см. test_vydacha_molch)
     c = _q(tmp_path)
     Q.dobavit(c, 'Z500', 3, kto='c2')
     a1 = stroka('algor', 'work:remlab-a1', mins=12)
@@ -2110,9 +2113,10 @@ def test_n36b_vydacha_ne_doshla_zadacha_snova_gotova_povtor_cherez_5_min(tmp_pat
     a1 = stroka('algor', 'work:remlab-a1', mins=12)
     rows, calls, sost, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, rc=5)
     assert 'не дошла' in rows[0]['itog'] and not rows[0].get('hod') and Q.spisok(c, napr=3)[0]['sost'] == 'gotova' and Q.spisok(c, napr=3)[0]['ispolnitel'] is None
-    assert O.VYDACHA_OKNU_MIN == 15 and sost['vyd algor work:remlab-a1'] == _t_london(7, 30) - 10 * 60
-    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 34))[0] == []                       # 4 мин — рано
-    rows2, _, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 36))                       # 6 мин — можно
+    assert O.VYDACHA_OKNU_MIN == 15 and sost == {'par algor work:remlab-a1 Z500': _t_london(7, 30)}      # Z180-ochered-s21: запрет пары окно+Z на 15 мин (окно целиком не молчит)
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 34))[0] == []                       # единственная Z в запрете
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 44))[0] == []
+    rows2, _, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 45))                       # 15 мин — можно
     assert rows2[0]['itog'] == 'выдана' and Q.spisok(c, napr=3)[0]['sost'] == 'vzyata'
 
 
@@ -2123,9 +2127,9 @@ def test_n36b_vydacha_odnomu_oknu_ne_chashche_15_min_i_nelzya_dve_vzyatykh(tmp_p
     a1 = stroka('algor', 'work:remlab-a1', mins=12)
     r1, _, sost, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'})
     assert r1[0]['itog'] == 'выдана'
-    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 40))[0] == []           # 10 мин — рано
-    r3, calls3, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 46))        # 16 мин, но Z500 не сдана
-    assert r3[0]['itog'].startswith('не выдана') and 'Z500' in r3[0]['itog'] and calls3 == [] and Q.spisok(c, napr=3)[1]['sost'] == 'gotova'
+    for chas_min in ((7, 40), (7, 46)):      # Z180-ochered-s21: Z500 не сдана — каждый круг строка «блокирует Z500», вторая не выдаётся, 15-мин замка нет
+        r3, calls3, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(*chas_min), vse=True)
+        assert r3[0]['itog'].startswith('не выдаю: у окна взята активная задача') and r3[0]['itog'].endswith('блокирует Z500') and calls3 == [] and Q.spisok(c, napr=3)[1]['sost'] == 'gotova'
 
 
 def test_n36b_vozvrashchennaya_zadacha_vydaetsya_s_prichinoj(tmp_path):

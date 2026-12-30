@@ -122,41 +122,49 @@ def resursy_mashin(zapusk_vyvod):
     return R.razobrat_limity(out) if rc == 0 else {}
 
 
-def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf):
-    """Строки окон для расчёта: простой ≥ порога, окно не «на отдыхе» после выдачи, про него нет ВЗЯЛ/ВЫДАЧА/ЖДУ в ХОД (окно с взятой задачей расчёт отсеивает сам); направление — только надёжное (шапка в панели или своя история окна),
-    остальные окна в пул не входят (слабый/спорный адрес — как в прежней выдаче: нужна шапка «[рабочий … №K от aM]»). → (строки, [(окно, причина)])."""
+def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=None, karta=None):
+    """Строки окон для расчёта (Z180-ochered-s21: те же причины, что у vydacha_kruga, — O.vydacha_prichina): простой ≥ порога, занятость по SQLite, «ЖДУ … до» в ХОД; направление — okna.yaml (главнее всего),
+    иначе только надёжное (шапка в панели или своя история окна); слабый/спорный адрес — не выдаём. Окно, не ставшее кандидатом, получает причину — молча не пропадает. → (строки, [(окно, текст строки с причиной)])."""
     gody, otsev = [], []
     okna_ved = {(m, ok) for m, ok in ved.values()}
+    karta_f = O.okna_yaml() if karta is None else karta
+    karta_d = karta_f or {}
+    nomera = {str(x) for x in ved}
     for s in stroki:
         nm = f'{s["mashina"]} {s["okno"]}'
-        if s.get('vid') != 'prostoj' or s.get('minuty') is None or s['minuty'] < O.VYDACHA_MIN or (s['mashina'], s['okno']) in okna_ved or s['mashina'] in propusk:
-            continue      # не кандидат вообще (отсев с причиной ведёт raspredelit)
+        pr, blok = O.vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d)
+        if pr:
+            otsev.append((nm, 'не выдаю: ' + pr + (' · блокирует ' + ', '.join(blok) if blok else '')))
+            continue
         kto = O.korotkoe(s['okno'])
-        if O.vydacha_derzhit(sost, f'vyd {s["mashina"]} {s["okno"]}', kto, hod_tekst, teper, c) or O.zhdu_do(hod_tekst, kto, teper):      # Z180-ochered-s8: после быстрой сдачи замок 15 мин не действует
+        nk = (karta_d.get((s['mashina'], kto)) or {}).get('napr') or ''
+        if nk in nomera:
+            gody.append(dict(s, napravlenie=nk))
             continue
         napr, src, pochemu = O.napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
         if napr is None or src not in ('sil', 'история'):      # шапка в панели или собственная история окна; слабый/спорный адрес — как в прежней выдаче, не выдаём
-            otsev.append((nm, f'направление окна не определено надёжно ({src}: {pochemu})'))
+            otsev.append((nm, f'не выдаю: направление окна не определено надёжно ({src}: {pochemu}); окна нет в okna.yaml'))
             continue
         gody.append(dict(s, napravlenie=str(napr)))
     return gody, otsev
 
 
-def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None):
+def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None, mesto_gb=None, karta=None):
     """Один круг выдачи по пулу. → [dict(okno, napr, z, itog, hod, pusta)] как у vydacha_kruga, или None — пул не включён/нет данных: вызывающий выдаёт по-старому.
     Окно получает ровно ту Z, которую назначил расчёт; несколько окон за круг — по очереди назначений."""
     if Q is None or c is None or not R.pul_vkluchen():
         return None
     if konf is None or not resursy:
         return None
-    if not hod_tekst:
-        return []      # ХОД не прочитан — не трогаем (как прежняя выдача)
+    if not hod_tekst:      # ХОД не прочитан — не трогаем, но каждое окно — строка с причиной
+        return [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: ХОД не прочитан (пусто) — выдачу не веду', hod=None, pusta=False, molch=True) for s in stroki]
     razresheno = vkl if vkl is not None else O.vydacha_vkl()
     zam = zamok if zamok is not None else (BezZamka() if suho else Zamok())
     with zam as zm:
         if not zm.vzyat:
-            return [dict(okno='пул окон', napr='?', z=None, itog='замок заливки занят (zalivka.lock) — круг выдачи пропущен', hod=None, pusta=False)]
-        gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf)
+            return [dict(okno='пул окон', napr='?', z=None, itog='замок заливки занят (zalivka.lock) — круг выдачи пропущен', hod=None, pusta=False)] + \
+                [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: замок заливки занят (zalivka.lock) — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
+        gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
         zad = otkrytye(c)
         s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
@@ -168,6 +176,11 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             napr = a['napr']
             row = dict(okno=a['okno'], napr=napr, z=a['z'], itog='', hod=None, pusta=False)
             rows.append(row)
+            if a['z'] in zapret_pary_okna(sost, s, teper):      # Z180-ochered-s21: недоставка < 15 мин назад — эту пару не повторяем
+                row['itog'] = f'не выдаю: пара окно+{a["z"]} в запрете {O.PARA_ZAPRET_MIN} мин (недоставка)'
+                row['z'] = None
+                row['molch'] = True
+                continue
             vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
             if not vkl_n:
                 row['itog'] = f'сухо: выдал бы {a["z"]} (пул: {a["istochnik"]}, круг {a["raund"]})' + ('' if suho or razresheno else ' — выдача направлений не включена (vydacha-napr)') + ('' if suho or not razresheno or napr in razresheno or 'all' in razresheno else f' — направление {napr} не включено')
@@ -204,12 +217,22 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 continue
             _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row)
         for nm, pr in plan['otsev']:
-            rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False))
+            rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False, molch=True))
         for nm, pr in otsev_ad:
-            rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False))
+            rows.append(dict(okno=nm, napr='?', z=None, itog=pr, hod=None, pusta=False, molch=True))
+        videli = {r['okno'] for r in rows}
+        for s in stroki:      # Z180-ochered-s21: каждому окну — строка; кандидат, которому расчёт ничего не назначил и причины не дал, — тоже
+            nm = f'{s["mashina"]} {s["okno"]}'
+            if nm not in videli:
+                videli.add(nm)
+                rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)', hod=None, pusta=False, molch=True))
         for n, k in plan['prosba']:
             rows.append(dict(okno='пул окон', napr=n, z=None, itog=f'нужно новое окно: направление {n} · {k} (код окон не запускает)', hod=None, pusta=False))
         return rows
+
+
+def zapret_pary_okna(sost, s, teper):
+    return O.zapret_pary(sost, s['mashina'], s['okno'], teper)
 
 
 def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpustit=None):
@@ -239,11 +262,11 @@ def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpus
         except Q.OcheredError as e:
             row['itog'] = f'не дошла и не освобождена: {e}'
             return
-        sost[k] = teper - (O.VYDACHA_OKNU_MIN - 5) * 60
-        row['itog'] = f'не дошла: {O.ITOG_KOD.get(rc, f"код {rc}")} — задача снова готова'
+        sost[f'par {s["mashina"]} {s["okno"]} {z["z"]}'] = teper      # Z180-ochered-s21: пара окно+Z — в запрет на 15 мин
+        row['itog'] = f'не дошла: {O.ITOG_KOD.get(rc, f"код {rc}")} — задача снова готова (пара окно+{z["z"]} в запрете {O.PARA_ZAPRET_MIN} мин)'
 
 
-def vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost, teper, propusk=(), suho=False):
+def vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost, teper, propusk=(), suho=False, mesto_gb=None):
     """Обёртка для vydacha_obhoda: подтягивает очередь, конфиг пула и ресурсы машин. → (строки | None, ошибка | None); None — пул не включён/нет данных, выдавать по-старому."""
     try:
         import ochered_rabochih as Q
@@ -251,6 +274,6 @@ def vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost,
             return None, None
         konf, _pochemu = R.chitat_konfig()
         resursy = resursy_mashin(zapusk_vyvod) if zapusk_vyvod else {}
-        return vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), konf=konf, resursy=resursy), None
+        return vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), konf=konf, resursy=resursy, mesto_gb=mesto_gb), None
     except Exception as e:      # noqa: BLE001
         return None, f'пул: {type(e).__name__}: {e}'[:200]

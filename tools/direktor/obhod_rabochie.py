@@ -1257,27 +1257,165 @@ def pauza_vzyata(sost, kv, teper, Q, c, kto):
     return False
 
 
-def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None):
-    """Z180-n36 фаза 2б: простаивающему ≥10 мин окну без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин — верхняя готовая задача очереди ЕГО направления (vzyat от имени окна → строка в окно;
-    не дошло — задача сразу обратно в готовые). Не включено (нет файла vydacha-napr.txt для направления) или suho — только «выдал бы». Окна ведущих, чужие машины propusk,
-    окна с ВЗЯТОЙ задачей и ХОД не прочитан (пусто) — не трогаем. → [dict(okno, napr, z, itog, hod)]; hod — текст строки в ХОД (только при выдаче)."""
+OKNA_YAML = '~/.local/state/remlab/okna.yaml'      # Z180-ochered-s21 (Astra 30.12, TG 1349): постоянная карта окон — машина, окно, роль, родное направление; главнее панели, ХОД и истории; ведущих исключает по роли
+MESTO_GB_MIN = 1.0      # «ПРОСТОЙ ИЗ-ЗА МЕСТА» не причина, если на машине свободно ≥ 1 ГБ (устаревшая ошибка в панели)
+MESTO_DF_CMD = "df -Pk \"$HOME\" /tmp 2>/dev/null | awk 'NR>1{print $4}' | sort -n | head -1"
+PARA_ZAPRET_MIN = 15      # недоставка (rc≠0): пара окно+Z не выдаётся 15 мин (само окно может взять другую задачу)
+OKNA_POLYA = {'mashina': 'mashina', 'машина': 'mashina', 'okno': 'okno', 'окно': 'okno', 'rol': 'rol', 'роль': 'rol', 'napr': 'napr', 'направление': 'napr', 'rodnoe_napr': 'napr', 'родное_направление': 'napr'}
+ROLI_VED = ('vedushchij', 'vedushchaya', 'ведущий', 'ведущая', 'lead', 'veduschij')
+
+
+def okna_yaml(put=None):
+    """Карта окон okna.yaml → {(машина, 'a9'): dict(rol 'vedushchij'|'rabochij', napr 'N'|'')}. Файла нет или не читается — None (не то же, что пустая карта). Библиотек нет: разбирается узкий вид
+    `okna:` + список `- mashina: algor` / `okno: a9` / `rol: rabochij` / `napr: 4` (русские имена полей тоже; # — комментарий; кавычки по краям значения снимаются). Кривые записи (без машины/окна) пропускаются."""
+    p = os.path.expanduser(put or os.environ.get('OKNA_YAML_FILE') or OKNA_YAML)
+    try:
+        with open(p, encoding='utf-8') as f:
+            tx = f.read()
+    except OSError:
+        return None
+    karta, cur = {}, None
+
+    def zakryt():
+        if cur and cur.get('mashina') and cur.get('okno'):
+            rol = 'vedushchij' if cur.get('rol', '').lower() in ROLI_VED else 'rabochij'
+            n = cur.get('napr', '')
+            karta[(cur['mashina'], korotkoe(cur['okno']))] = dict(rol=rol, napr=n if re.fullmatch(r'[1-9]', n) else '')
+
+    for ln in tx.splitlines():
+        st = ln.split('#', 1)[0].strip()
+        if not st or st == 'okna:':
+            continue
+        if st == '-' or st.startswith('- '):
+            zakryt()
+            cur = {}
+            st = st[1:].strip()
+            if not st:
+                continue
+        if cur is None:
+            continue
+        k, sep, v = st.partition(':')
+        if sep and k.strip().lower() in OKNA_POLYA:
+            cur[OKNA_POLYA[k.strip().lower()]] = v.strip().strip('\'"')
+    zakryt()
+    return karta
+
+
+def mesto_svobodno(zapusk_vyvod, mashiny):
+    """Свободно ГБ на машинах (минимум по $HOME и /tmp). Нет ответа / битый вывод — машины в словаре нет (дальше: нет данных = простой)."""
+    gb = {}
+    for m in mashiny:
+        try:
+            rc, out = zapusk_vyvod(m, MESTO_DF_CMD, '')
+        except Exception:      # noqa: BLE001
+            continue
+        chisla = [x for x in (out or '').split() if x.isdigit()]
+        if rc == 0 and chisla:
+            gb[m] = int(chisla[-1]) / 1048576.0
+    return gb
+
+
+def vid_dlya_vydachi(s, mesto_gb=None):
+    """Вид окна для выдачи → (vid, пояснение). «Место» при ≥ MESTO_GB_MIN ГБ свободно или без данных — простой; мёртвый фоновый шелл — простой."""
+    vid = s['vid']
+    if vid == 'mesto':
+        gb = (mesto_gb or {}).get(s['mashina'])
+        if gb is None or gb >= MESTO_GB_MIN:
+            return 'prostoj', ''
+        return 'mesto', f'на машине свободно {gb:.1f} ГБ'
+    if s.get('shell_mertv') and vid in ('fon', 'zanyat'):
+        return 'prostoj', ''
+    return vid, ''
+
+
+VID_TXT = {'zanyat': 'работает', 'fon': 'фоновая работа идёт', 'zakryt': 'окно закрыто (оболочка)', 'zhdet': 'простой не измерен', 'dialog': 'диалог Claude — нужен человек', 'sudo': 'ждёт пароль sudo',
+           'vvod': 'в строке ввода набран текст — не будим', 'hook': 'завис хук', 'vstavka': 'вставка не отправлена', 'mesto': 'нет места на машине', 'prostoj': 'простой'}
+
+
+def aktivnye_okna(Q, c, kto):
+    """SQLite: Z, взятые окном kto и не помеченные «жду» (активные; больше одной у окна быть не может). Чтение упало — None («неизвестно»: действует прежний замок по ХОД)."""
+    try:
+        return [r['z'] for r in Q.spisok(c) if r['sost'] == 'vzyata' and r['ispolnitel'] == kto and not r.get('zhdet_prichina')]
+    except Exception:      # noqa: BLE001
+        return None
+
+
+def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb=None, karta=None):
+    """Z180-ochered-s21: почему окну сейчас НЕ выдаём → (причина | None, [блокирующие Z]); None — окно кандидат на выдачу. Порядок: ведущий (по роли карты или по реестру) · машина propusk · вид окна ·
+    простой < порога · занятость по SQLite (активная задача без «жду» — блокирует; ХОД её не подменяет; 15-мин замок и пауза «уже взята» — только если очередь не прочиталась) · «ЖДУ … до ЧЧ:ММ» в ХОД."""
+    kto = korotkoe(s['okno'])
+    zap = (karta or {}).get((s['mashina'], kto)) or {}
+    if zap.get('rol') == 'vedushchij' or (s['mashina'], s['okno']) in okna_ved:
+        return 'ведущий — задачи из очереди ему не выдают', []
+    if s['mashina'] in propusk:
+        return 'машина в списке пропуска (pinok-propusk.txt)', []
+    vid, prim = vid_dlya_vydachi(s, mesto_gb)
+    if vid != 'prostoj':
+        return f'vid={vid} — {VID_TXT.get(vid, "не простой")}' + (f' ({prim})' if prim else ''), []
+    if s['minuty'] is None or s['minuty'] < VYDACHA_MIN:
+        return f'простой {"не измерен" if s["minuty"] is None else str(s["minuty"]) + " мин"} — меньше порога {VYDACHA_MIN} мин', []
+    k = f'vyd {s["mashina"]} {s["okno"]}'
+    akt = aktivnye_okna(Q, c, kto)
+    if akt:
+        return 'у окна взята активная задача (без «жду») — вторую не выдаём', akt
+    if akt is None and vydacha_derzhit(sost, k, kto, hod_tekst, teper, c):      # Z180-ochered-s8: после быстрой сдачи замок 15 мин не действует
+        return f'замок: выдача окну или своя строка ВЗЯЛ/ВЫДАЧА в ХОД за последние {VYDACHA_HOD_MIN} мин (очередь не прочиталась)', []
+    if zhdu_do(hod_tekst, kto, teper):
+        return 'окно ждёт срока: «ЖДУ … до ЧЧ:ММ» в ХОД ещё не истекло', []
+    if akt is None and pauza_vzyata(sost, f'vzy {s["mashina"]} {s["okno"]}', teper, Q, c, kto):
+        return f'пауза {VYDACHA_PAUZA_VZYATA_MIN} мин после отказа «у окна уже взята задача»', []
+    return None, []
+
+
+def zapret_pary(sost, mashina, okno, teper):
+    """Z окна, у которых недавно (< PARA_ZAPRET_MIN мин) не дошла выдача: ключи «par машина окно Z»; просроченные снимаются."""
+    pref = f'par {mashina} {okno} '
+    bany = set()
+    for key in [k_ for k_ in sost if isinstance(k_, str) and k_.startswith(pref)]:
+        if teper - float(sost.get(key) or 0) < PARA_ZAPRET_MIN * 60:
+            bany.add(key[len(pref):])
+        else:
+            sost.pop(key, None)
+    return bany
+
+
+def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, mesto_gb=None, karta=None):
+    """Z180-n36 фаза 2б + Z180-ochered-s21: КАЖДОМУ окну каждого обхода — строка «выдача: машина окно (№N) — причина» (молчаливых пропусков нет, включая ведущих, окна < порога и занятые).
+    Кандидат — простой ≥ VYDACHA_MIN мин, занятость решает SQLite (vydacha_prichina), направление — из okna.yaml (главнее панели/ХОД/истории), иначе прежний разбор; тогда верхняя готовая задача очереди направления
+    (vzyat от имени окна → строка в окно; не дошло — сразу обратно в готовые, пара окно+Z на 15 мин в запрете). Не включено (нет vydacha-napr.txt) или suho — только «выдал бы».
+    → [dict(okno, napr, z, itog, hod, pusta[, molch])]; hod — строка в ХОД (только при выдаче); molch=True — строка-причина «не выдаю»."""
     rows = []
-    if not hod_tekst or Q is None or c is None:
+    if Q is None or c is None:
         return rows
     okna_ved = {(m, ok) for m, ok in ved.values()}
     razresheno = vkl if vkl is not None else vydacha_vkl()
+    karta_f = okna_yaml() if karta is None else karta
+    karta_d = karta_f or {}
+    nomera = {str(x) for x in ved}
+
+    def net(s, prichina, blok=()):
+        zap = karta_d.get((s['mashina'], korotkoe(s['okno']))) or {}
+        rows.append(dict(okno=f'{s["mashina"]} {s["okno"]}', napr=zap.get('napr') or s.get('vedN') or s.get('napravlenie') or '?', z=None,
+                         itog='не выдаю: ' + prichina + (' · блокирует ' + ', '.join(blok) if blok else ''), hod=None, pusta=False, molch=True))
+
     for s in stroki:
-        if s['vid'] != 'prostoj' or s['minuty'] is None or s['minuty'] < VYDACHA_MIN or (s['mashina'], s['okno']) in okna_ved or s['mashina'] in propusk:
+        if not hod_tekst:
+            net(s, 'ХОД не прочитан (пусто) — выдачу не веду')
             continue
         kto = korotkoe(s['okno'])
+        pr, blok = vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d)
+        if pr:
+            net(s, pr, blok)
+            continue
         k = f'vyd {s["mashina"]} {s["okno"]}'
-        if vydacha_derzhit(sost, k, kto, hod_tekst, teper, c) or zhdu_do(hod_tekst, kto, teper):      # Z180-ochered-s8: после быстрой сдачи замок 15 мин не действует
-            continue
         kv = f'vzy {s["mashina"]} {s["okno"]}'
-        if pauza_vzyata(sost, kv, teper, Q, c, kto):
-            continue
-        napr, src, pochemu = napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
+        nk = (karta_d.get((s['mashina'], kto)) or {}).get('napr') or ''
+        if nk in nomera:      # карта окон главнее панели/ХОД/истории
+            napr, src, pochemu = nk, 'karta', f'okna.yaml №{nk}'
+        else:
+            napr, src, pochemu = napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
         if napr is None and src == 'net':
+            net(s, 'нет направления: ни шапки в панели, ни истории очереди, ни строки ХОД; ' + ('окна нет в okna.yaml' if karta_f is not None else 'карты okna.yaml нет'))
             continue
         row = dict(okno=f'{s["mashina"]} {s["okno"]}', napr=napr or '?', z=None, itog='', hod=None, pusta=False)
         rows.append(row)
@@ -1290,17 +1428,26 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             continue
         if src == 'slabyj':      # один слабый признак (ХОД/память/реестр) — чужая очередь хуже простоя (r14 п.1)
             row['napr'] = napr
-            row['itog'] = f'не выдаю: направление окна определено слабым признаком ({pochemu}), нужна шапка «[рабочий … №K от aM]»'
+            row['itog'] = f'не выдаю: направление окна определено слабым признаком ({pochemu}), нужна шапка «[рабочий … №K от aM]» или запись в okna.yaml'
             continue
         vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
+        gotovye = [r for r in Q.spisok(c, napr=napr) if r['sost'] in ('gotova', 'vozvrashchena')]
+        bany = zapret_pary(sost, s['mashina'], s['okno'], teper)
+        dostupnye = [r for r in gotovye if r['z'] not in bany]
         if not vkl_n:
-            gotovye = [r for r in Q.spisok(c, napr=napr) if r['sost'] in ('gotova', 'vozvrashchena')]
-            row['z'] = gotovye[0]['z'] if gotovye else None
+            row['z'] = dostupnye[0]['z'] if dostupnye else None
             row['pusta'] = not gotovye
-            row['itog'] = ('сухо: выдал бы ' + gotovye[0]['z']) if gotovye else f'сухо: очередь направления {napr} пуста'
+            row['itog'] = ('сухо: выдал бы ' + dostupnye[0]['z']) if dostupnye else (f'сухо: очередь направления {napr} пуста' if not gotovye else 'сухо: все готовые в запрете пары (недоставка < 15 мин назад)')
+            continue
+        if bany and gotovye and not dostupnye:
+            row['itog'] = 'не выдаю: все готовые задачи направления в запрете пары окно+Z (недоставка < 15 мин назад)'
+            row['molch'] = True
             continue
         try:
-            z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
+            if bany:      # были недоставки: берём конкретную Z вне запрета, а не «верхнюю»
+                z = Q.vzyat_z(c, kto, dostupnye[0]['z'], teper=int(teper), metka=Q.METKA_VYDACHA)
+            else:
+                z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
         except Q.OcheredError as e:
             row['itog'] = f'не выдана: {e}'
             if isinstance(e, Q.UzheVzyataError) and not suho:
@@ -1319,7 +1466,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             except Exception:      # noqa: BLE001
                 pass
             raise
-        if rc == 20:      # r14 п.3: таймаут и «нет связи» — один код; строка могла дойти после send-keys — не освобождаем (двойная выдача хуже), ведущему — строка ХОД
+        if rc == 20:      # r14 п.3: таймаут и «нет связи» — один код; строка могла дойти после send-keys — не освобождаем и не перевыдаём (двойная выдача хуже), ведущему — строка ХОД
             sost[k] = teper
             row['itog'] = 'ответ не получен (таймаут или ssh) — задача осталась взятой за окном, проверь окно'
             row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из очереди направления {napr}, обход; ответ не получен — проверьте окно, не взяло — освободите: ochered-rabochih osvobodit)'
@@ -1333,8 +1480,8 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             except Q.OcheredError as e:
                 row['itog'] = f'не дошла и не освобождена: {e}'
                 continue
-            sost[k] = teper - (VYDACHA_OKNU_MIN - 5) * 60
-            row['itog'] = f'не дошла: {ITOG_KOD.get(rc, f"код {rc}")} — задача снова готова'
+            sost[f'par {s["mashina"]} {s["okno"]} {z["z"]}'] = teper      # Z180-ochered-s21: пара окно+Z — в запрет на PARA_ZAPRET_MIN мин; окно само может взять другую
+            row['itog'] = f'не дошла: {ITOG_KOD.get(rc, f"код {rc}")} — задача снова готова (пара окно+{z["z"]} в запрете {PARA_ZAPRET_MIN} мин)'
     return rows
 
 
@@ -1371,14 +1518,19 @@ def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(),
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
+        mesto_gb = None
+        if zapusk_vyvod is not None:      # Z180-vydacha-molch (в): «ПРОСТОЙ ИЗ-ЗА МЕСТА» — причина, только если на машине правда мало места
+            mm = sorted({s['mashina'] for s in stroki if s['vid'] == 'mesto' and s['minuty'] is not None and s['minuty'] >= VYDACHA_MIN})
+            if mm:
+                mesto_gb = mesto_svobodno(zapusk_vyvod, mm)
         if zapusk_vyvod is not None:      # Z180-f3-naznachenie: общий пул окон — только при vydacha-pul.txt = on и разобранном конфиге пула; иначе (None) — прежняя выдача
             import vydacha_pula as VP
-            rows_p, osh_p = VP.vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho)
+            rows_p, osh_p = VP.vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho, mesto_gb=mesto_gb)
             if osh_p:
                 print(f'выдача: {osh_p} — выдаю по-старому')
             if rows_p is not None:
                 return rows_p, None
-        return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt())), None
+        return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=(Q.otkryt_chtenie() if suho else Q.otkryt()), mesto_gb=mesto_gb), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 
