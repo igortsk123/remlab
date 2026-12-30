@@ -744,3 +744,94 @@ def test_ocenka_odin_vyzov_pyat_desyatykh_na_desyat_tovarov(uchet):
     uchet.pravila(daily_cap_usd=0.5, prices={'input_per_1m': 0.2, 'output_per_1m': 1.2})
     zapros = OB.estimate_request('gpt-5.6-luna', channel='azure')
     assert 0.0028 < zapros < 0.0030 and 0.028 < 10 * zapros < 0.030 and 0.056 < 2 * 10 * zapros < 0.058
+
+
+
+# ── Z1671: пакет обогащения — запись пачками, пропуски, остаток (КОД; платных вызовов нет) ─────────────────────────────────────────────
+@pytest.fixture
+def paket(monkeypatch):
+    """run_sync без сети и базы: ask/extract/quality/save подменены; save пишет размеры записанных кусков."""
+    ctx = type('Ctx', (), {})()
+    ctx.save = []
+    monkeypatch.setattr(E, '_budget_allow', lambda *a, **k: True)
+    monkeypatch.setattr(E, '_key', lambda: 'k')
+    monkeypatch.setattr(E, 'extract', lambda it: {})
+    monkeypatch.setattr(E, 'quality', lambda r0, m: 0.9)
+    monkeypatch.setattr(E, 'save', lambda got, model, vision, **k: ctx.save.append([it['eid'] for it, _, _ in got]))
+    monkeypatch.setattr(E.AZ, 'enabled', lambda model='': False)
+    ctx.argv = lambda *a: monkeypatch.setattr(sys, 'argv', ['enrich.py', *a])
+    return ctx
+
+
+def _tovary(*eids):
+    return [{'mid': 1, 'eid': e, 'role_feed': 'диван'} for e in eids]
+
+
+def test_run_sync_save_every_pishet_chastyami_i_pechataet_otkazy(monkeypatch, paket, capsys):
+    paket.argv('--pool', '--vision', '--save-every', '2')
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: None if it['eid'] == 'c' else {'role': 'диван'})
+    E.run_sync(_tovary('a', 'b', 'c', 'd', 'e'))
+    kuski = [k for k in paket.save if k]
+    assert [len(k) for k in kuski] == [2, 2] and sorted(sum(kuski, [])) == ['a', 'b', 'd', 'e']      # 4 ответа — двумя кусками по 2, отказник не записан
+    assert 'НЕТ ОТВЕТА: 1:c' in capsys.readouterr().out
+
+
+def test_run_sync_bez_save_every_kak_ranshe_odna_zapis_i_bez_lishnih_strok(monkeypatch, paket, capsys):
+    paket.argv('--pool', '--vision')
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: None if it['eid'] == 'c' else {'role': 'диван'})
+    E.run_sync(_tovary('a', 'b', 'c', 'd', 'e'))
+    assert len(paket.save) == 1 and sorted(paket.save[0]) == ['a', 'b', 'd', 'e']
+    assert 'НЕТ ОТВЕТА' not in capsys.readouterr().out
+
+
+def test_run_sync_sboj_kanala_posredine_sohranyaet_uzhe_poluchennoe(monkeypatch, paket):
+    import time as _t
+    paket.argv('--pool', '--vision', '--save-every', '50')
+
+    def ask(it, key, model, vision):
+        if it['eid'] == 'z':
+            _t.sleep(0.3)      # сбой канала приходит ПОСЛЕ ответов по a и b
+            raise AZ.AzureFatal('канал не настроен')
+        return {'role': 'диван'}
+    monkeypatch.setattr(E, 'ask', ask)
+    with pytest.raises(AZ.AzureFatal):
+        E.run_sync(_tovary('a', 'b', 'z'))
+    assert [sorted(k) for k in paket.save if k] == [['a', 'b']]      # 2 ответа не потеряны, хотя до порога 50 не дошли
+
+
+def test_bez_propuskov_fajl_flag_i_otsutstvie(monkeypatch, tmp_path, capsys):
+    f = tmp_path / 'propuski.txt'
+    f.write_text('1:b\n\n1:d\n', encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--skip-file', str(f)])
+    assert [it['eid'] for it in E._bez_propuskov(_tovary('a', 'b', 'c', 'd'))] == ['a', 'c'] and 'не беру 2' in capsys.readouterr().out
+    monkeypatch.setattr(sys, 'argv', ['enrich.py'])
+    assert len(E._bez_propuskov(_tovary('a', 'b'))) == 2      # без флага — как есть
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--skip-file', str(tmp_path / 'net.txt')])
+    assert len(E._bez_propuskov(_tovary('a', 'b'))) == 2      # файла нет — как есть, не падаем
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--skip-file'])
+    assert len(E._bez_propuskov(_tovary('a', 'b'))) == 2      # флаг без значения
+
+
+def test_ostatok_tolko_chtenie_i_uchityvaet_propuski(monkeypatch, tmp_path, capsys):
+    f = tmp_path / 'p.txt'
+    f.write_text('1:b\n', encoding='utf-8')
+    monkeypatch.setattr(E, 'pool', lambda: _tovary('a', 'b', 'c'))
+    monkeypatch.setattr(E, 'todo', lambda items: items)
+    monkeypatch.setattr(E.os, 'remove', lambda p: (_ for _ in ()).throw(AssertionError('картинки сброшены при подсчёте остатка')))
+    monkeypatch.setattr(E, 'run_sync', lambda items, model=E.MODEL: (_ for _ in ()).throw(AssertionError('платный прогон при подсчёте остатка')))
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--ostatok', '--skip-file', str(f)])
+    E.main()
+    assert 'ОСТАТОК: 2' in capsys.readouterr().out
+
+
+def test_pool_limit_ne_beryot_propuski(monkeypatch, tmp_path):
+    f = tmp_path / 'p.txt'
+    f.write_text('1:a\n', encoding='utf-8')
+    vzyato = []
+    monkeypatch.setattr(E, 'pool', lambda: _tovary('a', 'b', 'c'))
+    monkeypatch.setattr(E, 'todo', lambda items: items)
+    monkeypatch.setattr(E, 'bank_unenriched', lambda: set())
+    monkeypatch.setattr(E, 'run_sync', lambda items, model=E.MODEL: vzyato.extend(it['eid'] for it in items))
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--pool', '--vision', '--limit', '5', '--skip-file', str(f)])
+    E.main()
+    assert sorted(vzyato) == ['b', 'c']

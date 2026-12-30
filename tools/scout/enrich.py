@@ -405,6 +405,32 @@ def ask(it: dict, key: str, model: str = MODEL, vision: bool = False) -> dict | 
     return None
 
 
+def _opt_int(name: str) -> int:
+    """Целое после флага в командной строке; нет флага или не число — 0."""
+    a = sys.argv
+    try:
+        return max(int(a[a.index(name) + 1]), 0) if name in a else 0
+    except (ValueError, IndexError):
+        return 0
+
+
+def _bez_propuskov(items: list[dict]) -> list[dict]:
+    """Z1671: `--skip-file путь` — файл строк «mid:eid» (по одной), которые в этот прогон не берём (товары, на которые пачка уже ответа не получила: иначе одни и те же отказники попадали бы в каждую следующую пачку).
+    Нет флага или файла — список как есть."""
+    a = sys.argv
+    if '--skip-file' not in a or len(a) <= a.index('--skip-file') + 1:
+        return items
+    try:
+        with open(a[a.index('--skip-file') + 1], encoding='utf-8') as f:
+            skip = {ln.strip() for ln in f if ln.strip()}
+    except OSError:
+        return items
+    out = [it for it in items if f"{it['mid']}:{it['eid']}" not in skip]
+    if len(out) < len(items):
+        print(f'пропуски запускателя: не беру {len(items) - len(out)}')
+    return out
+
+
 def run_sync(items: list[dict], model: str = MODEL) -> None:
     pkey = _PC.partiya_key('enrich', model, [f'{it["mid"]}:{it["eid"]}' for it in items], 'sync' + ('+vision' if '--vision' in sys.argv else ''))
     azure = AZ.enabled(model)      # Z1646: канал Azure — свой тариф и потолок дня, ключ OpenAI не нужен
@@ -413,6 +439,11 @@ def run_sync(items: list[dict], model: str = MODEL) -> None:
     key = None if azure else _key()
     got: list[tuple[dict, dict, dict]] = []
     t0 = time.time()
+    kw = {'meta': AZ.payload_meta(model)} if azure else {}
+    # Z1671 (запуск пакета): `--save-every N` — писать в базу каждые N ответов, а не одним разом в конце пачки (обрыв теряет ≤N ответов), и печатать «НЕТ ОТВЕТА: mid:eid» по каждому
+    # отказу (запускатель кладёт их в список пропусков `--skip-file`). Без флага — как раньше: одна запись в конце, без лишних строк.
+    every = _opt_int('--save-every')
+    zapisano = 0
     try:
         with cf.ThreadPoolExecutor(8) as ex:
             vision = '--vision' in sys.argv
@@ -422,15 +453,22 @@ def run_sync(items: list[dict], model: str = MODEL) -> None:
                 m = f.result()
                 if m:
                     got.append((it, extract(it), m))
+                elif every:
+                    print(f'НЕТ ОТВЕТА: {it["mid"]}:{it["eid"]}', flush=True)
+                if every and len(got) - zapisano >= every:
+                    save(got[zapisano:], model, '--vision' in sys.argv, **kw)
+                    zapisano = len(got)
                 if i % 50 == 0:
                     print(f'  {i}/{len(items)}', flush=True)
     except BaseException:
+        if every and got[zapisano:]:      # сбой канала целиком (AzureFatal) или стоп: уже полученное не теряем
+            save(got[zapisano:], model, '--vision' in sys.argv, **kw)
         if not got:
             _PC.forget(pkey)   # ни одного ответа модели до обрыва — ключ снять
         raise
     if not got:
         _PC.forget(pkey)   # ни одного ответа модели (все запросы отказали) — повтор того же входа не блокируем
-    save(got, model, '--vision' in sys.argv, **({'meta': AZ.payload_meta(model)} if azure else {}))
+    save(got[zapisano:], model, '--vision' in sys.argv, **kw)
     qs = [quality(r0, m) for _, r0, m in got]
     low = sum(1 for q in qs if q < 0.65)
     print(f'обогащено {len(got)}/{len(items)} за {time.time() - t0:.0f} с; '
@@ -701,8 +739,11 @@ def main() -> None:
         got = IMG_STATS['ok'] + IMG_STATS['from_disk']
         print(f"скачано {got} из {len(items)}, отказов {IMG_STATS['fail']} "
               f"({IMG_STATS['fail']/max(len(items),1)*100:.1f}%), за {(time.time()-t0)/60:.0f} мин")
+    elif '--ostatok' in a:
+        # Z1671: сколько товаров боевой отбор ещё считает «нужно обогатить» (то же `todo(pool())` минус `--skip-file`). Только чтение: ни картинок, ни платного, ничего не пишет.
+        print(f'ОСТАТОК: {len(_bez_propuskov(todo(pool())))}')
     elif '--pool' in a:
-        items = todo(pool())
+        items = _bez_propuskov(todo(pool()))
         # W5 (аудит 10.08): переобогащение = свежая картинка. Кэш imgcache ключуется
         # URL'ом, и при подмене фото магазином по тому же URL модель вечно видела бы
         # старый снимок — сбрасываем кэш всем, кто идёт на переобогащение.
