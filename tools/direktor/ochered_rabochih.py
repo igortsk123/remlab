@@ -5,7 +5,7 @@
 (`ochered-rabochih`, запускается на router; с других машин — `ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …`; аргументы с пробелами и кириллицей — в кавычки, прямого ssh на router с algor/common может не быть — проверить заранее): каждая запись — одна транзакция BEGIN IMMEDIATE,
 захват задачи неделимый — двое одновременно одну задачу не возьмут. Ведущий добавляет, рабочий берёт/сдаёт, сторож (obhod_rabochie) только читает.
 
-Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
+Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять); gotova → snyata (snyat: ложная/устаревшая, пока не взята). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
 пока ведущий недоступен, очередь работает без него. Две задачи на направление — целевой запас, не обязательный минимум (работу не придумываем).
 Журнал — таблица sobytiya; снимки состояния окон от обхода — snimki (для мер часовой сводки: metriki)."""
 import json
@@ -21,6 +21,7 @@ HOST = 'router'
 NAPR = range(1, 8)
 CELEVOJ_ZAPAS = 2
 SOSTOYANIYA = ('gotova', 'vzyata', 'na_priemke', 'prinyata', 'vozvrashchena')
+SNYATA = 'snyata'      # вне основного жизненного цикла: ложную/устаревшую задачу, пока не взята, убирает snyat; строка остаётся (spisok --sost snyata), vzyat/zapas/spisok по умолчанию её не видят
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS zadachi (
   id INTEGER PRIMARY KEY AUTOINCREMENT, z TEXT NOT NULL UNIQUE, napr INTEGER NOT NULL, prioritet INTEGER NOT NULL DEFAULT 5,
@@ -108,9 +109,14 @@ def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
     if not re.fullmatch(r'Z\d+[\w-]*', str(z)):
         raise OcheredError(f'номер задачи {z}: ожидаю вид Z180-n33')
     with _Tx(c):
-        if c.execute('SELECT 1 FROM zadachi WHERE z=?', (z,)).fetchone():
+        st = c.execute('SELECT id, sost FROM zadachi WHERE z=?', (z,)).fetchone()
+        if st and st['sost'] != SNYATA:
             raise OcheredError(f'{z}: уже есть в очереди')
-        c.execute('INSERT INTO zadachi (z, napr, prioritet, srok, tekst, sozd_t, shag_t, shag) VALUES (?,?,?,?,?,?,?,?)', (z, int(napr), int(prioritet), srok, tekst, t, t, 'добавлена'))
+        if st:      # снятую Z кладут заново: Z уникален, поэтому запись обновляется целиком (снятие остаётся в журнале sobytiya)
+            c.execute("UPDATE zadachi SET napr=?, prioritet=?, ispolnitel=NULL, sost='gotova', shag_t=?, shag='добавлена', zhdet_prichina=NULL, srok=?, rezultat=NULL, tekst=?, sozd_t=?, vozvrat=NULL WHERE id=?",
+                      (int(napr), int(prioritet), t, srok, tekst, t, st['id']))
+        else:
+            c.execute('INSERT INTO zadachi (z, napr, prioritet, srok, tekst, sozd_t, shag_t, shag) VALUES (?,?,?,?,?,?,?,?)', (z, int(napr), int(prioritet), srok, tekst, t, t, 'добавлена'))
         _log(c, t, z, int(napr), kto, 'dobavlena', tekst)
     return dict(_zadacha(c, z))
 
@@ -221,6 +227,26 @@ def osvobodit(c, z, kto, prichina='', teper=None):
         _log(c, t, z, r['napr'], kto, 'osvobozhdena', f'была у {r["ispolnitel"]}; {prichina}'.strip('; '))
 
 
+def snyat(c, z, kto, prichina, teper=None):
+    """Ведущий/директор СНИМАЕТ из очереди ложную или устаревшую задачу, пока её никто не взял: только «gotova» (взятая/сданная/возвращённая — отказ «сначала osvobodit/vernut»).
+    Строка не стирается: sost='snyata', кто/причина/когда — в журнале sobytiya; причина обязательна. vzyat/zapas/spisok снятую не видят (spisok(sost='snyata') покажет); dobavit той же Z после снятия — можно."""
+    t = int(teper if teper is not None else time.time())
+    kto = kto_norm(kto)
+    prichina = str(prichina or '').strip()
+    if not kto:
+        raise OcheredError("укажи --kto (кто снимает)")
+    if not prichina:
+        raise OcheredError("укажи --prichina (почему снимается): без причины задачу не снимаем")
+    with _Tx(c):
+        r = _zadacha(c, z)
+        if r['sost'] == SNYATA:
+            raise OcheredError(f'{z}: уже снята')
+        if r['sost'] != 'gotova':
+            raise OcheredError(f'{z}: сейчас «{r["sost"]}» — не снимается, сначала osvobodit/vernut (снимают только готовую, которую никто не взял)')
+        c.execute("UPDATE zadachi SET sost=?, shag_t=?, shag='снята' WHERE id=? AND sost='gotova'", (SNYATA, t, r['id']))
+        _log(c, t, z, r['napr'], kto, 'snyata', prichina)
+
+
 def zastoyalis(c, minut=60, teper=None):
     """Взятые задачи без шага дольше minut мин — кандидаты на osvobodit (окно упало или забыло); задачи с пометкой «жду» тоже (упавшее окно на «жду: фон» иначе не показалось бы никогда) — поле zhdet. → [dict(z, napr, ispolnitel, shag, minut)]."""
     t = int(teper if teper is not None else time.time())
@@ -229,8 +255,11 @@ def zastoyalis(c, minut=60, teper=None):
             if (t - (r['shag_t'] or r['sozd_t'])) >= minut * 60]
 
 
-def spisok(c, napr=None, sost=None):
+def spisok(c, napr=None, sost=None, snyatye=False):
+    """Задачи очереди; снятые (snyata) по умолчанию не показываются — их видно по sost='snyata' или snyatye=True (например, проверка дубля перед dobavit)."""
     q, a = 'SELECT * FROM zadachi WHERE 1=1', []
+    if not snyatye and sost != SNYATA:
+        q += " AND sost<>'snyata'"
     if napr:
         q += ' AND napr=?'
         a.append(int(napr))
@@ -245,7 +274,7 @@ def zapas(c):
     out = {}
     for n in NAPR:
         d = {s: 0 for s in SOSTOYANIYA}
-        for r in c.execute('SELECT sost, COUNT(*) k FROM zadachi WHERE napr=? GROUP BY sost', (n,)):
+        for r in c.execute('SELECT sost, COUNT(*) k FROM zadachi WHERE napr=? AND sost<>\'snyata\' GROUP BY sost', (n,)):
             d[r['sost']] = r['k']
         d['zapas'] = d['gotova'] + d['vozvrashchena']
         d['nizhe_celi'] = d['zapas'] < CELEVOJ_ZAPAS
@@ -317,7 +346,7 @@ def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
         print('ochered-rabochih dobavit Z napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
-              'sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | zastoyalis [--min M] | metriki-vse [--chas H]')
+              'sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
         print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
@@ -342,7 +371,7 @@ def main(argv=None):
              'zhdet': lambda: zhdet(c, z, kto, tekst), 'prinyat': lambda: prinyat(c, z, kto)}[kom]()
             print(f'{z}: {kom} — записано')
         elif kom == 'spisok':
-            sp = spisok(c, napr=_arg(a, '--napr'))
+            sp = spisok(c, napr=_arg(a, '--napr'), sost=_arg(a, '--sost'))
             if '--json' in a:
                 print(json.dumps(sp, ensure_ascii=False))
             else:
@@ -354,6 +383,10 @@ def main(argv=None):
         elif kom == 'osvobodit':
             osvobodit(c, a[0], kto, ' '.join(a[1:]))
             print(f'{a[0]}: освобождена — снова готова')
+        elif kom == 'snyat':
+            prichina = _arg(a, '--prichina', '')
+            snyat(c, a[0], kto, prichina)
+            print(f'{a[0]}: снята с очереди ({prichina})')
         elif kom == 'zastoyalis':
             for r in zastoyalis(c, minut=float(_arg(a, '--min', '60'))):
                 print(f'{r["z"]}\tнапр {r["napr"]}\t{r["ispolnitel"]}\tбез шага {r["minut"]} мин\t{r["shag"] or ""}' + (f'\tжду: {r["zhdet"]}' if r['zhdet'] else ''))
