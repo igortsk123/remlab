@@ -165,9 +165,14 @@ def test_krug_net_mashiny_stop(monkeypatch, tmp_path):
     assert a[a.index('--silent-min') + 1] == '30' and a[a.index('--max-min') + 1] == '45' and a[a.index('--groups') + 1] == '1' and '--apply' not in a
     gotovye, why = MS.podgotovit(jobs, str(tmp_path / 'w'), 'abc', OTP, lambda sp, out, pp, cap: MS.zapusk_recount(sp, out, pp, cap), p, slot='s',
                                  kontrol=lambda d: os.makedirs(d, exist_ok=True))
-    assert gotovye == [] and 'масок Salad нет' in why and 'код 75' in why
-    assert MS.stop_est(p) and MS.schetchik(p)['podryad'] == 3                                 # 3 фото без маски = порог → stop-файл
-    assert MS.podgotovit(jobs, str(tmp_path / 'w2'), 'abc', OTP, lambda *a: 1 / 0, p, slot='s')[1].startswith('stop-файл')       # узел больше не зовётся
+    assert gotovye == [] and 'масок Salad нет' in why and 'код 75' in why and 'в отказы фото не считаю' in why
+    s = MS.schetchik(p)                                    # Z1648: машины нет = узел не запускался → не отказы фото, stop-файла нет (ложный стоп Z1637)
+    assert not MS.stop_est(p) and s['podryad'] == 0 and s['ne_zapuskalsya'] == 3 and 'код 75' in s['prichina_ne_zapuska']
+    zvali = []
+    MS.podgotovit(jobs, str(tmp_path / 'w2'), 'abc', OTP, lambda *a: zvali.append(1) or 75, p, slot='s', kontrol=lambda d: os.makedirs(d, exist_ok=True))
+    assert zvali == [1] and not MS.stop_est(p)                                                # стопа нет — следующий запуск идёт
+    MS.stop_postavit(p, 'проба')
+    assert MS.podgotovit(jobs, str(tmp_path / 'w3'), 'abc', OTP, lambda *a: 1 / 0, p, slot='s')[1].startswith('stop-файл')       # при stop-файле узел не зовётся
 
 
 def test_krug_povtor_ne_dublirovat(monkeypatch, tmp_path):
