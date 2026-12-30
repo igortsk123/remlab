@@ -15,7 +15,7 @@
 **Шаг 2. Проверьте, что ключ работает.** Запросите лимит:
 
 ```
-export API=https://remont-lab.online/api/partner/v1
+export API=https://rem-lab.online/api/partner/v1
 export KEY=rl_test_…
 curl "$API/limit" \
   -H "Authorization: Bearer $KEY"
@@ -70,7 +70,7 @@ curl "$API/plans/$ID/vector" \
 
 ## Все методы
 
-Адрес у всех один: `https://remont-lab.online/api/partner/v1`. Ключ передаётся в заголовке `Authorization`.
+Адрес у всех один: `https://rem-lab.online/api/partner/v1`. Ключ передаётся в заголовке `Authorization`.
 
 | Запрос | Что делает |
 |---|---|
@@ -86,7 +86,7 @@ curl "$API/plans/$ID/vector" \
 
 | Что | Где взять | Зачем |
 |---|---|---|
-| Адрес API | `https://remont-lab.online/api/partner/v1` | Все запросы идут на него |
+| Адрес API | `https://rem-lab.online/api/partner/v1` | Все запросы идут на него |
 | Ключ | `rl_test_…` или `rl_live_…`. Создаёте сами: кабинет партнёра → «Подключение сайта» → «Создать ключ». Сначала у вас тестовый режим, после оплаты пакета мы включаем рабочий | Передаётся в заголовке каждого запроса |
 | Секрет сообщений (в кабинете — «Пароль для сообщений») | `whsec_…`. Выдаём, когда вы впервые сохраняете адрес для сообщений: там же, кнопка «Сохранить и выдать пароль». Показываем один раз | Нужен, чтобы проверять подпись сообщений на вашем адресе |
 
@@ -448,7 +448,7 @@ curl -X POST "$API/proba" -H "Authorization: Bearer $KEY" -H "Content-Type: appl
 
 ## Версии
 
-- Сейчас действует версия `v1`, она стоит в адресе: `https://remont-lab.online/api/partner/v1`.
+- Сейчас действует версия `v1`, она стоит в адресе: `https://rem-lab.online/api/partner/v1`.
 - Набор полей ответов закрыт: новые поля появятся только в новой версии (`/v2`).
 - Версия самого чертежа лежит в поле `vectorVersion`.
 

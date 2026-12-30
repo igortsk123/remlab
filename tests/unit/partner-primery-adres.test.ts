@@ -10,8 +10,8 @@ const read = (p: string) => readFileSync(path.join(process.cwd(), p), "utf8");
 const hosts = (t: string) => [...t.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1]!.toLowerCase());
 
 describe("один адрес сайта для партнёра", () => {
-  it("запасной — боевой remont-lab.online; настройка меняет всё сразу, мусор в настройке игнорируется", () => {
-    expect(SITE_FALLBACK).toBe("https://remont-lab.online");
+  it("запасной — основное имя rem-lab.online (ADR-0571); настройка меняет всё сразу, мусор в настройке игнорируется", () => {
+    expect(SITE_FALLBACK).toBe("https://rem-lab.online");
     expect(siteUrl(undefined)).toBe(SITE_FALLBACK);
     expect(siteUrl("")).toBe(SITE_FALLBACK);
     expect(siteUrl("javascript:alert(1)")).toBe(SITE_FALLBACK);
@@ -26,7 +26,7 @@ describe("один адрес сайта для партнёра", () => {
       const t = fileText(l.id);
       expect(t, l.id).toContain(API_BASE);
       expect(new Set(hosts(t)), l.id).toEqual(new Set([SITE_HOST]));
-      expect(t, l.id).not.toContain("rem-lab.online");
+      expect(t, l.id).not.toContain("remont-lab.online");   // зеркало «позже уберётся» (ADR-0571): в примерах его нет
     }
     expect(Object.keys(PRIMERY_TEXT).sort()).toEqual(LANGS.map((l) => l.id).sort());
   });

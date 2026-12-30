@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { hrefOf, LK_DOCS_HREF, PRIMER_HREF, PUBLIC_DOCS_HREF, sections, tocLabel } from "@/components/partner-docs/ApiDocs";
 import { hasOwnHeader } from "@/components/SiteHeader";
+import { SITE_HOST } from "@/lib/partner-api/adres";
 import { LK_ITEMS } from "@/components/lk/menu";
 import { PARTNER_API_ERRORS } from "@/contracts/partner-api";
 import { newWebhookSecret, signatureHeader } from "@/lib/partner-api/webhook";
@@ -58,13 +59,15 @@ describe("тексты страницы = docs/partner-api-v1", () => {
 
   it("настоящий адрес API (тот, где Caddy пропускает /api/partner/v1), без заглушек", () => {
     const caddy = read("caddy/Caddyfile");
-    // имя сайта — первое имя первого блока Caddyfile («remont-lab.online, rem-lab.online {»); блок @partnerapi — внутри него, а не у другого имени
-    const sites = [...caddy.matchAll(/^([a-z0-9.-]+\.[a-z]+)(?:, [a-z0-9.-]+\.[a-z]+)* \{$/gm)].map((m) => ({ host: m[1]!, at: m.index! }));
-    const host = sites[0]?.host;
-    expect(host).toBe("remont-lab.online");
+    // имя сайта в инструкции — основное имя `rem-lab.online` (ADR-0571) из общей константы; оно в списке имён первого блока Caddyfile
+    // («remont-lab.online, rem-lab.online {»), а блок @partnerapi — внутри него, а не у другого имени
+    const sites = [...caddy.matchAll(/^([a-z0-9.-]+\.[a-z]+(?:, [a-z0-9.-]+\.[a-z]+)*) \{$/gm)].map((m) => ({ hosts: m[1]!.split(", "), at: m.index! }));
+    const host = SITE_HOST;
+    expect(host).toBe("rem-lab.online");
+    expect(sites[0]?.hosts).toContain(host);
     const api = caddy.indexOf("path /api/partner/v1/*");
     expect(api).toBeGreaterThan(0);
-    expect(sites.filter((s) => s.at < api).at(-1)?.host).toBe(host);
+    expect(sites.filter((s) => s.at < api).at(-1)?.hosts).toContain(host);
     for (const src of [PARTNER_API_DOC_MD, PARTNER_API_PRIMER]) {
       expect(src).toContain(`https://${host}/api/partner/v1`);
       expect(src).not.toContain("<адрес API>");
