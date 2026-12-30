@@ -35,7 +35,7 @@ def test_vse_puti_iz_brifa():
 
 def _run(tmp_path, kody):
     hod, st = tmp_path / "hod.txt", tmp_path / "st.json"
-    rc = S.main(["--hod", str(hod), "--sostoyanie", str(st), "--zhurnal", str(tmp_path / "z.log")], zapros_fn=_fake(kody), seychas=T)
+    rc = S.main(["--hod", str(hod), "--sostoyanie", str(st), "--zhurnal", str(tmp_path / "z.log")], zapros_fn=_fake(kody), seychas=T, zdorove_fn=lambda b: {"ok": True, "stend": {"labItems": 1, "shops": 1}})
     return rc, (hod.read_text(encoding="utf-8").splitlines() if hod.exists() else [])
 
 
@@ -86,3 +86,61 @@ def test_zapros_nastoyashchij_http_redirekt_ne_prohodit():
         srv.shutdown()
         srv.server_close()
     assert S.zapros(f"http://127.0.0.1:{srv.server_port}/", 1)[0] == "нет связи"
+
+
+# ---- Z177-q25: пустое — тоже беда (числа из /api/health, блок stend) ----
+
+def _zdorove(**stend):
+    return {"ok": True, "stend": stend}
+
+
+def test_pustoe_vse_с_данными_нет_бед():
+    assert S.pustoe(_zdorove(labItems=188, shops=2), "200") == []
+
+
+def test_pustoe_ноль_карточек_и_магазинов():
+    assert S.pustoe(_zdorove(labItems=0, shops=0), "200") == ["пусто: карточек приёмки мешей 0", "пусто: магазинов Каталога 0"]
+    assert S.pustoe(_zdorove(labItems=5, shops=0), "200") == ["пусто: магазинов Каталога 0"]
+
+
+def test_pustoe_не_читается_и_мусор():
+    assert S.pustoe(_zdorove(labItems=-1, shops=3), "200") == ["не читается: карточек приёмки мешей"]
+    assert S.pustoe(_zdorove(labItems="7", shops=True), "200") == ["не читается: карточек приёмки мешей", "не читается: магазинов Каталога"]
+
+
+def test_pustoe_нет_блока_stend_это_нет_сигнала():
+    assert S.pustoe({"ok": True}, "200") == ["нет сигнала о данных (STEND_SOSTOYANIE выключен)"]
+
+
+def test_pustoe_если_health_не_открылся_числа_не_добавляют_шума():
+    assert S.pustoe(None, "200") == []
+    assert S.pustoe({"ok": True}, "503") == []
+
+
+def test_stroka_пустой_стенд_отдельная_строка_и_возврат():
+    zam = [("/", "302", 0.1), ("/api/health", "200", 0.1)]
+    s, bedy = S.stroka(zam, None, "14:50", ["пусто: карточек приёмки мешей 0"])
+    assert "СТЕНД ПУСТОЙ" in s and "пусто: карточек приёмки мешей 0" in s and bedy == ["пусто: карточек приёмки мешей 0"]
+    assert S.stroka(zam, bedy, "14:55", ["пусто: карточек приёмки мешей 0"]) == (None, bedy)   # без смены — молчим
+    s2, bedy2 = S.stroka(zam, bedy, "15:00", [])
+    assert "ОТКРЫЛСЯ" in s2 and "с данными" in s2 and bedy2 == []
+
+
+def test_stroka_код_и_пустое_вместе_строка_про_открывается():
+    zam = [("/lab/mesh-audit", "403", 0.1), ("/api/health", "200", 0.1)]
+    s, bedy = S.stroka(zam, None, "14:50", ["пусто: магазинов Каталога 0"])
+    assert "НЕ ОТКРЫВАЕТСЯ" in s and bedy == ["/lab/mesh-audit 403", "пусто: магазинов Каталога 0"]
+
+
+def test_main_пишет_в_ход_пустое_и_молчит_без_смены(tmp_path):
+    hod, sost = tmp_path / "hod.txt", tmp_path / "s.json"
+    args = ["--hod", str(hod), "--sostoyanie", str(sost), "--baza", "https://x"]
+    zd = lambda baza: _zdorove(labItems=0, shops=2)
+    ok = lambda url: ("200", 0.0)
+    assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=zd) == 1
+    assert "пусто: карточек приёмки мешей 0" in hod.read_text(encoding="utf-8")
+    n = len(hod.read_text(encoding="utf-8"))
+    assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=zd) == 1
+    assert len(hod.read_text(encoding="utf-8")) == n
+    assert S.main(args, zapros_fn=ok, seychas=T, zdorove_fn=lambda b: _zdorove(labItems=188, shops=2)) == 0
+    assert "ОТКРЫЛСЯ" in hod.read_text(encoding="utf-8").splitlines()[-1]

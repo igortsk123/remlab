@@ -51,6 +51,28 @@ export async function showcaseCheck(src = "/demo/demo-data.json"): Promise<Check
   return isShowcase(await loadDemoRaw(src).catch(() => null)) ? "ok" : "fail";
 }
 
+/** Z177-q25: «стенд пустой» — сторож без ключа видит не только коды, но и числа. Включает только тест-сайт (`STEND_SOSTOYANIE=1`); на проде выкл — поля нет. Числа без имён и ключей. */
+export type StendSignal = { labItems: number; shops: number };
+export type StendReaders = { labItems: () => Promise<number>; shops: () => Promise<number> };
+const realReaders: StendReaders = {
+  labItems: async () => {
+    const { count } = await import("drizzle-orm");
+    const { meshAuditItems } = await import("@/db/schema");
+    return (await db().select({ n: count() }).from(meshAuditItems))[0]?.n ?? 0;
+  },
+  shops: async () => {
+    const { readMagaziny } = await import("@/lib/admin/magaziny/snimok");
+    return (await readMagaziny())?.magaziny.length ?? 0;
+  },
+};
+/** `undefined` — сигнал выключен. Не прочиталось — `-1` (сторож скажет «не читается», а не «пусто»). */
+export async function stendSignal(env: NodeJS.ProcessEnv = process.env, r: StendReaders = realReaders): Promise<StendSignal | undefined> {
+  if (env.STEND_SOSTOYANIE !== "1") return undefined;
+  const one = (f: () => Promise<number>) => withTimeout(f(), 2_000).catch(() => -1);
+  const [labItems, shops] = await Promise.all([one(r.labItems), one(r.shops)]);
+  return { labItems, shops };
+}
+
 /** Адрес в локальной сети или на этой машине (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, localhost, ::1, fc00::/7): наружу не публичный. */
 export function isLocalAddress(url: string): boolean {
   let h: string;

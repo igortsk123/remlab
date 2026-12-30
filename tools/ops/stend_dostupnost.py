@@ -5,7 +5,9 @@
   беда — 403, 404, 5xx, таймаут дольше 5 с или нет соединения; всё остальное (2xx, редирект на вход, 401) — открылось.
 В ХОД пишет только при СМЕНЕ состояния: «❗ СТЕНД НЕ ОТКРЫВАЕТСЯ: <путь> <код> <время>» или «✅ СТЕНД ОТКРЫЛСЯ».
 Состояние — JSON-файл рядом (набор «путь код» прошлого замера). Ключей, личных ссылок и cookie нет: голый GET.
-Тело ответа не читается и не печатается — только код и время.
+Тело ответа не читается и не печатается — только код и время. Единственное исключение (Z177-q25): `/api/health` читается как JSON ради блока `stend`
+(числа `labItems`, `shops`; их отдаёт тест-сайт при `STEND_SOSTOYANIE=1`). Беда и тут: `labItems`=0 («пусто: карточек приёмки мешей 0»), `shops`=0 («пусто: магазинов
+Каталога 0»), `-1` («не читается»), блока нет («нет сигнала о данных: STEND_SOSTOYANIE выключен»). Ключей и личных ссылок нет и здесь.
 
 Запуск:  python3 tools/ops/stend_dostupnost.py --hod <hod.txt> --sostoyanie <state.json> [--baza URL] [--zhurnal <log>]
 Код возврата: 0 — всё открылось, 1 — беда, 2 — ошибка запуска.
@@ -64,22 +66,56 @@ def beda(kod: str) -> bool:
     return kod in ("403", "404", "таймаут", "нет связи") or (kod.isdigit() and kod.startswith("5") and len(kod) == 3)
 
 
+def chitat_zdorove(baza: str, tajmaut: float = TAJMAUT_S) -> dict | None:
+    """GET /api/health → JSON или None (нет связи, не JSON). Редиректы не проходим, сертификат стенда не проверяем."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    op = urllib.request.build_opener(_BezRedirekta(), urllib.request.HTTPSHandler(context=ctx))
+    try:
+        with op.open(urllib.request.Request(baza.rstrip("/") + "/api/health", method="GET", headers={"User-Agent": "remlab-stend-dostupnost"}), timeout=tajmaut) as r:
+            d = json.loads(r.read(65536).decode("utf-8", "replace"))
+    except (OSError, ValueError):               # 503 и обрыв — «беда по коду», числа тут не нужны
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def pustoe(zdorove: dict | None, kod_health: str) -> list[str]:
+    """Беды по ЧИСЛАМ: пустые данные или нет сигнала. Если здоровье вообще не открылось — это уже беда по коду, добавлять нечего."""
+    if beda(kod_health) or zdorove is None:
+        return []
+    s = zdorove.get("stend")
+    if not isinstance(s, dict):
+        return ["нет сигнала о данных (STEND_SOSTOYANIE выключен)"]
+    out: list[str] = []
+    for pole, imya in (("labItems", "карточек приёмки мешей"), ("shops", "магазинов Каталога")):
+        v = s.get(pole)
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            out.append(f"не читается: {imya}")
+        elif v == 0:
+            out.append(f"пусто: {imya} 0")
+    return out
+
+
 def zamer(baza: str = BAZA, puti=PUTI, zapros_fn=zapros) -> list[tuple[str, str, float]]:
     return [(p, *zapros_fn(baza.rstrip("/") + p)) for p in puti]
 
 
-def stroka(zam, prosh: list[str], vremya: str) -> tuple[str | None, list[str]]:
-    """→ (строка для ХОД или None, если состояние не сменилось; новое состояние — список «путь код» бед)."""
-    bedy = [f"{p} {k}" for p, k, _ in zam if beda(k)]
+def stroka(zam, prosh: list[str], vremya: str, pusto: list[str] | None = None) -> tuple[str | None, list[str]]:
+    """→ (строка для ХОД или None, если состояние не сменилось; новое состояние — список бед: «путь код» и «пусто: …»)."""
+    kody = [f"{p} {k}" for p, k, _ in zam if beda(k)]
+    bedy = kody + list(pusto or [])
     if bedy == prosh:
         return None, bedy
-    if bedy:
+    if kody:
         return f"[{vremya}] a1 → {KOMU} · ❗ СТЕНД НЕ ОТКРЫВАЕТСЯ: {'; '.join(bedy)} {vremya} (без ключа, сторож Z177-n83э)", bedy
+    if bedy:
+        return f"[{vremya}] a1 → {KOMU} · ❗ СТЕНД ПУСТОЙ ИЛИ НЕ ВИДНО ДАННЫХ: {'; '.join(bedy)} {vremya} (без ключа, сторож Z177-q25)", bedy
     vse = ", ".join(f"{p} {k}" for p, k, _ in zam)
-    return f"[{vremya}] a1 → {KOMU} · ✅ СТЕНД ОТКРЫЛСЯ без ключа: {vse} {vremya} (сторож Z177-n83э)", bedy
+    return f"[{vremya}] a1 → {KOMU} · ✅ СТЕНД ОТКРЫЛСЯ без ключа и с данными: {vse} {vremya} (сторож Z177-n83э, q25)", bedy
 
 
-def main(argv=None, zapros_fn=zapros, seychas=None) -> int:
+def main(argv=None, zapros_fn=zapros, seychas=None, zdorove_fn=chitat_zdorove) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hod", required=True, type=Path)
     ap.add_argument("--sostoyanie", required=True, type=Path)
@@ -95,7 +131,9 @@ def main(argv=None, zapros_fn=zapros, seychas=None) -> int:
     except (OSError, ValueError, AttributeError):
         prosh = None                            # первого замера ещё не было: любой итог — смена состояния
     zam = zamer(a.baza, PUTI, zapros_fn)
-    s, bedy = stroka(zam, prosh if isinstance(prosh, list) else None, vremya)
+    kod_h = next((k for p, k, _ in zam if p == "/api/health"), "нет связи")
+    pusto = pustoe(zdorove_fn(a.baza), kod_h)
+    s, bedy = stroka(zam, prosh if isinstance(prosh, list) else None, vremya, pusto)
     if a.zhurnal:
         with a.zhurnal.open("a", encoding="utf-8") as f:
             f.write(vremya + " " + " ".join(f"{p}={k}/{dt:.1f}s" for p, k, dt in zam) + "\n")
