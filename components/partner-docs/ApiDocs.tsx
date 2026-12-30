@@ -6,6 +6,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import { CopyCode } from "@/components/partner-docs/CopyCode";
+import { TocLinks } from "@/components/partner-docs/TocLinks";
 import { PrimeryKoda, type PrimeryKodaProps } from "@/components/partner-docs/PrimeryKoda";
 import { SITE_HOST } from "@/lib/partner-api/adres";
 import { parse, toc, type Block, type Inline } from "@/lib/partner-api/doc-md";
@@ -151,15 +152,7 @@ export function sections(blocks: Block[]): Section[] {
 }
 
 function Toc({ items }: { items: { id: string; text: string }[] }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      {items.map((t) => (
-        <a key={t.id} href={`#${t.id}`} className="flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-tertiary hover:bg-secondary_hover hover:text-primary lg:min-h-9">
-          {tocLabel(t.text)}
-        </a>
-      ))}
-    </div>
-  );
+  return <TocLinks items={items.map((t) => ({ id: t.id, label: tocLabel(t.text) }))} />;
 }
 
 const Heading = ({ children }: { children: ReactNode }) => (
