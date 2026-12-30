@@ -15,6 +15,16 @@ export const AGENT_GATE = {
     en: "Sign in to your company account to build a 3D tour. The plan then appears in your list of jobs.",
   },
   loginButton: { ru: "Войти в кабинет", en: "Sign in" },
+  limitTitle: { ru: "Пакет планировок закончился", en: "The plan package has run out" },
+  limitAdminText: {
+    ru: "Новые планировки не принимаются, пока не пополнен лимит. Пополните лимит в кабинете — раздел «Лимит». Готовые туры работают как раньше.",
+    en: "New plans are not accepted until the limit is topped up. Top it up in your account, in the Limit section. Finished tours keep working.",
+  },
+  limitOtherText: {
+    ru: "Новые планировки не принимаются, пока не пополнен лимит. Обратитесь к администратору компании: он пополнит лимит. Готовые туры работают как раньше.",
+    en: "New plans are not accepted until the limit is topped up. Please ask your company administrator to top it up. Finished tours keep working.",
+  },
+  limitButton: { ru: "Открыть «Лимит»", en: "Open Limit" },
   noRightTitle: { ru: "Нет права создавать задания", en: "You can't create jobs" },
   noRightText: { ru: "Вашей учётной записи не разрешено строить 3D. Обратитесь к администратору компании.", en: "Your account isn't allowed to build tours. Please ask your company administrator." },
   // вошёл, но компания остановлена (Z177-n44): раньше экран писал «Войдите в кабинет» — сессия без readStopped остановленную компанию не видит

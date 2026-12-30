@@ -1,4 +1,3 @@
-// Z177 · зона Г: экран /try, когда агент не вошёл (или у него нет права, или компания остановлена — Z177-n44) — вместо формы загрузки; только при TRY_LOGIN=1. Разметка и стили — как у основного экрана /try.
 import { AGENT_GATE } from "@/components/trial/agent-text";
 import l from "@/components/trial/landing.module.css";
 import type { TrialLang } from "@/lib/trial/i18n";
@@ -9,7 +8,19 @@ const VID = {
   stopped: { id: "try-company-stopped", title: AGENT_GATE.stoppedTitle, text: AGENT_GATE.stoppedText },
 } as const;
 
-export function AgentGate({ lang, kind }: { lang: TrialLang; kind: keyof typeof VID }) {
+export function AgentGate({ lang, kind }: { lang: TrialLang; kind: keyof typeof VID | "limit-admin" | "limit-other" }) {
+  if (kind === "limit-admin" || kind === "limit-other") {
+    const admin = kind === "limit-admin";
+    return (
+      <section className={l.one} id="top">
+        <div className={l.oneBox} data-testid="try-limit">
+          <h1>{AGENT_GATE.limitTitle[lang]}</h1>
+          <p className={l.lead}>{(admin ? AGENT_GATE.limitAdminText : AGENT_GATE.limitOtherText)[lang]}</p>
+          {admin ? <a className={`${l.btn} ${l.btnPrimary} ${l.build}`} href="/lk/limit" data-testid="try-limit-button">{AGENT_GATE.limitButton[lang]}</a> : null}
+        </div>
+      </section>
+    );
+  }
   const login = kind === "login";
   const v = VID[kind];
   return (
