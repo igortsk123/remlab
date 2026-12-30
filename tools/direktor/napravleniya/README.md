@@ -30,6 +30,7 @@
 - **Ключи:** `--chasov ЧАСОВ` (порог, по умолчанию 2); `--proba` — только показать строки, ничего не слать и не помечать. Окружение: `NAPR_NEOTVET_CHASOV`, `NAPR_NEOTVET_OKNO` (окно, 48 ч), `NAPR_ZHURNAL`, `NAPR_HOD`.
 - **Код возврата:** 0 — прошёл (последняя строка «слов без ответа ≥ X ч: N»); 2 — неверные ключи.
 - **Где журнал:** ответы ведущих — `N-perepiska.jsonl` рядом с `napr.py` (`NAPR_ZHURNAL`); напоминания — строка «БЕЗ ОТВЕТА» в ХОД `~/remlab-logs/T-20261225-proverka/hod.txt` на pakardev и отметки в записи входа. Тест: `tools/ops/tests/test_napr_napomni.py`.
+- **Расписание (router, Z180-f2-napomni-raspisanie):** обёртка `napr-napomni-krona` (замок `/tmp/napr-napomni.lock`, журнал `~/.local/state/remlab/napr-napomni.log` — строка на запуск: время UTC, rc, итог; сбой — первые 5 строк вывода; свыше 1 МБ — укорачивается до 500 строк). `--suho` — проба без отправки. Строка для crontab router — `crontab-router.txt` (раз в 15 мин; crontab правит директор). Тест: `tools/ops/tests/test_napr_napomni_krona.py`.
 
 ## napr-z-proverka — у каждой Z есть направление до выдачи (Z180-n19)
 - **Что делает:** проверяет, что у задачи Z есть направление (9-е поле `~/.local/share/remlab/zadachi.tsv`; запасной источник — таблица деления `tools/direktor/astra/delenie-astra-1228.tsv`, поле 3, диапазоны «Z143–Z145»). Без ключей печатает «Z… без направления: …» по каждой незакрытой Z (процент в 4-м поле не 100); `--brif «[рабочий d1 algor] Z177-n60 · фаза»` берёт Z из брифа и печатает номер направления. Ничего не пишет и не шлёт.

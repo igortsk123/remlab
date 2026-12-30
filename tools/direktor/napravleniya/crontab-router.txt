@@ -1,0 +1,3 @@
+# Строки crontab машины router для направлений. crontab правит только директор: добавить строку ниже (crontab -e), проба — «napr-napomni-krona --suho».
+# Код napr-napomni в main (Z180-n16); расписание — Z180-f2-napomni-raspisanie. Журнал — ~/.local/state/remlab/napr-napomni.log.
+*/15 * * * * /home/pakar/igor/remlab/tools/direktor/napravleniya/napr-napomni-krona

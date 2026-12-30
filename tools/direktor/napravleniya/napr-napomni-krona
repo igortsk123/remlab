@@ -1,0 +1,35 @@
+#!/bin/sh
+# Крон router: napr-napomni раз в 15 мин (Z180-f2-napomni-raspisanie). Слово владельца без ответа ведущего ≥ 2 ч → напоминание ведущему и директору.
+# Строка для crontab router — в crontab-router.txt рядом; crontab правит только директор. Вызов с --suho (или --proba) — проба: ничего не шлёт и не помечает.
+# Журнал: ~/.local/state/remlab/napr-napomni.log (NAPR_NAPOMNI_LOG) — по строке на запуск: время UTC, код возврата, последняя строка вывода napr-napomni; сбой — первые 5 строк вывода.
+# Замок: прошлый запуск ещё идёт → пропуск (строка в журнал, код 0). Журнал свыше 1 МБ укорачивается до последних 500 строк.
+DIR=$(dirname "$(readlink -f "$0")")
+LOG=${NAPR_NAPOMNI_LOG:-$HOME/.local/state/remlab/napr-napomni.log}
+LOCK=${NAPR_NAPOMNI_LOCK:-/tmp/napr-napomni.lock}
+KOMANDA=${NAPR_NAPOMNI_KOM:-$DIR/napr-napomni}
+METKA=
+ARGS=
+for a in "$@"; do
+    case "$a" in
+        --suho|--proba) ARGS="$ARGS --proba"; METKA=' (проба)' ;;
+        *) ARGS="$ARGS $a" ;;
+    esac
+done
+ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+mkdir -p "$(dirname "$LOG")" || exit 1
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1000000 ]; then
+    tail -n 500 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+fi
+exec 9> "$LOCK" || exit 1
+if ! flock -n 9; then
+    echo "$(ts) пропуск: прошлый запуск ещё идёт" >> "$LOG"
+    exit 0
+fi
+VYVOD=$("$KOMANDA" $ARGS 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ]; then
+    echo "$(ts) rc=0$METKA $(printf '%s\n' "$VYVOD" | tail -n 1)" >> "$LOG"
+else
+    { echo "$(ts) rc=$RC$METKA СБОЙ"; printf '%s\n' "$VYVOD" | head -n 5 | sed 's/^/    /'; } >> "$LOG"
+fi
+exit "$RC"
