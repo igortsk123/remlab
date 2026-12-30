@@ -34,6 +34,10 @@ KOREN = os.environ.get('AZURE_RUN_KOREN', '/home/remlab')                  # к�
 MIN_SVOBODNO_GB = 15
 CPU1 = ['ssh', '-i', os.path.expanduser('~/.ssh/remlab_azure'), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', CPU1_HOST]
 OTKAZY = os.path.expanduser('~/remlab-logs/heavy-slot-otkazy.log')
+# страж test_derzhat_kodom — про диск pakardev, а на cpu1 своей ~/remlab-logs нет или она неполная (45 путей вместо >100, красный prepush 30.12):
+# в каждую копию на cpu1 едут ИМЕНА путей ~/remlab-logs pakardev до 2 уровней (без содержимого; *.log — в .gitignore, снимок копии его не видит)
+LOGS_PAKARDEV = os.environ.get('AZURE_RUN_LOGS') or os.path.expanduser('~/remlab-logs')
+SPISOK_LOGS = 'derzhat-kodom-spisok.log'
 GRUPPA = ['-p', 'MemoryHigh=2G', '-p', 'MemoryMax=3G', '-p', 'MemorySwapMax=512M']   # План Astra § 1: стартовые пределы, суммарно на команду
 LEGKIE = {'git', 'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'awk', 'wc', 'sort', 'uniq', 'cut', 'tr', 'echo', 'printf', 'test', '[', 'true', 'false',
           'cd', 'pwd', 'date', 'stat', 'du', 'df', 'diff', 'jq', 'mkdir', 'touch', 'cp', 'mv', 'tee', 'basename', 'dirname', 'readlink', 'realpath', 'file',
@@ -598,6 +602,24 @@ class _Cpu1:
             raise Z.Oshibka('не передал файл на cpu1: ' + r.stderr.decode('utf-8', 'replace').strip()[:200])
 
 
+def spisok_logs(logs: str = '') -> str:
+    """Имена путей папки логов pakardev: верхний уровень и второй (всех папок) — то, что страж derzhat_kodom проверяет через lexists. Только имена.
+    Нет папки — пустая строка (тогда в копию ничего не едет, страж на cpu1 честно пропустит «не рабочий диск»)."""
+    logs = logs or LOGS_PAKARDEV
+    try:
+        verh = sorted(os.listdir(logs))
+    except OSError:
+        return ''
+    out = []
+    for x in verh:
+        out.append(x)
+        try:
+            out += [f'{x}/{y}' for y in sorted(os.listdir(os.path.join(logs, x)))] if os.path.isdir(os.path.join(logs, x)) else []
+        except OSError:
+            pass
+    return '\n'.join(out) + '\n' if out else ''
+
+
 def dostavit(okno: str, koren: str | None = None) -> str:
     """Рабочая копия на cpu1 по SHA (HEAD копии `koren`) с её незакоммиченным: <КОРЕНЬ>/jobs/<окно>/<job>/ — `cpu_zadanie.podgotovit` (c3).
     Отказ по окну/папке — Otkaz (126); cpu1 не ответила/нет места/не легло — RuntimeError (125, на pakardev не возвращаемся)."""
@@ -620,6 +642,9 @@ def dostavit(okno: str, koren: str | None = None) -> str:
     # зависимости: общий node_modules cpu1 (<КОРЕНЬ>/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда
     kq, rp = shlex.quote(kor), shlex.quote(f'{KOREN}/repo')
     sh(CPU1 + [f'cd {kq} && [ -d {rp}/node_modules ] && cmp -s pnpm-lock.yaml {rp}/pnpm-lock.yaml && ln -s {rp}/node_modules node_modules || true'], timeout=60)
+    sp = spisok_logs()
+    if sp:                                             # не легло — не беда для задачи: страж на cpu1 пропустит с «НЕ зелёный»
+        subprocess.run(CPU1 + [f'cat > {shlex.quote(kor + "/" + SPISOK_LOGS)}'], input=sp.encode('utf-8'), capture_output=True, timeout=120)
     return kor
 
 
@@ -643,7 +668,8 @@ def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     команда изменила файлы в копии cpu1 — сказать, что в рабочую копию они НЕ вернутся (генератор, правка скриптом, отчёты)."""
     kq = shlex.quote(kor + ('/' + podpapka if podpapka else ''))
     snimok = 'snimok() { git status --porcelain -uall; git diff HEAD --numstat; git ls-files -o --exclude-standard -z | xargs -0 -r md5sum; } 2>/dev/null; '
-    skript = (f'cd {kq} || exit 126; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
+    sq = shlex.quote(f'{kor}/{SPISOK_LOGS}')
+    skript = (f'cd {kq} || exit 126; [ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
               f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
               f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
               f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; '

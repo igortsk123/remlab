@@ -83,6 +83,7 @@ def test_lokalno_v_gruppe(monkeypatch):
 
 # ── доставка кода на cpu1 (Z172-n18): «cpu1» = локальная папка, ssh подменён на bash ───────────────────────────────────────────────────
 import subprocess  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 
 def _git(p, *a):
@@ -102,6 +103,7 @@ def mir(tmp_path, monkeypatch):
     monkeypatch.setattr(A, 'CPU1', [str(fake), '-i', 'k', 'h'])
     monkeypatch.setattr(A, 'KOREN', str(kor))
     monkeypatch.setattr(A, 'MIN_SVOBODNO_GB', 0)
+    monkeypatch.setattr(A, 'LOGS_PAKARDEV', str(tmp_path / 'net-logs'))     # настоящий диск pakardev в тест не едет
     monkeypatch.setenv('CPU_ZADANIE_TMP', str(scratch))
     rep = tmp_path / 'rep'
     rep.mkdir()
@@ -334,3 +336,38 @@ def test_dva_okna_dve_papki(mir):
     k1, k2 = A.dostavit('a1-okno', str(rep)), A.dostavit('d1-okno', str(rep))
     assert k1.startswith(str(kor / 'jobs' / 'a1-okno') + '/') and k2.startswith(str(kor / 'jobs' / 'd1-okno') + '/')
     assert _git(kor / 'jobs-baza.git', 'worktree', 'list').count('\n') == 2
+
+
+# ── страж derzhat_kodom на cpu1: имена ~/remlab-logs pakardev едут в копию, команда видит их через DERZHAT_KODOM_SPISOK ──
+
+def test_spisok_logs_dva_urovnya_tolko_imena(tmp_path):
+    lg = tmp_path / 'logs'
+    (lg / 'T-1' / 'pod').mkdir(parents=True)
+    (lg / 'T-1' / 'a.txt').write_text('sekret-soderzhimoe')
+    (lg / 'f.log').write_text('x')
+    (lg / 'T-1' / 'pod' / 'glubzhe.txt').write_text('x')
+    s = A.spisok_logs(str(lg))
+    assert s.splitlines() == ['T-1', 'T-1/a.txt', 'T-1/pod', 'f.log'] and 'sekret' not in s
+    assert A.spisok_logs(str(tmp_path / 'net')) == ''
+
+
+def test_dostavka_vezyot_spisok_logs_i_komanda_ego_vidit(mir, monkeypatch, tmp_path):
+    rep, kor, scratch = mir
+    lg = tmp_path / 'logs'
+    (lg / 'etazhi-walls' / 'zamorozheno-spiski').mkdir(parents=True)
+    monkeypatch.setattr(A, 'LOGS_PAKARDEV', str(lg))
+    k = A.dostavit('okno1')
+    assert (Path(k) / A.SPISOK_LOGS).read_text() == 'etazhi-walls\netazhi-walls/zamorozheno-spiski\n'
+    r = subprocess.run(A.CPU1 + [A.komanda_cpu1('printf %s "$DERZHAT_KODOM_SPISOK"', k)], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout == f'{k}/{A.SPISOK_LOGS}', (r.stdout, r.stderr)       # список — не «изменённый файл» копии
+    assert "изменила файлы" not in r.stderr, r.stderr
+    ig = subprocess.run(["git", "-C", str(Path(A.__file__).resolve().parents[2]), "check-ignore", "-q", A.SPISOK_LOGS])
+    assert ig.returncode == 0, "в репо список логов должен быть в .gitignore — иначе снимок копии на cpu1 видит его новым файлом"
+
+
+def test_dostavka_bez_papki_logov_bez_spiska(mir):
+    rep, kor, scratch = mir
+    k = A.dostavit('okno1')
+    assert not (Path(k) / A.SPISOK_LOGS).exists()
+    r = subprocess.run(A.CPU1 + [A.komanda_cpu1('printf %s "${DERZHAT_KODOM_SPISOK:-net}"', k)], capture_output=True, text=True)
+    assert r.stdout == 'net', r.stdout

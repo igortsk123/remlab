@@ -20,6 +20,7 @@ sys.path.insert(0, str(OPS))
 import blok1 as B  # noqa: E402
 
 LOGS = os.path.expanduser('~/remlab-logs')
+RABOCHIJ = '/home/pakar/remlab-logs'      # диск, про который страж (pakardev); на cpu1 — список его имён от azure_run (DERZHAT_KODOM_SPISOK)
 KONT = {'etazhi-walls', 'konveyer-75', 'trial', 'floorplan-bench', 'mesh-models-1118', 'planwalk-src'}   # контейнеры: защищаем вторым уровнем
 RX = re.compile(r'(?:/home/pakar|~|%h|\$HOME)/remlab-logs/([A-Za-z0-9_.@-]+(?:/[A-Za-z0-9_.@-]+)?)')
 KOD = ('.py', '.sh', '.json', '.js', '.mjs', '.ts', '.tsx', '.tsv', '.yml', '.yaml', '.service', '.timer', '.md')
@@ -88,9 +89,20 @@ def test_udalit_spisok_otkazyvaet():
     assert why and ('читает код' in why or 'замороз' in why or 'zamoroz' in why), why
 
 
-def test_kazhdyj_put_iz_koda_v_spiske():
+def est_na_diske():
+    """Как узнать, есть ли путь на диске pakardev: список имён от azure_run (cpu1) или сам диск; иначе — пропуск «НЕ зелёный»."""
+    sp = os.environ.get('DERZHAT_KODOM_SPISOK')
+    if sp:
+        imena = set(Path(sp).read_text(encoding='utf-8').splitlines()) - {''}
+        return imena.__contains__
     if not os.path.isdir(LOGS):
         pytest.skip('ДЕРЖАТ-КОДОМ ПРОПУЩЕНО: нет %s, проверено 0 — это НЕ зелёный; настоящая проверка — prepush на рабочей машине' % LOGS)
+    if os.path.abspath(LOGS) != RABOCHIJ:
+        pytest.skip('ДЕРЖАТ-КОДОМ ПРОПУЩЕНО: %s — не рабочий диск (pakardev), проверено 0 — это НЕ зелёный; на cpu1 список имён везёт azure_run' % LOGS)
+    return lambda key: os.path.lexists(os.path.join(LOGS, key))
+
+
+def proverit(est):
     ud, ne = zapisi()
     fs = subprocess.run(['git', 'ls-files', '-z', '--', 'tools', '.github'], cwd=REPO, capture_output=True, check=True).stdout.split(b'\0')
     net, proveno = {}, 0
@@ -114,13 +126,47 @@ def test_kazhdyj_put_iz_koda_v_spiske():
                 key = '/'.join(parts[:2])
             else:
                 key = top
-            if not key or key.endswith(("-", "_")) or not os.path.lexists(os.path.join(LOGS, key)):
+            if not key or key.endswith(("-", "_")) or not est(key):
                 continue
             proveno += 1
             if any(key == x or key.startswith(x + '/') for x in ud) or any(key == x or key.startswith(x + '/') for x in ne):
                 continue
             net.setdefault(key, f)
+    return proveno, net
+
+
+def test_kazhdyj_put_iz_koda_v_spiske():
+    proveno, net = proverit(est_na_diske())
     assert proveno > 100, 'ДЕРЖАТ-КОДОМ: проверено ссылок %d — подозрительно мало, страж ничего не проверил' % proveno
     assert not net, 'путь из кода есть на диске, но нет в tools/ops/derzhat_kodom.txt (добавь строку «путь<TAB>кто читает» или «-путь<TAB>почему не вход»):\n' + \
         '\n'.join('  %s ← %s' % (k, v) for k, v in sorted(net.items()))
+    ud, ne = zapisi()
     print('ДЕРЖАТ-КОДОМ ПРОШЛИ: ссылок %d, путей в списке %d, не входов %d' % (proveno, len(ud), len(ne)))
+
+
+def test_ne_rabochij_disk_bez_spiska_propusk_a_so_spiskom_proverka(tmp_path, monkeypatch):
+    """cpu1 30.12: своя неполная ~/remlab-logs давала «проверено 45» — красный prepush от среды. Не рабочий диск без списка — пропуск «НЕ зелёный»;
+    со списком имён от azure_run — проверка по нему (тот же счёт, что на диске)."""
+    chuzhoj = tmp_path / 'remlab-logs'
+    (chuzhoj / 'etazhi-walls').mkdir(parents=True)
+    monkeypatch.delenv('DERZHAT_KODOM_SPISOK', raising=False)
+    monkeypatch.setattr(sys.modules[__name__], 'LOGS', str(chuzhoj))
+    with pytest.raises(pytest.skip.Exception, match='не рабочий диск'):
+        est_na_diske()
+    sp = tmp_path / 'spisok.log'
+    sp.write_text('etazhi-walls\netazhi-walls/zamorozheno-spiski\n')
+    monkeypatch.setenv('DERZHAT_KODOM_SPISOK', str(sp))
+    est = est_na_diske()
+    assert est('etazhi-walls/zamorozheno-spiski') and est('etazhi-walls') and not est('net-takogo')
+
+
+def test_spisok_azure_run_daet_tot_zhe_schet_chto_disk(monkeypatch, tmp_path):
+    if os.path.abspath(LOGS) != RABOCHIJ or not os.path.isdir(LOGS):
+        pytest.skip('ДЕРЖАТ-КОДОМ ПРОПУЩЕНО: сверка «список = диск» — только на pakardev, проверено 0 — это НЕ зелёный')
+    import azure_run as AR
+    sp = tmp_path / 'spisok.log'
+    sp.write_text(AR.spisok_logs(LOGS), encoding='utf-8')
+    monkeypatch.delenv('DERZHAT_KODOM_SPISOK', raising=False)
+    po_disku = proverit(est_na_diske())
+    monkeypatch.setenv('DERZHAT_KODOM_SPISOK', str(sp))
+    assert proverit(est_na_diske()) == po_disku and po_disku[0] > 100, po_disku[0]
