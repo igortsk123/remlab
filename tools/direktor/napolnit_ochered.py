@@ -289,8 +289,23 @@ PREF_NE_GOTOV = 'пункт не готов: нет '
 STATE = os.path.expanduser('~/.local/state/remlab/napolnenie.json')      # состояние контроля (Z180-f3); в crontab router ничего не пишем
 PLANY_TSV = LOGS + '/napolnenie-plany.tsv'                               # планы ведущих сверх PLANY: «Z0<TAB>путь от remlab-logs<TAB>направление (можно пусто — из реестра)»
 PUSTO_VED_MIN, PUSTO_DIR_MIN, POVTOR_MIN, SUTKI = 10, 20, 30, 86400
-RE_GOTOV_TXT = re.compile(r'(?i)готов\s+к\s+работе')
-RE_GOTOV_YACH = re.compile(r'(?i)готов')
+RE_GOTOV_TXT = re.compile(r'(?i)(?<![\w])готов\s+к\s+работе(?![\w])')
+RE_GOTOV_YACH = re.compile(r'(?i)(?<![\w])(?:готов|✓|✔|да)(?![\w])')
+RE_OTRICANIE = re.compile(r'(?i)(?<![\w])(?:не|нет|ещё|еще|пока|почти|будет)(?![\w])')
+RE_NET_ZAV = re.compile(r'(?i)^(?:нет|без)(?![\w])')
+
+
+def pomechen_yach(yach):
+    """Ячейка «Готов»: явная отметка — целое слово «готов»/✓/«да» без отрицания; «не готов», «ещё не готов», «готовность 50», «готовится» — не отметка (глаз a16)."""
+    return bool(RE_GOTOV_YACH.search(yach or '')) and not RE_OTRICANIE.search(yach or '')
+
+
+def pomechen_txt(ln):
+    """Слова «готов к работе» в строке плана без отрицания перед ними («ещё не готов к работе» — не отметка)."""
+    for m in RE_GOTOV_TXT.finditer(ln):
+        if not RE_OTRICANIE.search(ln[max(0, m.start() - 12):m.start()]):
+            return True
+    return False
 RE_PRIOR = re.compile(r'(?i)(?<![\w])п\s*([1-9])(?![\w])')
 RE_STATUS = re.compile(r'(?im)^\s*(?:status|статус)\s*:\s*[`"]?([^\s`"]+)')
 RE_DEP = re.compile(r'(?i)\b(?:Z\d+[\w-]*|s\d+[а-яa-z]?)\b')
@@ -360,7 +375,7 @@ def plan_stroki(z0, put, napr, prinyat_reestr=False):
             sut = re.sub(r'[`*]', '', c[1])
             prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
             yach_g = _yach(c, kol, 'gotov')
-            pomech = bool(RE_GOTOV_YACH.search(yach_g)) or bool(RE_GOTOV_TXT.search(ln))
+            pomech = pomechen_yach(yach_g) or pomechen_txt(ln)
             kand = {'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
                     'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
                     # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
@@ -390,7 +405,7 @@ def _gotov_pole(z0, c, kol, ln, yach_g, utv, prov):
             v = prov.strip() if prov.strip() not in NET_YACH else ''
         vstroke = not v and bool(rx.search(ln))
         if pole == 'zavisit':
-            if vstroke or v.lower() in NET_YACH - {''}:           # «—»/«нет» в ячейке — зависимостей нет (пустая ячейка — поле не заполнено)
+            if vstroke or v.lower() in NET_YACH - {""} or bool(RE_NET_ZAV.match(v)):           # «—»/«нет» в ячейке — зависимостей нет (пустая ячейка — поле не заполнено)
                 continue
             dep = sorted({(x if x[0] in 'Zz' else f'{z0}-{x.lower()}') for x in RE_DEP.findall(v)}) if v else []
             if not dep:
@@ -729,7 +744,7 @@ def main(argv=None):
     if zhiv is not None and snyat is None:
         zhiv = None                                   # снятые не прочитались — дубли проверены не полностью: как «очередь недоступна»
     stroki = stroki_ocheredi()
-    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset(), prinyatye=prinyatye_z(stroki))
+    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset(), prinyatye=prinyatye_z(stroki) | frozenset(k['z'] for k in kand if k.get('zakryta')))
     kontrol_nuzhen = '--kontrol' in a or '--zapisat' in a
     if '--json' in a:
         print(json.dumps({'polozhit': pol, 'otsecheno': ots, 'paneli_dyra': dyra}, ensure_ascii=False))

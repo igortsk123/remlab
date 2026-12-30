@@ -93,6 +93,56 @@ def test_plan_draft_s_pometkoj_direktora_i_plan_bez_statusa(vremennoe):
     assert отбор(vremennoe)[0] == []
 
 
+@pytest.mark.parametrize('yach', ['не готов', 'ещё не готов', 'еще не готов', 'нет', 'готовность 50', 'готовится', 'почти готов', 'будет готов', 'пока не готов п2', ''])
+def test_otricanie_i_pohozhie_slova_ne_otmetka(vremennoe, yach):
+    plan(vremennoe, стр(1, g=yach))
+    pol, ots = отбор(vremennoe)
+    assert pol == [] and not prich(ots)                                        # не помечен вовсе (в плане со столбцом «Готов» такие шаги не берутся) — и в «не готов» не попадает
+    kand, nr, _ = N.vse_kandidaty(stat=(stat := {}))
+    assert stat['Z900']['nepomecheno'] == 1 and stat['Z900']['pomecheno'] == 0 and N.ne_gotovy(kand, nr) == []
+
+
+@pytest.mark.parametrize('yach', ['готов', 'Готов', '✓', 'да', 'готов п3', ' готов. '])
+def test_yavnaya_otmetka_prinimaetsya(vremennoe, yach):
+    plan(vremennoe, стр(1, g=yach))
+    assert zs(отбор(vremennoe)[0]) == ['Z900-s1']
+
+
+def test_ne_gotov_k_rabote_v_stroke_ne_otmetka(vremennoe):
+    p = vremennoe / 'logs' / 'T-9-z900' / 'plan.md'
+    p.write_text('# план\nstatus: active\n\n| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n'
+                 '| 1 | Шаг один ещё не готов к работе, результат: x; зависимости: нет; файлы: a.py | критерий: тест | 1 ч |\n'
+                 '| 2 | Шаг два (не готов к работе) результат: x; зависимости: нет; файлы: b.py | критерий: тест | 1 ч |\n'
+                 '| 3 | Шаг три готов к работе, результат: x; зависимости: нет; файлы: c.py | критерий: тест | 1 ч |\n', encoding='utf-8')
+    (vremennoe / 'logs' / 'napolnenie-plany.tsv').write_text('Z900\tT-9-z900/plan.md\t3\n', encoding='utf-8')
+    pol, ots = отбор(vremennoe)
+    assert [k['z'] for k in pol if k.get('gotov')] == ['Z900-s3']             # s1 и s2 — отрицание — идут прежним путём (план утверждён статусом, не пометкой директора → ворота)
+    assert all(not k.get('gotov') for k in N.vse_kandidaty()[0] if k['z'] in ('Z900-s1', 'Z900-s2'))
+
+
+@pytest.mark.parametrize('zav', ['нет зависимостей', 'без зависимостей', 'Нет', 'нет, сразу'])
+def test_slovami_net_zavisimostej(vremennoe, zav):
+    plan(vremennoe, '| 1 | Шаг 1 | пров | 1 ч | готов | рез | ' + zav + ' | f.py |\n')
+    pol, ots = отбор(vremennoe)
+    assert zs(pol) == ['Z900-s1']
+
+
+def test_zavisimost_ot_z_zakrytoj_v_reestre_ne_zhdet_vechno(vremennoe, monkeypatch):
+    plan(vremennoe, стр(1, d='Z777'))
+    monkeypatch.setattr(N, 'chitat_reestr', lambda puti=None: [['Z777', 'раздел', 'суть', '100', 'принято', '', 'x', '', '3']])
+    assert N.main(['--zapisat']) == 0
+    assert [r['z'] for r in Q.spisok(Q.otkryt())] == ['Z900-s1']
+    monkeypatch.setattr(N, 'chitat_reestr', lambda puti=None: [['Z777', 'раздел', 'суть', '40', 'в работе', '', 'x', '', '3']])
+    assert N.main(['--zapisat']) == 0 and len(Q.spisok(Q.otkryt())) == 1       # открытая в реестре — не снимает ожидание (пункт уже в очереди с прошлого раза, второй нет)
+
+
+def test_zavisimost_ot_otkrytoj_z_reestra_zhdet(vremennoe, monkeypatch):
+    plan(vremennoe, стр(1, d='Z777'))
+    monkeypatch.setattr(N, 'chitat_reestr', lambda puti=None: [['Z777', 'раздел', 'суть', '40', 'в работе', '', 'x', '', '3']])
+    assert N.main(['--zapisat']) == 0
+    assert Q.spisok(Q.otkryt()) == []
+
+
 def test_prioritet_p_i_umolchanie(vremennoe):
     plan(vremennoe, стр(1, g='готов п2') + стр(2) + стр(3, g='готов П9'))
     pol, _ = отбор(vremennoe)
