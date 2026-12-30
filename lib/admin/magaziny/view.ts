@@ -159,10 +159,14 @@ const NALICHIE: Record<SnimokTovar["nalichie"], Nalichie> = { in_stock: "ест�
 const STADIYA: Record<SnimokTovar["stadii"]["vybor"]["znak"], StadiyaStatus> = { ok: "ok", fail: "net", wip: "zhdet", wait: "ne_doshel", na: "ne_nuzhno" };
 const SOSTOYANIE: Record<SnimokTovar["sostoyanie"], Sostoyanie> = { model_est: "model_est", goden_net_modeli: "goden", ne_goden: "ne_goden", ne_nuzhna: "ne_nuzhna" };
 
-/** Адрес картинки: протокол-относительный `//cdn…` → https; не адрес — без картинки (экран рисует заглушку). */
+/** Копия фото на тест-стенде (Z177-n88м/p3-s1, `stend_lab_dannye.py` шаг foto): путь на самом стенде, имя — 40 hex (sha1 адреса) и расширение. Другого относительного пути не принимаем. */
+export const FOTO_STENDA_RE = /^\/test\/mesh-audit\/foto\/[0-9a-f]{40}\.(?:jpg|png|webp|gif)$/;
+
+/** Адрес картинки: протокол-относительный `//cdn…` → https; копия фото на стенде (`FOTO_STENDA_RE`) — как есть (CSP стенда `img-src 'self'` чужой CDN режет); иное — без картинки (экран рисует заглушку). */
 export function previewOf(t: SnimokTovar): string | null {
   const u = (t.foto ?? "").trim();
   if (!u) return null;
+  if (FOTO_STENDA_RE.test(u)) return u;
   const abs = u.startsWith("//") ? `https:${u}` : u;
   return /^https?:\/\//i.test(abs) ? abs : null;
 }
