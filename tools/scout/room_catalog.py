@@ -375,6 +375,10 @@ def run() -> int:
     skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < porog * prev[m]}
     for m in skip:
         print(f'WARN:room_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {porog}×{prev[m]}) — не трогаю', flush=True)
+    itog_skip = (KAR.magaziny_pod_zashchitoj() & set(seen_mids)) - skip   # Z365: магазин partial/karantin в сегодняшнем итоге load3 — не трогаю (рубильник komnaty_po_itogu, выpoleен)
+    for m in sorted(itog_skip):
+        print(f'WARN:room_catalog: магазин {m} в итоге load3 (partial/karantin) — не трогаю', flush=True)
+    skip |= itog_skip
     kc = kids_store_on(R)
     if kc and not sql("select 1 from information_schema.columns where table_name='room_catalog' and column_name='kids'"):
         print('ERROR:room_catalog: kids_store включён, а столбца kids нет — сначала миграция 015; прогон остановлен', flush=True)
@@ -407,7 +411,7 @@ def run() -> int:
                  f"shop_mid in ({','.join(str(m) for m in done)}) and updated_at < '{t0}';")
     for m in seen_mids:
         q.append(f"insert into room_catalog_runs (room, shop_mid, accepted, verdict) values ('{ROOM}', {m}, "
-                 f"{by_mid.get(m, 0)}, '{'shrunk' if m in skip else 'ok'}');")
+                 f"{by_mid.get(m, 0)}, '{'itog' if m in itog_skip else 'shrunk' if m in skip else 'ok'}');")
     q.append('commit;')
     sql('\n'.join(q))
     print(f'каталог спальни: принято {len(rows)} офферов, магазинов {len(done)}, пропущено похудевших {len(skip)}', flush=True)

@@ -26,6 +26,10 @@
   "max_padenie_ceny_foto": 0.1,
   "predupredit_posle_dnej_podryad": 7
  },
+ "komnaty_po_itogu": {
+  "_about": "Z365 (план Z364): комнаты (room_catalog, hall_catalog) пропускают магазины, которые load3 сегодня записал в load3-itog.json как частичные/в карантине (karantin[], chastichnye[]; только итог за сегодня): товары не трогают, missing_runs не растёт; в room_catalog_runs verdict=itog. ВЫКЛ по умолчанию; вpoleает директор (после наблюдения), откат — false.",
+  "vklyucheno": false
+ },
  "ne_snimat_po_otsutstviyu": {
   "_about": "Автоснятие/архив/скрытие по отсутствию в фиде запрещено (load3, room_catalog, hall_catalog); через N суток — только предупреждение и повторная проверка магазина.",
   "vklyucheno": false,

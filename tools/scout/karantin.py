@@ -63,8 +63,9 @@ DEFAULTS = {
         'predupredit_posle_dnej_podryad': 7,       # частичный файл N дней подряд — предупреждение (не стоп); основа при этом не падает
     },
     'ne_snimat_po_otsutstviyu': {'vklyucheno': False, 'predupredit_posle_dnej': 7},
+    'komnaty_po_itogu': {'vklyucheno': False},     # Z365: комнаты пропускают магазины из итога load3 (partial/karantin); ВЫКЛ, вpoleает директор
 }
-FLAGI = ('chastichnyj_fajl', 'ne_snimat_po_otsutstviyu')
+FLAGI = ('chastichnyj_fajl', 'ne_snimat_po_otsutstviyu', 'komnaty_po_itogu')
 
 OK, FAIL, NET = 'ok', 'FAIL', 'net_dannyh'
 POLNYJ, CHASTICHNYJ, POVREZHDENNYJ = 'polnyj', 'chastichnyj', 'povrezhdennyj'
@@ -134,6 +135,41 @@ def ne_snimat_vklyucheno(rules: dict | None = None) -> bool:
         return ((rules or load_rules()).get('ne_snimat_po_otsutstviyu') or {}).get('vklyucheno') is True
     except Exception:  # noqa: BLE001
         return False
+
+
+def komnaty_po_itogu_vklyucheno(rules: dict | None = None) -> bool:
+    """Z365: комнаты (room_catalog, hall_catalog) берут итог load3 как ещё одно основание «магазин не трогаю». Любая ошибка = выpoleено (как раньше)."""
+    try:
+        return ((rules or load_rules()).get('komnaty_po_itogu') or {}).get('vklyucheno') is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def magaziny_pod_zashchitoj(itog: dict | None = None, segodnya: str | None = None, rules: dict | None = None, path: str | None = None) -> set:
+    """Z365 (план Z364 a5w2): mid магазинов из СЕГОДНЯШНЕГО итога load3 (`karantin[]` — повреждённые/в карантине, `chastichnye[]` — частичные).
+    Комнаты не трогают их товары и не растят `missing_runs` — так же, как при `shrunk`. Рубильник `komnaty_po_itogu` выpoleен (по умолчанию), итога нет/битый,
+    вчерашний или чужой (`data` ≠ сегодня), поле не список, любая ошибка — пустое множество = поведение прежнее (закрыто в сторону «как раньше»)."""
+    try:
+        if not komnaty_po_itogu_vklyucheno(rules):
+            return set()
+        if itog is None:
+            itog = prochitat_itog(path)
+        if not isinstance(itog, dict) or itog.get('data') != (segodnya or time.strftime('%Y-%m-%d')):
+            return set()
+        out: set = set()
+        for pole in ('karantin', 'chastichnye'):
+            spisok = itog.get(pole)
+            if not isinstance(spisok, list):
+                continue
+            for x in spisok:
+                try:
+                    if isinstance(x, dict) and not isinstance(x.get('mid'), bool):
+                        out.add(int(x['mid']))
+                except (KeyError, TypeError, ValueError):
+                    continue
+        return out
+    except Exception:  # noqa: BLE001
+        return set()
 
 
 # ----------------------------------------------------------------------------------------------------------------------------- состав

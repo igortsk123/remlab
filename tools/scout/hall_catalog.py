@@ -152,6 +152,10 @@ def run(dry: bool = False) -> int:
     skip = {m for m in seen_mids if prev.get(m) and by_mid.get(m, 0) < porog * prev[m]}
     for m in skip:
         print(f'WARN:hall_catalog: магазин {m} похудел ({by_mid.get(m, 0)} < {porog}×{prev[m]}) — не трогаю', flush=True)
+    itog_skip = (C.KAR.magaziny_pod_zashchitoj() & set(seen_mids)) - skip   # Z365: как у спальни — итог load3 (partial/karantin), рубильник komnaty_po_itogu выpoleен
+    for m in sorted(itog_skip):
+        print(f'WARN:hall_catalog: магазин {m} в итоге load3 (partial/karantin) — не трогаю', flush=True)
+    skip |= itog_skip
     keep, gone = C.guarded(with_dims([o for o in offers if o['mid'] not in skip], R), R)
     print(C.guard_line(gone), flush=True)
     rows = rows_of(keep)
@@ -173,7 +177,7 @@ def run(dry: bool = False) -> int:
                  f"shop_mid in ({','.join(str(m) for m in done)}) and updated_at < '{t0}';")
     for m in seen_mids:
         q.append(f"insert into room_catalog_runs (room, shop_mid, accepted, verdict) values ('{ROOM}', {m}, "
-                 f"{by_mid.get(m, 0)}, '{'shrunk' if m in skip else 'ok'}');")
+                 f"{by_mid.get(m, 0)}, '{'itog' if m in itog_skip else 'shrunk' if m in skip else 'ok'}');")
     q.append('commit;')
     if dry:
         print(f'СУХОЙ ПРОГОН каталог прихожей: принял бы {len(rows)} офферов, магазинов {len(done)}, пропущено похудевших '
