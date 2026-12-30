@@ -3,7 +3,7 @@ tier: 2
 topic: integrations-details
 scope: Детали внешних интеграций — эндпоинты, форматы запросов/ответов, env-переменные, конфиги, цены
 tier1: ../core/access-and-integrations.md
-updated: 2026-12-29
+updated: 2026-12-30
 importance: high
 source: manual
 status: working
@@ -541,6 +541,7 @@ base 2833 против 85 у `gpt-4o`, то есть в долларах как 
 - **Ссылки со стенда (Z177-n24, 28.12):** без `APP_URL`/`TOUR_PUBLIC_BASE_URL` `tourOrigin` (`lib/http/origin.ts`) отдаёт `rem-lab.online` — 9 GET со стенда ушли на прод. Стенд поднимать с `APP_URL` = адрес стенда; скрипт прохода сверяет origin ссылки от сервера со стендом до перехода.
 - **«Построить 3D» встал на стенде cpu1 (29.12, a4):** кончился пакет тестовой компании в тестовой БД — долить в тестовой БД, правило лимита не трогать. 403 на `/api/trial/<id>/result` со страницы агента при 200 у `curl` — защита страницы тура (`lib/trial/tour-page.ts`), не дефект.
 - Витрина стенда — `/mnt/test-sreda/stend/demo`; листы этажей владельца Samples.zip (100 листов, TG 6517) — `~/remlab-logs/vladelec-fajly/Samples.zip`, распакованы в `/mnt/hdd/remlab-logs/etazhi-samples-20261217/Samples`.
+- **Стенд без ключа и страницы /lab (30.12, директор router):** Caddyfile стенда рисует `infra/test-env/render_caddyfile.py` из БОЕВОГО блока `caddy/Caddyfile.rem-lab` (читает его из корня выпуска — запуск из `/opt/remlab-test` падает FileNotFoundError; рисовать из распаковки `/mnt/test-sreda/stend/release/<sha>` или `git archive`). Поэтому всё, чего нет на проде, на стенде даёт 404, пока для него нет явной дороги: `/lab/{mesh-audit,mesh-check,cutout-check,z44-nekorrektnye}` и `/api/lab/*` — d34d60b5b (a14); `/api/lab/count`, `/vendor/*` (model-viewer), `/lab` и `/calc` с `?_rsc` — правка a10 (ef0728bef, в работе). Флаг в `stend.env` ≠ страница открыта: «готово» — только по кадру с входом. **TEST_GATE=off** (владелец TG 999/1000: ключ `?k=` не нужен) + `LAB_OPEN_FOR_ADMIN=1` включены 30.12 12:36 листом `~/remlab-logs/T-20261230-n87/sudo-stend-bez-klyucha.sh proba|vypolnit|otkat` (сам проверяет: /lk/vhod 200, X-Test-Gate off, чужой Host 421, /admin без входа не 200; откат тем же листом). При TEST_GATE=on запрос с самого pakardev (192.168.0.44) получает 403 — это ворота, не поломка. Кадры с входом админа — `~/remlab-logs/T-20261230-z177/kadry-stend/kadry-stend-admin.mjs` (PHONE_FILE/CODE_FILE из `vhod.json` во временные файлы 600, значения не печатать; рабочим коды не давать — снимает директор), `NODE_TLS_REJECT_UNAUTHORIZED=0` (свой сертификат). На 30.12 13:00 страницы открываются, но пустые: данных (модели mesh_audit — файлы + строка `mesh_audit_batches`, вырезки) на стенде нет — копия с прода листом c2.
 
 ## GitHub (22.12, ADR-0576)
 - Репозиторий публичный, запись только у владельца; в контрибуторах чужой аккаунт remlab (REM AGENCY, 4 коммита 21.11). Закрытие — после своих раннеров Azure (Z117); образы ghcr — вместе с репо (потребителям ключ read:packages).
