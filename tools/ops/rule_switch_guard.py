@@ -54,6 +54,27 @@ def _load(path: str):
         return None
 
 
+def dup_keys(path: str) -> list[str]:
+    """Повторные ключи одного объекта в JSON-файле, имена по возрастанию (`json.load` молча берёт последний, первый пропадает:
+    правка «первой» записи ничего не меняет, а diff выглядит как правка). Z1634: ключ `lk-thumbs.json#publish` в
+    switch-settings.json стоял три раза подряд с Z343/Z344. Не читается или не JSON — [] (это ловят другие проверки)."""
+    found: list[str] = []
+
+    def hook(pairs):
+        seen: set = set()
+        for k, _ in pairs:
+            if k in seen:
+                found.append(k)
+            seen.add(k)
+        return dict(pairs)
+    try:
+        with open(path, encoding='utf-8') as f:
+            json.load(f, object_pairs_hook=hook)
+    except (OSError, ValueError):
+        return []
+    return sorted(set(found))
+
+
 def _rel(root: str, path: str) -> str:
     return os.path.relpath(path, root).replace(os.sep, '/')
 
@@ -184,6 +205,10 @@ def guard(root: str = ROOT, registry_path: str = REGISTRY, settings_path: str = 
         return res
     sw, unclassified, cfg_errs = collect(root, cfg)
     res['errors'] += cfg_errs
+    own = [settings_path, registry_path, threshold_path]
+    for p in sorted(set(own) | {os.path.join(root, r) for r in rules_files(root)}):
+        for k in dup_keys(p):
+            res['errors'].append('повтор ключа «%s» в %s: json берёт последний, остальные молча пропадают — оставь одну запись' % (k, _rel(root, p)))
     res['unclassified'] = unclassified
     for r in unclassified:
         res['errors'].append('файл правил %s не отнесён: впиши его в scan (если в нём выключатели покраски/конвейера) или в skip_files с причиной — в switch-settings.json' % r)

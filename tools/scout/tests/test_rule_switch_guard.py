@@ -164,6 +164,43 @@ def test_registry_unreadable_is_error_not_silence():
     assert any('реестр' in e and 'не читается' in e for e in run(d)['errors'])
 
 
+def _raw(d, name, text):
+    open(os.path.join(d, RULES, name), 'w', encoding='utf-8').write(text)
+
+
+def test_dup_keys_finds_repeats_at_any_depth_and_ignores_broken_files():
+    d = world()
+    _raw(d, 'dup.json', '{"x": 1, "x": 2, "n": {"y": 1, "y": 1}, "ok": {"y": 1}}')
+    assert SG.dup_keys(os.path.join(d, RULES, 'dup.json')) == ['x', 'y']
+    _raw(d, 'clean.json', '{"x": 1, "n": {"x": 1}, "l": [{"x": 1}, {"x": 2}]}')
+    assert SG.dup_keys(os.path.join(d, RULES, 'clean.json')) == []
+    _raw(d, 'broken.json', '{"x": 1, "x"')
+    assert SG.dup_keys(os.path.join(d, RULES, 'broken.json')) == []
+    assert SG.dup_keys(os.path.join(d, RULES, 'net-takogo.json')) == []
+
+
+def test_duplicate_key_in_settings_is_error_naming_key_and_file():
+    """Z1634: повтор ключа в switch-settings.json — красный (json молча берёт последний)."""
+    d = world(threshold=thr(3, A_SWITCHES))
+    assert run(d)['errors'] == []
+    _raw(d, 'switch-settings.json', '{"scan": ["%sa.json"], "skip_files": {}, "settings": {"%sa.json#enabled": "причина", "%sa.json#enabled": "причина"}}' % (RULES, RULES, RULES))
+    errs = run(d)['errors']
+    assert any('повтор ключа' in e and 'a.json#enabled' in e and 'switch-settings.json' in e for e in errs), errs
+    assert cli(d, '--check') == 1
+
+
+def test_duplicate_key_in_rule_file_registry_and_threshold_is_error():
+    d = world(threshold=thr(3, A_SWITCHES))
+    _raw(d, 'a.json', '{"enabled": false, "enabled": true, "nested": {"on": true}, "mode": "dry"}')
+    assert any('повтор ключа «enabled»' in e and 'a.json' in e for e in run(d)['errors'])
+    d = world(threshold=thr(3, A_SWITCHES))
+    _raw(d, 'rule-registry.json', '{"rules": [], "rules": [], "groups": {}}')
+    assert any('повтор ключа «rules»' in e and 'rule-registry.json' in e for e in run(d)['errors'])
+    d = world(threshold=thr(3, A_SWITCHES))
+    _raw(d, 'switch-guard-threshold.json', '{"max_uncovered": 3, "max_uncovered": 9, "known": []}')
+    assert any('повтор ключа «max_uncovered»' in e and 'switch-guard-threshold.json' in e for e in run(d)['errors'])
+
+
 def test_real_repo_is_clean_and_threshold_matches():
     """Боевой репозиторий: все файлы правил отнесены; новых выключателей вне реестра и списка нет; число не выше порога."""
     res = SG.guard()
