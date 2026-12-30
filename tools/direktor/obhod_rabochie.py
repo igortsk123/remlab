@@ -1538,6 +1538,12 @@ def modul_priemki():
     return priemka_zadachami
 
 
+def modul_verdiktov():
+    """Z180-ochered-s10: вердикты приёмки ведущему пачкой и эскалации — отдельный модуль (сам импортирует этот файл, поэтому — лениво)."""
+    import priemka_verdikty
+    return priemka_verdikty
+
+
 def modul_vozvrata():
     """Z180-f3-vozvrat-zavisshih: возврат взятой обходом и не доведённой до окна задачи — отдельный модуль (он сам импортирует этот файл, поэтому — лениво)."""
     import vozvrat_zavisshih
@@ -1826,6 +1832,10 @@ def main(argv=None):
         print('приёмка задачами (сухо): ' + ('ОШИБКА ' + pr_osh if pr_osh else ('нет' if not pr_rows else f'{len(pr_rows)}')))
         for r in pr_rows:
             print(f'  {r["z"]} (№{r["napr"]}) — {r["itog"]}')
+        vk_rows, vk_schet, vk_osh = modul_verdiktov().verdikty_obhoda(ved, None, {}, teper, suho=True)      # Z180-ochered-s10: проба, ничего не шлёт и не отмечает
+        print('вердикты приёмки (сухо): ' + ('ОШИБКА ' + vk_osh if vk_osh else (vk_schet or 'очередь недоступна на этой машине')))
+        for r in vk_rows:
+            print(f'  №{r["napr"]} {r["vid"]} — {r["itog"]}')
         print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
         for r in vz_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
@@ -1890,6 +1900,13 @@ def main(argv=None):
         print(f'приёмка задачами: {r["z"]} (№{r["napr"]}) — {r["itog"]}')
     if pr_oshibka:
         print(f'приёмка задачами: ОШИБКА {pr_oshibka} — обход продолжается')
+    vk_rows, vk_schet, vk_oshibka = modul_verdiktov().verdikty_obhoda(ved, zapusk, sost, teper)      # Z180-ochered-s10: вердикты приёмки ждут ведущего → пачка / служебная (10 мин) / директору (20 мин); очередь только на чтение
+    for r in vk_rows:
+        print(f'вердикты приёмки: №{r["napr"]} {r["vid"]} — {r["itog"]}')
+    if vk_schet:
+        print(vk_schet)
+    if vk_oshibka:
+        print(f'вердикты приёмки: ОШИБКА {vk_oshibka} — обход продолжается')
     vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)
     for r in vyd_rows:
         print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
