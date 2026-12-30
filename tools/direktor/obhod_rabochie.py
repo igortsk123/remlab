@@ -1245,6 +1245,8 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
     vedushchie_okna = {korotkoe(ok) for _m, ok in ved.values()}
     nazv = {str(k): korotkoe(ok) for k, (_m, ok) in ved.items()}
     itog, videli = [], set()
+    chisla = [int(mm.group(1)) for zz, in c.execute('SELECT z FROM zadachi WHERE sozd_t>=?', (int(teper) - 24 * 3600,)) for mm in [re.fullmatch(r'Z(\d{3,4})', zz)] if mm]
+    nizhnyaya = min(chisla) if chisla else None      # номера, выданные за сутки очередью: все простые Z≥этого, которых в очереди нет, — «не из очереди» (старые Z135…Z306 в очереди не живут)
     for ln in (hod_tekst or '').splitlines():
         ln = ln.strip()
         m = HOD_VREMYA.match(ln)
@@ -1263,9 +1265,15 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
                 continue
             videli.add((okno, z))
             r = c.execute('SELECT * FROM zadachi WHERE z=?', (z,)).fetchone()
-            if not r:
-                continue
             okno_n = Q.kto_norm(okno)
+            if not r:
+                mp = re.fullmatch(r'Z(\d{3,4})', z)
+                if mp and nizhnyaya is not None and nizhnyaya <= int(mp.group(1)) <= Q.NOMER_MAX:
+                    nr = str(hod.get(okno_n) or hod.get(okno) or '')
+                    kogo = f'ведущему №{nr} ({nazv.get(nr, "?")})' if nr.isdigit() else 'ведущему окна'
+                    itog.append((f'z-ne-iz-ocheredi {z}', f'❗ {z} не из очереди: окно {okno_n} записало её в ХОД [{m.group(1)}:{m.group(2)}], а в очереди такого номера нет (сегодняшние номера идут с Z{nizhnyaya}); '
+                                                          f'{kogo}: ochered-rabochih dobavit → vzyat; свободный номер даст «ochered-rabochih dobavit N» без Z'))
+                continue
             ispoln = Q.kto_norm(r['ispolnitel'])
             nr = str(hod.get(okno_n) or hod.get(okno) or '')
             if r['sost'] in ('vzyata', 'na_priemke') and ispoln and ispoln != okno_n:

@@ -409,7 +409,7 @@ def _arg(a, imya, po_umolchaniyu=None):
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
-        print('ochered-rabochih dobavit Z napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
+        print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
               'novyj-nomer [--bez-hod] | sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
@@ -421,8 +421,20 @@ def main(argv=None):
         c = otkryt()
         if kom == 'dobavit':
             prior, srok, tekst = _arg(a, '--prior', '5'), _arg(a, '--srok', ''), _arg(a, '--tekst', '')
-            r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
-            print(f'{r["z"]} добавлена: направление {r["napr"]}, приоритет {r["prioritet"]}')
+            bez_hoda = '--bez-hod' in a
+            if bez_hoda:
+                a.remove('--bez-hod')
+            hod_fajl, reestr_fajl = _arg(a, '--hod-fajl'), _arg(a, '--reestr')
+            avto = len(a) == 1 and a[0].isdigit()      # «dobavit N …» без номера — следующий свободный Z (очередь + реестр + ХОД; только чтение)
+            if avto:
+                hod_tekst, hod_ok = ('', False) if bez_hoda else _chitat_hod(hod_fajl)
+                if not hod_ok and not bez_hoda:
+                    raise OcheredError('ХОД не прочитан — номер без него может совпасть с выданным вручную (Z420); повтори или явно --bez-hod')
+                z_nov = novyj_nomer(c, _chitat_reestr(reestr_fajl), hod_tekst)['z']
+                r = dobavit(c, z_nov, a[0], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
+            else:
+                r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
+            print(f'{r["z"]} добавлена' + (' (номер выдан автоматически)' if avto else '') + f': направление {r["napr"]}, приоритет {r["prioritet"]}')
         elif kom == 'vzyat':
             r = vzyat(c, kto, napr=_arg(a, '--napr'))
             if not r:

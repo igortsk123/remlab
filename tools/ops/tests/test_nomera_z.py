@@ -218,3 +218,80 @@ def test_odin_vedushchij_v_stroke_i_neizvestnoe_napravlenie_okna():
     assert 'ведущему №7 (a5)' in tx and ' и №' not in tx                                         # один ведущий — без «№7 (a5) и №7 (a5)»
     tx2 = _zd('[10:20] a3 ВЗЯЛ Z416\n', c, hod={})[0][1]
     assert 'ведущему №7 (a5)' in tx2 and '№?' not in tx2
+
+
+# ---------- dobavit без номера ----------
+
+def test_dobavit_bez_nomera_beryot_sleduyushchij(tmp_path, capsys):
+    f = tmp_path / 'hod.txt'
+    f.write_text('[10:15] a5 №7 → директору · ВЫДАЧА a9 Z420 (вручную)\n', encoding='utf-8')
+    c = _c(('Z419', 5))
+    assert Q.main(['dobavit', '4', '--kto', 'c1', '--tekst', 'CI postgres', '--hod-fajl', str(f)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('Z421 добавлена (номер выдан автоматически): направление 4')              # Z420 занят выдачей в ХОД, Z419 — в очереди
+    r = Q.spisok(c, napr=4)
+    assert [x['z'] for x in r] == ['Z421'] and r[0]['tekst'] == 'CI postgres'
+
+
+def test_dobavit_bez_nomera_hod_ne_prochitan_otkaz_ili_bez_hod(tmp_path, capsys):
+    c = _c(('Z419', 5))
+    assert Q.main(['dobavit', '4', '--hod-fajl', str(tmp_path / 'net.txt')]) == 4
+    assert 'ХОД не прочитан' in capsys.readouterr().out and len(Q.spisok(c)) == 1                    # без ХОД не выдаём (номер мог уйти вручную)
+    assert Q.main(['dobavit', '4', '--bez-hod']) == 0
+    assert [x['z'] for x in Q.spisok(c, napr=4)] == ['Z420']
+
+
+def test_dobavit_s_nomerom_kak_ranshe(tmp_path, capsys):
+    c = _c(('Z419', 5))
+    assert Q.main(['dobavit', 'Z419', '5']) == 4 and 'уже есть в очереди' in capsys.readouterr().out      # занятый — отказ
+    assert Q.main(['dobavit', 'Z600', '3']) == 0 and capsys.readouterr().out.startswith('Z600 добавлена: направление 3')
+    assert len(Q.spisok(c)) == 2
+
+
+def test_dva_dobavit_podryad_raznye_nomera():
+    c = Q.otkryt()
+    _c(('Z419', 5))
+    assert Q.main(['dobavit', '3', '--bez-hod']) == 0 and Q.main(['dobavit', '3', '--bez-hod']) == 0
+    assert [x['z'] for x in Q.spisok(c, napr=3)] == ['Z420', 'Z421']
+
+
+# ---------- Z не из очереди ----------
+
+def _novaya(c, z, napr):
+    Q.dobavit(c, z, napr, kto='x', teper=int(t(10, 0)))      # выдана сегодня: определяет границу «сегодняшних» номеров
+
+
+def test_z_ne_iz_ocheredi_novyj_nomer_odin_raz_v_stroke():
+    c = Q.otkryt()
+    _novaya(c, 'Z414', 7)
+    _novaya(c, 'Z419', 5)
+    r = _zd('[10:15] a5 №7 → директору · ВЫДАЧА a9 Z423 (вручную)\n', c, hod={'a9': '7'})
+    assert [k for k, _ in r] == ['z-ne-iz-ocheredi Z423']
+    tx = r[0][1]
+    assert 'Z423 не из очереди' in tx and 'ведущему №7 (a5)' in tx and 'dobavit' in tx and 'с Z414' in tx
+    assert not O.hod_pro_okno(f'[10:28] ИИ-директор {tx}\n', 'a9', t(10, 30)) and 'ВЗЯЛ' not in tx.upper() and 'ВЫДАЧА' not in tx.upper()      # урок Z421 п.3
+    assert len(_zd('[10:15] a9 ВЗЯЛ Z423\n[10:16] a9 ВЗЯЛ Z423 снова\n[10:17] a5 ВЫДАЧА a9 Z423\n', c)) == 1
+
+
+def test_z_ne_iz_ocheredi_ne_srabatyvaet_na_staroe_podnomera_i_pomoshch():
+    c = Q.otkryt()
+    _novaya(c, 'Z414', 7)
+    assert _zd('[10:15] a9 ВЗЯЛ Z306\n', c) == []                                                  # старый номер (ниже сегодняшних)
+    assert _zd('[10:15] a9 ВЗЯЛ Z423-s1\n', c) == [] and _zd('[10:15] a9 ВЗЯЛ Z177-n99в\n', c) == []     # подномера и чужие схемы не трогаем
+    assert _zd('[10:15] a9 ВЗЯЛ Z423 чужой глаз\n', c) == []                                       # помощь
+    assert _zd('[10:15] a9 ВЗЯЛ Z414\n', c) == []                                                  # есть в очереди (и не чужая)
+    assert _zd('[10:15] a9 ВЗЯЛ Z99999\n', c) == [] and _zd('[10:15] a9 ВЗЯЛ Z6000\n', c) == []
+    assert _zd('[08:00] a9 ВЗЯЛ Z423\n', c) == []                                                  # старше часа
+
+
+def test_z_ne_iz_ocheredi_net_chisel_za_sutki_ne_gadaem():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z414', 7, kto='x', teper=1000)             # очередь старше суток — границы «сегодня» нет
+    assert _zd('[10:15] a9 ВЗЯЛ Z423\n', c) == []
+
+
+def test_z_ne_iz_ocheredi_neizvestnoe_napravlenie():
+    c = Q.otkryt()
+    _novaya(c, 'Z414', 7)
+    tx = _zd('[10:15] a9 ВЗЯЛ Z423\n', c, hod={})[0][1]
+    assert 'ведущему окна' in tx and '№?' not in tx
