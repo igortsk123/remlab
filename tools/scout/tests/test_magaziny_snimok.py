@@ -36,7 +36,7 @@ def _znaki(t):
 
 def test_ready_model_on_site():
     t = MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='true'), _e())
-    assert t['sostoyanie'] == 'model_est' and t['v_3d'] and _znaki(t) == ('ok',) * 5 and t['prichina'] == ''
+    assert t['sostoyanie'] == 'model_est' and t['v_3d'] and _znaki(t) == ('ok',) * 5 and t['prichina'] == '' and t['priyato'] is True
 
 
 def test_goden_no_model_queued():
@@ -151,6 +151,36 @@ def test_stadii_nesut_metku_vremeni_ili_pusto():
     assert MS.sobrat_tovar(_r(), _e())['stadii']['vybor']['s'] is None
 
 
+def test_vhod_v_etap_tochno_tolko_posle_smeny():
+    """c2/владелец 29.12 п.4: «в этапе с» — сравнение с прошлым снимком; первый раз — `vidim_s`, смена знака — `tochno`, без смены время держится."""
+    t1 = MS.sobrat_tovar(_r(in_stock=False), _e())
+    s1 = datetime.datetime(2026, 12, 29, 17, 0, tzinfo=UTC)
+    st = MS.vhod_v_etap([t1], {}, s1)
+    assert t1['etap'] == 'vybor' and t1['etap_s'] == '2026-12-29T17:00:00+00:00' and t1['etap_vk'] == 'vidim_s'
+    t2 = MS.sobrat_tovar(_r(in_stock=False), _e())                     # тот же знак: время держится, точность не растёт
+    MS.vhod_v_etap([t2], st, s1 + datetime.timedelta(hours=1))
+    assert t2['etap_s'] == '2026-12-29T17:00:00+00:00' and t2['etap_vk'] == 'vidim_s'
+    t3 = MS.sobrat_tovar(_r(), _e())                                   # появилось наличие: знак сменился — теперь точно
+    st3 = MS.vhod_v_etap([t3], st, s1 + datetime.timedelta(hours=2))
+    assert t3['stadii']['vybor']['v'] == '2026-12-29T19:00:00+00:00' and t3['stadii']['vybor']['vk'] == 'tochno'
+    assert t3['etap'] == 'model' and st3[t3['sku']][0][0] == 'ok'
+    assert MS.vhod_v_etap([MS.sobrat_tovar(_r(), _e())], {'1:a': 'мусор'}, s1)                       # битое состояние не роняет
+
+
+def test_spisok_fidov_s_adresom_i_pusto_pravilo(tmp_path, monkeypatch):
+    """Владелец 29.12 п.3/5: у магазина список его фидов с адресом (Гдеслон — по хешу, свой загрузчик — без адреса); правило «Пусто» названо."""
+    h = 'a' * 40
+    p = tmp_path / 'f.json'
+    p.write_text(json.dumps({h: {'state': 'fresh', 'offers': 5, 'yml_date': '2026-12-29 13:00', 'mids': [7]}, 'hoff': {'state': 'fresh', 'offers': 9, 'mids': [8]}}))
+    monkeypatch.setenv('SCOUT_FEED_FRESHNESS', str(p))
+    fs = MS.fajly_fidov()
+    assert fs[0]['adres'] == 'https://export.gdeslon.ru/uploads/exports/' + h + '.xml.zip' and fs[0]['istochnik'] == 'Гдеслон'
+    assert fs[1]['adres'] is None and 'advcake' in fs[1]['istochnik']
+    sej = datetime.datetime(2026, 12, 29, 17, 30, tzinfo=UTC)
+    m = MS.svodka_magazinov([MS.sobrat_tovar(_r(), _e(mid=7))], {}, sej, fs)[0]
+    assert [f['fid'] for f in m['fidy_spisok']] == ['a' * 10] and 'нет ни одного активного товара' in MS.PUSTO_PRAVILO
+
+
 def test_unknown_code_is_shown_not_hidden():
     assert MS.fraza_koda('zzz_new_code') == 'причина: zzz_new_code'
     assert MS.fraza('site_blocked:x', '["zzz_new_code"]') == 'причина: zzz_new_code'
@@ -211,8 +241,16 @@ def test_shop_summary_counts():
           MS.sobrat_tovar(_r(job_status='queued'), _e()),
           MS.sobrat_tovar(_r(mesh_required=False), _e())]
     s = MS.svodka_magazinov(ts, {'1': [_zap('ok', 90, '2026-12-29 11:00:00+00')]}, datetime.datetime(2026, 12, 29, 12, 0, tzinfo=UTC))[0]
-    assert s['tovarov'] == 3 and s['v_3d'] == 1 and s['status'] == 'ok'
+    assert s['tovarov'] == 3 and s['v_3d'] == 1 and s['status'] == 'ok' and s['model_prinyato'] == 1
     assert s['sostoyaniya'] == {'model_est': 1, 'goden_net_modeli': 1, 'ne_goden': 0, 'ne_nuzhna': 1}
+
+
+def test_priyato_tolko_published_3d_true_a_ne_false():
+    """Принята = ready + привязка ready + published_3d=true; 'false' (boolean из базы текстом) — не принята, хотя ведомость даёт `done`."""
+    pub = MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='true'), _e())
+    net = MS.sobrat_tovar(_r(mesh_status='ready', binding_status='ready', published_3d='false'), _e())
+    assert pub['priyato'] is True and net['priyato'] is False and net['sostoyanie'] == 'model_est'
+    assert MS.opublikovana({'published_3d': 'f'}) is False and MS.opublikovana({'published_3d': None}) is False and MS.opublikovana({'published_3d': True}) is True
 
 
 def test_json_is_serialisable():

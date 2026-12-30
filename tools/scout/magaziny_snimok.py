@@ -27,6 +27,7 @@ import collections
 import datetime
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +36,8 @@ sys.path.insert(0, os.path.join(HERE, 'salad'))
 
 import vedomost as VD  # noqa: E402  (единый источник «где стоит товар»)
 
+GDESLON_ADRES = 'https://export.gdeslon.ru/uploads/exports/%s.xml.zip'    # как в refresh_daily.sh (хеши фидов — там же, в git)
+PUSTO_PRAVILO = 'Пусто — у магазина нет ни одного активного товара; вместе с «Давно не обновлялся», если и последний забор старше %d дней' % 3
 STILI_ORDER = ('сканди', 'современный', 'минимализм', 'лофт', 'неоклассика', 'джапанди')   # 6 стилей `tools/scout/styles.json`
 ZAPUSK_UTC = (10, 40)   # `40 10 * * *` в crontab pakardev (refresh_daily.sh; зимой Лондон = UTC) — сверяет тест с infra/dev/crontab
 FRAZY_STATUS = {'ok': 'Работает', 'karantin': 'Карантин', 'ustarel': 'Давно не обновлялся', 'net_zapuskov': 'Нет запусков'}
@@ -255,6 +258,11 @@ def prichina(st: dict) -> str:
     return t + (f' +{len(bad) - 1}' if len(bad) > 1 else '')
 
 
+def opublikovana(r: dict) -> bool:
+    """published_3d — boolean не null; из базы приходит текстом 'true'/'false' (vedomost._has видит в 'false' «есть», поэтому итог `done` ведомости шире: он включает привязку ready без публикации)."""
+    return str(r.get('published_3d')).strip().lower() in ('true', 't', '1')
+
+
 def sobrat_tovar(r: dict, e: dict) -> dict:
     ved = VD.classify(r)
     st = stadii(r, ved, e)
@@ -271,6 +279,7 @@ def sobrat_tovar(r: dict, e: dict) -> dict:
         'zamechanie': pr if sost == 'model_est' else '',       # «Модель есть, но сейчас нет в наличии / пропало фото» — не причина, а пометка (c2, 29.12)
         'vedomost': {'etap': ved['stage'], 'itog': ved['state'], 'kod': ved['reason'], 'ogrehi': VD.flags(r)},
         'v_3d': ved['state'] == 'done',
+        'priyato': ved['state'] == 'done' and opublikovana(r),   # принята: mesh_status=ready + привязка ready + published_3d=true (число владельцу «из них принято», TG 872)
     }
 
 
@@ -354,7 +363,7 @@ def status_fida(zs: list, sejchas: datetime.datetime) -> tuple[str, str | None]:
     return 'ok', obnovlen
 
 
-def svodka_magazinov(tovary: list[dict], runs_by: dict, sejchas: datetime.datetime) -> list[dict]:
+def svodka_magazinov(tovary: list[dict], runs_by: dict, sejchas: datetime.datetime, fajly: list | None = None) -> list[dict]:
     by: dict[int, list] = collections.defaultdict(list)
     for t in tovary:
         by[t['mid']].append(t)
@@ -366,11 +375,51 @@ def svodka_magazinov(tovary: list[dict], runs_by: dict, sejchas: datetime.dateti
         out.append({
             'mid': mid, 'magazin': ts[0]['magazin'], 'tovarov': len(ts), 'aktivnyh': sum(1 for t in ts if t['status'] == 'active'),
             'v_nalichii': sum(1 for t in ts if t['nalichie'] == 'in_stock' and t['status'] == 'active'),
-            'v_3d': sum(1 for t in ts if t['v_3d']), 'sostoyaniya': {k: sost.get(k, 0) for k in ('model_est', 'goden_net_modeli', 'ne_goden', 'ne_nuzhna')},
+            'v_3d': sum(1 for t in ts if t['v_3d']), 'model_prinyato': sum(1 for t in ts if t['priyato']), 'sostoyaniya': {k: sost.get(k, 0) for k in ('model_est', 'goden_net_modeli', 'ne_goden', 'ne_nuzhna')},
             'obnovlen': obnovlen, 'status': status, 'status_fraza': FRAZY_STATUS.get(status, status), 'fidov': 1 if zs else 0, 'zapuskov': len(zs),
+            'fidy_spisok': [f for f in (fajly or []) if mid in (f.get('mids') or [])],
             'pusto': not any(t['status'] == 'active' for t in ts),            # в магазине нет ни одного активного товара (c2 29.12, п.5)
             'posledniy_zapusk': zs[0] if zs else None})
     return out
+
+
+VHOD_FAJL = 'vhod-v-etap.json'
+
+
+def vhod_v_etap(tovary: list[dict], prev: dict, sejchas: datetime.datetime) -> dict:
+    """«С какого часа товар в этапе»: сравниваем знак каждой стадии с прошлым снимком (журнала переходов в базе нет).
+    `stadii.<k>.v` — ISO-время, с которого знак не менялся на наших снимках; `vk`: `tochno` (смену видели) или `vidim_s` (первый раз увидели
+    уже в этом знаке — раньше могло быть и раньше). У товара — `etap` (первая непройденная стадия, иначе модель), `etap_s`, `etap_vk`.
+    Возвращает новое состояние для файла `vhod-v-etap.json` ({sku: [[знак, время, точно] × 5]})."""
+    now = sejchas.isoformat(timespec='seconds')
+    novoe: dict[str, list] = {}
+    for t in tovary:
+        old = prev.get(t['sku']) or []
+        rec = []
+        for i, k in enumerate(STADII):
+            z = t['stadii'][k]['znak']
+            o = old[i] if i < len(old) and isinstance(old[i], list) and len(old[i]) == 3 else None
+            if o and o[0] == z:
+                z_, s_, t_ = o
+            else:
+                z_, s_, t_ = z, now, bool(o)                  # знак сменился (точно) или товар/стадию видим впервые
+            rec.append([z_, s_, t_])
+            t['stadii'][k]['v'] = s_
+            t['stadii'][k]['vk'] = 'tochno' if t_ else 'vidim_s'
+        novoe[t['sku']] = rec
+        k_et = next((k for k in STADII if t['stadii'][k]['znak'] not in ('ok', 'na')), 'model')
+        t['etap'] = k_et
+        t['etap_s'], t['etap_vk'] = t['stadii'][k_et]['v'], t['stadii'][k_et]['vk']
+    return novoe
+
+
+def chitat_vhod(papka: str) -> dict:
+    try:
+        with open(os.path.join(papka, VHOD_FAJL), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def sleduyushchij_start(sejchas: datetime.datetime) -> str:
@@ -402,7 +451,9 @@ def fajly_fidov() -> list[dict]:
     for h, v in sorted(d.items()):
         if not isinstance(v, dict):
             continue
-        out.append({'fid': h[:10], 'sostoyanie': v.get('state'), 'offerov': v.get('offers'), 'data_fajla': v.get('yml_date'),
+        gd = bool(re.fullmatch(r'[0-9a-f]{40}', h))
+        out.append({'fid': h[:10], 'adres': GDESLON_ADRES % h if gd else None, 'istochnik': 'Гдеслон' if gd else 'свой загрузчик (advcake)',
+                    'sostoyanie': v.get('state'), 'offerov': v.get('offers'), 'data_fajla': v.get('yml_date'),
                     'mids': v.get('mids') or [], 'bez_magazina': not (v.get('mids') or [])})
     return out
 
@@ -444,9 +495,13 @@ def main() -> int:
     sejchas = datetime.datetime.now(datetime.timezone.utc)
     sdelano = sejchas.isoformat(timespec='seconds')
     tovary, runs_by, info = sobrat()
-    magaziny = svodka_magazinov(tovary, runs_by, sejchas)
-    shapka = {'raspisanie': raspisanie(runs_by, sejchas), 'fajly_fidov': fajly_fidov(), 'stili_porog': STILI_POROG, 'stili_poryadok': list(STILI_ORDER)}
+    novoe = vhod_v_etap(tovary, chitat_vhod(a.papka), sejchas)
+    fajly = fajly_fidov()
+    magaziny = svodka_magazinov(tovary, runs_by, sejchas, fajly)
+    shapka = {'raspisanie': raspisanie(runs_by, sejchas), 'fajly_fidov': fajly, 'stili_porog': STILI_POROG, 'stili_poryadok': list(STILI_ORDER),
+              'pusto_pravilo': PUSTO_PRAVILO}
     _zapisat(os.path.join(a.papka, 'magaziny.json'), {'sdelano': sdelano, **shapka, 'magaziny': magaziny, 'fidy': runs_by, **info})
+    _zapisat(os.path.join(a.papka, VHOD_FAJL), novoe)
     if not a.tolko_magaziny:
         by: dict[int, list] = collections.defaultdict(list)
         for t in tovary:
