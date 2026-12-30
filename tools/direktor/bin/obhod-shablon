@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 PLAN = '/home/pakar/igor/remlab/.memory_bank/plan-zadach.md'
 STATE = os.path.expanduser('~/.local/state/remlab/obhod-shablon.json')
+PLAN_KOPIYA = os.path.expanduser('~/.local/state/remlab/obhod-shablon-plan-kopiya.md')      # Z180-ochered-s13: plan-procent правит заголовок файла, который считает — считаем на копии, основную не трогаем
 ESC = re.compile(r'([_*\[\]()~`>#+\-=|{}.!\\])')
 STOIT_CH = 2  # часов без сдвига % → «стоит» (TG 4220)
 ZHDET = re.compile(r'жд[её]т|ждём|стоит|стоял|не влит|застрял', re.I)
@@ -668,7 +669,10 @@ def main():
     zad = [(nom, pr_po.get(nom), chto, sey) for nom, (chto, sey) in ps.items() if pr_po.get(nom, 0) < 100]
     vne = [n for n, p in pr_po.items() if p < 100 and n not in ps]
     try:
-        obshch = subprocess.run([os.path.expanduser('~/.local/bin/plan-procent')], capture_output=True,
+        os.makedirs(os.path.dirname(PLAN_KOPIYA), exist_ok=True)
+        with open(PLAN_KOPIYA, 'w', encoding='utf-8') as _f:      # Z180-ochered-s13: без пути plan-procent вписывал время в заголовок ОСНОВНОЙ копии плана (30.12 07:34:02) и копия грязнела
+            _f.write(txt)
+        obshch = subprocess.run([os.path.expanduser('~/.local/bin/plan-procent'), PLAN_KOPIYA], capture_output=True,
                                 text=True, timeout=60).stdout.strip().splitlines()[-1]
         obshch = int(re.match(r'\s*(\d+)', obshch).group(1))
     except Exception:

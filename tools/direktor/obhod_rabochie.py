@@ -74,6 +74,7 @@ KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/nu
 HOD_FAJL = '~/remlab-logs/T-20261225-proverka/hod.txt'
 HOD_ZAPIS = '/home/pakar/igor/remlab/tools/direktor/hod_vremya.py'      # Z180-n34: метку [ЧЧ:ММ] по Лондону ставит инструмент записи (текст — со stdin), не наш date
 DIR_RAZ_MIN = 60        # одну и ту же ❗ директору в ХОД — не чаще раза в час
+OSN_KOPIYA_RAZ_MIN = 30      # Z180-ochered-s13: грязная основная копия — повтор строки директору не чаще раза в 30 мин (osnovnaya_kopiya_chistota.py)
 DU_RAZ_MIN = 15
 DU_STROKA = 'echo "@@@DU $(du -sm /tmp/claude-$(id -u) 2>/dev/null | cut -f1 | head -1) /tmp/claude-$(id -u)"'
 DONE = re.compile(r'done (\d{1,2}):(\d{2}) ([AP]M)')
@@ -2047,6 +2048,12 @@ def main(argv=None):
             print('показатель (сухо): ' + (pz.get('oshibka') or pz.get('stroka') or 'нет данных'))
         gc = git_config_strazh(zapusk_vyvod)
         print(gc[1] if gc else 'общий git config pakardev: чисто')
+        try:
+            import osnovnaya_kopiya_chistota as OK
+            ok = OK.proverit(zapusk_vyvod, teper, {})      # Z180-ochered-s13: проба — пустое состояние, ничего не пишем
+        except Exception:      # noqa: BLE001
+            ok = None
+        print(ok[1] if ok else 'основная копия pakardev: чисто по отслеживаемым (или моложе 10 мин)')
         return 0
     if bez_pinkov:
         pu_rows, pu_oshibka = pustaya_ochered_obhoda(None, zapusk_vyvod, ved, {}, teper, suho=True)      # проба Z436 без пинков и без записи состояния
@@ -2152,6 +2159,13 @@ def main(argv=None):
     gc = git_config_strazh(zapusk_vyvod)
     if gc:
         dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)
+    try:
+        import osnovnaya_kopiya_chistota as OK
+        ok = OK.proverit(zapusk_vyvod, teper, sost)
+    except Exception:      # noqa: BLE001  # сбой проверки не роняет обход
+        ok = None
+    if ok:
+        dir_itogi += pisat_direktoru([ok], zapusk, sost, teper, raz_min=OSN_KOPIYA_RAZ_MIN)      # Z180-ochered-s13: основная копия грязная по отслеживаемым >10 мин — список файлов и возраст
     pustye = {str(r['napr']) for r in vyd_rows if r.get('pusta')}
     bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
     if bv:
