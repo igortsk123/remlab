@@ -1524,6 +1524,12 @@ def modul_svodki():
     return svodka_prostoev
 
 
+def modul_vozvrata():
+    """Z180-f3-vozvrat-zavisshih: возврат взятой обходом и не доведённой до окна задачи — отдельный модуль (он сам импортирует этот файл, поэтому — лениво)."""
+    import vozvrat_zavisshih
+    return vozvrat_zavisshih
+
+
 def svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=(), suho=False):
     """Z180-f3-svodka-prostoev: тонкая обёртка (модуль грузится лениво; любой сбой — строка ошибки, обход идёт). → (результат | None, ошибка | None)."""
     try:
@@ -1792,6 +1798,10 @@ def main(argv=None):
             print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
         bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')})
         print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
+        vz_rows, vz_osh = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper, suho=True)      # Z180-f3-vozvrat-zavisshih: проба, очередь только на чтение
+        print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
+        for r in vz_rows:
+            print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
         sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propuskaemye_mashiny(), suho=True)      # Z180-f3-svodka-prostoev: проба, состояние не пишется
         if sp_osh:
             print(f'простои (сухо): ОШИБКА {sp_osh}')
@@ -1842,6 +1852,13 @@ def main(argv=None):
         print(f'автосдача: {r["okno"]} {r["z"]} — {r["itog"]}')
     if sd_oshibka:
         print(f'автосдача: ОШИБКА {sd_oshibka} — обход продолжается')
+    vz_rows, vz_oshibka = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper)      # Z180-f3-vozvrat-zavisshih: взятая выдачей и не дошедшая до окна — назад в готовые ДО выдачи этого круга
+    for r in vz_rows:
+        print(f'возврат: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
+        if r.get('hod'):
+            dir_itogi += pisat_direktoru([(f'vozvrat-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    if vz_oshibka:
+        print(f'возврат: ОШИБКА {vz_oshibka} — обход продолжается')
     vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)
     for r in vyd_rows:
         print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
