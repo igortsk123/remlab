@@ -455,3 +455,59 @@ def test_profil_k51_s_rubilnikom_svoj_klyuch_i_sklad(tmp_path, monkeypatch):
     finally:
         _k1_obratno()
     assert (M.KLYUCH, M.PIPELINE, M.ORIGIN) == ('k1', 'k1v1', 'konveyer-k1') and M.SKLAD.endswith('/prinyato/k1')
+
+
+# ───────────── Z453: профиль к2 (K07, «одно фото») — выключен по умолчанию, свой ключ/pipeline/origin/склад ─────────────
+def test_profil_k2_vyklyuchen_bez_rubilnika(monkeypatch):
+    import pytest
+    monkeypatch.delenv('MOST_K2', raising=False)
+    monkeypatch.setenv('MOST_K51', '1')                                            # рубильник к5.1 НЕ открывает к2
+    with pytest.raises(ValueError) as e:
+        M.profil('k2')
+    assert 'MOST_K2=1' in str(e.value)
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN) == ('k1', 'k1v1', 'konveyer-k1')      # ничего не сдвинулось
+    assert M.main(['--konveyer', 'k2', '--nomer', NOMER]) == 2                     # CLI отказывает до чтения базы
+    monkeypatch.delenv('MOST_K51')
+    monkeypatch.setenv('MOST_K2', '1')
+    with pytest.raises(ValueError):                                                # и наоборот: MOST_K2 не открывает к5.1
+        M.profil('k51')
+
+
+def test_profil_k2_s_rubilnikom_svoj_klyuch_i_sklad(tmp_path, monkeypatch):
+    monkeypatch.setenv('MOST_K2', '1')
+    try:
+        M.profil('k2')
+        videl = []
+        papka, pas, data, sha = _papka(tmp_path, foto_url=ADRES_ORIGINAL)
+        r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=lambda k, n, p: videl.append(k) or CHELOVEK_OK)
+        assert videl == ['k2'] and r['prinyato'] is True
+        z = r['zapis']
+        assert z['pipeline_version'] == 'k2v1' and z['origin'] == 'konveyer-k2' and z['istochnik']['konveyer'] == 'k2'
+        man = M.manifest(z)
+        assert (man['registry_pipeline'], man['registry_origin'], man['registry_status']) == ('k2v1', 'konveyer-k2', 'accepted')
+        assert M.SKLAD.endswith('/prinyato/k2') and not M.SKLAD.endswith('/prinyato/k1') and not M.SKLAD.endswith('/prinyato/k51')
+        assert M.ORIGIN.startswith('konveyer-')                                    # orient_k1, mesh_bind и ch10 берут `konveyer-%`: к2 они видят
+        r2 = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=lambda k, n, p: None)     # без слова человека — отказ и в к2
+        assert r2['prinyato'] is False and 'net_resheniya_cheloveka' in r2['prichiny']
+    finally:
+        _k1_obratno()
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN) == ('k1', 'k1v1', 'konveyer-k1') and M.SKLAD.endswith('/prinyato/k1')
+
+
+def test_profil_k2_nastoyashchij_pasport_k07(monkeypatch):
+    """Настоящий паспорт к2 (K07, комод 112923:10588882839817258224, шаг upak прошёл, итог «не готово»): мост его читает и отказывает по существу; только чтение. Нет файла (CI) — пропуск."""
+    import pytest
+    p = os.path.expanduser('~/remlab-logs/T-20261212-12/k2/partiya/g1n/112923_10588882839817258224/pasport.json')
+    if not os.path.isfile(p):
+        pytest.skip('паспорт K07 есть только на машинах с логами конвейера')
+    monkeypatch.setenv('MOST_K2', '1')
+    pas = json.load(open(p, encoding='utf-8'))
+    try:
+        M.profil('k2')
+        r = M.reshit(os.path.dirname(p), pas, KARTOCHKA, FOTO, naiti=lambda k, n, pp: None)
+    finally:
+        _k1_obratno()
+    assert r['nomer'] == '112923:10588882839817258224' and r['prinyato'] is False
+    assert 'ne_odno_foto' not in r['prichiny']                                     # путь «одно фото» мост у к2 узнаёт
+    assert any(x.startswith('net_gotovogo_fajla') for x in r['prichiny'])          # итог паспорта — «не готово» (брак формы): мост отказывает по существу, не по роли профиля
+    assert r['zapis'] is None and r['glb'] is None                                 # ничего к записи не готово
