@@ -1,0 +1,16 @@
+{
+ "_why": "Z497 (слово владельца TG 1221 «на Salad», fal не пополняем; план Z495): режим «фото каталога → маска» на ОДНОЙ машине Salad, тариф low. Код — tools/scout/konveyer/maska_salad.py (podgotovit, maska, uzel) и cutout_sync.mask_salad; включается вместе с CUTOUT_BACKEND=salad. vklyucheno=false по умолчанию: включает директор после сверки 20 фото fal↔Salad и пробы. MASKA_SALAD=0 гасит и при true. Реальный запуск — только MASKA_SALAD_APPLY=1 и obraz по digest; иначе сухой прогон salad_recount. Ниже — пределы: код не принимает значения мягче границ (одна машина, ≤0,5 долл. на шаг, ≤1 долл. на слот, нет машины 30 мин — стоп); otkazov_podryad_max отказов фото подряд — stop-файл, снимает только человек.",
+ "vklyucheno": false,
+ "tarif": "low",
+ "mashin": 1,
+ "potolok_shag_usd": 0.5,
+ "potolok_slot_usd": 1.0,
+ "net_mashiny_min": 30,
+ "otkazov_podryad_max": 10,
+ "foto_v_zadanii": 50,
+ "foto_za_zapusk": 400,
+ "timeout_min": 45,
+ "obraz": "",
+ "stop_file": "~/scout-scenes/maska-salad.stop",
+ "schetchik_file": "~/scout-scenes/maska-salad-schetchik.json"
+}

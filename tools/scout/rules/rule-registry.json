@@ -1628,6 +1628,32 @@
       "check_field": null,
       "enabled": false,
       "note": "Условие: магазин 114667/114082 × роль диван × чертёж принят `drawing_dims.decide` (общая ширина на чертеже = карточке, |Δ| ≤ max(3 см, 2 %)). Единица ширины подтверждена принятым чертежом; высоты — только если и она прочитана на чертеже и совпала. Оси с единицей param/title/scrape не трогаем. Включение меняет отпечаток правил (HASH_VERSION + RULES_FINGERPRINT) — решение директора."
+    },
+    {
+      "rule_id": "R-CUTOUT-MASKA-SALAD",
+      "title": "Вырезка: маска фото каталога считается пакетом на ОДНОЙ машине Salad (тариф low) вместо fal. Выключено до сверки 20 фото fal↔Salad и пробы директора",
+      "state": "proposed",
+      "source": [
+        "владелец TG 1221 «на Salad» (fal не пополняем)",
+        "Z495 (a12): план вырезки на видеокарте Salad",
+        "Z497 (a3): код за рубильником"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "a3 (Z497, ветка a3/z497-salad-maska)",
+      "consumer": "tools/scout/konveyer/maska_salad.py:podgotovit",
+      "runtime": "off",
+      "test": "tools/scout/konveyer/tests/test_maska_salad.py",
+      "test_positive": "tools/scout/konveyer/tests/test_maska_salad.py::test_paket_odna_mashina_zadanie_i_maski",
+      "test_negative": "tools/scout/konveyer/tests/test_maska_salad.py::test_vykl_ili_stop_fajl_nichego_ne_zapuskaet",
+      "run_id": null,
+      "flag": "tools/scout/rules/maska-salad.json#vklyucheno",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие: CUTOUT_BACKEND=salad И vklyucheno=true И нет stop-файла. Одна машина, ≤0,5 долл. на шаг и ≤1 долл. на слот (границы жёстко в коде), нет машины 30 мин — стоп, 10 отказов фото подряд — stop-файл. Реальный запуск только MASKA_SALAD_APPLY=1 и образ по digest. Включение — слово директора после листа «фото | fal | Salad» на 20 фото."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",

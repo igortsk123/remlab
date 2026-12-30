@@ -159,10 +159,37 @@ def mask_local(raw: bytes) -> Image.Image:
     return CO1.mask_cpu(Image.open(io.BytesIO(raw)).convert('RGB'))
 
 
+def _ms():
+    """Режим «фото → маска» на Salad (Z497): `tools/scout/konveyer/maska_salad.py`, подключается только когда нужен (`CUTOUT_BACKEND=salad`)."""
+    k = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'konveyer')
+    if k not in sys.path:
+        sys.path.append(k)
+    import maska_salad
+    return maska_salad
+
+
 def mask_salad(raw: bytes) -> Image.Image:
-    raise NotImplementedError(
-        'нода Salad ещё не подключена; когда подключим — маска считается там же, где меши '
-        '(режим MODE=mask_only, эндпоинт /assess в tools/scout/salad/worker.py)')
+    """Маска из пакета Salad (`_salad_paket` положил её до вырезки): RGBA, как у `mask_fal`. Нет маски — отказ этого фото; stop-файл — стоп всего прогона."""
+    ms = _ms()
+    try:
+        return ms.maska(raw)
+    except ms.Stop as e:
+        raise FatalBackend(f'Salad: {e}') from e
+
+
+def _salad_paket(jobs: list) -> list:
+    """`CUTOUT_BACKEND=salad`: маски считает ОДНА машина Salad пакетом до вырезки (`maska_salad.podgotovit`; правило `rules/maska-salad.json`, выключено по умолчанию).
+    Остальные источники — список как был. Вернуть только работы, у которых маска пришла; причина остановки — в журнал (`WARN:cutout:`)."""
+    if BACKEND != 'salad' or not jobs:
+        return jobs
+    import mask_cache as MC
+    ms = _ms()
+    sha = subprocess.run(['git', '-C', os.path.dirname(os.path.abspath(__file__)), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    papka = os.path.expanduser(os.path.join(os.environ.get('MASKA_SALAD_WORK', '~/scout-scenes/maska-salad'), time.strftime('%Y%m%d-%H%M%S')))
+    gotovye, why = ms.podgotovit(jobs, papka, sha, MC.gpu_rules()['weights'], slot=os.environ.get('MASKA_SALAD_SLOT') or time.strftime('%Y-%m-%d'))
+    if why:
+        print(f'WARN:cutout: Salad: {why}', flush=True)
+    return gotovye
 
 
 BACKENDS = {'fal': mask_fal, 'local': mask_local, 'salad': mask_salad}
@@ -491,12 +518,14 @@ def main() -> int:
     if added:
         print(f'посчитано хешей фото: {added}', flush=True)
     jobs = todo(DAILY_MAX)
+    vse = {j[3] for j in jobs}
+    jobs = _salad_paket(jobs)
     if not jobs:
-        print('вырезки актуальны — считать нечего')
+        print('вырезки актуальны — считать нечего' if not vse else 'масок нет — вырезка ждёт следующего прогона')
     elif run_jobs(jobs).get('stopped'):
         return 0   # источник маски встал (баланс, отказы подряд) — комнатам идти некуда; причина уже в WARN
     # Комнаты — после гостиной, своим лимитом (T-46); при 0 шаг молчит, вывод гостиной прежний.
-    rjobs = rooms_todo(rooms_max, {j[3] for j in jobs})
+    rjobs = _salad_paket(rooms_todo(rooms_max, vse))
     if rjobs:
         run_jobs(rjobs, ' (комнаты)')
     elif rooms_max > 0:
