@@ -46,7 +46,7 @@ export function OtchetView() {
         <p className="max-w-[65ch] text-sm text-tertiary">Сколько планировок списано из пакета за период: готовые планировки и продления тура (каждое — одна планировка). Сутки — по Москве.</p>
         <form
           noValidate
-          className="flex flex-col gap-4 sm:flex-row sm:items-end"
+          className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end"
           onSubmit={(e) => {
             e.preventDefault();
             if (period) void load(period.from, period.to);
