@@ -18,8 +18,9 @@
   }
   function post(url, obj) {
     var body = JSON.stringify(obj);
-    try { if (w.navigator && w.navigator.sendBeacon && w.navigator.sendBeacon(url, new Blob([body], { type: "text/plain" }))) return; } catch { /* ниже */ }
-    try { w.fetch(url, { method: "POST", body: body, keepalive: true, headers: { "content-type": "text/plain" } }).catch(function () {}); } catch { /* статистика не ломает страницу */ }
+    var net = cfg && cfg.net;   // страница тура (песочница `lib/trial/tour-page.ts`) подменяет window.fetch/sendBeacon и режет /api/**: ей передают НАСТОЯЩИЕ функции, взятые до подмены
+    try { var sb = net ? net.beacon : (w.navigator && w.navigator.sendBeacon ? w.navigator.sendBeacon.bind(w.navigator) : null); if (sb && sb(url, new Blob([body], { type: "text/plain" }))) return; } catch { /* ниже */ }
+    try { (net ? net.fetch : w.fetch.bind(w))(url, { method: "POST", body: body, keepalive: true, headers: { "content-type": "text/plain" } }).catch(function () {}); } catch { /* статистика не ломает страницу */ }
   }
   function send(ev, extra) {
     if (!cfg || cfg.preview) return;
@@ -36,7 +37,7 @@
   var api = {
     init: function (o) {
       if (cfg || !o || !/^[A-Za-z0-9_-]{22}$/.test(o.job || "")) return;
-      cfg = { job: o.job, k: o.k || "", agent: !!o.agent, preview: !!o.preview, buyerUrl: o.buyerUrl || "/api/usage/buyer", agentUrl: o.agentUrl || "/api/usage/agent" };
+      cfg = { job: o.job, k: o.k || "", agent: !!o.agent, preview: !!o.preview, buyerUrl: o.buyerUrl || "/api/usage/buyer", agentUrl: o.agentUrl || "/api/usage/agent", net: o.net || null };
       if (cfg.preview || cfg.agent) return;
       sid = getSid();
       send("open", { lang: ((w.document.documentElement.lang || "") + "").slice(0, 5) || undefined });

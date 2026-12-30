@@ -12,6 +12,7 @@ import DORABOTKA_CFG from "@/lib/trial/dorabotka.json";
 import { dorabotkaTryOn } from "@/lib/trial/dorabotka-switch";
 import { fonFotoOn } from "@/lib/trial/fon-switch";
 import { confirmStepText } from "@/lib/trial/steps";
+import { beaconJs } from "@/lib/usage/tour-beacon";
 import { TOKEN_RE } from "@/lib/token";
 
 /** Что нельзя делать со страницы пробы никогда: любые ручки `/api/*` (кадры, заявка менеджеру, коллекции, счётчики) и реестр кадров. */
@@ -106,8 +107,10 @@ export const dorabotkaLim = (on: boolean = dorabotkaTryOn()): Record<string, num
 const editorJs = (): string => JSON.stringify({ ...editorLimits(), bez_otkryvaniya: DOOR_NO_SWING }).replace(/</g, "\\u003c");
 
 /** `version` — номер результата на момент отдачи HTML: страница опрашивает `version.json` и обновляется, когда он вырастет.
- *  `cards` — готовые снимки карточек комнат «ключ расстановки → адрес» (`tour-cards.ts:pageCards`, T-20261112-29). */
-export function injectTour(html: string, id: string, version = 0, cards: Record<string, string> = {}, ekran: Record<string, boolean> = {}): string {
+ *  `cards` — готовые снимки карточек комнат «ключ расстановки → адрес» (`tour-cards.ts:pageCards`, T-20261112-29).
+ *  `usage` — вставить маяк использования покупателя (Z149-s1, `lib/usage/tour-beacon.ts`): только когда его просит маршрут (покупатель, выключатель сбора включён);
+ *  по умолчанию — страница ровно та же, что была (тот же HTML и метка кэша). */
+export function injectTour(html: string, id: string, version = 0, cards: Record<string, string> = {}, ekran: Record<string, boolean> = {}, usage = false): string {
   if (!TOKEN_RE.test(id)) throw new Error("bad id");
   const m = html.match(/<head[^>]*>/i);
   if (!m || m.index === undefined) throw new Error("no head");
@@ -136,6 +139,7 @@ var F=window.fetch;
 window.fetch=function(i,o){if(bad(i&&i.url||i,1))return Promise.resolve(new Response('{"ok":false,"error":"trial"}',{status:403,headers:{'content-type':'application/json'}}));return F.call(window,i,o);};
 if(navigator.sendBeacon){var B=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){return bad(u)?true:B(u,d);};}
 ${pulseJs(id, fonFotoOn())}
+${usage ? beaconJs(id) : ""}
 })();</script>`;
   const at = m.index + m[0].length;
   return html.slice(0, at) + boot + html.slice(at);

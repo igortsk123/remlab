@@ -21,6 +21,7 @@ import { PHOTO_TYPES, readPhoto } from "@/lib/trial/tour-photos";
 import { injectTour } from "@/lib/trial/tour-page";
 import { sourceResponse, type SourceDeps } from "@/lib/trial/tour-source";
 import { stubHtml, type StubKind, type StubOpts } from "@/lib/trial/tour-stub";
+import { buyerTrackSwitch } from "@/lib/usage/tour-beacon";
 
 const SCENE_JS = /^lib\/scene\.[a-f0-9]{6,64}\.js$/;
 const BASKET_JS = /^lib\/basket\.[a-f0-9]{6,64}\.js$/;
@@ -224,8 +225,10 @@ export async function tourResponse(id: string, parts: readonly string[], deps: T
     if (deps.vid?.rezhim === "staryj" && new URLSearchParams(deps.vid.q).get("otkat") === "1") console.warn(`trial ${id}: tour_otkat_25s`);
     if (deps.vid?.rezhim === "obolochka") return pageResponse(obolochkaTura(deps.vid.lang), deps, cookie);
     // покупателю чертёж только смотреть — и в прежнем туре (TG 3410): выключатель правки площади `area_edit`
+    // маяк использования (Z149-s1): только покупателю (не агенту с ключом и не сотруднику «Админ» — их просмотры не считаем) и только при включённом сборе `USAGE_BUYER_TRACK`
+    const buyer = await isBuyer(deps.gate, id);
     const tur = injectTour(html.toString("utf8"), id, view.resultVersion, await pageCards(dir, id),
-      await isBuyer(deps.gate, id) ? { area_edit: false } : {});
+      buyer ? { area_edit: false } : {}, buyer && !deps.gate?.creds.adminToken && buyerTrackSwitch());
     const out = deps.vid?.rezhim === "vnutri" ? vnutriOboloch(tur, deps.vid.q) : tur;
     return pageResponse(out, deps, cookie);
   }
