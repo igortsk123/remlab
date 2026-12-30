@@ -1576,3 +1576,37 @@ def test_lestnica_novyj_ekran_srazu_posle_zamera_vse_ravno_s_nulya_kak_ran_she()
     s3 = stroka(mins=7)      # 7 мин при 5 мин с замера: «done» старше прошлого замера — работа без свежего «done», с нуля
     s3['ekran'] = 'ccc'
     assert O.lestnica([s3], VED7, {}, zapusk, 1e6 + 600, sost)[0]['min'] == 0
+
+
+def _posle_pinka(mins2, proshlo_s, mins1=12):
+    """Окно простояло mins1 мин (экран aaa, пинок), потом поработало; через proshlo_s секунд простой mins2 мин на другом экране → минуты простоя в лестнице."""
+    vyz, zapusk = _vyz()
+    sost = {}
+    s = stroka(mins=mins1)
+    s['ekran'] = 'aaa'
+    O.lestnica([s], VED7, {}, zapusk, 1e6, sost)
+    s2 = stroka(mins=mins2)
+    s2['ekran'] = 'bbb'
+    return O.lestnica([s2], VED7, {}, zapusk, 1e6 + proshlo_s, sost)[0]['min']
+
+
+def test_lestnica_done_v_tu_zhe_i_sleduyushchuyu_minutu_posle_zamera_tozhe_svezhee_r14_n1():
+    assert _posle_pinka(10, 600) == 10      # c2 02:05→02:15: замер 12 мин, done в ту же минуту — таблица 10
+    assert _posle_pinka(9, 600) == 9        # done минутой позже — 9
+    assert _posle_pinka(8, 600) == 8 and _posle_pinka(7, 600) == 7
+
+
+def test_lestnica_novyj_ekran_a_done_to_zhe_ne_svezhee_s_nulya_r14_n1():
+    assert _posle_pinka(22, 600) == 0      # те же 12 + 10 = 22 мин: «done» то же, экран плавает — работа без done, с нуля
+    assert _posle_pinka(21, 600) == 0      # дрожание часов −1 мин
+    assert _posle_pinka(13, 600) == 0      # done старее замера на 3 мин
+    assert _posle_pinka(12, 600) == 0      # done старее прошлого замера больше чем на минуту — работа без свежего done
+    assert _posle_pinka(11, 600) == 11     # ровно минута запаса на минутное разрешение done
+
+
+def test_lestnica_sostoyanie_bez_polya_t_staroe_povedenie_bez_oshibki_r14_n1():
+    vyz, zapusk = _vyz()
+    s = stroka(mins=10)
+    s['ekran'] = 'bbb'
+    sost = {f'lest {s["mashina"]} {s["okno"]}': {'sig': 'aaa', 'm': 12, 'ep_t': 1e6 - 720, 'r1_t': 1e6 - 720}}      # состояние до 1п: замера t нет
+    assert O.lestnica([s], VED7, {}, zapusk, 1e6 + 600, sost)[0]['min'] == 0

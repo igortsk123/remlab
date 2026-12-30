@@ -711,7 +711,7 @@ def lestnica(stroki, ved, hod, zapusk, teper, sost):
         if zap and sig and zap.get('sig') and zap['sig'] != sig:      # экран изменился — между обходами окно работало: простой с нуля
             # …но если «done» свежее прошлого замера (работа кончилась после него), простой идёт с этого «done», а не с нуля: иначе окно, которое в таблице стоит 10 мин,
             # в лестнице получало 0 и ступени сдвигались на те же 10 мин (круг 02:15 30.12: c2 и c5; подпись в состоянии осталась от прошлого простоя)
-            posle_zamera = bool(zap.get('t')) and s['minuty'] * 60 < teper - zap['t'] - 60
+            posle_zamera = bool(zap.get('t')) and s['minuty'] * 60 <= teper - zap['t'] + 60      # «done» не старее прошлого замера (с запасом минуты — done знаем по минутам: r14 Н1, ответ в ту же/следующую минуту)
             zap = {'r1_t': zap.get('r1_t', 0), 'ep_t': teper - s['minuty'] * 60 if posle_zamera else teper}
         elif zap and s['minuty'] < zap.get('m', 0) - 2 and not (sig and zap.get('sig') == sig):      # «done» свежее, а экран тот же — был только отклик монитора: простой идёт                # «done» стал свежее — то же самое
             zap = {'r1_t': zap.get('r1_t', 0), 'ep_t': teper - s['minuty'] * 60}
