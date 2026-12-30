@@ -10,5 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminVhod() {
   if (await isAdminSession()) redirect("/admin/partners");
-  return <LoginForm contact={null} botLink={lkTgLink()} admin />;
+  // data-celi44: цели ≥ 44 px на телефоне (components/base/celi44.ts), как у /lk/vhod (метка там — в app/lk/layout.tsx). Вход лежит вне
+  // рамки кабинета (app/admin/(kabinet)/layout.tsx, Z144) — метку ставим здесь: без неё поле «Телефон» было 40 px (Z177-n56т, c5).
+  return <div data-celi44 className="contents"><LoginForm contact={null} botLink={lkTgLink()} admin /></div>;
 }

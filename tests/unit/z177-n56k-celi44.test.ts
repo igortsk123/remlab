@@ -24,6 +24,8 @@ describe("цель ≥ 44 px на телефоне — общее правило
   it("метка стоит в раскладках ЛК и Админа и не ломает раскладку (display: contents)", () => {
     expect(read("app/lk/layout.tsx")).toMatch(/<div data-celi44 className="contents">\{children\}<\/div>/);
     expect(read("app/admin/(kabinet)/layout.tsx")).toMatch(/<div data-celi44 className="contents">\s*<LkShell/);
+    // вход Админа — вне рамки кабинета (Z144): метка на самой странице, как /lk/vhod под app/lk/layout.tsx (Z177-n56т: «Телефон» 40 → 44)
+    expect(read("app/admin/vhod/page.tsx")).toMatch(/<div data-celi44 className="contents"><LoginForm [^>]*admin \/><\/div>/);
   });
 
   it("общие компоненты берут правило из одного места", () => {
