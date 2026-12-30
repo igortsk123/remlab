@@ -38,6 +38,8 @@ SB_LAG_MIN = 10                 # строка «В ОЧЕРЕДЬ c1» в ХО�
 SB_HOD_MIN = 60
 SB_NE_VEDETSYA_RAZ_MIN = 30
 SB_STARYJ_MIN = 15              # файл c1 не обновлялся дольше — «очередь c1 не ведётся», пустой очередью НЕ считаем (Astra high)
+SB_VPERED_MIN = 5               # время пачки в файле впереди минуты обхода не больше чем на столько — гонка часов/округления, возраст 0
+SB_POLSUTOK_MIN = 12 * 60       # впереди больше 12 ч — это «вчера» через полночь (23:50 при «сейчас» 00:10 = 20 мин)
 SB_POPYTOK = 6                  # пинков одному окну на одну пачку, потом считаем «не дошло»
 SOSTOYANIYA = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj', 'v_main')
 SOSTOYANIYA_NE_CHITAT = ('zhdet_priemki', 'zhdet_ispravleniya')      # ещё без приёмки / вернули автору — в «ждут сборную» не считаем      # ci_krasnyj — красный CI: пачка сразу возвращается на разбор (строка ведущему автора)
@@ -88,6 +90,19 @@ def razbor_tsv(tekst):
     return res
 
 
+def vozrast_pachki(seichas, t):
+    """Минут с приёма пачки (оба — минуты суток по Лондону). Со знаком: впереди ≤ SB_VPERED_MIN мин — 0 (штатная гонка, не 1439 мин); впереди от 5 мин до 12 ч — время из будущего, None;
+    впереди больше 12 ч — вчерашняя пачка через полночь, возраст через круг суток."""
+    d = seichas - t
+    if d >= 0:
+        return d
+    if d >= -SB_VPERED_MIN:
+        return 0
+    if d > -SB_POLSUTOK_MIN:
+        return None
+    return d + 1440
+
+
 def uroven_syroj(n, vozrast, sborka_idet=False, nz=SB_N1, mz=SB_MIN1, n2=SB_N2):
     """Уровень по порогам без памяти: 0 / 1 (≥4 или ≥15 мин) / 2 (≥8 или старшая ≥30 мин; если сборка идёт нормально — ≥45 мин). vozrast — мин старшей ждущей (None — нет ждущих)."""
     v = vozrast or 0
@@ -133,7 +148,10 @@ def _otpravit(zapusk, m, okno, tx, zanyato_ok, suho):
     """→ (доставлено, итог)."""
     if suho:
         return False, 'сухо: не шлём'
-    rc = zapusk(m, O.komanda_pinka(okno, tx, zanyato_ok=zanyato_ok), '')
+    try:
+        rc = zapusk(m, O.komanda_pinka(okno, tx, zanyato_ok=zanyato_ok), '')
+    except Exception as e:      # noqa: BLE001  один сбой ssh — «не дошло», остальные отправки и состояние не теряем
+        return False, f'не дошло (исключение {type(e).__name__})'
     return rc == 0, 'отправлено' if rc == 0 else f'не дошло ({O.ITOG_KOD.get(rc, f"код {rc}")})'
 
 
@@ -186,12 +204,15 @@ def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fa
     if rez['oshibki']:
         res['stroki'].append(f'сборная: строк не разобрано {len(rez["oshibki"])} (первая: «{rez["oshibki"][0]}»)')
         if not rez['rows']:
-            res['dir'].append(('sb-format', f'❗ очередь заливки c1: файл {rez["put"] or "ochered-zhdut-c1.tsv"} не разобран ({len(rez["oshibki"])} строк, формат: пачка · окно · Z · SHA · сдана ЧЧ:ММ · zhdet|v_sborke|konflikt|v_main) — сигнал сборной слеп', SB_NE_VEDETSYA_RAZ_MIN))
+            res['dir'].append(('sb-format', f'❗ очередь заливки c1: файл {rez["put"] or "ochered-zhdut-c1.tsv"} не разобран ({len(rez["oshibki"])} строк, формат: sha · kto · zadacha · prinyato_HHMM · status) — сигнал сборной слеп', SB_NE_VEDETSYA_RAZ_MIN))
             return res
     seichas = O.minuta_londona(teper)
     rows = rez['rows']
     for r in rows:
-        r['vozrast'] = (seichas - r['t']) % 1440 if r['t'] is not None else None
+        r['vozrast'] = vozrast_pachki(seichas, r['t']) if r['t'] is not None else None
+        if r['t'] is not None and r['vozrast'] is None:
+            res['oshibki_formata'] += 1
+            res['stroki'].append(f'сборная: время пачки {r["pachka"]} впереди обхода больше {SB_VPERED_MIN} мин — не разобрано, возраст не считаю')
     zhd = [r for r in rows if r['sost'] == 'zhdet']
     sbk = [r for r in rows if r['sost'] == 'v_sborke']
     kon = [r for r in rows if r['sost'] == 'konflikt']

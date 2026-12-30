@@ -436,6 +436,38 @@ def test_gisterezis_posle_snyatiya_schetchik_sbrasyvaetsya():
     assert [SB.histereziz(x, st) for x in (2, 1, 1, 0, 0)] == [2, 2, 1, 1, 0]      # после спуска 2→1 для 1→0 снова нужны два обхода подряд
 
 
+def test_vozrast_vremya_pachki_vperedi_obhoda_gonka_chasov_ne_1439_min():
+    # чужой глаз c7: время пачки на 1–3 мин впереди минуты обхода — возраст 0, а не 1439 (ложный ❗ директору и шаблон окнам)
+    for vperedi in (1, 3, 5):
+        r, z = prohod(tsv((1, 'c8', 'Z1', 'a', -vperedi, 'zhdet'), (2, 'a5', 'Z2', 'b', -vperedi, 'zhdet')), {})
+        assert r['vozrast'] == 0 and r['uroven'] == 0 and r['dir'] == [] and r['adresaty'] == [] and not z.vyzovy, vperedi
+    assert [SB.vozrast_pachki(10, 10 + k) for k in (1, 3, 5)] == [0, 0, 0]
+    assert SB.vozrast_pachki(10, 10) == 0 and SB.vozrast_pachki(10, 0) == 10
+    assert SB.vozrast_pachki(10, 23 * 60 + 50) == 20      # 23:50 при «сейчас» 00:10
+    assert SB.vozrast_pachki(10 * 60, 10 * 60 + 6) is None and SB.vozrast_pachki(10 * 60, 21 * 60 + 59) is None      # впереди 6 мин … 11 ч 59 мин — время из будущего
+    assert SB.vozrast_pachki(10 * 60, 22 * 60 + 1) == 11 * 60 + 59 and SB.vozrast_pachki(10 * 60, 22 * 60) == 12 * 60      # впереди больше 12 ч — вчера через полночь (возраст 11 ч 59 мин)
+    # впереди 30 мин — не разобрано: возраст неизвестен, ❗ нет, строка в печать
+    r, _ = prohod(tsv((1, 'c8', 'Z1', 'a', -30, 'zhdet')), {})
+    assert r['vozrast'] is None and r['oshibki_formata'] == 1 and any('впереди обхода' in s_ for s_ in r['stroki']) and r['dir'] == []
+    # с настоящими пачками рядом: будущая пачка не считается ждущей по возрасту, остальные считаются как обычно
+    r, _ = prohod(tsv((1, 'c8', 'Z1', 'a', -30, 'zhdet'), (2, 'a5', 'Z2', 'b', 20, 'zhdet')), {})
+    assert r['vozrast'] == 20 and r['uroven'] == 1
+
+
+def test_isklyuchenie_zapuska_na_otpravke_ne_ronyaet_i_ne_teryaet_sostoyanie():
+    class Padayushchij(Zapusk):
+        def __call__(self, m, kom, vhod):
+            if 'remlab-c8' in kom:
+                raise OSError('ssh упал')
+            return super().__call__(m, kom, vhod)
+    sost = {}
+    z = Padayushchij()
+    r, _ = prohod(chetyre(), sost, z)
+    itogi = {a['kto']: a['itog'] for a in r['adresaty']}
+    assert itogi['окно c8'] == 'не дошло (исключение OSError)' and itogi['окно a5'] == 'отправлено'
+    assert 'okno c8' not in sost['sbornaya']['opov'] and 'okno a5' in sost['sbornaya']['opov'] and sost['sbornaya']['popytki']['okno c8'] == 1      # c8 — повтор в следующий обход, остальные записаны
+
+
 def test_vozrast_cherez_polnoch():
     t = datetime.datetime(2026, 12, 31, 0, 5, tzinfo=datetime.timezone.utc).timestamp()
     f = f'@@@MTIME {t - 60}\nsha1\tc8\tZ1 x\t23:50\tzhdet\nsha2\ta5\tZ2 x\t00:01\tzhdet\n'
