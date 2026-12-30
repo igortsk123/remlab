@@ -45,7 +45,7 @@ export function ZoomControl() {
 
   // Кнопка ступени зума: круглая, компакт (стили UUI-токенами; ≠ Button — своя плотность).
   const btnCls =
-    "min-h-7 min-w-7 cursor-pointer rounded-full border-none bg-transparent text-md leading-none text-primary outline-brand hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-default disabled:text-fg-disabled_subtle";
+    "min-h-11 min-w-11 cursor-pointer md:min-h-7 md:min-w-7 rounded-full border-none bg-transparent text-md leading-none text-primary outline-brand hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-default disabled:text-fg-disabled_subtle";
 
   return (
     <span className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 ring-1 ring-secondary ring-inset" role="group" aria-label="Масштаб экрана" title="Масштаб экрана">

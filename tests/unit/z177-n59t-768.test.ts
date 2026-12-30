@@ -23,9 +23,10 @@ describe("Stats: плитки не обрезаются на 768", () => {
     expect(c).toContain("xl:col-span-1");
     expect(c).not.toContain("md:col-span-1");
   });
-  it("4 плитки — как было (md), 3 — всегда три в ряд", () => {
+  it("4 плитки — в ряд с lg (Z177-q53: на 768 четвёртая упиралась в край), 3 — всегда три в ряд", () => {
     const c4 = classesOf(html(createElement(Stats, { items: mk(4) })));
-    expect(c4).toContain("md:grid-cols-4");
+    expect(c4).toContain("lg:grid-cols-4");
+    expect(c4).not.toContain("md:grid-cols-4");
     expect(c4).not.toContain("xl:grid-cols");
     const c3 = classesOf(html(createElement(Stats, { items: mk(3) })));
     expect(c3).toContain("grid-cols-3");
@@ -47,5 +48,27 @@ describe("ряды кнопок переносятся, а не вылезают
     const s = src("components/admin/magaziny/ProverkaPanel.tsx");
     expect(s).toContain('sm:flex-row sm:flex-wrap [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="knopki-vladelca"');
     expect(s).toContain('sm:flex-row sm:flex-wrap [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="podtverzhdenie-knopki"');
+  });
+});
+
+// Z177-q53 (замечания прохода s14, a14): слова вместо числа, фильтры одной ширины, фильтры журнала переносятся, цели масштаба ≥ 44 на телефоне, подсказка «таблицу можно листать».
+describe("Z177-q53: правки по проходу s14", () => {
+  it("«нет данных» вместо числа — обычным шрифтом; число — крупным", () => {
+    const h = html(createElement(Stats, { items: [{ label: "В наличии", value: "нет данных" }, { label: "Товаров", value: "15 653" }, { label: "Минус", value: "−3" }] }));
+    expect(h).toMatch(/<dd class="text-md font-semibold[^"]*">нет данных</);
+    expect(h).toMatch(/<dd class="text-display-xs font-semibold[^"]*">15 653</);
+    expect(h).toMatch(/<dd class="text-display-xs font-semibold[^"]*">−3</);
+  });
+  it("три фильтра магазина — одной ширины (md:w-52); над таблицей подсказка про листание, до lg", () => {
+    const s = src("components/admin/magaziny/ProductsList.tsx");
+    expect(s.match(/<div className="md:w-52"><NativeSelect/g)?.length).toBe(3);
+    expect(s).toContain('data-testid="tablica-listaetsya"');
+    expect(s).toMatch(/text-tertiary lg:hidden" data-testid="tablica-listaetsya"/);
+  });
+  it("журнал просмотров: строка фильтров переносится, а не упирается в край", () => {
+    expect(src("components/lk/JournalView.tsx")).toContain("md:flex-row md:flex-wrap md:items-center md:px-5 md:py-4");
+  });
+  it("масштаб экрана: кнопки − и + не меньше 44 px на телефоне", () => {
+    expect(src("components/ZoomControl.tsx")).toContain("min-h-11 min-w-11");
   });
 });

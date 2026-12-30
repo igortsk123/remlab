@@ -93,7 +93,7 @@ export function JournalView({ cardBase, initialQ = "" }: { cardBase?: string; in
   const none = data.items.length === 0;
 
   const filters = (
-    <div className="flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4">
+    <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:px-5 md:py-4">
       <div className="md:w-64"><Input inputClassName="min-h-11 md:min-h-0" size="md" placeholder="Загрузка или партнёр" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или партнёр" /></div>
       <div className="md:w-56">
         <NativeSelect selectClassName="pr-9" aria-label="Действие" size="md" value={query.action} onChange={(e) => setQuery((p) => ({ ...p, action: e.target.value as JournalQuery["action"], page: 1 }))} options={ACTION_OPTIONS} />
