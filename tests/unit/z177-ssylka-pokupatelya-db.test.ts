@@ -81,7 +81,7 @@ describe("шапка /try: вошедший не видит «Войти в ка
   it("обе надписи на обоих языках", async () => {
     const { textOf } = await import("@/lib/trial/i18n");
     expect(textOf("ru").shell).toMatchObject({ cabinet: "Войти в кабинет", cabinetIn: "В кабинет" });
-    expect(textOf("en").shell).toMatchObject({ cabinet: "Partner sign in", cabinetIn: "My cabinet" });
+    expect(textOf("en").shell).toMatchObject({ cabinet: "Sign in", cabinetIn: "My cabinet" });
   });
 });
 

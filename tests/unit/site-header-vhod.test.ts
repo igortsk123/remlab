@@ -60,7 +60,7 @@ describe("кнопка «Войти в кабинет» в шапке сайта
     const cab = (html: string) => [...html.matchAll(/<a [^>]*href="\/lk\/vhod"[^>]*>(.*?)<\/a>/g)].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, "").trim());
 
     it("на /try (cabinet) — одна кнопка на /lk/vhod внутри <header> пробы, по-русски и по-английски", () => {
-      for (const [lang, text] of [["ru", "Войти в кабинет"], ["en", "Partner sign in"]] as const) {
+      for (const [lang, text] of [["ru", "Войти в кабинет"], ["en", "Sign in"]] as const) {
         const html = shell(lang, true);
         expect(cab(html), lang).toEqual([text]);
         const head = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
@@ -81,7 +81,7 @@ describe("кнопка «Войти в кабинет» в шапке сайта
 
     it("слова кнопки есть в обоих словарях (ru и en)", () => {
       expect(shell("ru", true)).toContain("Войти в кабинет");
-      expect(shell("en", true)).toContain("Partner sign in");
+      expect(shell("en", true)).toContain("Sign in");
     });
   });
 

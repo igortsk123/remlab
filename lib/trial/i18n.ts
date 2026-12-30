@@ -61,7 +61,7 @@ const en = {
   },
   shell: {
     beta: "© 2026 RemLab · Beta", privacy: "Privacy", contact: "Contact",
-    langLabel: "Language", cabinet: "Partner sign in", cabinetIn: "My cabinet",
+    langLabel: "Language", cabinet: "Sign in", cabinetIn: "My cabinet",
   },
   form: {
     drop: "Drop your floor plan here", kinds: "PDF or photo", choose: "choose a file", chooseOther: "choose another file",
