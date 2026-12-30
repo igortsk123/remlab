@@ -3,7 +3,7 @@ tier: 1
 topic: catalog
 scope: Каталог — фиды, свежесть, сторожа
 tier2: "../domain/catalog-enrichment.md"
-updated: 2026-12-24
+updated: 2026-12-30
 importance: high
 source: manual
 status: working

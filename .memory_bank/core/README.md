@@ -16,7 +16,7 @@
 | `agent-trial.md` | agent-trial | Проба агента (UK) — воркер, стадии, тур /try | `../plans/MASTER-agent-trial.md` | 2026-12-29 |
 | `apartment-configurator.md` | apartment-configurator | 3D-конфигуратор квартиры | `../domain/flat3d-configurator.md` | 2026-12-29 |
 | `architecture.md` | architecture | Стек, модули, деплой | `../../docs/tech-spec-ts-stack.md` | 2026-12-18 |
-| `catalog.md` | catalog | Каталог — фиды, свежесть, сторожа | `../domain/catalog-enrichment.md` | 2026-12-24 |
+| `catalog.md` | catalog | Каталог — фиды, свежесть, сторожа | `../domain/catalog-enrichment.md` | 2026-12-30 |
 | `data-model.md` | data-model | Схема БД, миграции, pgvector | `../../docs/tech-spec-ts-stack.md` | 2026-12-25 |
 | `demo-planner.md` | demo-planner | Демо для партнёра | `../domain/demo-planner-ui.md` | 2026-12-15 |
 | `demo-scenarios.md` | demo-scenarios | Сценарии /demo | `../domain/demo-scenario-map.md` | 2026-12-08 |
@@ -55,7 +55,7 @@
 | `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-12-30 |
 | `lr-checklist.md` | lr-checklist | Состав гостиной — роли и пригодность | `../domain/living-room-checklist.md` | 2026-11-13 |
 | `onboarding-quiz.md` | onboarding-quiz | Опрос на /demo | `../domain/onboarding-quiz.md` | 2026-11-18 |
-| `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-25 |
+| `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-30 |
 <!-- GENERATED:core-registry END -->
 
 > Реестр и decision tree в INDEX регенерирует `tools/memory-audit.mjs` (или `/memory-check`

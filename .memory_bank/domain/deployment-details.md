@@ -3,7 +3,7 @@ tier: 2
 topic: deployment-details
 scope: Деплой exit-fi — подробности конвейера, сторожа, история правок сервера
 tier1: "../deployment.md"
-updated: 2026-12-27
+updated: 2026-12-30
 importance: med
 source: manual
 last_verified: 2026-12-01
@@ -417,3 +417,7 @@ DEV `GET /credits` через туннель (снаружи `/api/draft/credits
 ## Перенесено из Tier 1 deployment.md (27.12)
 - Демо: `tools/scout/publish_demo.sh --rollback <метка>` (копии `demo.prev-*`); вне ночи всегда перевыпускает туры (придержать — Tier 2).
 - Правило для web-образа — исключением в `.dockerignore`, сторож `tools/ops/docker_context.py` (урок 674).
+
+## Вход Админа и каталог на проде (30.12, директор router)
+- **Вход:** на проде все переменные входа (`ADMIN_PHONES`, `ADMIN_CODES`, `LK_TG_TOKEN`, `LK_TG_WEBHOOK_SECRET`, `LK_TG_BOT`, `LK_CODE_KEY`, `ADMIN_OWNER_PHONES`) были пусты с выкладки кабинета — владелец не мог войти (TG 1310). По «да» (TG 1311) заведены `ADMIN_PHONES` (телефон владельца) и `ADMIN_CODES` (постоянный 6-значный код, `lib/admin/login.ts`), бэкап `/opt/remlab/.env.bak-admincode-1230-1946`; код — только владельцу в личку, нигде не печатать. Лист `vylozhit-prod.sh` больше не запрещает `ADMIN_CODES` (запрет остался для TRY_LOGIN, TEST_GATE, USAGE_BUYER_TRACK, LAB_OPEN_FOR_ADMIN). Открыто: бот входа на проде (`LK_TG_*`, вебхук, `LK_CODE_KEY`) и проверка «вход настроен» в листе выкладки — c2.
+- **Каталог «Админ → Каталог»:** ручки читают JSON из `CATALOG_SNAPSHOT_DIR` = `/var/lib/remlab-dannye` (`lib/admin/magaziny/snimok.ts`; том `:ro` в `app`). Доставка с pakardev — лист c3 `~/remlab-logs/T-20261230-disk/katalog-na-prod.sh proba|vypolnit|otkat [--faily]` (выполнен 30.12 20:30, rc=0): пользователь `dannye` на проде, ключ `~/.ssh/remlab_dannye_prod` — только `rrsync -wo` в эту папку (оболочки нет); таймеры systemd --user pakardev `katalog-chas` (:05, только `magaziny.json`) и `katalog-sutki` (03:20 Лондон, + `tovary-*.json`); сбой — строка в `~/.local/state/katalog-na-prod/zhurnal.log`, на проде остаётся прошлый снимок. Первая доставка: 10 магазинов, 50 403 товара, 11 файлов ~80 МБ.

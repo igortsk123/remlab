@@ -3,7 +3,7 @@ tier: 2
 topic: catalog-enrichment
 scope: Обогащение каталога — реестр моделей и цен, каскад, дельта, статусы
 tier1: "../core/catalog.md"
-updated: 2026-12-14
+updated: 2026-12-30
 importance: high
 source: manual
 status: working
@@ -589,3 +589,7 @@ catalog_ready  -- товар → роль → стиль → размеры → 
 Роль (`category_map.py` → `products.cat_role` → витрина `lr_roles`, ADR-0236; детское — `rug_kids.py`, `category_map.py:soft_kids`; свет —
 `category_map.py:light_role`; диван/кресло/пуф — первое слово-тип в названии, `category_map.py:seat_role`; `component` — без роли, `component_guard.py`; защита ВЫКЛ — `tools/scout/rules/component-guard.json`, ждёт миграции 019),
 `in_stock` (`stock_truth.reconcile()`).
+
+## Каталог в Админе прода и слова владельца (30.12)
+- Снимок магазинов/товаров (`tools/scout/magaziny_snimok.py`) по таймеру pakardev едет на прод в `/var/lib/remlab-dannye`, ручки Админа читают его (`lib/admin/magaziny/snimok.ts`); доставка, откат — `deployment-details.md` § «Вход Админа и каталог на проде (30.12)».
+- Владелец (TG 1334/1335): дерево категорий и подкатегорий каждого источника — в товары и в навигацию; агрегаты — общие группы товаров; страница правил конвейера по группам — `ux-baza.md` § 30.12 вечер.
