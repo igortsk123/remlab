@@ -369,7 +369,7 @@ class Rs:
         return subprocess.CompletedProcess(cmd, self.rc, self.out, self.err)
 
 
-STEND = 'remlab@stend.example:/srv/test/lk-thumbs/'
+STEND = 'remlab-test@192.168.0.44:/mnt/test-sreda/stend/test/lk-thumbs/'   # стенд из белого списка (Z380)
 
 
 def run_publish(d, rules, suho=False, rs=None, dest=STEND):
@@ -386,6 +386,19 @@ check('publish: рубильник — только `true`; нет файла, �
       and LK.publish_on(rules_file({'publish': True})))
 real = json.load(open(LK.RULES, encoding='utf-8'))
 check('publish: в репозитории rules/lk-thumbs.json — publish=false (включает директор отдельным словом)', real.get('publish') is False and not LK.publish_on())
+# Z380: белый список стенда вместо прод-литерала (красный CI ops 30.12)
+check('stend: в репозитории rules/lk-thumbs.json есть белый список (папки и хосты), по умолчанию — те же', real.get('stend') == LK.STEND_DEFAULT and LK.stend_cfg() == LK.STEND_DEFAULT, str(real.get('stend')))
+check('stend: нет файла / битый / нет ключа / не тот вид — запасной список, не «всё можно»',
+      all(LK.stend_cfg(p) == LK.STEND_DEFAULT for p in (rules_file({}), rules_file('{битый'), rules_file({'stend': 1}), rules_file({'stend': {'puti': [], 'hosty': []}}))))
+mine = rules_file({'stend': {'puti': ['/srv/x/'], 'hosty': ['h1']}})
+check('stend: свой список из файла правил действует вместо запасного',
+      LK.stend_ok('u@h1:/srv/x/a/', mine) and LK.stend_ok('/srv/x/a', mine) and not LK.stend_ok(STEND, mine) and not LK.stend_ok('/mnt/test-sreda/a/', mine))
+check('stend: разрешены папка стенда и «пользователь@хост:папка» стенда; пусто, чужой хост, чужая папка, «..» — нет',
+      LK.stend_ok('/mnt/test-sreda/stend/test/lk-thumbs/') and LK.stend_ok(STEND) and LK.stend_ok('192.168.0.44:/mnt/test-sreda/x/')
+      and not any(LK.stend_ok(x) for x in ('', ' ', None, 'host:/mnt/test-sreda/x/', 'root@203.0.113.9:/mnt/test-sreda/x/', '/opt/remlab/test/lk-thumbs/', '/mnt/test-sreda/../etc/',
+                                           'remlab-test@192.168.0.44:/opt/x/', '192.168.0.44:', ':/mnt/test-sreda/x/')))
+check('stend: адреса прода и порта прода в модуле и в тесте нет (ops-опись PUTI.md требует строки на каждый скрипт с адресом прода)',
+      all(('89.167' + '.127.0') not in open(p, encoding='utf-8').read() and ('2222' + '2') not in open(p, encoding='utf-8').read() for p in (LK.__file__, __file__)))
 
 d = mk_out()
 rc, rs, text = run_publish(d, rules_file({'publish': False}))
@@ -397,7 +410,10 @@ check('publish: включено — rsync -a, без удаления и без
       and all(x in cmd for x in (LK.MANIFEST, '.lock', '*.part')) and cmd[-2] == d + '/' and cmd[-1] == STEND
       and 'PUBLISH_DEST' not in src, str(cmd))
 for name, dst, want in (('нет --dest', None, 'не указан --dest'), ('пустой --dest', '', 'не указан --dest'),
-                        ('адрес прода', 'root@' + LK.PROD_HOST + ':/opt/remlab/test/lk-thumbs/', 'отвергнут')):
+                        ('чужой хост (не из белого списка)', 'root@203.0.113.9:/mnt/test-sreda/stend/test/lk-thumbs/', 'отвергнут'),
+                        ('чужая папка на стенде-хосте', 'remlab-test@192.168.0.44:/opt/remlab/test/lk-thumbs/', 'отвергнут'),
+                        ('локальная папка вне стенда', '/tmp/lk-thumbs/', 'отвергнут'),
+                        ('обход через ..', '/mnt/test-sreda/../etc/', 'отвергнут')):
     for suho_ in (False, True):
         rc2, rs2, text2 = run_publish(d, rules_file({'publish': True}), suho=suho_, dest=dst)
         check(f'publish: {name}{" (--suho)" if suho_ else ""} — код 4, rsync не вызван, рубильник не спасает', rc2 == 4 and rs2.calls == [] and want in text2, text2)
