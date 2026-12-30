@@ -64,7 +64,7 @@ export default async function MeshAuditPage({ searchParams }: { searchParams: Pr
       {views.length === 0 ? (
         <p className="py-10 text-sm text-tertiary">Мешей в списке пока нет — конвейер ещё не отдал реестр.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-6" data-testid="mesh-audit-list">
           {views.map((it, i) => (
             <MeshAuditCard key={it.id} item={it} rank={(page - 1) * PAGE_SIZE + i + 1} modelUrl={modelUrl(it.sku, it.modelPath)} />
           ))}
