@@ -3,11 +3,17 @@
 Проверяем: нет файла → кладём (model.glb и -lite), права 0644, нет половинных/временных файлов; файл уже есть — не трогаем (содержимое прежнее, даже если источник другой
 того же размера; другой размер — строка РАСХОЖДЕНИЕ, файл прежний); `--polnaya-sverka` ловит разницу при равном размере; источника на pakardev нет → берём с «прода»;
 нет нигде → строка НЕТ-НИГДЕ, не ошибка (код 0), нужный туру → код 4; не GLB / плохой sid → отказ, на стенд не попадает; потолок ГБ → ничего не записано, код 3;
-`--proba` ничего не пишет; удалений нет (чужой файл на стенде цел); `--zapros` кладёт файл-запрос; publish_rt.sh и mesh_publish.py зовут один общий вызов.
+`--proba` ничего не пишет и с прода берёт только HEAD; удалений нет (чужой файл на стенде цел); `--zapros` кладёт файл-запрос; publish_rt.sh и mesh_publish.py зовут один общий вызов.
+Правки по приёмке 30.12: (1) отрицательная память — второй запуск с тем же списком делает 0 запросов к проду по «нет нигде», TTL и сброс работают, сбой сети не запоминается,
+5 сбоев подряд останавливают обращения к проду; режим таймера (`--bez-proda`) — 0 запросов к проду вообще (сеть в тесте запрещена), список sid локальный; (2) сбор плана не качает
+тел с прода (только HEAD), запись — по одному файлу, обрыв/мусор в теле → отказ без половинного файла.
 Запуск: python tools/assets/tests/test_stend_dosinhr.py"""
+import contextlib
+import io
 import os
 import stat
 import sys
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
@@ -37,32 +43,47 @@ def put(path, data):
 
 
 root = tempfile.mkdtemp(prefix='dosinhr-')
-gal, rt, stend, prod_calls = (os.path.join(root, d) for d in ('gal', 'rt', 'stend', 'prod_calls'))
+gal, rt, stend = (os.path.join(root, d) for d in ('gal', 'rt', 'stend'))
 os.makedirs(stend)
 logs = []
-PROD_FILES = {}
-
-
-def fake_get(url, timeout=120):
-    PROD_FILES.setdefault('_calls', []).append(url)
-    if url in PROD_FILES:
-        return PROD_FILES[url]
-    raise OSError('404')
+PROD_FILES = {}          # url → байты «на проде»
+EVENTS = []              # 'H:url' / 'S:url' в порядке вызова
+OUTAGE = {'on': False}   # сбой сети (не 404)
+STREAM_BODY = {}         # url → тело, отличное от того, что обещал HEAD
+STREAM_FAIL = set()      # url, где тело обрывается
 
 
 def fake_head(url, timeout=60):
-    HEADS.append(url)
-    return len(PROD_FILES[url]) if url in PROD_FILES else None
+    EVENTS.append('H:' + url)
+    if OUTAGE['on']:
+        raise OSError('нет сети')
+    if url in PROD_FILES:
+        return len(PROD_FILES[url])
+    raise urllib.error.HTTPError(url, 404, 'nf', {}, None)
 
 
-HEADS = []
+def fake_stream(url, f, limit, timeout=120):
+    EVENTS.append('S:' + url)
+    if url in STREAM_FAIL:
+        f.write(b'glTF' + b'x' * 10)
+        raise OSError('обрыв')
+    data = STREAM_BODY.get(url, PROD_FILES.get(url))
+    f.write(data)
+    return len(data)
 
 
 def sync(**kw):
     logs.clear()
     kw.setdefault('pause', 0)
-    s = S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', get=fake_get, head=fake_head, log=logs.append, sleep=lambda x: None, **kw)
-    return s
+    return S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', head=fake_head, stream=fake_stream, log=logs.append, sleep=lambda x: None, **kw)
+
+
+def heads(sub=''):
+    return [e for e in EVENTS if e.startswith('H:') and sub in e]
+
+
+def streams():
+    return [e for e in EVENTS if e.startswith('S:')]
 
 
 # 11_1: есть и в галерее, и в rt; 11_2: на стенде уже лежит (другое содержимое, того же размера); 11_3: на стенде другой размер;
@@ -80,7 +101,7 @@ put(os.path.join(gal, '11_7', 'model.glb'), glb(b'G', 12 * 1024 * 1024))        
 put(os.path.join(stend, 'mesh-pilot10', 'чужой', 'model.glb'), glb(b'Z'))             # чужое на стенде: не удаляем
 ids = ['11_1', '11_2', '11_3', '11_4', '11_5', '11_6', '11_7', '../etc', '11_1']
 
-# --proba: ничего не пишет, но план виден
+# --proba: ничего не пишет, но план виден; с прода только HEAD
 s = sync(proba=True, tur=['11_5'])
 rc = s.run(['11_1', '11_5'])
 sync(proba=True).run(ids)
@@ -88,9 +109,10 @@ files_after_proba = sorted(os.path.relpath(os.path.join(d, f), stend) for d, _, 
 ok('proba: на стенд ничего не записано', not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_1')) and not os.path.exists(os.path.join(stend, 'rt')), str(files_after_proba))
 ok('proba: в журнале БУДЕТ-ДОБАВЛЕНО для 11_1 (model и lite) и 11_4', sum('БУДЕТ-ДОБАВЛЕНО' in x for x in logs) >= 4, '\n'.join(logs))
 ok('proba: нужный туру 11_5 нет нигде → код 4', rc == 4, str(rc))
-ok('proba: с прода только HEAD, тело не качали (GET 0)', not [u for u in PROD_FILES.get('_calls', []) if u.startswith('http://prod')] and HEADS, str(PROD_FILES.get('_calls')))
+ok('proba: с прода только HEAD, тело не качали (S 0)', not streams() and heads(), str(EVENTS))
 
-# боевой запуск
+# боевой запуск; заодно — порядок: сбор плана (все HEAD) раньше записи (все тела), тела по одному
+del EVENTS[:]
 s = sync(tur=['11_5'])
 rc = s.run(ids)
 txt = '\n'.join(logs)
@@ -109,6 +131,9 @@ ok('чужой файл на стенде цел, удалений нет', os.p
 left = [f for d, _, fs in os.walk(stend) for f in fs if f.startswith('.dosinhr') or f.endswith('.tmp')]
 ok('временных файлов не осталось', not left, str(left))
 ok('в итоге: добавлено, есть, расхождений 1', 'ИТОГО' in txt and 'расхождений 1' in txt, txt)
+kinds = ''.join(e[0] for e in EVENTS)
+ok('сбор плана не качает тела: все HEAD раньше первого тела; тел ровно 2 (11_4 model и lite), по одному',
+   kinds.count('S') == 2 and kinds.rindex('H') < kinds.index('S'), kinds)
 
 # повтор: ничего нового, ничего не меняется
 before = {f: os.stat(os.path.join(d, f)).st_mtime_ns for d, _, fs in os.walk(stend) for f in fs}
@@ -123,13 +148,12 @@ s.run(['11_2'])
 ok('полная сверка: 11_2 (тот же размер, другое содержимое) → РАСХОЖДЕНИЕ sha256, файл прежний',
    any('sha256' in x for x in logs) and open(os.path.join(stend, 'mesh-pilot10', '11_2', 'model.glb'), 'rb').read() == glb(b'X'), '\n'.join(logs))
 
-# --bez-proda: недостающее с «прода» не берём
-s = sync(iz_prod=False)
-s.run(['11_8'])
+# --bez-proda: недостающее с «прода» не берём и к проду не ходим
+del EVENTS[:]
 PROD_FILES['http://prod/test/mesh-pilot10/11_8/model.glb'] = glb(b'H')
 s = sync(iz_prod=False)
 s.run(['11_8'])
-ok('--bez-proda: на «прод» не ходим, 11_8 → НЕТ-НИГДЕ', s.c['net_nigde'] >= 1 and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_8')))
+ok('--bez-proda: к «проду» 0 запросов, 11_8 → НЕТ-НИГДЕ (счётчик), на стенде нет', s.c['net_nigde'] >= 1 and not EVENTS and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_8')), str(EVENTS))
 
 # потолок: ничего не записано, код 3
 put(os.path.join(gal, '22_1', 'model.glb'), glb(b'P', 200000))
@@ -138,11 +162,108 @@ s = sync(max_gb=0.0003)     # ~0,3 МБ при двух по 0,2 МБ
 rc3 = s.run(['22_1', '22_2'])
 ok('потолок ГБ: код 3, ничего не записано', rc3 == 3 and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '22_1')) and 'ПОТОЛОК' in '\n'.join(logs), '\n'.join(logs))
 
-# частота прода: пауза между GET вызывается
+# частота прода: пауза между запросами вызывается
 slept = []
-s = S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', get=fake_get, log=lambda x: None, sleep=slept.append, pause=1.0)
+s = S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', head=fake_head, stream=fake_stream, log=lambda x: None, sleep=slept.append, pause=1.0)
 s.run(['33_1', '33_2'])
-ok('GET с прода — с паузой (не чаще 1/с)', len(slept) >= 1, str(slept))
+ok('запросы к проду — с паузой (не чаще 1/с)', len(slept) >= 1, str(slept))
+
+# --- ПРАВКА 1: отрицательная память ---
+pam_path = os.path.join(root, 'state', 'net-nigde.json')
+clock = [1000.0]
+p = S.Pamyat(pam_path, 24.0, clock=lambda: clock[0], log=logs.append)
+del EVENTS[:]
+s = sync(pamyat=p)
+s.run(['55_1', '55_2'])                                    # 4 файла, ни на pakardev, ни на проде
+h1 = len(heads('/55_'))
+ok('память: первый запуск спросил прод про каждый файл (4 HEAD)', h1 == 4 and s.c['net_nigde'] == 4 and s.c['iz_pamyati'] == 0, str((h1, s.c)))
+ok('память: записана на диск', os.path.isfile(pam_path) and len(S.Pamyat(pam_path).d) == 4)
+p2 = S.Pamyat(pam_path, 24.0, clock=lambda: clock[0], log=logs.append)
+s = sync(pamyat=p2)
+s.run(['55_1', '55_2'])
+ok('память: второй запуск подряд — 0 новых запросов к проду по «нет нигде»', len(heads('/55_')) == h1 and s.c['iz_pamyati'] == 4 and s.c['net_nigde'] == 4, str((len(heads('/55_')), s.c)))
+ok('память: по памяти построчных НЕТ-НИГДЕ нет (журнал не пухнет)', not any('НЕТ-НИГДЕ' in x for x in logs), '\n'.join(logs))
+s = sync(pamyat=p2, tur=['55_1'])
+rc5 = s.run(['55_1'])
+ok('память: нужное туру по памяти всё равно видно (ТУР, код 4), запроса нет', rc5 == 4 and any('ТУР' in x for x in logs) and len(heads('/55_')) == h1, str(rc5))
+clock[0] += 25 * 3600                                      # прошли сутки с лишним
+p3 = S.Pamyat(pam_path, 24.0, clock=lambda: clock[0], log=logs.append)
+s = sync(pamyat=p3)
+s.run(['55_1', '55_2'])
+ok('память: TTL 24 ч вышел → спросили заново (ещё 4 HEAD)', len(heads('/55_')) == h1 + 4, str(len(heads('/55_'))))
+p3.sbros()
+n_before = len(heads('/55_'))
+s = sync(pamyat=p3)
+s.run(['55_1'])
+ok('память: --sbros-pamyati → снова спрашиваем', len(heads('/55_')) == n_before + 2 and S.Pamyat(pam_path).d.keys() == p3.d.keys(), str(len(heads('/55_')) - n_before))
+# появился на проде → добавили → из памяти ушёл
+PROD_FILES['http://prod/rt/55_1-lite.glb'] = glb(b'N')
+p3.d[os.path.join(stend, 'rt', '55_1-lite.glb')] = clock[0] - 100 * 3600    # старая запись (протухла) — спросим и возьмём
+s = sync(pamyat=p3)
+s.run(['55_1'])
+ok('память: появилось на проде → добавлено, запись забыта', os.path.isfile(os.path.join(stend, 'rt', '55_1-lite.glb')) and os.path.join(stend, 'rt', '55_1-lite.glb') not in p3.d)
+# сбой сети (не 404) в память не попадает; 5 сбоев подряд — стоп, остальное пропущено
+OUTAGE['on'] = True
+p4 = S.Pamyat(os.path.join(root, 'state', 'drugaya.json'), 24.0, clock=lambda: clock[0], log=logs.append)
+del EVENTS[:]
+s = sync(pamyat=p4)
+rc6 = s.run([f'66_{i}' for i in range(8)])                 # 16 файлов без источников
+ok('сбой сети: запросов ровно 5, потом прод не трогаем', len(heads('/66_')) == 5 and s.prod_stop and s.c['sboj_proda'] == 5 and s.c['propusk'] == 11, str((len(heads('/66_')), s.c)))
+ok('сбой сети: в память не попало, код 1, строка ПРОД-СБОЙ', not p4.d and rc6 == 1 and any('ПРОД-СБОЙ' in x for x in logs), str((p4.d, rc6)))
+OUTAGE['on'] = False
+
+# proba память не пишет (read-only): файл состояния не меняется
+pp = os.path.join(root, 'state', 'proba.json')
+pr = S.Pamyat(pp, 24.0, clock=lambda: clock[0], log=logs.append)
+s = sync(pamyat=pr, proba=True)
+s.run(['88_1'])
+ok('proba: память не пишет (файл состояния не создан, записей нет)', not os.path.exists(pp) and not pr.d, str(pr.d))
+
+# --- ПРАВКА 2: тело с прода — при записи, поточно; обрыв и мусор → отказ без половинного файла ---
+PROD_FILES['http://prod/test/mesh-pilot10/77_1/model.glb'] = glb(b'M')
+PROD_FILES['http://prod/test/mesh-pilot10/77_2/model.glb'] = glb(b'N')
+PROD_FILES['http://prod/test/mesh-pilot10/77_3/model.glb'] = glb(b'O')
+STREAM_FAIL.add('http://prod/test/mesh-pilot10/77_1/model.glb')
+STREAM_BODY['http://prod/test/mesh-pilot10/77_2/model.glb'] = b'<html>' + b'x' * 3000                 # HEAD обещал GLB, пришёл мусор
+s = sync()
+rc7 = s.run(['77_1', '77_2', '77_3'])
+left = [f for d, _, fs in os.walk(stend) for f in fs if f.startswith('.dosinhr') or f.endswith('.tmp')]
+ok('поток: обрыв (77_1) и мусор в теле (77_2) → ОТКАЗ, файла на стенде нет, остатков нет; 77_3 добавлен',
+   not os.path.exists(os.path.join(stend, 'mesh-pilot10', '77_1', 'model.glb')) and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '77_2', 'model.glb'))
+   and open(os.path.join(stend, 'mesh-pilot10', '77_3', 'model.glb'), 'rb').read() == glb(b'O') and not left and rc7 == 1, '\n'.join(logs))
+
+# --- ПРАВКА 1б: режим таймера через main(): сеть запрещена, список sid — локальный ---
+g2, r2, st2 = (os.path.join(root, d) for d in ('g2', 'r2', 'st2'))
+os.makedirs(st2)
+put(os.path.join(g2, '44_1', 'model.glb'), glb(b'T'))
+put(os.path.join(g2, '44_2', 'model.glb'), glb(b'U'))
+put(os.path.join(r2, '44_2-lite.glb'), glb(b'u'))
+put(os.path.join(g2, 'не-sid', 'model.glb'), glb(b'V'))
+ok('sids_local: только sid по шаблону, из галереи и rt', S.sids_local(g2, r2) == ['44_1', '44_2'], str(S.sids_local(g2, r2)))
+
+
+def boom(*a, **k):
+    raise AssertionError('режим таймера полез в сеть')
+
+
+real_urlopen = S.urllib.request.urlopen
+S.urllib.request.urlopen = boom
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc8 = S.main(['--bez-proda', '--stend', st2, '--gallery', g2, '--rt', r2, '--pamyat', ''])
+    out1 = buf.getvalue()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc9 = S.main(['--bez-proda', '--stend', st2, '--gallery', g2, '--rt', r2, '--pamyat', ''])
+    out2 = buf.getvalue()
+finally:
+    S.urllib.request.urlopen = real_urlopen
+ok('таймер (--bez-proda): 0 обращений к сети, добавил 44_1 model, 44_2 model+lite с pakardev',
+   rc8 == 0 and os.path.isfile(os.path.join(st2, 'mesh-pilot10', '44_1', 'model.glb')) and os.path.isfile(os.path.join(st2, 'rt', '44_2-lite.glb'))
+   and os.path.isfile(os.path.join(st2, 'mesh-pilot10', '44_2', 'model.glb')), out1)
+ok('таймер: построчных НЕТ-НИГДЕ нет (44_1-lite нет на pakardev — не шум)', 'НЕТ-НИГДЕ' not in out1, out1)
+ok('таймер: повторный запуск без новостей — журнал пуст, код 0', rc9 == 0 and out2.strip() == '', out2)
 
 # sids_from_index: словарь → ключи; список
 ip = os.path.join(root, 'idx.json')
@@ -162,6 +283,18 @@ rtsh = open(os.path.join(HERE, '..', 'publish_rt.sh'), encoding='utf-8').read()
 mp = open(os.path.join(HERE, '..', '..', 'scout', 'mesh_publish.py'), encoding='utf-8').read()
 ok('publish_rt.sh зовёт stend_dosinhr.py --zapros', 'stend_dosinhr.py' in rtsh and '--zapros' in rtsh)
 ok('mesh_publish.py зовёт stend_dosinhr.py --zapros', 'stend_dosinhr.py' in mp and '--zapros' in mp)
+
+# юниты: таймер зовёт службу БЕЗ прода, .path — службу с продом (не наоборот)
+ud = os.path.join(HERE, '..', '..', '..', 'infra', 'test-env', 'stend-dosinhr')
+if os.path.isdir(ud):
+    svc = open(os.path.join(ud, 'remlab-stend-dosinhr.service'), encoding='utf-8').read()
+    svc_l = open(os.path.join(ud, 'remlab-stend-dosinhr-lokalno.service'), encoding='utf-8').read()
+    tim = open(os.path.join(ud, 'remlab-stend-dosinhr.timer'), encoding='utf-8').read()
+    pth = open(os.path.join(ud, 'remlab-stend-dosinhr.path'), encoding='utf-8').read()
+    ok('юниты: служба по запросу — с продом (нет --bez-proda), с памятью в StateDirectory', '--bez-proda' not in svc and 'StateDirectory=remlab-stend-dosinhr' in svc)
+    ok('юниты: служба таймера — --bez-proda', '--bez-proda' in svc_l)
+    ok('юниты: таймер зовёт lokalno-службу, .path — службу по запросу',
+       'Unit=remlab-stend-dosinhr-lokalno.service' in tim and 'Unit=remlab-stend-dosinhr.service' in pth, tim + pth)
 
 print('FAIL: ' + ', '.join(FAILS) if FAILS else 'ВСЁ ЗЕЛЁНОЕ')
 sys.exit(1 if FAILS else 0)
