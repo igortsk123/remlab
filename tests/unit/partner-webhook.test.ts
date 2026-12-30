@@ -84,12 +84,13 @@ describe("сверка имени при сохранении (Н3)", () => {
 describe("секрет — шифром ключа сервера", () => {
   it("туда-обратно; запись не содержит секрета; каждый раз разная", () => {
     const env = { PARTNER_SECRET_KEY: K1 };
-    const a = seal("whsec_abc", "p-a", env);
+    const OWN = "partner-a-owner-7f3c";   // не «p-a»: 3 знака случайно встречаются в base64 записи (CI 23c08baef, 30.12 09:24)
+    const a = seal("whsec_abc", OWN, env);
     expect(a).toMatch(/^v2\.[0-9a-f]{8}\./);
     expect(a).not.toContain("whsec_");   // не «abc»: короткая подстрока случайно встречается в hex-ключе и base64 (пуш падал 26.12)
-    expect(a).not.toContain("p-a");
-    expect(seal("whsec_abc", "p-a", env)).not.toBe(a);
-    expect(open(a, "p-a", env)).toBe("whsec_abc");
+    expect(a).not.toContain(OWN);
+    expect(seal("whsec_abc", OWN, env)).not.toBe(a);
+    expect(open(a, OWN, env)).toBe("whsec_abc");
   });
   it("смена ключа: прежний в PARTNER_SECRET_KEY_PREV читает старые записи; без него — null; чужой ключ и подмена — null", () => {
     const old = seal("s1", "p-a", { PARTNER_SECRET_KEY: K1 });
