@@ -615,12 +615,12 @@ def komanda_pinka(okno, tekst, zanyato_ok=False):
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
             f'{zan}'
-            f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
+            f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" -e "s/Press up to edit queued messages//" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l -- {shlex.quote(tekst.rstrip() + " " if tekst.rstrip().endswith(";") else tekst)} && tmux send-keys -t "$p" Enter || exit 1; sleep 2; '
             f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi; exit 0')
 
 
-VVOD_BASH = ('tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"')
+VVOD_BASH = ('tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" -e "s/Press up to edit queued messages//" | grep -qE "^[[:space:]]*❯ +[^ ]"')
 
 
 def komanda_enter(okno):
