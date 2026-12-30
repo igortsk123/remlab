@@ -875,6 +875,49 @@ def pomehi_stroki(stroki, du, kopii):
     return out
 
 
+BEZ_VYDACHI_MIN = 15        # окно стоит дольше 15 мин и ведущий не написал «ВЫДАЧА» про него в ХОД — директору (владелец TG 928, директор 30.12 07:18)
+BEZ_VYDACHI_RAZ_MIN = 15    # одна строка-список на круг, повтор того же ключа — не чаще раза в 15 мин
+HOD_VREMYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?(\d{1,2}):(\d{2})\]?')      # «[06:52] …», «06:52 …», «Wed 30.12 05:00 …»
+
+
+def minuta_londona(teper):
+    """Минута суток по Лондону (так ставит метки hod-zapis)."""
+    from zoneinfo import ZoneInfo
+    d = datetime.datetime.fromtimestamp(teper, ZoneInfo('Europe/London'))
+    return d.hour * 60 + d.minute
+
+
+def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN):
+    """Z180-n36 (директор 30.12): окна, стоящие дольше porog мин, про которые с начала простоя в ХОД нет строки с «ВЫДАЧА» и названием окна → ОДНА строка директору со списком
+    по ведущим (не по окну). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
+    if not hod_tekst:
+        return None
+    okna_ved = {(m, ok) for m, ok in ved.values()}
+    kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and s['minuty'] > porog and (s['mashina'], s['okno']) not in okna_ved]
+    if not kand:
+        return None
+    seichas = minuta_londona(teper)
+    vydachi = []
+    for ln in hod_tekst.splitlines():
+        if 'ВЫДАЧА' in ln:
+            m = HOD_VREMYA.match(ln.strip())
+            if m:
+                vydachi.append((int(m.group(1)) * 60 + int(m.group(2)), ln))
+    bez = []
+    for s in kand:
+        rx = re.compile(r'(?<![\w-])' + re.escape(korotkoe(s['okno'])) + r'(?![\w-])')
+        if not any((seichas - t) % 1440 <= s['minuty'] + 2 and rx.search(ln) for t, ln in vydachi):
+            bez.append(s)
+    if not bez:
+        return None
+    po_ved = {}
+    for s in sorted(bez, key=lambda x: -x['minuty']):
+        a = adresat(s, ved, hod)
+        po_ved.setdefault(f'№{a[0]}' if a else 'ведущий не определён', []).append(f'{korotkoe(s["okno"])} {s["minuty"]} мин')
+    spisok = '; '.join(f'{k}: ' + ', '.join(v) for k, v in sorted(po_ved.items()))
+    return ('dir bez-vydachi', f'❗ {len(bez)} окон стоят дольше {porog} мин без ВЫДАЧИ в ХОД — {spisok}; ведущие не раздают: дайте задачи из плана или погасите окна')
+
+
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     """❗ директору — строкой в ХОД (pakardev); одну и ту же — не чаще раза в raz_min мин. → [(строка, итог)]."""
     itogi = []
@@ -1089,7 +1132,8 @@ def main(argv=None):
     primenit_zhdet(stroki, teper, '--bez-pinkov' not in argv and '--snimok' not in argv)      # сухие режимы минут «с первого вида» не копят
     spisok = prostoi(stroki)
     ved = vedushchie()
-    hod = ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved) if spisok else {}
+    hod_tekst = chitat_hod(zapusk_vyvod) if spisok else ''
+    hod = ucheniki_iz_hod(hod_tekst, ved) if spisok else {}
     if '--snimok' in argv:      # «сухой» круг (фаза 3): только снимок окон для мер, ни одной строки окнам, ведущим и директору
         hod = hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved)
         pomnit_vedushchih(stroki, ved, hod, teper)
@@ -1118,6 +1162,9 @@ def main(argv=None):
     rz_rows = zhdut_razresheniya(stroki, sost, teper)
     stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + rz_rows + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
+    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper)
+    if bv:
+        dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
     zapisat_pinki(sost)
     pechat(stroki, oshibki, [], du=du, lest=rows, dir_itogi=dir_itogi)
     return 0

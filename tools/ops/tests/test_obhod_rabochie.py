@@ -1896,3 +1896,74 @@ def test_1ch_v_reestr_po_Z_ne_pomnitsya_a13_ne_poluchaet_lozhnyj_6_posle_uhoda_Z
     a13c = stroka('algor', 'work:remlab-a13', n=None, z='')
     O.kesh_vedushchih([a13c], VED7, {}, stary, 1_000_000 + 600)
     assert O.adresat(a13c, VED7) is None
+
+
+# ───────────── Z180-n36: окно стоит >15 мин без «ВЫДАЧА» в ХОД → список директору одной строкой за круг ─────────────
+def _t_london(chas, minuta):
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt.datetime(2026, 12, 30, chas, minuta, tzinfo=ZoneInfo('Europe/London')).timestamp()
+
+
+def _bv(stroki, hod_tekst, teper=None, hod=None):
+    return O.bez_vydachi(stroki, hod_tekst, VED7, hod or {}, teper or _t_london(7, 30))
+
+
+def test_n36_bez_vydachi_spisok_po_vedushchim_odnoj_strokoj():
+    a1 = stroka('algor', 'work:remlab-a1', mins=22)
+    a10 = stroka('algor', 'work:remlab-a10', mins=17)
+    a8 = stroka('algor', 'work:remlab-a8', mins=9)      # меньше порога
+    k, tx = _bv([a1, a10, a8], '[07:05] c2 → директору: готово\n', hod={'a1': '3', 'a10': '3'})
+    assert k == 'dir bez-vydachi' and tx.count('\n') == 0
+    assert '2 окон' in tx and '№3: a1 22 мин, a10 17 мин' in tx and 'a8' not in tx
+
+
+def test_n36_vydacha_posle_nachala_prostoya_spasaet_okno_a_staraya_net():
+    a1 = stroka('algor', 'work:remlab-a1', mins=22)      # встала в 07:08
+    assert _bv([a1], '[07:20] c2 → a1: ВЫДАЧА a1: Z177-n90\n') is None      # выдача после начала простоя
+    assert _bv([a1], '[06:30] c2 → a1: ВЫДАЧА a1: Z177-n90\n') is not None      # выдача до простоя окна — это не про текущий простой
+    assert _bv([a1], '[07:20] c2 → a14: ВЫДАЧА a14: Z177-n91\n') is not None      # про другое окно
+    assert _bv([a1], '[07:20] c2 → a1: ВЗЯЛ a1: Z177-n90\n') is not None      # слово «ВЫДАЧА» обязательно
+
+
+def test_n36_granitsy_imen_okon_a5_ne_a5w1_i_formy_vremeni_hod():
+    a5w1 = stroka('algor', 'work:remlab-a5w1', mins=20)
+    assert _bv([a5w1], '07:20 a5 → a5w1: ВЫДАЧА\n') is None      # имя совпало целиком
+    assert _bv([a5w1], '07:20 a5 → a5w2: ВЫДАЧА\n') is not None      # a5w2 — другое окно
+    assert _bv([a5w1], 'Wed 30.12 07:20 a5 → a5w1: ВЫДАЧА\n') is None      # форма с днём недели
+    a14 = stroka('algor', 'work:remlab-a14', mins=20)
+    assert _bv([a14], '[07:20] c2 → a141: ВЫДАЧА\n') is not None      # a141 ≠ a14
+
+
+def test_n36_okna_vedushchikh_ne_v_schete_hod_nedostupen_molchim_cherez_polnoch():
+    ved_okno = stroka('algor', 'work:remlab-a2', mins=40)      # a2 — ведущий №2
+    assert _bv([ved_okno], '[07:00] x\n') is None
+    a1 = stroka('algor', 'work:remlab-a1', mins=20)
+    assert _bv([a1], '') is None and _bv([a1], None) is None      # ХОД не прочитан — не знаем, молчим
+    assert _bv([stroka('algor', 'work:remlab-a1', mins=20, vid='zanyat')], '[07:00] x\n') is None
+    a1 = stroka('algor', 'work:remlab-a1', mins=60)      # простой с 23:45, выдача в 23:50, сейчас 00:45
+    assert _bv([a1], '[23:50] c2 → a1: ВЫДАЧА\n', teper=_t_london(0, 45)) is None
+    assert _bv([a1], '[22:50] c2 → a1: ВЫДАЧА\n', teper=_t_london(0, 45)) is not None
+    assert _bv([stroka('algor', 'work:remlab-a1', mins=20, n=None, z='')], '[07:00] x\n', hod={})[1].count('ведущий не определён') == 1
+
+
+def test_n36_main_odna_stroka_direktoru_za_krug_raz_v_15_min(tmp_path, monkeypatch, capsys):
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286'), okno('work', 'remlab-a10', prostoj('5:40 PM'), z='[рабочий a10 №3 от c2] Z177')]
+    monkeypatch.setattr(O, 'BEZ_VYDACHI_MIN', 4)
+    monkeypatch.setattr(O, 'bez_vydachi', lambda *a, **k: ('dir bez-vydachi', '❗ 2 окон стоят без ВЫДАЧИ — №3: a8 20 мин, a10 17 мин'))
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    zap = [k for m, k in calls if 'hod_vremya.py' in k and 'без ВЫДАЧИ' in k]
+    assert len(zap) == 1 and '№3: a8 20 мин' in zap[0]
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna, sost=json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')))
+    assert not [k for m, k in calls2 if 'без ВЫДАЧИ' in k]      # тот же ключ — не чаще раза в 15 мин
+
+
+def test_n36_porog_rovno_15_min_ne_spisok_16_spisok():
+    assert _bv([stroka('algor', 'work:remlab-a1', mins=15)], '[07:00] x\n') is None
+    assert _bv([stroka('algor', 'work:remlab-a1', mins=16)], '[07:00] x\n') is not None
+
+
+def test_n36_vydacha_u_samogo_nachala_prostoya_schitaetsya():
+    a1 = stroka('algor', 'work:remlab-a1', mins=22)      # встала в 07:08, выдача 07:10 (20 мин назад) и 07:07 (23 мин — с запасом 2 мин)
+    assert _bv([a1], '[07:10] c2 → a1: ВЫДАЧА\n') is None and _bv([a1], '[07:07] c2 → a1: ВЫДАЧА\n') is None
+    assert _bv([a1], '[07:03] c2 → a1: ВЫДАЧА\n') is not None
