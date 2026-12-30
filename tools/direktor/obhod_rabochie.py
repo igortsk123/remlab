@@ -1129,7 +1129,8 @@ def tekst_vydachi(s, z):
     return (f'[рабочий {kto} {s["mashina"]}] {z["z"]} · {odna(z.get("tekst")) or "бриф у ведущего направления " + str(z["napr"])}'
             + (f' · срок {odna(z["srok"])}' if z.get('srok') else '') + (f' · возвращена: {odna(z["vozvrat"])}' if z.get('vozvrat') else '')
             + f' · выдано обходом из очереди направления {z["napr"]} (владелец TG 932). Сдача: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih '
-              f'sdat {z["z"]} --kto {kto} "что сделано"; шаг — shag; жду приёмки — не стой, возьми следующую (vzyat --kto {kto} --napr {z["napr"]}); строка в ХОД «ВЗЯЛ {kto} …».')
+              f'sdat {z["z"]} --kto {kto} --dalshe --napr {z["napr"]} "что сделано" (сдаёт и сразу берёт следующую; последнюю строку вывода «строка в ХОД: …» впиши в ХОД: Z взята / очередь пуста / отказ); '
+              f'шаг — shag; жду приёмки — не стой (sdat --dalshe уже взяла следующую; иначе vzyat --kto {kto} --napr {z["napr"]}).')
 
 
 VYDACHA_ISTORIYA_CHAS = 24        # Z421: собственная работа окна в очереди за сутки — признак направления

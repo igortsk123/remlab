@@ -112,6 +112,12 @@ def test_tekst_pinka_trebuet_rezultat_ocheredi():
     O.PINOK_TEKST.format(m=7)      # фигурных скобок в тексте нет
 
 
+def test_tekst_vydachi_uchit_sdavat_s_dalshe():
+    s = T.stroka(okno_='work:remlab-a8', mins=7, n='3', z='')
+    t = O.tekst_vydachi(s, {'z': 'Z300', 'napr': 3, 'tekst': 'сделать', 'srok': '', 'vozvrat': ''})
+    assert 'sdat Z300 --kto a8 --dalshe --napr 3' in t and 'строка в ХОД' in t and '\n' not in t
+
+
 def test_pinok_bez_rezultata_ocheredi_povtoryaetsya_do_treh_raz():
     vyz, sprosili = [], []
 
