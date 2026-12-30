@@ -233,7 +233,7 @@ export function UploadsView({ cardBase, partner }: Props) {
 
   const filters = (
     <div className={`flex flex-col gap-3 md:flex-row md:items-center md:px-5 md:py-4 md:flex-wrap`}>
-      <div className="md:w-[190px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="Номер или адрес" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или адрес в интернете" /></div>
+      <div className="md:w-[240px] md:shrink-0"><Input size="md" inputClassName="min-h-11 md:min-h-0" placeholder="Номер или адрес" icon={SearchLg} value={text} onChange={setText} aria-label="Номер загрузки или адрес в интернете" /></div>
       <div className="min-w-0 md:w-[156px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Статус" size="md" className="w-full" value={query.status} onChange={(e) => set({ status: e.target.value as UploadsQuery["status"] })} options={STATUS_OPTIONS} /></div>
       {partner ? null : <div className="min-w-0 md:w-[160px] md:shrink-0"><NativeSelect selectClassName="min-w-0 pr-9 min-h-11 md:min-h-0" aria-label="Партнёр" size="md" className="w-full" value={query.partner} onChange={(e) => set({ partner: e.target.value })} options={partnerOptions} /></div>}
       <ButtonGroup
@@ -423,7 +423,7 @@ export function UploadsView({ cardBase, partner }: Props) {
           ))}
           {data.pages > 1 && <PaginationPageMinimalCenter page={data.page} total={data.pages} onPageChange={(p) => setQuery((q) => ({ ...q, page: p }))} />}
           {excelOn && (
-            <Button size="md" color="secondary" href={exportHref} download className="w-full min-h-11 md:min-h-0">
+            <Button size="md" color="secondary" href={exportHref} download className="w-full min-h-11 md:hidden">
               Выгрузить в Excel
             </Button>
           )}
