@@ -293,6 +293,35 @@ def sdat(c, z, kto, rezultat, teper=None):
         _log(c, t, z, r['napr'], kto, 'sdana', rezultat)
 
 
+def stroka_rezultata(kto, napr, itog, z=None, srok='', prichina=''):
+    """Z180-ochered-s15 (Astra по выдаче 30.12, §5): итог обращения окна к очереди — ОДНА строка для ХОД окна. «Принято, жду» результатом очереди не считается:
+    ровно три исхода — «Z взята», «очередь пуста», «отказ: причина»."""
+    kto = kto_norm(kto)
+    if itog == 'vzyata':
+        return f'{kto} → ВЗЯЛ {z} (напр {napr}) из очереди · срок {srok or "—"}'
+    if itog == 'pusto':
+        return f'{kto} → очередь пуста (напр {napr}) — работу не придумываем'
+    return f'{kto} → отказ очереди (напр {napr}): {prichina}'
+
+
+def sdat_i_vzyat(c, z, kto, rezultat, napr=None, teper=None):
+    """Z180-ochered-s15: после сдачи окно САМО сразу берёт следующую (без 10 мин простоя и текстового пинка): sdat → vzyat в одном вызове.
+    Сдача записывается всегда, если она допустима (ошибка sdat — исключение, ничего не берётся); следующая берётся из направления napr (по умолчанию — направление сданной).
+    Двойного vzyat нет: у окна уже взятая без «жду» → отказ с причиной (индекс u_okno_aktivnaya и проверка в vzyat).
+    → dict(z, napr, itog 'vzyata'|'pusto'|'otkaz', zadacha | None, prichina, stroka)."""
+    t = int(teper if teper is not None else time.time())
+    sdat(c, z, kto, rezultat, teper=t)
+    n = str(napr) if napr else str(_zadacha(c, z)['napr'])
+    zad, prichina, itog = None, '', 'pusto'
+    try:
+        zad = vzyat(c, kto, napr=n, teper=t)
+        itog = 'vzyata' if zad else 'pusto'
+    except OcheredError as e:      # UzheVzyataError — тоже OcheredError: окно с активной задачей; чужое/неверное направление — «укажи --napr N»
+        itog, prichina = 'otkaz', str(e)
+    return dict(z=z, napr=n, itog=itog, zadacha=zad, prichina=prichina,
+                stroka=stroka_rezultata(kto, n, itog, z=(zad or {}).get('z'), srok=(zad or {}).get('srok') or '', prichina=prichina))
+
+
 def prinyat(c, z, kto, teper=None):
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
@@ -738,7 +767,7 @@ def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
         print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
-              'novyj-nomer [--bez-hod] | sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
+              'novyj-nomer [--bez-hod] | sdat Z --kto K [--dalshe [--napr N]] РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
         print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
@@ -764,11 +793,14 @@ def main(argv=None):
                 r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
             print(f'{r["z"]} добавлена' + (' (номер выдан автоматически)' if avto else '') + f': направление {r["napr"]}, приоритет {r["prioritet"]}')
         elif kom == 'vzyat':
-            r = vzyat(c, kto, napr=_arg(a, '--napr'))
+            napr_v = _arg(a, '--napr')
+            r = vzyat(c, kto, napr=napr_v)
             if not r:
+                print('строка в ХОД: ' + stroka_rezultata(kto, napr_v, 'pusto'))      # Z180-ochered-s15: «очередь пуста» — результат очереди
                 print('нет готовых задач — работу не придумываем; бери первый незакрытый пункт плана направления (ХОД за час)')
                 return 3
             print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
+            print('строка в ХОД: ' + stroka_rezultata(kto, r['napr'], 'vzyata', z=r['z'], srok=r['srok'] or ''))
         elif kom == 'vzyat-priemku':
             suho = '--suho' in a
             if suho:
@@ -787,6 +819,17 @@ def main(argv=None):
             print(json.dumps(priemka_verdikt(c, a[0], kto, itog, sha, punkty, prichina), ensure_ascii=False))
         elif kom == 'priemka-spisok':
             print(json.dumps(priemka_sostoyanie(c), ensure_ascii=False))
+        elif kom == 'sdat' and '--dalshe' in a:      # Z180-ochered-s15: сдать и сразу взять следующую; последняя строка — для ХОД окна. Код: 0 взята, 3 очередь пуста, 4 отказ (сдача записана)
+            a.remove('--dalshe')
+            napr = _arg(a, '--napr')
+            z, tekst = a[0], ' '.join(a[1:])
+            o = sdat_i_vzyat(c, z, kto, tekst, napr=napr)
+            print(f'{z}: sdat — записано')
+            if o['zadacha']:
+                r = o['zadacha']
+                print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
+            print('строка в ХОД: ' + o['stroka'])
+            return {'vzyata': 0, 'pusto': 3}.get(o['itog'], 4)
         elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):
             z, tekst = a[0], ' '.join(a[1:])
             {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),

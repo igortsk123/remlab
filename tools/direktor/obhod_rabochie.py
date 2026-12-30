@@ -54,17 +54,21 @@ else:
 MESTO = re.compile(r'Disk quota exceeded|No space left on device|ENOSPC|EDQUOT')      # Z180-n32: окно видит «нет места» — причина простоя, а не лень рабочего
 DU_PORIG_MB = 800
 LEST_OKNU, LEST_VEDUSHCHEMU, LEST_DIREKTORU, VOPROS_MIN = 6, 12, 20, 10      # Z180-n33: лестница простоя, мин (владелец TG 890/903, Astra napr1 29.12)
-PINOK_TEKST = ('[ИИ-директор, автопинок] Окно без шага {m} мин. Правило владельца (TG 873/874): ответа ведущего НЕ ждать — есть очередь: бери следующий пункт; '
-               'нет — первый незакрытый пункт своего направления в .memory_bank/plan-zadach.md, который никто не ведёт (ХОД за час); спорное — Астре medium; '
-               'строка в ХОД «ВЗЯЛ <что> · срок». Фоновый прогон — % и время окончания в ХОД, и бери следующий пункт.')
+PINOK_TEKST = ('[ИИ-директор, автопинок] Окно без шага {m} мин. Правило владельца (TG 873/874): ответа ведущего НЕ ждать — есть очередь: выполни '
+               '`ochered-rabochih vzyat --kto <твоё окно> --napr <N>` (после сдачи — `sdat Z --kto <окно> --dalshe --napr <N> "что сделано"`: сдаёт и сразу берёт следующую); '
+               'очередь пуста — первый незакрытый пункт своего направления в .memory_bank/plan-zadach.md, который никто не ведёт (ХОД за час); спорное — Астре medium. '
+               'Пинок кончается РЕЗУЛЬТАТОМ ОЧЕРЕДИ — одна строка в ХОД: «ВЗЯЛ Z… · срок» / «очередь пуста напр N» / «отказ: <причина>»; '
+               '«принято, жду» результатом не считается — пинок повторится. Фоновый прогон — % и время окончания в ХОД, и бери следующий пункт.')
 VOPROS_TEKST = ('[ИИ-директор, автопинок] Твой вопрос ждёт ответа {m} мин — ведущему сообщено. Ответа не ждать: возьми другое дело (следующий пункт очереди или первый '
-                'незакрытый пункт своего направления в .memory_bank/plan-zadach.md, ХОД за час); строка в ХОД «ВЗЯЛ <что> · срок».')
+                'незакрытый пункт своего направления в .memory_bank/plan-zadach.md, ХОД за час); `ochered-rabochih vzyat --kto <окно> --napr <N>` и в ХОД одна строка результата очереди: '
+                '«ВЗЯЛ Z… · срок» / «очередь пуста» / «отказ: <причина>» («принято, жду» результатом не считается).')
 OTVET = re.compile(r'❓|жд[уёе]т? (?:ответа|слова|решения|ответ)|ждём ответа|вопрос (?:ведущему|владельцу|директору)', re.I)
 SZHATIE = re.compile(r'Compacting')
 SUDO = re.compile(r'\[sudo\] (?:password|пароль)|sudo: a password is required|sudo: необходимо ввести пароль')
 SROK = re.compile(r'(?:\bдо|срок|окончани\w*|закончит\w*|\bETA|\beta)\s*[≈~:]?\s*(\d{1,2}):(\d{2})')
 ITOG_KOD = {8: 'окно директора или советника — решает человек', 3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю', 7: 'ввод уже пуст'}
 PINOK_MIN = 15          # пинок окну — не чаще раза в 15 мин (и между простоями)
+POVTOR_BEZ_REZULTATA_MIN, POVTOR_BEZ_REZULTATA_MAKS = 5, 3      # Z180-ochered-s15: пинок без результата очереди (нет vzyata/sdana/zhdet/shag окна после него) повторяется через 5 мин, всего до 3 раз за простой
 KOPII_PORIG = 10        # копий git в ~/remlab-wt за час (диск pakardev, директор 29.12 21:05)
 KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/null | wc -l'
 HOD_FAJL = '~/remlab-logs/T-20261225-proverka/hod.txt'
@@ -773,9 +777,10 @@ def primenit_zhdet(stroki, teper, zapis=True):
     return n
 
 
-def lestnica(stroki, ved, hod, zapusk, teper, sost):
+def lestnica(stroki, ved, hod, zapusk, teper, sost, est_rezultat=None):
     """Z180-n33: простой окна — лестница. 6 мин — само окно (если готово принять ввод); 12 мин — ведущему с причиной; 20 мин — ❗ директору (строка в ХОД).
     Вопрос, ждущий ответа, — ведущему уже с 10 мин, окну — «возьми другое». Каждая ступень — один раз за простой; пинок окну — не чаще раза в 15 мин и между простоями.
+    est_rezultat(s, t0) → был ли у окна ход в очереди после t0 (Z180-ochered-s15): нет — пинок повторяется через POVTOR_BEZ_REZULTATA_MIN мин (до POVTOR_BEZ_REZULTATA_MAKS раз); None — повтора нет.
     Минуты простоя — свои (с момента, когда мы увидели простой; первый раз — по «done»): экран изменился между обходами — окно работало, простой начался заново.
     → [dict(s, okno, ved, dir, min)]."""
     rows = []
@@ -804,7 +809,15 @@ def lestnica(stroki, ved, hod, zapusk, teper, sost):
             rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=mins)), '')
             if rc == 0:
                 zap['r1'] = zap['r1_t'] = teper
+                zap['r1_n'] = 1
             row['okno'] = 'отправлено' if rc == 0 else f'не отправлено: {ITOG_KOD.get(rc, f"код {rc}")}'
+        elif (est_rezultat and 'r1' in zap and mins >= LEST_OKNU and zap.get('r1_n', 1) < POVTOR_BEZ_REZULTATA_MAKS
+              and teper - zap.get('r1_t', 0) >= POVTOR_BEZ_REZULTATA_MIN * 60 and not est_rezultat(s, zap.get('r1_t', 0))):
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=mins)), '')
+            if rc == 0:
+                zap['r1_t'] = teper
+                zap['r1_n'] = zap.get('r1_n', 1) + 1
+            row['okno'] = (f'повтор {zap.get("r1_n", 1)}: нет результата очереди · ' + ('отправлено' if rc == 0 else f'не отправлено: {ITOG_KOD.get(rc, f"код {rc}")}'))
         if 'r2' not in zap and mins >= (VOPROS_MIN if vopros else LEST_VEDUSHCHEMU):
             adr = adresat(s, ved, hod)
             if adr and adr[1] == s['mashina'] and adr[2] == s['okno']:
@@ -830,6 +843,25 @@ def lestnica(stroki, ved, hod, zapusk, teper, sost):
         sost[k] = zap
         rows.append(row)
     return rows
+
+
+def rezultat_ocheredi_fn():
+    """Z180-ochered-s15: → функция (s, t0) → True, если у окна s после t0 есть запись очереди vzyata/sdana/zhdet/shag (результат очереди есть); сбой чтения — True (не повторяем вслепую).
+    Очередь живёт на router: обход запущен не там или базы нет — None (повтора пинка нет, как раньше)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return None
+        c = Q.otkryt_chtenie()
+    except Exception:      # noqa: BLE001
+        return None
+
+    def est(s, t0):
+        try:
+            return c.execute("SELECT 1 FROM sobytiya WHERE kto=? AND t>=? AND dejstvie IN ('vzyata','sdana','zhdet','shag') LIMIT 1", (Q.kto_norm(korotkoe(s['okno'])), int(t0))).fetchone() is not None
+        except Exception:      # noqa: BLE001
+            return True
+    return est
 
 
 def zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper):
@@ -1967,7 +1999,7 @@ def main(argv=None):
         print('пинки не шлём (лимит недели, pinok-propusk.txt): ' + ', '.join(sorted(propusk)))
     sb_res, sb_osh = modul_sbornoj().sbornaya_obhoda(zapusk, zapusk_vyvod, [s for s in stroki if s['mashina'] not in propusk], ved, hod, sost, teper)      # Z180-f3-avtosbornaya: до лестницы — окна с ждущими пачками «ждут сборную», простой им не считается
     ozhid = sb_res['ozhidayut'] if sb_res else set()
-    rows = lestnica([s for s in modul_sbornoj().ozhidayut_sbornuyu(stroki, ozhid, sost) if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost)
+    rows = lestnica([s for s in modul_sbornoj().ozhidayut_sbornuyu(stroki, ozhid, sost) if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost, est_rezultat=rezultat_ocheredi_fn())
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
     vv_rows = neotpravlennyj_vvod(stroki, zapusk, sost, teper)
