@@ -228,3 +228,4 @@ T-20261229-z185	tools/scout/z187_pravila.py: z185-izmeneniya.tsv (нет фай�
 T-20261229-z188	tools/scout/z187_pravila.py: z188-problemnye.tsv (нет файла — пропускается, список пуст); только чтение
 T-20261230-sverka	tools/ops/tests/test_pustaya_ochered.py: папка сверок ведущих (Z436 r14, obhod_rabochie pustaya_ochered)
 ochered-zhdut-c1.tsv	tools/direktor/signal_sbornoj.py (файл очереди c1: пачки, ждущие сборную; читает обход)
+T-20261230-z461	tools/scout/voronka_zamer.py: vyborka-1000.tsv (замороженный список замера воронки Z480; обязателен: нет — отказ); только чтение
