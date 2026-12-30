@@ -140,6 +140,26 @@ describe.skipIf(!URL)("Z177-q33: карточки единой страницы 
     expect(c.marks.at(-1)!.mark).toBe("ok"); // 25-е нажатие — «ок» (нечётное)
   });
 
+  it("комментарии — последние 20 по возрастанию, всего — отдельным числом", async () => {
+    const sku = `${P}notes`;
+    await L.items.upsertItems([{ sku, generationKey: "g1", role: "кашпо", modelPath: "n/model.glb" }]);
+    const id = await idOf(sku);
+    for (let i = 1; i <= 25; i++) await L.notes.saveNote({ itemId: id, generationKey: "g1", body: `версия ${i}`, seq: i, opId: `${P}note-${i}`, editorId: "e", reviewer: "Аня" });
+    const c = (await cardOf(sku, "?s=kashpo"))!;
+    expect(c.notesTotal).toBe(25);
+    expect(c.notes).toHaveLength(20);
+    expect(c.notes.map((n) => n.body)).toEqual(Array.from({ length: 20 }, (_, i) => `версия ${i + 6}`));
+  });
+
+  it("progress.seen — сколько карточек уже просмотрено; «просмотрено» растёт на отмеченные", async () => {
+    const sku = `${P}seen`;
+    await L.items.upsertItems([{ sku, generationKey: "g1", role: "кашпо", modelPath: "s/model.glb" }]);
+    const id = await idOf(sku);
+    const before = (await get("?s=kashpo")).body.progress.seen;
+    expect(await L.items.markSeen([id])).toBe(1);
+    expect((await get("?s=kashpo")).body.progress.seen).toBe(before + 1);
+  });
+
   it("разделы, фильтры и «все товары»: проверенные/брак/непроверенные; неизвестный раздел — как на /lab/mesh-check", async () => {
     const a = `${P}fa`;
     const b = `${P}fb`;

@@ -221,6 +221,9 @@
   "app/api/lab/mesh-audit/cancellations": {
    "GET": "closed: служебная: страницы владельца и рабочих"
   },
+  "app/api/lab/mesh-audit/cards": {
+   "GET": "closed: служебная: страницы владельца и рабочих"
+  },
   "app/api/lab/mesh-audit/decisions": {
    "GET": "closed: служебная: страницы владельца и рабочих",
    "POST": "closed: служебная: страницы владельца и рабочих",

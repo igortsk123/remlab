@@ -33,6 +33,12 @@ export function pickFilter(f: string | undefined): CardFilter {
 
 const iso = (d: Date): string => d.toISOString();
 
+/** Старая залитая партия (без списка sku) — по номеру партии страницы. Номер страницы совпадает с номером партии только у сплошного списка без фильтра
+ *  (как на /lab/mesh-audit); у «непроверенных» и «брака» он другой — тогда модель берётся только по sku, иначе карточке досталась бы модель чужой партии. */
+export function legacyToken(section: string, filter: CardFilter, page: number, legacy: ReadonlyMap<number, string>): string | undefined {
+  return section === ALL_SECTION && filter === "all" ? legacy.get(batchOfPage(page)) : undefined;
+}
+
 async function journals(items: readonly AuditItem[]): Promise<{ decisions: Map<number, CardDecision>; marks: Map<number, CardMark[]>; notes: Map<number, CardNote[]> }> {
   const decisions = new Map<number, CardDecision>();
   const marks = new Map<number, CardMark[]>();
@@ -75,8 +81,8 @@ export async function loadCards(q: CardsQuery): Promise<CardsResponse> {
 
   const batch = await batchState();
   const served = await servedSkus(batch);
-  // сплошной список (раздел «все товары») нумеруется как у /lab/mesh-audit — для старых залитых партий без списка sku берём партию страницы
-  const legacy = section === ALL_SECTION ? served.legacy.get(batchOfPage(page)) : undefined;
+  // сплошной список без фильтра нумеруется как у /lab/mesh-audit — для старых залитых партий без списка sku берём партию страницы (см. legacyToken)
+  const legacy = legacyToken(section, filter, page, served.legacy);
   const modelUrl = (sku: string, modelPath: string): string | null => {
     const token = served.bySku.get(sku) ?? legacy;
     return token ? `/test/mesh-audit/releases/${token}/${modelPath}` : null;

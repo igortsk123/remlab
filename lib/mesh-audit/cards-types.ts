@@ -8,7 +8,7 @@ import type { AuditItemView, BatchStateView } from "./types";
 export type CardFilter = "all" | "todo" | "bad";
 
 /** Раздел «все товары» — сплошной список по номеру, как у /lab/mesh-audit (`?page=N`); остальные — ключи `sections.ts`. */
-export const ALL_SECTION = "all";
+export { ALL_SECTION } from "./sections";
 
 /** Последнее решение о переделке ПО ТЕКУЩЕМУ поколению меша (то, что поставила «Переделать»/«Брак»); отменённое из журнала уходит — тут его нет. */
 export interface CardDecision {
