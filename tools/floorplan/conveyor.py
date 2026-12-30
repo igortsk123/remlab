@@ -135,10 +135,20 @@ class Conveyor:
 
     def _stage(self, name: str, cmd: list, timeout: float) -> tuple[int | None, str | None]:
         # срок стадии — в окружение: сборка тура кладёт подбор ракурсов в него, а не за него (T-20261111-23, `trial_bundle.cams_budget`)
+        t_zamer = time.time()
         rc, why = self.w.run_child(cmd, self.wd / f'{name}.log', timeout, self.hb, env={**self._env(), 'TRIAL_STAGE_TIMEOUT_S': f'{timeout:g}'})
+        self._zamer(name, t_zamer, rc, why)
         if why in ('lost', 'stop'):
             self.stopped = why
         return rc, why
+
+    def _zamer(self, name: str, t0: float, rc, why) -> None:
+        """Z183-zamer: «стадия, начало, конец, секунды» процесса стадии → `<папка задания>/zamer.jsonl` (сводка — `zamer_stadij.py`). Ничего не меняет в ходе задания: любая ошибка глотается."""
+        try:
+            import zamer_stadij
+            zamer_stadij.zapisat(self.wd, f'konveyer:{name}', t0, rc=rc, prichina=why)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ── версии ──
     def _published(self) -> list:

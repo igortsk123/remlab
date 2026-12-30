@@ -71,6 +71,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'ops'))
 sys.path.insert(0, str(HERE))
 import conveyor  # noqa: E402 — стадии мебели после стен
+import zamer_stadij  # noqa: E402 — замер «стадия → секунды» в папку задания (Z183-zamer)
 import try_trace  # noqa: E402 — запись шагов /try и копия фактуры (С1)
 import istochnik  # noqa: E402 — откуда ответ чтения: запись/кэш пакет партнёра не списывают (Z195-Э2, TG 611)
 import vyzyvalshchik  # noqa: E402 — сроки online/queue: режим и возраст задания → окружение чтения (Z195-Э1)
@@ -367,6 +368,7 @@ class Heartbeat(threading.Thread):
         self.path, self.with_stage = path, with_stage        # пересборка «Обустроить» — своя ручка, без шага
         self.stop_ev, self.lost = threading.Event(), threading.Event()
         self.sent = []
+        self.zamer_cur, self.zamer_t0 = None, 0.0           # Z183-zamer: текущая стадия и когда она началась (в `zamer.jsonl` пишется при смене и в конце)
         self.ask_sent = False
         self.net_n, self.net_t0, self.net_warned = 0, 0.0, False      # подряд не прошедшие удары: сколько, с какого времени, писали ли «уже долго»
 
@@ -475,11 +477,22 @@ class Heartbeat(threading.Thread):
         while not self.stop_ev.is_set() and not self.lost.is_set():
             self.ask_once()
             s = (self.stage(), json.dumps(self.progress(), sort_keys=True))   # смена хода по комнатам — тоже удар сразу
+            self.zamer_stage(s[0])
             gap = self.w.cfg.heartbeat_s if last_ok else min(self.w.cfg.heartbeat_s, self.w.cfg.heartbeat_retry_s)   # не прошёл — повтор скорее, пока аренда жива
             if s != last_s or time.time() - last_t >= gap:
                 last_ok = self.beat()
                 last_t, last_s = time.time(), s
             self.stop_ev.wait(min(self.w.cfg.stage_poll_s, self.w.cfg.heartbeat_s))
+        self.zamer_stage(None)                              # конец задания: закрыть последнюю стадию
+
+    def zamer_stage(self, cur: str | None, now: float | None = None) -> None:
+        """Z183-zamer: смена стадии (`<папка>/stage`) → строка «стадия, начало, конец, секунды» в `zamer.jsonl` задания. `cur=None` — закрыть текущую. Ошибки глотаются."""
+        if not self.with_stage or cur == self.zamer_cur:
+            return
+        now = time.time() if now is None else now
+        if self.zamer_cur is not None:
+            zamer_stadij.zapisat(self.wd, f'stage:{self.zamer_cur}', self.zamer_t0, now)
+        self.zamer_cur, self.zamer_t0 = cur, now
 
 
 class Worker:
