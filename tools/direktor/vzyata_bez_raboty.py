@@ -5,6 +5,9 @@
 окно может простаивать, держа задачу молча. Возврат невзятой за 20 мин (`vozvrat_zavisshih`, метка выдачи) этого случая не покрывает — там окно НЕ знает о задаче;
 здесь окно знает, но молчит. Код ничего не освобождает и не снимает — только будит окно строкой с тремя выходами: `zhdet` / `sdat` / `osvobodit`.
 
+Машины из `pinok-propusk.txt` (`propusk`: лимит недели ≥ 97 %, ночное правило) не пингуем — как лестницу и выдачу: окно такой машины попадает в счётчик, но строка не шлётся (`машина в propusk — не пишу`).
+Имя окна в ХОД: целым словом само имя (`a5w1`) или без суффикса `wN` (`a5`) — окна a5w1/a5w2 пишут в ХОД как «a5».
+
 Условия (все сразу):
   1. задача `vzyata`, `zhdet_prichina` пуст; с её последнего события (взятие, шаг и т. п.) прошло ≥ `BEZ_RABOTY_MIN` мин (60);
   2. в ХОД за последние 60 мин нет ни одной строки, где целым словом есть и имя окна, и номер Z (любая: ВЗЯЛ, шаг, СДАЛ, ВЫДАЧА, вопрос);
@@ -26,9 +29,14 @@ RAZ_MIN = 30
 PREFIKS = 'vbr '
 
 
+def _imena_okna(kto):
+    """Имена, под которыми окно пишет в ХОД: своё и без суффикса wN (a5w1 → a5)."""
+    return {kto, re.sub(r'w\d+$', '', kto)}
+
+
 def _est_stroka_okna(hod_tekst, kto, z, seichas, minut):
-    """True — за последние `minut` мин в ХОД есть строка, где целым словом и имя окна, и Z."""
-    rx_kto = re.compile(r'(?<![\w-])' + re.escape(kto) + r'(?![\w-])', re.I)
+    """True — за последние `minut` мин в ХОД есть строка, где целым словом и имя окна (своё или без суффикса wN), и Z."""
+    rx_kto = re.compile(r'(?<![\w-])(?:' + '|'.join(re.escape(n) for n in sorted(_imena_okna(kto))) + r')(?![\w-])', re.I)
     rx_z = re.compile(r'(?<![\w-])' + re.escape(z) + r'(?![\w-])', re.I)
     for ln in (hod_tekst or '').splitlines():
         ln = ln.strip()
@@ -48,7 +56,7 @@ def tekst_okna(kto, z, minut):
             f'(не ваша или не сделаете — `ochered-rabochih osvobodit {z} --kto {kto}`). Работаете — одной строкой в ХОД «шаг {z} · что делаете».')
 
 
-def vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, c, sost, zapusk=None, suho=False, minut=BEZ_RABOTY_MIN, raz_min=RAZ_MIN):
+def vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, c, sost, zapusk=None, suho=False, minut=BEZ_RABOTY_MIN, raz_min=RAZ_MIN, propusk=()):
     """→ [dict(okno, z, napr, minut, pishem, itog)]: по строке на каждую пару «взята без работы» (pishem — окну надо писать); окну пишет, если не suho."""
     if not hod_tekst:
         return []
@@ -79,6 +87,8 @@ def vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, c, sost, zapusk=None, su
             row['itog'] = 'окно-ведущий — не пишу'
         elif s is None:
             row['itog'] = 'окна нет на панели — не пишу'
+        elif s.get('mashina') in propusk:
+            row['itog'] = 'машина в propusk — не пишу'
         elif s.get('vid') != 'prostoj':
             row['itog'] = 'окно занято — не пишу'
         elif teper - float(sost.get(klyuch, 0) or 0) < raz_min * 60:
@@ -106,12 +116,12 @@ def schetchik(rows):
     return 'взятых без работы 60+ мин: ' + (f'{n} ({", ".join(r["okno"] + " " + r["z"] for r in rows[:6])}' + (' …' if n > 6 else '') + ')' if n else 'нет')
 
 
-def vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper, suho=False):
+def vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper, suho=False, propusk=()):
     """Обёртка для main: очередь — только на router и только на чтение; любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
-        return vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, Q.otkryt_chtenie(), sost, zapusk=zapusk, suho=suho), None
+        return vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, Q.otkryt_chtenie(), sost, zapusk=zapusk, suho=suho, propusk=propusk), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]

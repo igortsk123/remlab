@@ -2279,7 +2279,7 @@ def main(argv=None):
         print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
         for r in vz_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
-        vb_rows, vb_osh = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True)      # Z180-ochered-s18: проба, окну не пишет, очередь только на чтение
+        vb_rows, vb_osh = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True, propusk=propuskaemye_mashiny())      # Z180-ochered-s18: проба, окну не пишет, очередь только на чтение
         print('взятые без работы (сухо): ' + ('ОШИБКА ' + vb_osh if vb_osh else modul_vzyatoj().schetchik(vb_rows)))
         for r in vb_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
@@ -2364,7 +2364,7 @@ def main(argv=None):
         print(f'взятые: {zh_schet}')
     if zh_oshibka:
         print(f'zhdet по событию: ОШИБКА {zh_oshibka} — обход продолжается')
-    vb_rows, vb_oshibka = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper)      # Z180-ochered-s18: взятая без строки окна в ХОД ≥ 60 мин → окну «пометь ждёт или сдай»; очередь только на чтение
+    vb_rows, vb_oshibka = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper, propusk=propusk)      # Z180-ochered-s18: взятая без строки окна в ХОД ≥ 60 мин → окну «пометь ждёт или сдай»; очередь только на чтение
     for r in vb_rows:
         print(f'взятая без работы: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
     print(modul_vzyatoj().schetchik(vb_rows))

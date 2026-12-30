@@ -49,10 +49,10 @@ class Otpravka:
         return self.rc
 
 
-def krug(c, stroki=None, hod=HOD_PUSTO, teper=T0 + 61 * 60, sost=None, zapusk=None, suho=False, ved=VED):
+def krug(c, stroki=None, hod=HOD_PUSTO, teper=T0 + 61 * 60, sost=None, zapusk=None, suho=False, ved=VED, propusk=()):
     sost = {} if sost is None else sost
     zapusk = Otpravka() if zapusk is None else zapusk
-    rows = VB.vzyata_bez_raboty(stroki if stroki is not None else [okno_s()], ved, hod, teper, Q, c, sost, zapusk=zapusk, suho=suho)
+    rows = VB.vzyata_bez_raboty(stroki if stroki is not None else [okno_s()], ved, hod, teper, Q, c, sost, zapusk=zapusk, suho=suho, propusk=propusk)
     return rows, sost, zapusk
 
 
@@ -173,6 +173,49 @@ def test_okno_vedushchij_i_zanyatoe_okno_i_okno_ne_na_paneli_tishina_no_v_schetc
     assert VB.schetchik(rows).startswith('взятых без работы 60+ мин: 3 (')
 
 
+def test_mashina_v_propusk_ne_pishem_no_para_v_schetchike(mir):
+    c = Q.otkryt()
+    vzyata(c, 'Z500', okno='a1')
+    vzyata(c, 'Z501', okno='c4')
+    stroki = [okno_s('a1', mashina='algor'), okno_s('c4', mashina='common')]
+    rows, sost, zap = krug(c, stroki=stroki, propusk={'algor'})
+    assert {r['z']: r['itog'] for r in rows} == {'Z500': 'машина в propusk — не пишу', 'Z501': 'написано окну'}
+    assert [v[0] for v in zap.vyzovy] == ['common'] and set(sost) == {'vbr c4 Z501'}
+    assert VB.schetchik(rows).startswith('взятых без работы 60+ мин: 2 (')
+
+
+def test_propusk_poka_net_v_propuske_pishem_posle_snyatiya_propuska(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    rows, sost, zap = krug(c, propusk={'algor'})
+    assert zap.vyzovy == [] and sost == {}      # не писали и отметку не ставили
+    rows, sost, zap = krug(c, sost=sost, propusk=())
+    assert [r['itog'] for r in rows] == ['написано окну']
+
+
+def test_obertka_peredaet_propusk(mir, monkeypatch):
+    c = Q.otkryt()
+    vzyata(c)
+    c.close()
+    monkeypatch.setattr(Q, 'dostupna', lambda: True)
+    zap = Otpravka()
+    rows, osh = VB.vzyata_obhoda([okno_s()], VED, HOD_PUSTO, zap, {}, T0 + 61 * 60, propusk={'algor'})
+    assert osh is None and [r['itog'] for r in rows] == ['машина в propusk — не пишу'] and zap.vyzovy == []
+
+
+@pytest.mark.parametrize('stroka, ozhidaem', [
+    ('[08:20] a5 → шаг Z500: делаю\n', True),      # окна a5w1/a5w2 пишут как «a5»
+    ('[08:20] a5w1 → шаг Z500: делаю\n', True),
+    ('[08:20] a50 → шаг Z500\n', False),      # другое окно
+    ('[08:20] a5w2 → шаг Z500\n', False),      # соседнее окно a5w2 — не a5w1 и не «a5»
+])
+def test_okno_s_suffiksom_pishet_bez_suffiksa(mir, stroka, ozhidaem):
+    c = Q.otkryt()
+    vzyata(c, okno='a5w1')
+    rows, sost, zap = krug(c, stroki=[okno_s('a5w1')], hod=stroka)
+    assert (rows == []) is ozhidaem
+
+
 def test_zanyatoe_okno_ne_sbrasyvaet_otmetku_pary(mir):
     c = Q.otkryt()
     vzyata(c)
@@ -265,8 +308,8 @@ def test_main_vyzyvaet_modul_v_zhivom_kruge_i_v_suho():
     import inspect
     src = inspect.getsource(O.main)
     assert src.count('modul_vzyatoj().vzyata_obhoda(') == 2
-    assert src.count('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper)') == 1
-    assert src.count('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True)') == 1
+    assert src.count('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper, propusk=propusk)') == 1
+    assert src.count('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True, propusk=propuskaemye_mashiny())') == 1
     assert src.count('modul_vzyatoj().schetchik(vb_rows)') == 2
     assert src.count("ОШИБКА {vb_oshibka} — обход продолжается") == 1
     assert src.index('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None') < src.index('modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk')
