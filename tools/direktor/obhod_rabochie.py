@@ -1519,6 +1519,19 @@ def pustaya_ochered_obhoda(zapusk, zapusk_vyvod, ved, sost, teper, suho=False):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+def modul_svodki():
+    import svodka_prostoev
+    return svodka_prostoev
+
+
+def svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=(), suho=False):
+    """Z180-f3-svodka-prostoev: тонкая обёртка (модуль грузится лениво; любой сбой — строка ошибки, обход идёт). → (результат | None, ошибка | None)."""
+    try:
+        return modul_svodki().svodka_prostoev_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho)
+    except Exception as e:      # noqa: BLE001
+        return None, f'{type(e).__name__}: {e}'[:200]
+
+
 def modul_sbornoj():
     """Z180-f3-avtosbornaya: сигнал заливки — отдельный модуль signal_sbornoj.py (он сам импортирует этот файл, поэтому — лениво)."""
     import signal_sbornoj
@@ -1779,6 +1792,14 @@ def main(argv=None):
             print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
         bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')})
         print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
+        sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propuskaemye_mashiny(), suho=True)      # Z180-f3-svodka-prostoev: проба, состояние не пишется
+        if sp_osh:
+            print(f'простои (сухо): ОШИБКА {sp_osh}')
+        elif sp_res:
+            print('простои (сухо): окна сейчас —' + (' нет простаивающих' if not sp_res['okna'] else ''))
+            for ln in modul_svodki().pechat_okon(sp_res['okna']):
+                print(ln)
+            print('простои (сухо): строка в ХОД была бы: ' + sp_res['stroka'])
         gc = git_config_strazh(zapusk_vyvod)
         print(gc[1] if gc else 'общий git config pakardev: чисто')
         return 0
@@ -1828,6 +1849,13 @@ def main(argv=None):
             dir_itogi += pisat_direktoru([(f'vyd-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
     if vyd_oshibka:
         print(f'выдача: ОШИБКА {vyd_oshibka} — обход продолжается без выдачи')
+    sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk)      # Z180-f3-svodka-prostoev: замер простоев; строка в ХОД — раз в час, без пинков
+    if sp_res and sp_res['zapisano']:
+        print('простои: строка за час записана в ХОД')
+    if sp_res and sp_res['oshibka']:
+        print(f'простои: {sp_res["oshibka"]}')
+    if sp_osh:
+        print(f'простои: ОШИБКА {sp_osh} — обход продолжается')
     zd_rows, zd_oshibka = z_dvazhdy_obhoda(hod_tekst, ved, hod, teper)
     for kl, tx in zd_rows:
         print(f'номер Z: {tx}')
