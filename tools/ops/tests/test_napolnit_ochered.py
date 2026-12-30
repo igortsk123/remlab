@@ -24,6 +24,7 @@ def vremennoe(tmp_path, monkeypatch):
     monkeypatch.setattr(N, 'BANK', str(bank))
     monkeypatch.setattr(N, 'PROEKT', str(tmp_path / 'proekt'))
     monkeypatch.setattr(N, 'HOD', str(tmp_path / 'hod.txt'))
+    monkeypatch.setattr(N, 'STATE', str(tmp_path / 'sost' / 'napolnenie.json'))      # --zapisat ведёт и контроль — состояние только во временную папку
     return tmp_path
 
 
@@ -178,7 +179,7 @@ def test_chitalka_dorog_bez_svoej_z_otsechena(vremennoe):
 # ───────── запись ─────────
 def podmena(monkeypatch, vremennoe, kands, hod=''):
     (vremennoe / 'hod.txt').write_text(hod, encoding='utf-8')
-    monkeypatch.setattr(N, 'vse_kandidaty', lambda reestr=None: (kands, {}, []))
+    monkeypatch.setattr(N, 'vse_kandidaty', lambda reestr=None, stat=None: (kands, {}, []))
     monkeypatch.setattr(N, 'chitat_paneli', lambda teper=None, ssh_run=None: (set(), ''))     # тесты не ходят по ssh на router
 
 

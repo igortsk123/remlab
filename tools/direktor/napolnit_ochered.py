@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import subprocess
+import time
 import sys
 from zoneinfo import ZoneInfo
 
@@ -284,39 +285,121 @@ def kand_dorogi(spec=None):
 
 RE_PRINYAT = re.compile(r'(?i)принят\w*\s+директор\w*|директор\w*\s+принял\w*|код\s+разрешён|код\s+разрешен|разрешён\w*\s+(?:на\s+)?код|разрешен\w*\s+(?:на\s+)?код')
 VOROTA_PLAN = 'план не принят директором (нет пометки «принят директором»/«код разрешён» в плане или реестре)'
+PREF_NE_GOTOV = 'пункт не готов: нет '
+STATE = os.path.expanduser('~/.local/state/remlab/napolnenie.json')      # состояние контроля (Z180-f3); в crontab router ничего не пишем
+PLANY_TSV = LOGS + '/napolnenie-plany.tsv'                               # планы ведущих сверх PLANY: «Z0<TAB>путь от remlab-logs<TAB>направление (можно пусто — из реестра)»
+PUSTO_VED_MIN, PUSTO_DIR_MIN, POVTOR_MIN, SUTKI = 10, 20, 30, 86400
+RE_GOTOV_TXT = re.compile(r'(?i)готов\s+к\s+работе')
+RE_GOTOV_YACH = re.compile(r'(?i)готов')
+RE_PRIOR = re.compile(r'(?i)(?<![\w])п\s*([1-9])(?![\w])')
+RE_STATUS = re.compile(r'(?im)^\s*(?:status|статус)\s*:\s*[`"]?([^\s`"]+)')
+RE_DEP = re.compile(r'(?i)\b(?:Z\d+[\w-]*|s\d+[а-яa-z]?)\b')
+NET_YACH = frozenset({'', '—', '-', '–', 'нет', 'без'})
+# обязательные поля «готового» пункта (Astra high 30.12): одной отметки «готов» мало. (поле, как назвать в сообщении ведущему, метка в строке плана без столбца)
+POLYA = (('rezultat', 'результат', re.compile(r'(?i)результат\w*\s*[:—-]')), ('kriterij', 'критерий приёмки', re.compile(r'(?i)(?:критери\w*|проверк\w*)(?:\s+приём\w*)?\s*[:—-]')),
+         ('zavisit', 'зависимости', re.compile(r'(?i)зависим\w*\s*[:—-]')), ('fajly', 'область правок (файлы)', re.compile(r'(?i)(?:файл\w*|област\w*(?:\s+правок)?)\s*[:—-]')))
+
+
+def plan_utverzhden(tekst, prinyat_reestr=False):
+    """План утверждён: пометка директора (в плане или реестре) ИЛИ статус в шапке не draft/черновик. Нет ни того ни другого — не утверждён."""
+    if prinyat_reestr or RE_PRINYAT.search(tekst):
+        return True
+    m = RE_STATUS.search(tekst)
+    return bool(m) and m.group(1).lower() not in ('draft', 'черновик')
+
+
+def _kolonki(ln):
+    """Строка-шапка → {поле: индекс столбца}: gotov, rezultat, zavisit, fajly, prov («Проверка»/«Критерий»)."""
+    d = {}
+    for i, nm in enumerate(x.strip().lower() for x in ln.strip().strip('|').split('|')):
+        for pole, pref in (('prov', 'проверка'), ('prov', 'критерий'), ('gotov', 'готов'), ('rezultat', 'результат'), ('zavisit', 'зависим'), ('zavisit', 'зависит'), ('fajly', 'файл'), ('fajly', 'област')):
+            if nm.startswith(pref) and pole not in d:
+                d[pole] = i
+    return d
+
+
+def _yach(c, kol, pole):
+    i = kol.get(pole)
+    return re.sub(r'[`*]', '', c[i]).strip() if i is not None and i < len(c) else ''
 
 
 def kand_plan(z0, put, napr, prinyat_reestr=False):
-    """План Z0 (`plan.md`): строки таблицы «| № | Шаг | Проверка | Оценка |» → `Z0-s<№>`; приоритет первых двух шагов выше.
-    ВОРОТА (правило владельца «план или код», r14 ❗1): шаг чужого плана берётся, только если в плане или в строке реестра есть пометка «принят директором»/«код разрешён»."""
+    """Кандидаты плана Z0 (см. `plan_stroki`)."""
+    return plan_stroki(z0, put, napr, prinyat_reestr)[0]
+
+
+def plan_stroki(z0, put, napr, prinyat_reestr=False):
+    """План Z0 (`plan.md`): строки таблицы «| № | Шаг | Проверка | Оценка |[ Готов | Результат | Зависит | Файлы]» → `Z0-s<№>`.
+    Без отметки — прежний путь: все шаги, приоритет первых двух выше, ВОРОТА (правило владельца «план или код», r14 ❗1): в плане или в строке реестра пометка «принят директором»/«код разрешён».
+    С отметкой ведущего («готов» в столбце «Готов» или слова «готов к работе» в строке) — путь «готов к работе» (Z180-f3, TG 1088):
+      план утверждён (пометка директора или status не draft); есть результат, критерий приёмки, зависимости («—»/«нет» = нет), область правок (файлы);
+      приоритет `п1`..`п9` в столбце «Готов» (по умолчанию 4); зависимость `s1`/`Z0-s1`/`Z152` ждёт, пока та задача не принята в очереди.
+      Не хватает поля — кандидат с `netu`: в очередь не идёт, ведущему «пункт не готов: нет …».
+    В плане со столбцом «Готов» шаги без отметки не берутся вовсе. → (кандидаты, {'vsego', 'pomecheno', 'nepomecheno'})."""
     res = []
+    st = {'vsego': 0, 'pomecheno': 0, 'nepomecheno': 0}
     p = os.path.join(LOGS, put)
     try:
         tekst = open(p, encoding='utf-8').read()
     except OSError:
-        return res
+        return res, st
     vorota = '' if (prinyat_reestr or RE_PRINYAT.search(tekst)) else VOROTA_PLAN
-    v_tabl = False
-    k = 0
+    utv = plan_utverzhden(tekst, prinyat_reestr)
+    v_tabl, kol, k = False, {}, 0
     for ln in tekst.splitlines():
         if re.match(r'\|\s*№\s*\|\s*Шаг', ln):
-            v_tabl = True
+            v_tabl, kol = True, _kolonki(ln)
             continue
         if v_tabl and ln.startswith('|---'):
             continue
         if v_tabl and ln.startswith('|'):
             c = [x.strip() for x in ln.strip().strip('|').split('|')]
-            if len(c) >= 2 and re.fullmatch(r'\d+[а-яa-z]?', c[0]):
-                sut = re.sub(r'[`*]', '', c[1])
-                prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
-                res.append({'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
-                            'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
-                            # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
-                            'tekst_otbora': sut + (' макет владельцу' if re.search(r'(?i)макет\w*\s+согласован', prov) else '')})
-                k += 1
+            if not (len(c) >= 2 and re.fullmatch(r'\d+[а-яa-z]?', c[0])):
+                continue
+            st['vsego'] += 1
+            sut = re.sub(r'[`*]', '', c[1])
+            prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
+            yach_g = _yach(c, kol, 'gotov')
+            pomech = bool(RE_GOTOV_YACH.search(yach_g)) or bool(RE_GOTOV_TXT.search(ln))
+            kand = {'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
+                    'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
+                    # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
+                    'tekst_otbora': sut + (' макет владельцу' if re.search(r'(?i)макет\w*\s+согласован', prov) else '')}
+            k += 1
+            if 'gotov' in kol and not pomech:
+                st['nepomecheno'] += 1
+                continue
+            if pomech:
+                st['pomecheno'] += 1
+                kand.update(_gotov_pole(z0, c, kol, ln, yach_g, utv, prov))
+            res.append(kand)
         elif v_tabl:
             v_tabl = False
-    return res
+    return res, st
+
+
+def _gotov_pole(z0, c, kol, ln, yach_g, utv, prov):
+    """Поля помеченного «готов» пункта: prior, vorota (план не утверждён), netu — каких обязательных полей нет, zavisit — от каких Z ждёт, gotov=True."""
+    m = RE_PRIOR.search(yach_g or '') or RE_PRIOR.search(ln)
+    d = {'prior': int(m.group(1)) if m else 4, 'gotov': True,
+         'vorota': '' if utv else 'отметка «готов» в плане, который не утверждён (status draft/нет, пометки директора нет)'}
+    netu, dep = [], []
+    for pole, imya, rx in POLYA:
+        v = _yach(c, kol, pole) if pole in kol else ''
+        if pole == 'kriterij' and not v:
+            v = prov.strip() if prov.strip() not in NET_YACH else ''
+        vstroke = not v and bool(rx.search(ln))
+        if pole == 'zavisit':
+            if vstroke or v.lower() in NET_YACH - {''}:           # «—»/«нет» в ячейке — зависимостей нет (пустая ячейка — поле не заполнено)
+                continue
+            dep = sorted({(x if x[0] in 'Zz' else f'{z0}-{x.lower()}') for x in RE_DEP.findall(v)}) if v else []
+            if not dep:
+                netu.append(imya)
+            continue
+        if not vstroke and v.lower() in NET_YACH:
+            netu.append(imya)
+    d['netu'], d['zavisit'] = netu, dep
+    return d
 
 
 def kand_plan_zadach(put=None):
@@ -359,10 +442,9 @@ def stroka(k, brief):
 STAROST_SUT = 3     # реестр zadachi.tsv давно не обновлялся: задача, чей бриф не менялся дольше этого, считается неподтверждённой
 
 
-def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset(), snyatye=frozenset()):
+def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset(), snyatye=frozenset(), prinyatye=frozenset()):
     """→ (polozhit [kand + 'tekst'], otsecheno [(z, источник, причина)]). Порядок причин: закрыта → взята окном (ХОД) → у окна на панели → закрыта в ХОД → направление → ворота плана → нет брифа → устарел бриф → требует владельца → длина → дубль → лимит."""
     pol, ots, schet = [], [], {}
-    import time
     teper_ts = time.time() if teper_ts is None else teper_ts
     vid = set()
     for k in kand:
@@ -386,6 +468,10 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
             continue
         elif k.get('vorota'):
             ots.append((z, ist, k['vorota']))
+        elif k.get('netu'):
+            ots.append((z, ist, PREF_NE_GOTOV + ', '.join(k['netu'])))
+        elif [d for d in k.get('zavisit', ()) if d not in prinyatye]:
+            ots.append((z, ist, 'ждёт зависимость: ' + ', '.join(d for d in k['zavisit'] if d not in prinyatye) + ' (не принята)'))
         else:
             brief = najti_brief(k['brief_raw'])
             if not brief:
@@ -411,15 +497,33 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
     return pol, ots
 
 
-def vse_kandidaty(reestr=None):
+def plany(tsv=None):
+    """Планы для наполнения: PLANY + строки `napolnenie-plany.tsv` (Z0, путь, направление). Битая/нет строка — пропуск. → [(z0, путь, напр|'')]."""
+    res = [(z0, put, '') for z0, put in PLANY]
+    try:
+        with open(tsv or PLANY_TSV, encoding='utf-8') as f:
+            for ln in f:
+                p = [x.strip() for x in ln.rstrip('\n').split('\t')]
+                if len(p) >= 2 and RE_Z.fullmatch(p[0]) and p[1] and not p[0].startswith('#') and all(p[0] != r[0] for r in res):
+                    res.append((p[0], p[1], p[2] if len(p) > 2 and p[2].isdigit() else ''))
+    except OSError:
+        pass
+    return res
+
+
+def vse_kandidaty(reestr=None, stat=None):
+    """→ (кандидаты, {Z0: направление из реестра}, дороги без Z). `stat` (словарь) — заполняем {z0: {napr, vsego, pomecheno, nepomecheno}} по планам."""
     reestr = chitat_reestr() if reestr is None else reestr
     kand = kand_reestr(reestr)
     nr = napr_iz_reestra(reestr)
     dor, bez_z = kand_dorogi()
     kand += dor
-    for z0, put in PLANY:
+    for z0, put, nap in plany():
         pr = any(p[0] == z0 and RE_PRINYAT.search(' '.join(p[2:5])) for p in reestr if len(p) > 4)
-        kand += kand_plan(z0, put, nr.get(z0, ''), prinyat_reestr=pr)
+        ks, st = plan_stroki(z0, put, nap or nr.get(z0, ''), prinyat_reestr=pr)
+        kand += ks
+        if stat is not None:
+            stat[z0] = dict(st, napr=nap or nr.get(z0, ''))
     kand += kand_plan_zadach()
     return kand, nr, bez_z
 
@@ -458,6 +562,111 @@ def zhivye_z(ssh_run=None):
 def snyatye_z(ssh_run=None):
     """Множество снятых Z (sost=snyata); None — очередь недоступна."""
     return _z_ochered(ssh_run, snyatye_tolko=True)
+
+
+def stroki_ocheredi(ssh_run=None):
+    """Все строки очереди (без снятых) как список словарей; None — очередь недоступна."""
+    try:
+        if Q.dostupna():
+            return Q.spisok(Q.otkryt())
+        rc, out = (ssh_run or ssh)(['spisok', '--json'])
+        return json.loads(out) if rc == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def prinyatye_z(stroki):
+    """Z, принятые в очереди (sost=prinyata): от них зависят «ждущие» пункты плана."""
+    return frozenset(r['z'] for r in (stroki or ()) if r.get('sost') == 'prinyata')
+
+
+def gotovye_po_napr(stroki):
+    """{напр: сколько ГОТОВЫХ к выдаче (gotova+vozvrashchena)} по всем 7 направлениям."""
+    res = {n: 0 for n in Q.NAPR}
+    for r in stroki or ():
+        if r.get('sost') in ('gotova', 'vozvrashchena') and r.get('napr') in res:
+            res[r['napr']] += 1
+    return res
+
+
+def chitat_sostoyanie(put=None):
+    try:
+        with open(put or STATE, encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pisat_sostoyanie(sost, put=None):
+    put = put or STATE
+    os.makedirs(os.path.dirname(put), exist_ok=True)
+    tmp = put + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(sost, f, ensure_ascii=False, sort_keys=True)
+    os.replace(tmp, put)
+
+
+def ne_gotovy(kand, nr=None):
+    """Помеченные «готов», но без обязательных полей: [(z, напр, 'результат, файлы')] — ведущему «пункт не готов: нет …». Закрытые и без направления не берём."""
+    res = []
+    for k in kand:
+        nap = k.get('napr') or (nr or {}).get(k['z'].split('-')[0]) or ''
+        if k.get('gotov') and k.get('netu') and not k.get('zakryta') and nap.isdigit() and int(nap) in Q.NAPR:
+            res.append((k['z'], int(nap), ', '.join(k['netu'])))
+    return res
+
+
+def plany_itogi(stat, kand, zhiv):
+    """{z0: dict(stat, ischerpan)}: план исчерпан, когда в нём есть шаги, нет шагов без отметки (в плане со столбцом «Готов»), и каждый шаг уже в очереди (любое состояние) или закрыт."""
+    res = {}
+    for z0, st in (stat or {}).items():
+        ist = f'plan {z0}'
+        sh = [k for k in kand if k['istochnik'] == ist]
+        res[z0] = dict(st, ischerpan=bool(st.get('vsego')) and not st.get('nepomecheno') and zhiv is not None and len(sh) == st['vsego'] and all(k['zakryta'] or k['z'] in zhiv for k in sh))
+    return res
+
+
+def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False):
+    """Контроль наполнения (Z180-f3, TG 1088). Кодом, без модели. → [{'kuda': 'vedushchij'|'direktor'|'info', 'napr', 'kl', 'tekst'}]; `sost` — словарь состояния (napolnenie.json).
+    ne_legli — {напр: [Z]} готовые пункты, которые прошли все ворота, но в очередь не легли; v_ocheredi — {напр: готовых в очереди}; svobodnye — {напр: свободных окон} (None — неизвестно = свободны).
+    Очередь направления пуста + есть невзятые готовые пункты + есть свободное окно: ≥10 мин — ведущему, ≥20 мин — директору (не чаще раза в 30 мин). Условие пропало — счёт сбрасывается.
+    «пункт не готов: нет …» — ведущему раз в сутки на пункт и набор полей. План исчерпан (все шаги в очереди/закрыты, не помеченных нет) — одна строка «план исчерпан» раз в сутки, БЕЗ тревоги.
+    Не помечено ни одного готового, очередь направления пуста — ведущему «пункты плана не помечены готовыми» раз в сутки. suho — состояние не меняем."""
+    s = sost if not suho else json.loads(json.dumps(sost))
+    out = []
+
+    def raz(kl, interval):
+        if kl in s and teper - float(s.get(kl) or 0) < interval:
+            return False
+        s[kl] = teper
+        return True
+
+    for n in Q.NAPR:
+        kp = f'pusto:{n}'
+        zs = (ne_legli or {}).get(n) or []
+        sv = (svobodnye or {}).get(n, 1) if isinstance(svobodnye, dict) else 1
+        if (v_ocheredi or {}).get(n, 0) == 0 and zs and sv:
+            t0 = float(s.setdefault(kp, teper))
+            vozr = int((teper - t0) // 60)
+            spis = ', '.join(zs[:4]) + (f' и ещё {len(zs) - 4}' if len(zs) > 4 else '')
+            if vozr >= PUSTO_DIR_MIN and raz(f'dir:{n}', POVTOR_MIN * 60):
+                out.append({'kuda': 'direktor', 'napr': n, 'kl': f'dir:{n}', 'tekst': f'❗ очередь направления {n} пуста уже {vozr} мин при готовых пунктах плана и свободном окне: {spis} не легли в очередь — наполнитель не отработал'})
+            if vozr >= PUSTO_VED_MIN and raz(f'ved:{n}', POVTOR_MIN * 60):
+                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'ved:{n}', 'tekst': f'очередь направления {n} пуста {vozr} мин, готовые пункты не легли: {spis} — проверь отметку «готов» и поля пункта'})
+        else:
+            s.pop(kp, None)
+    for z, n, netu in ne_gotovy_ or ():
+        if raz(f'ng:{z}:{netu}', SUTKI):
+            out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'ng:{z}', 'tekst': f'{z}: {PREF_NE_GOTOV}{netu} — пункт помечен «готов», в очередь не кладу'})
+    for z0, d in sorted((plany_itog or {}).items()):
+        n = int(d['napr']) if str(d.get('napr', '')).isdigit() else 0
+        if d.get('ischerpan'):
+            if raz(f'isch:{z0}', SUTKI):
+                out.append({'kuda': 'info', 'napr': n, 'kl': f'isch:{z0}', 'tekst': f'план {z0} исчерпан'})
+        elif d.get('nepomecheno') and not d.get('pomecheno') and n and (v_ocheredi or {}).get(n, 0) == 0 and raz(f'np:{z0}', SUTKI):
+            out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'np:{z0}', 'tekst': f'очередь направления {n} пуста, а в плане {z0} нет пунктов, помеченных «готов» ({d["nepomecheno"]} без отметки) — пометь готовые'})
+    return out
 
 
 def zapisat(pol, kto='c7', ssh_run=None):
@@ -507,7 +716,8 @@ def main(argv=None):
     except ValueError:
         print('неверные параметры: --napr 1..7, --po число')
         return 2
-    kand, nr, bez_z = vse_kandidaty()
+    stat = {}
+    kand, nr, bez_z = vse_kandidaty(stat=stat)
     try:
         hod = open(HOD, encoding='utf-8', errors='replace').read()
     except OSError:
@@ -518,7 +728,9 @@ def main(argv=None):
     snyat = snyatye_z() if zhiv is not None else None
     if zhiv is not None and snyat is None:
         zhiv = None                                   # снятые не прочитались — дубли проверены не полностью: как «очередь недоступна»
-    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset())
+    stroki = stroki_ocheredi()
+    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset(), prinyatye=prinyatye_z(stroki))
+    kontrol_nuzhen = '--kontrol' in a or '--zapisat' in a
     if '--json' in a:
         print(json.dumps({'polozhit': pol, 'otsecheno': ots, 'paneli_dyra': dyra}, ensure_ascii=False))
     else:
@@ -527,14 +739,47 @@ def main(argv=None):
         if dyra:
             print(f'❗ панели окон не учтены ({dyra}) — «кто сейчас ведёт» только по ХОД за 6 ч')
         print(tablica(pol, ots, bez_z))
+    ok, bad, rc = [], [], 0
     if '--zapisat' in a:
         if zhiv is None:
             print('❗ --zapisat отказ: без списка очереди дубли не проверить')
             return 6
         ok, bad = zapisat(pol, kto=kto)
         print(f'ЗАПИСАНО: {len(ok)} ({", ".join(ok) or "—"})' + (f' · ОШИБКИ: {bad}' if bad else ''))
-        return 4 if bad else 0
-    return 0
+        rc = 4 if bad else 0
+    if kontrol_nuzhen:
+        if stroki is None or zhiv is None:
+            print('КОНТРОЛЬ: очередь недоступна — не считаю')
+            return rc
+        gotovo = gotovye_po_napr(stroki)
+        for k in pol:
+            if k['z'] in ok:
+                gotovo[int(k['napr'])] += 1
+        ne_legli = {}
+        for k in pol:
+            if k['z'] not in ok:
+                ne_legli.setdefault(int(k['napr']), []).append(k['z'])
+        svob = None
+        sv = Q._arg(a, '--svobodnye')
+        if sv:
+            try:
+                svob = {int(x.split(':')[0]): int(x.split(':')[1]) for x in sv.split(',')}
+            except (ValueError, IndexError):
+                print('неверные параметры: --svobodnye напр:число,…')
+                return 2
+        sost = chitat_sostoyanie()
+        suho = '--suho' in a
+        dei = kontrol(sost, time.time(), ne_legli, gotovo, svob, ne_gotovy(kand, nr), plany_itogi(stat, kand, zhiv), suho=suho)
+        if not suho:
+            try:
+                pisat_sostoyanie(sost)
+            except OSError as e:
+                print(f'❗ состояние контроля не записано: {e}')
+        for d in dei:
+            print(f'КОНТРОЛЬ → {d["kuda"]} · напр {d["napr"] or "—"} · {d["tekst"]}')
+        if not dei:
+            print('КОНТРОЛЬ: тревог нет')
+    return rc
 
 
 if __name__ == '__main__':
