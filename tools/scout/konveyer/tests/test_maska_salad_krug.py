@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import types
 
@@ -28,11 +29,25 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _pravila_tmp(tmp_path, **kw):
+    """Правила-подмена в tmp: stop-файл и счётчик — там же, где у `_pr`; `maska()` и `stop_postavit(pravila())` читают именно их."""
+    put = tmp_path / 'r_umolch.json'
+    put.write_text(json.dumps(dict({'stop_file': str(tmp_path / 'stop'), 'schetchik_file': str(tmp_path / 'sch.json')}, **kw)), encoding='utf-8')
+    return str(put)
+
+
 @pytest.fixture(autouse=True)
-def _chisto(monkeypatch):
+def _chisto(monkeypatch, tmp_path):
+    """Z1658 (замечание приёмки Z1649): тест не видит НАСТОЯЩИХ правил и stop-файла (`~/scout-scenes/maska-salad.stop`) — пока тот стоял, `MS.maska()` без своих правил
+    читала `rules/maska-salad.json` с путём в `~`, и 2 теста из 6 краснели. Теперь правила по умолчанию — tmp-файл (`MASKA_SALAD_RULES`), а `~` — пустая папка в tmp (HOME):
+    даже путь с `~`, не попавший в подмену, ведёт в tmp. Тест, ставящий свои правила, перекрывает `MASKA_SALAD_RULES` сам."""
     MS.MASKI.clear()
     monkeypatch.delenv('MASKA_SALAD', raising=False)
     monkeypatch.delenv('MASKA_SALAD_APPLY', raising=False)
+    dom = tmp_path / 'dom'
+    dom.mkdir()
+    monkeypatch.setenv('HOME', str(dom))
+    monkeypatch.setenv('MASKA_SALAD_RULES', _pravila_tmp(tmp_path))
     yield
     MS.MASKI.clear()
 
@@ -217,3 +232,21 @@ def test_krug_cherez_cutout_sync(monkeypatch, tmp_path):
         CS.mask_salad(raws[0])
     assert CS._salad_paket(jobs) == []                                                         # и новый пакет не запускается
     ms.MASKI.clear()
+
+
+def test_nastoyashchij_stop_fajl_testam_ne_vidno(tmp_path):
+    """Z1658, доказательство герметичности: в подставном HOME лежит НАСТОЯЩИЙ по виду stop-файл `~/scout-scenes/maska-salad.stop` (в настоящую папку не пишем).
+    (1) контроль: без подмены правил он виден (`stop_est(pravila())`) — иначе доказывать нечего; (2) остальные тесты файла в этом HOME зелёные: фикстура `_chisto` его скрывает.
+    Мутант «убрать подмену» (нет `MASKA_SALAD_RULES`/HOME в `_chisto`) → шаг (2) красный."""
+    dom = tmp_path / 'nastoyashchij_dom'
+    (dom / 'scout-scenes').mkdir(parents=True)
+    (dom / 'scout-scenes' / 'maska-salad.stop').write_text('stop', encoding='utf-8')
+    env = {k: v for k, v in os.environ.items() if k not in ('MASKA_SALAD_RULES', 'MASKA_SALAD', 'MASKA_SALAD_APPLY')}
+    env['HOME'] = str(dom)
+    koren = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..'))
+    kontrol = subprocess.run([sys.executable, '-B', '-c', 'from tools.scout.konveyer import maska_salad as MS; print(MS.stop_est(MS.pravila()))'],
+                             env=env, cwd=koren, capture_output=True, text=True, timeout=120)
+    assert kontrol.stdout.strip() == 'True', kontrol.stdout + kontrol.stderr         # без подмены настоящий stop-файл виден
+    r = subprocess.run([sys.executable, '-B', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', os.path.abspath(__file__), '-k', 'not nastoyashchij'],
+                       env=env, cwd=koren, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, (r.stdout + r.stderr)[-1500:]
