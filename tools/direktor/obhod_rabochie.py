@@ -929,6 +929,7 @@ def pomehi_stroki(stroki, du, kopii):
 
 
 BEZ_VYDACHI_MIN = 15        # окно стоит дольше 15 мин и ведущий не написал «ВЫДАЧА» про него в ХОД — директору (владелец TG 928, директор 30.12 07:18)
+MERA_DIR_RAZ_MIN = 30        # Z180-ochered-s9: ❗ про меру «система работает» — не чаще раза в 30 мин
 BEZ_VYDACHI_RAZ_MIN = 15    # одна строка-список на круг, повтор того же ключа — не чаще раза в 15 мин
 HOD_VREMYA = re.compile(r'^\[?(?:(?:[A-Z][a-z]{2}\s+)?\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})\]?')      # «[06:52] …», «06:52 …», «Wed 30.12 05:00 …»
 
@@ -2298,6 +2299,10 @@ def main(argv=None):
             print('простои (сухо): строка в ХОД была бы: ' + sp_res['stroka'])
             pz = sp_res.get('pokazatel') or {}
             print('показатель (сухо): ' + (pz.get('oshibka') or pz.get('stroka') or 'нет данных'))
+            if (sp_res.get('mera') or {}).get('stroka'):
+                print('мера (сухо): ' + sp_res['mera']['stroka'])
+            if (sp_res.get('mera') or {}).get('dir'):
+                print('мера (сухо): директору было бы: ' + sp_res['mera']['dir'])
         gc = git_config_strazh(zapusk_vyvod)
         print(gc[1] if gc else 'общий git config pakardev: чисто')
         try:
@@ -2414,6 +2419,13 @@ def main(argv=None):
             print('показатель: суточная строка записана в ХОД')
         if sp_res['pokazatel']['oshibka']:
             print(f'показатель: {sp_res["pokazatel"]["oshibka"]}')
+    mp_res = (sp_res or {}).get('mera') or {}      # Z180-ochered-s9: мера «система работает» — строка в сводку обхода; ≥3 два обхода подряд или ≥6 сразу — ❗ директору
+    if mp_res.get('stroka'):
+        print(mp_res['stroka'])
+    if mp_res.get('oshibka'):
+        print(f'мера «система работает»: ОШИБКА {mp_res["oshibka"]} — обход продолжается')
+    if mp_res.get('dir'):
+        dir_itogi += pisat_direktoru([('dir mera-prostoev', mp_res['dir'])], zapusk, sost, teper, raz_min=MERA_DIR_RAZ_MIN)
     if sp_osh:
         print(f'простои: ОШИБКА {sp_osh} — обход продолжается')
     zd_rows, zd_oshibka = z_dvazhdy_obhoda(hod_tekst, ved, hod, teper)

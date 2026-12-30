@@ -242,7 +242,14 @@ def svodka_prostoev(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, prop
     zamer(sp, okna, teper)
     tablica = R.potrebnost(zadachi, konf)
     stroka = stroka_hod(sp, tablica, konf)
-    res = dict(stroka=stroka, okna=okna, zapisano=False, oshibka=None, sp=sp)
+    mera = None      # Z180-ochered-s9: мера «система работает» (mera_prostoev.py); сбой меры не ломает замер простоев
+    try:
+        import mera_prostoev as MP
+        mera = MP.izmerit(stroki, okna, ved, hod_tekst, teper, sost, propusk, suho)
+        stroka = stroka + ' ' + mera['stroka']
+    except Exception as e:      # noqa: BLE001
+        mera = dict(oshibka=f'{type(e).__name__}: {e}'[:160])
+    res = dict(stroka=stroka, okna=okna, zapisano=False, oshibka=None, sp=sp, mera=mera)
     res['pokazatel'] = pokazatel(sost, okna, sp, zapusk_vyvod, teper, suho=suho)      # Z180-f3-pokazatel: до почасовой записи — её исход показателю не мешает
     if suho or teper - sp['t0'] < SP_PECHAT_MIN * 60:
         return res
