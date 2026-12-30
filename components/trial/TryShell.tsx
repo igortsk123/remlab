@@ -5,6 +5,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { HtmlLang } from "@/components/trial/HtmlLang";
 import { LangSwitch } from "@/components/trial/LangSwitch";
 import l from "@/components/trial/landing.module.css";
 import { LANG_KEY, textOf, withLang, type TrialLang } from "@/lib/trial/i18n";
@@ -24,6 +25,7 @@ export function TryShell({ lang, explicit, path, children, fill, cabinet, signed
   const home = withLang("/try", lang);
   return (
     <div lang={textOf(lang).htmlLang} className={l.root}>
+      <HtmlLang lang={lang} />
       {explicit ? null : <script dangerouslySetInnerHTML={{ __html: savedLangJs(lang) }} />}
       <style>{HIDE_SITE_CHROME}</style>
       <header className={l.header}>
