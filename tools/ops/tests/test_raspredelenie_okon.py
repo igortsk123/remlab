@@ -144,11 +144,93 @@ def test_dobavka_prioriteta_2_rezhetsya_pervoj():
     assert r['tablica']['2']['nehvataet'] >= 1
 
 
-def test_dobavki_po_odnomu_oknu_na_zadachu_za_krug():
-    zs = [Z('P1', 1, 1, id_=1)] + [Z(f'a{i}', 1, id_=10 + i) for i in range(8)]
+def dva_napr(p1, p2):
+    """Направление 1: взято 2 (минимум закрыт) + приоритетная P1 (prioritet p1) + 3 обычных готовых; направление 2 — то же с P2 (prioritet p2). Нужны только добавки: +3/+2."""
+    zs = [Z('V11', 1, 5, 'vzyata', 'x1', 101), Z('V12', 1, 5, 'vzyata', 'x2', 102), Z('P1', 1, p1, id_=1)] + [Z(f'a{i}', 1, id_=10 + i) for i in range(3)]
+    zs += [Z('V21', 2, 5, 'vzyata', 'x3', 103), Z('V22', 2, 5, 'vzyata', 'x4', 104), Z('P2', 2, p2, id_=2)] + [Z(f'b{i}', 2, id_=20 + i) for i in range(3)]
+    return zs
+
+
+def po_napr(r):
+    sch = {}
+    for a in r['naznacheniya']:
+        sch[a['napr']] = sch.get(a['napr'], 0) + 1
+    return sch
+
+
+# чужой глаз c7 (Z180-f3-pul-okon): добавка приоритета выдаётся ПОЛНОСТЬЮ (+3/+2), а не одним окном; «не хватает» — только когда окна кончились
+
+def test_odna_prioritetnaya_pri_vosmi_oknah_pyat_naznachenij_prosby_net():
+    zs = [Z('P1', 3, 1, id_=1)] + [Z(f'a{i}', 3, id_=10 + i) for i in range(5)]      # направление 3: 6 готовых, одна приоритета 1
     r = raspr(zs, [okno(i) for i in range(1, 9)])
-    assert sum(1 for a in r['naznacheniya'] if a['raund'] == 2) == 1 and len(r['naznacheniya']) == 3
-    assert r['tablica']['1']['nehvataet'] == 2      # +3 положено, 1 дано в этот круг, остальные — в следующих
+    assert len(r['naznacheniya']) == 5 and sum(1 for a in r['naznacheniya'] if a['raund'] == 2) == 3 and r['prosba'] == []
+    assert r['tablica']['3']['nehvataet'] == 0 and len(r['svobodno_ostalos']) == 3
+
+
+def test_prioritet_2_dobavka_dva():
+    zs = [Z('P2', 3, 2, id_=1)] + [Z(f'a{i}', 3, id_=10 + i) for i in range(5)]
+    r = raspr(zs, [okno(i) for i in range(1, 9)])
+    assert len(r['naznacheniya']) == 4 and sum(1 for a in r['naznacheniya'] if a['raund'] == 2) == 2 and r['prosba'] == []
+
+
+def test_prosba_tolko_kogda_okna_konchilis_i_ravna_nedodannomu():
+    zs = [Z('P1', 3, 1, id_=1)] + [Z(f'a{i}', 3, id_=10 + i) for i in range(5)]      # положено 5, окон 3
+    r = raspr(zs, [okno(i) for i in range(1, 4)])
+    assert len(r['naznacheniya']) == 3 and r['prosba'] == [('3', 2)] and not r['svobodno_ostalos']
+
+
+def test_dve_prioritetnye_v_odnom_napravlenii_delyat_okna_po_srochnosti():
+    zs = [Z('PA', 4, 1, id_=1, t=1), Z('PB', 4, 1, id_=2, t=2)] + [Z(f'a{i}', 4, id_=10 + i) for i in range(6)]      # минимум 2 + 3 + 3 = 8 частей
+    r = raspr(zs, [okno(i) for i in range(1, 6)])      # окон 5: минимум 2 и три добавки; PA (срочнее по базовой Z) идёт первой в каждом проходе
+    assert len(r['naznacheniya']) == 5 and [a['raund'] for a in r['naznacheniya']] == [1, 1, 2, 2, 2] and r['prosba'] == [('4', 3)]
+    r = raspr(zs, [okno(i) for i in range(1, 12)])      # окон с запасом: потребность 8 закрыта полностью, просьбы нет
+    assert len(r['naznacheniya']) == 8 and r['prosba'] == []
+
+
+def test_prioritety_raznye_v_odnom_napravlenii_dobavki_skladyvayutsya_do_semi():
+    zs = [Z('PA', 4, 1, id_=1), Z('PB', 4, 2, id_=2)] + [Z(f'a{i}', 4, id_=10 + i) for i in range(6)]
+    r = raspr(zs, [okno(i) for i in range(1, 12)])
+    assert len(r['naznacheniya']) == 7 and r['prosba'] == []
+
+
+@pytest.mark.parametrize('okon,ozhid,prosba', [
+    (6, {'1': 3, '2': 2}, []),                       # окон хватает на обе добавки
+    (5, {'1': 3, '2': 2}, []),
+    (4, {'1': 3, '2': 1}, [('2', 1)]),               # сперва режется добавка приоритета 2 (по одному окну), приоритет 1 цел
+    (3, {'1': 3}, [('2', 2)]),                       # приоритета 2 нет вовсе, приоритет 1 цел
+    (2, {'1': 2}, [('1', 1), ('2', 2)]),             # теперь режется и приоритет 1
+    (0, {}, [('1', 3), ('2', 2)]),
+])
+def test_tri_okna_na_dva_napravleniya_snachala_rezhetsya_dobavka_prioriteta_2_potom_1(okon, ozhid, prosba):
+    r = raspr(dva_napr(1, 2), [okno(i) for i in range(1, okon + 1)])
+    assert po_napr(r) == ozhid and r['prosba'] == prosba
+
+
+def test_odinakovyj_prioritet_v_raznyh_napravleniyah_delyat_porovnu():
+    r = raspr(dva_napr(1, 1), [okno(i) for i in range(1, 5)])      # 4 окна: добавка 3 + 3 по одному за проход
+    assert po_napr(r) == {'1': 2, '2': 2} and r['prosba'] == [('1', 1), ('2', 1)]
+
+
+def test_prioritetnaya_zadacha_ne_beryot_bolshe_svoej_dobavki_chuzhomu_prioritetu_2_ostayutsya_okna():
+    # направление 1: A (приоритет 1, +3) и B (приоритет 2, +2) — вместе добавка 5; направление 2: D (приоритет 2, +2). Окон 5: A берёт свои 3, дальше B и D по очереди
+    zs = [Z('V11', 1, 5, 'vzyata', 'x1', 101), Z('V12', 1, 5, 'vzyata', 'x2', 102), Z('A', 1, 1, id_=1), Z('B', 1, 2, id_=2)] + [Z(f'a{i}', 1, id_=10 + i) for i in range(3)]
+    zs += [Z('V21', 2, 5, 'vzyata', 'x3', 103), Z('V22', 2, 5, 'vzyata', 'x4', 104), Z('D', 2, 2, id_=3)] + [Z(f'b{i}', 2, id_=20 + i) for i in range(3)]
+    r = raspr(zs, [okno(i) for i in range(1, 6)])
+    assert po_napr(r) == {'1': 4, '2': 1}
+
+
+def test_odinakovyj_prioritet_srochnee_po_imeni_bazovoj_zadachi():
+    zs = [Z('V1', 4, 5, 'vzyata', 'x1', 101), Z('V2', 4, 5, 'vzyata', 'x2', 102), Z('ZB', 4, 1, id_=1), Z('a', 4, id_=2)]
+    zs += [Z('V3', 5, 5, 'vzyata', 'x3', 103), Z('V4', 5, 5, 'vzyata', 'x4', 104), Z('ZA', 5, 1, id_=3), Z('b', 5, id_=4)]
+    r = raspr(zs, [okno(1)])      # одно окно, две равные приоритетные задачи: сперва ZA (раньше по имени)
+    assert po_napr(r) == {'5': 1}
+
+
+def test_dobavka_pri_svoyom_okne_napravleniya_i_obshchem_rezerve():
+    zs = [Z('P1', 3, 1, id_=1)] + [Z(f'a{i}', 3, id_=10 + i) for i in range(5)]
+    okna = [okno(1, n='3'), okno(2, n='3'), okno(3), okno(4), okno(5), okno(6, n='5')]      # два своих, три в общем резерве, одно чужое сверх нужды
+    r = raspr(zs, okna)
+    assert len(r['naznacheniya']) == 5 and r['prosba'] == []
 
 
 def test_chuzhoe_okno_poluchaet_zadachu_drugogo_napravleniya():
