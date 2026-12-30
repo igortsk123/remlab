@@ -168,7 +168,7 @@ export function SchetaView() {
             </div>
           </>
         )}
-        <p className="text-sm text-tertiary">«Оплачен» — планировки сразу в пакет партнёра, дата и № платёжки в журнале.</p>
+        <p className="text-sm text-tertiary">«Оплата пришла» — планировки сразу в пакет партнёра, дата и № платёжки в журнале.</p>
       </div>
       <IssueInvoiceDialog
         open={issue}

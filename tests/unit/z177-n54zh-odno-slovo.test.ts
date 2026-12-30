@@ -13,6 +13,11 @@ describe("Z177-n54ж: одно слово для действия «оплата
     expect(src).toContain(">Оплата пришла</Button>");
     expect(src).not.toMatch(/>Оплачен<\/Button>/);
   });
+  it("подсказка под списком счетов называет ту же кнопку (приёмка c5g 30.12: там оставалось «Оплачен»)", () => {
+    const src = read("SchetaView.tsx");
+    expect(src).toContain("«Оплата пришла» — планировки сразу в пакет партнёра");
+    expect(src).not.toContain("«Оплачен» — планировки");
+  });
   it("подсказка после выставления счёта называет ту же кнопку", () => {
     expect(read("IssueInvoiceDialog.tsx")).toContain("нажмите «Оплата пришла»");
   });
