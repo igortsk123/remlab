@@ -4,6 +4,8 @@
 // на 2 минуты, списывающий запрос — с заголовками `x-proverka-confirm` и `x-proverka-ref`); окно — чтобы человек понял, что тратит, и не нажал дважды.
 // Слова — ключи `api-konsol-teksty.md` (warn.*, err.*), сами тексты берёт экран (`lib/lk/api-proverka-teksty.ts`, q14).
 
+import { tekst, type KlyuchTeksta, type Yazyk } from "@/lib/lk/api-proverka-teksty";
+
 export type SpisOp = "plans.post" | "plan.extend";
 export type Mode = "test" | "live";
 /** Слово, которое ждёт сервер (`lib/lk/api-proverka-pravila.ts:SLOVO_LIVE`); на экране по-английски человек вводит DEDUCT — отправляем всё равно это. */
@@ -47,23 +49,24 @@ export class Nomera {
 export const nomerGoden = (ref: string): boolean => REF_RE.test(ref);
 
 // ── окно подтверждения ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export type Tekst = { key: string; vars?: Record<string, string | number> };
+export type Tekst = { key: KlyuchTeksta; vars?: Record<string, string | number> };   // ключ словаря, не строка: опечатка = ошибка tsc, а не сырой ключ на экране (r17)
 export type Okno = { zagolovok: Tekst; fajl: Tekst | null; tekst: Tekst; preduprezhdenie: Tekst | null; flazhok: Tekst | null; slovo: Tekst | null; knopka: Tekst };
 
-/** «850 КБ», «2,3 МБ» — размер файла в окне. */
-export function razmer(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-  return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
+/** «850 КБ», «2,3 МБ» — размер файла в окне (по-английски «850 KB», «2.3 MB»). */
+export function razmer(bytes: number, lang: Yazyk = "ru"): string {
+  if (bytes < 1024 * 1024) return tekst("unit.kb", lang, { n: Math.max(1, Math.round(bytes / 1024)) });
+  const mb = (bytes / 1024 / 1024).toFixed(1);
+  return tekst("unit.mb", lang, { n: lang === "ru" ? mb.replace(".", ",") : mb });
 }
 
 /** Что написать в окне. `ostatok` — из последнего `GET /limit` (нет — без чисел «до → после» не обещаем). */
-export function okno(a: { op: SpisOp; mode: Mode; ostatok: number | null; uzhe?: string | null; ref?: string; srokDo?: string; file?: FileId }): Okno {
+export function okno(a: { op: SpisOp; mode: Mode; ostatok: number | null; uzhe?: string | null; ref?: string; srokDo?: string; file?: FileId; lang?: Yazyk }): Okno {
   const live = a.mode === "live";
   const vars = a.ostatok === null ? undefined : { n: a.ostatok, m: Math.max(0, a.ostatok - 1) };
   const tekst: Tekst = a.op === "plan.extend" ? { key: "warn.extend", vars: { ref: a.ref ?? "", date: a.srokDo ?? "" } } : { key: live ? "warn.live" : "warn.test", vars };
   return {
     zagolovok: { key: "warn.title" },
-    fajl: a.op === "plans.post" && a.file ? { key: "warn.file", vars: { name: a.file.name, size: razmer(a.file.size), ref: a.ref ?? "" } } : null,
+    fajl: a.op === "plans.post" && a.file ? { key: "warn.file", vars: { name: a.file.name, size: razmer(a.file.size, a.lang), ref: a.ref ?? "" } } : null,
     tekst,
     preduprezhdenie: a.op === "plans.post" && a.uzhe ? { key: "warn.twice", vars: { ref: a.uzhe } } : null,
     flazhok: live ? { key: "warn.live.check" } : null,
@@ -121,7 +124,7 @@ export function zagolovkiSpisaniya(status: number, body: unknown, ref: string): 
   return { ok: false, oshibka: oshibkaSpisaniya(status, b.error) ?? { key: "err.unknown" } };
 }
 /** Отказы, что бывают только у списания (С2) → ключ текста; прочие коды (401/402/429/5xx) — общие подсказки по коду (У6, q14), здесь null.
- *  409 — подтверждение не прошло: ничего не списано, нажать ещё раз (текста в `api-konsol-teksty.md` ещё нет — ключ `err.confirm` НОВЫЙ). */
+ *  409 — подтверждение не прошло: ничего не списано, нажать ещё раз (ключ `err.confirm` — в словаре с r17; до того его там не было и экран показал бы сырой ключ). */
 export function oshibkaSpisaniya(status: number, error: unknown): Tekst | null {
   const e = typeof error === "string" ? error : "";
   if (status === 403 && e === "read_only") return { key: "err.read_only" };
