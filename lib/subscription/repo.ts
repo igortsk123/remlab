@@ -5,6 +5,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
+import { auditInsert } from "@/lib/admin/audit";
 import { sendLeadEmail, type MailAttachment } from "@/lib/leads/mailer";
 import { MAX_SIZE, num } from "@/lib/admin/partners-view";
 import { uslugaName } from "@/lib/lk/limit-view";
@@ -65,6 +66,8 @@ export type RequestIn = {
   partnerId: string; qty: unknown; day: unknown; firstMonth: unknown; invoiceEmail: unknown; edoOperator?: unknown; edoId?: unknown;
   source: Source; staffId?: number | null; buyer?: { name?: unknown; inn?: unknown; kpp?: unknown } | null;
   contractNo?: unknown; contractDate?: unknown; now?: Date;
+  /** «Кто сделал» для журнала «Админ» (`admin_audit_log.actor`): ручки Админа обязаны передать, кабинет — нет (там «кто» — `staffId` в самой строке). */
+  actor?: string;
 };
 export type SubError = "not_found" | "bad_qty" | "bad_day" | "bad_month" | "bad_email" | "bad_edo" | "first_in_past" | "exists" | "buyer_required" | "bad_contract" | typeof NO_CONTRACT | BuyerError;
 
@@ -119,6 +122,7 @@ export async function requestSubscription(i: RequestIn): Promise<{ ok: true; id:
     const [r] = await q<{ id: string }>(tx, sql`insert into partner_subscriptions (partner_id, qty, day, first_month, invoice_email, edo_operator, edo_id, source, staff_id, requested_at)
       values (${i.partnerId}, ${i.qty}, ${i.day}, ${month}::date, ${email}, ${op}, ${eid}, ${i.source}, ${i.staffId ?? null}, ${(i.now ?? new Date()).toISOString()})
       returning id`);
+    if (i.actor) await tx.execute(auditInsert("subscription.create", i.partnerId, { subscriptionId: Number(r!.id), qty: i.qty, day: i.day, firstMonth: month, source: i.source }, i.actor));
     return { ok: true as const, id: Number(r!.id) };
   });
 }
@@ -137,7 +141,7 @@ export async function confirmSubscription(id: number, o: { now?: Date; send?: Ma
   return { ok: true, mailed, firstInvoice: first };
 }
 
-export type ChangeIn = { subscriptionId: number; partnerId: string; qty?: unknown; day?: unknown; invoiceEmail?: unknown; cancel?: boolean; source: Source; staffId?: number | null; now?: Date; send?: Mailer };
+export type ChangeIn = { subscriptionId: number; partnerId: string; qty?: unknown; day?: unknown; invoiceEmail?: unknown; cancel?: boolean; source: Source; staffId?: number | null; now?: Date; send?: Mailer; actor?: string };
 export type ChangeResult = { ok: true; fromMonth: string; effectiveDate: string; mailed: boolean } | { ok: false; error: "not_found" | "bad_qty" | "bad_day" | "bad_email" | "nothing" | "not_active" };
 
 /** Изменение объёма/числа/почты или отмена (п. 4): заявка не позднее чем за 5 рабочих дней до ближайшего счёта действует с него, позже — со следующего. */
@@ -170,6 +174,7 @@ export async function changeSubscription(i: ChangeIn): Promise<ChangeResult> {
     await tx.execute(sql`insert into partner_subscription_changes (subscription_id, requested_at, from_month, qty, day, invoice_email, cancel, source, staff_id)
       values (${s.id}, ${now.toISOString()}, ${fromMonth}::date, ${patch.qty ?? null}, ${patch.day ?? null}, ${patch.email ?? null}, ${!!i.cancel}, ${i.source}, ${i.staffId ?? null})`);
     const pa = after(fromMonth);
+    if (i.actor) await tx.execute(auditInsert(i.cancel ? "subscription.cancel" : "subscription.change", i.partnerId, { subscriptionId: s.id, fromMonth, qty: patch.qty ?? null, day: patch.day ?? null, emailChanged: patch.email !== undefined, source: i.source }, i.actor));
     return { s, fromMonth, pa, date: invoiceDate(fromMonth, pa.day) };
   });
   if (typeof done === "string") return { ok: false, error: done };
@@ -199,7 +204,10 @@ async function issueOne(tx: Tx, s: Sub, month: string, today: string): Promise<I
   if (!dogovor) return NO_CONTRACT;
   const { unit, sum } = subPrice(p.qty);
   const grossKop = sum * 100;
-  const [adv] = await q<{ n: string }>(tx, sql`select coalesce(sum(amount_kop), 0)::text as n from partner_advance where partner_id = ${s.partner_id}`);
+  // Z130-n2 В4: аванс читаем и списываем под ТЕМ ЖЕ замком партнёра, что у `refundAdvance`: иначе возврат между чтением и записью — аванс зачтён в счёт и возвращён.
+  // Порядок замков везде один: подписка → партнёр; остальные берут только партнёра или счёт, цикла нет.
+  await tx.execute(sql`select 1 from partners where id = ${s.partner_id} for update`);
+  const [adv] =await q<{ n: string }>(tx, sql`select coalesce(sum(amount_kop), 0)::text as n from partner_advance where partner_id = ${s.partner_id}`);
   const advanceKop = Math.min(Math.max(Number(adv!.n), 0), grossKop);
   const sumKop = grossKop - advanceKop;
   const { nastrojkiScheta, nomerScheta, schetPartneru } = await import("@/lib/partner/schet");

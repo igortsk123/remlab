@@ -7,6 +7,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { rows } from "@/lib/trial/sql";
+import { auditInsert } from "@/lib/admin/audit";
 import { topup } from "@/lib/partner-api/limit";
 import { sendLeadEmail } from "@/lib/leads/mailer";
 import { largestForSum } from "@/lib/subscription/price";
@@ -96,7 +97,7 @@ async function partnerEmail(partnerId: string): Promise<{ name: string; email: s
 }
 
 /** Выписка банка → платежи → зачисление. Повторная загрузка той же выписки ничего не меняет (дубли — в счётчик `duplicates`). */
-export async function importStatement(file: Uint8Array | string, o: { ourInn: string; send?: Mailer } = { ourInn: "" }): Promise<ImportResult> {
+export async function importStatement(file: Uint8Array | string, o: { ourInn: string; actor: string; send?: Mailer }): Promise<ImportResult> {
   const send = o.send ?? sendLeadEmail;
   const st = parseStatement(file, o.ourInn);
   const r: ImportResult = { total: st.docs.length, duplicates: 0, matched: 0, waiting: 0, unmatched: 0, skipped: st.skipped, mailed: 0 };
@@ -110,6 +111,8 @@ export async function importStatement(file: Uint8Array | string, o: { ourInn: st
       const f = await findInvoice(tx, ins);
       if ("inv" in f) {
         const a = await applyToInvoice(tx, ins, f.inv, f.how);
+        // «кто загрузил выписку» — в той же транзакции, что и зачисление (Z130-n2 В3)
+        await tx.execute(auditInsert("subscription.statement", f.inv.partner_id, { paymentId: Number(ins.id), docNo: doc.docNo, amountKop: doc.amountKop, invoiceNo: f.inv.invoice_no, how: f.how, outcome: a.outcome }, o.actor));
         return { outcome: a.outcome, partnerId: f.inv.partner_id, invoiceNo: f.inv.invoice_no, paidKop: a.paidKop, sumKop: a.sumKop };
       }
       if (f.partnerId) await tx.execute(sql`update partner_bank_payments set partner_id = ${f.partnerId} where id = ${Number(ins.id)}`);
@@ -119,6 +122,7 @@ export async function importStatement(file: Uint8Array | string, o: { ourInn: st
     r[res.outcome]++;
     notes.push({ doc, ...res });
   }
+  await db().execute(auditInsert("subscription.statement.file", null, { total: r.total, duplicates: r.duplicates, matched: r.matched, waiting: r.waiting, unmatched: r.unmatched, skipped: r.skipped }, o.actor));
   for (const n of notes) {
     if (n.outcome === "matched" || !n.partnerId) continue;
     const pt = await partnerEmail(n.partnerId);
@@ -145,31 +149,33 @@ export async function listPayments(statuses: PayOutcome[] = ["unmatched", "waiti
 export type ManualError = "not_found" | "not_open" | "bad_amount" | "nothing_paid" | "too_little";
 
 /** Вручную: платёж из «разобрать» — к счёту (по номеру). Дальше как обычно: хватает — зачёт, лишнее — аванс, не хватает — ждём. */
-export async function assignPayment(paymentId: number, invoiceNo: string): Promise<{ ok: true; outcome: "matched" | "waiting" } | { ok: false; error: ManualError }> {
+export async function assignPayment(paymentId: number, invoiceNo: string, actor: string): Promise<{ ok: true; outcome: "matched" | "waiting" } | { ok: false; error: ManualError }> {
   return db().transaction(async (tx) => {
     const [p] = await q<Pay>(tx, sql`select id, amount_kop::text, purpose, payer_inn, status, invoice_id from partner_bank_payments where id = ${paymentId} and status = 'unmatched' for update`);
     if (!p) return { ok: false as const, error: "not_found" as const };
     const [i] = await q<Inv>(tx, sql`select ${INV_COLS} from partner_sub_invoices where invoice_no = ${invoiceNo} and status = 'open' for update`);
     if (!i) return { ok: false as const, error: "not_open" as const };
     const a = await applyToInvoice(tx, p, i, "manual");
+    await tx.execute(auditInsert("subscription.assign", i.partner_id, { paymentId: Number(p.id), amountKop: Number(p.amount_kop), invoiceNo: i.invoice_no, outcome: a.outcome }, actor));
     return { ok: true as const, outcome: a.outcome };
   });
 }
 
 /** Вручную: платёж из «разобрать» целиком — в аванс партнёра (чей — известно админу). */
-export async function paymentToAdvance(paymentId: number, partnerId: string): Promise<{ ok: true } | { ok: false; error: "not_found" | "no_partner" }> {
+export async function paymentToAdvance(paymentId: number, partnerId: string, actor: string): Promise<{ ok: true } | { ok: false; error: "not_found" | "no_partner" }> {
   return db().transaction(async (tx) => {
     const [p] = await q<Pay>(tx, sql`select id, amount_kop::text, purpose, payer_inn, status, invoice_id from partner_bank_payments where id = ${paymentId} and status = 'unmatched' for update`);
     if (!p) return { ok: false as const, error: "not_found" as const };
     if ((await q(tx, sql`select 1 from partners where id = ${partnerId}`)).length === 0) return { ok: false as const, error: "no_partner" as const };
     await addAdvance(tx, partnerId, Number(p.amount_kop), Number(p.id), null, "платёж из выписки, зачтён вручную");
     await tx.execute(sql`update partner_bank_payments set status = 'matched', partner_id = ${partnerId}, how = 'manual' where id = ${Number(p.id)}`);
+    await tx.execute(auditInsert("subscription.to_advance", partnerId, { paymentId: Number(p.id), amountKop: Number(p.amount_kop) }, actor));
     return { ok: true as const };
   });
 }
 
 /** «Наибольшее целое по ступени» (п. 7): по счёту, оплаченному не полностью, зачесть то, что внесено, наибольшим целым числом планировок; остаток — в аванс. */
-export async function creditLargest(invoiceNo: string): Promise<{ ok: true; qty: number; unit: number; restKop: number } | { ok: false; error: ManualError }> {
+export async function creditLargest(invoiceNo: string, actor: string): Promise<{ ok: true; qty: number; unit: number; restKop: number } | { ok: false; error: ManualError }> {
   return db().transaction(async (tx) => {
     const [i] = await q<Inv>(tx, sql`select ${INV_COLS} from partner_sub_invoices where invoice_no = ${invoiceNo} and status = 'open' for update`);
     if (!i) return { ok: false as const, error: "not_open" as const };
@@ -181,12 +187,13 @@ export async function creditLargest(invoiceNo: string): Promise<{ ok: true; qty:
     await tx.execute(sql`update partner_sub_invoices set paid_kop = ${paid} where id = ${Number(i.id)}`);
     if (best.restKop > 0) await addAdvance(tx, i.partner_id, best.restKop, null, Number(i.id), `остаток после зачёта ${best.qty} шт. по счёту № ${i.invoice_no}`);
     await tx.execute(sql`update partner_bank_payments set status = 'matched' where invoice_id = ${Number(i.id)} and status = 'waiting'`);
+    await tx.execute(auditInsert("subscription.largest", i.partner_id, { invoiceNo: i.invoice_no, paidKop: paid, sumKop: Number(i.sum_kop), qty: best.qty, unit: best.unit, restKop: best.restKop }, actor));
     return { ok: true as const, qty: best.qty, unit: best.unit, restKop: best.restKop };
   });
 }
 
 /** Возврат аванса по запросу клиента (в течение 10 рабочих дней — деньги отправляет бухгалтер; здесь — снять строку аванса). */
-export async function refundAdvance(partnerId: string, amountKop: number | null, note = "возврат по запросу"): Promise<{ ok: true; refundedKop: number } | { ok: false; error: "bad_amount" | "no_advance" }> {
+export async function refundAdvance(partnerId: string, amountKop: number | null, actor: string, note = "возврат по запросу"): Promise<{ ok: true; refundedKop: number } | { ok: false; error: "bad_amount" | "no_advance" }> {
   return db().transaction(async (tx) => {
     await tx.execute(sql`select 1 from partners where id = ${partnerId} for update`);
     const bal = await advanceBalance(partnerId, tx);
@@ -194,6 +201,7 @@ export async function refundAdvance(partnerId: string, amountKop: number | null,
     const kop = amountKop ?? bal;
     if (!Number.isInteger(kop) || kop < 1 || kop > bal) return { ok: false as const, error: "bad_amount" as const };
     await tx.execute(sql`insert into partner_advance (partner_id, kind, amount_kop, note) values (${partnerId}, 'refund', ${-kop}, ${note})`);
+    await tx.execute(auditInsert("subscription.refund", partnerId, { refundedKop: kop, balanceBeforeKop: bal, note }, actor));
     return { ok: true as const, refundedKop: kop };
   });
 }

@@ -58,7 +58,7 @@ function statement(docs: Doc[]): Buffer {
   }
   return Buffer.from(out);
 }
-const importDocs = (docs: Doc[]) => Y.importStatement(statement(docs), { ourInn: OUR_INN, send });
+const importDocs = (docs: Doc[]) => Y.importStatement(statement(docs), { ourInn: OUR_INN, actor: "тест", send });
 
 describe.skipIf(!URL)("подписка: заявка, ежемесячный счёт, оплата по выписке, аванс (real postgres)", () => {
   beforeAll(async () => {
@@ -331,12 +331,12 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     expect(i).toMatchObject({ gross: 199000, adv: 199000, sum: 0, status: "paid" });
     expect(await paidQty(pid)).toBe(10);
     expect(await advance(pid)).toBe(301000);                              // 5000 − 1990 = 3010 ₽
-    expect(await Y.refundAdvance(pid, 100000_00)).toEqual({ ok: false, error: "bad_amount" });
-    expect(await Y.refundAdvance(pid, 100000)).toEqual({ ok: true, refundedKop: 100000 });
+    expect(await Y.refundAdvance(pid, 100000_00, "тест")).toEqual({ ok: false, error: "bad_amount" });
+    expect(await Y.refundAdvance(pid, 100000, "тест")).toEqual({ ok: true, refundedKop: 100000 });
     expect(await advance(pid)).toBe(201000);
-    expect(await Y.refundAdvance(pid, null)).toEqual({ ok: true, refundedKop: 201000 });
+    expect(await Y.refundAdvance(pid, null, "тест")).toEqual({ ok: true, refundedKop: 201000 });
     expect(await advance(pid)).toBe(0);
-    expect(await Y.refundAdvance(pid, null)).toEqual({ ok: false, error: "no_advance" });
+    expect(await Y.refundAdvance(pid, null, "тест")).toEqual({ ok: false, error: "no_advance" });
   });
 
   it("меньше счёта — ждём: Пакет не зачислен, письмо Заказчику о доплате; доплата добирает счёт; «наибольшее целое» зачтёт внесённое, остаток — аванс", async () => {
@@ -352,13 +352,13 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     expect((await pg`select status, paid_kop::int as p from partner_sub_invoices where id = ${i!.id}`)[0]).toMatchObject({ status: "open", p: 1990000 });
     expect((await Y.listPayments()).map((x) => [x.status, x.amountKop])).toEqual([["waiting", 1990000]]);
     // админ: наибольшее целое по ступени — 19 900 ₽ → 153 шт. по 130 = 19 890, остаток 10 ₽ в аванс
-    expect(await Y.creditLargest(i!.invoice_no as string)).toEqual({ ok: true, qty: 153, unit: 130, restKop: 1000 });
+    expect(await Y.creditLargest(i!.invoice_no as string, "тест")).toEqual({ ok: true, qty: 153, unit: 130, restKop: 1000 });
     expect(await paidQty(pid)).toBe(153);
     expect((await pg`select price_rub::int as p from partner_limit_ledger where partner_id = ${pid} and kind = 'paid'`)[0]!.p).toBe(130);
     expect(await advance(pid)).toBe(1000);
     expect((await invoices(pid))[0]).toMatchObject({ status: "paid", credited_qty: 153 });
     expect(await Y.listPayments()).toEqual([]);
-    expect(await Y.creditLargest(i!.invoice_no as string)).toEqual({ ok: false, error: "not_open" });
+    expect(await Y.creditLargest(i!.invoice_no as string, "тест")).toEqual({ ok: false, error: "not_open" });
 
     // доплата: второй вариант на другом партнёре — две части дают полную сумму
     const p2 = await partner({ inn: "7707083893" });
@@ -370,7 +370,7 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     expect(await importDocs([{ no: "T32", date: "18.02.2027", sum: "8000.00", inn: "7707083893", purpose: `сч. ${j!.invoice_no}` }])).toMatchObject({ matched: 1 });
     expect(await paidQty(p2)).toBe(100);
     expect((await Y.listPayments())).toEqual([]);                        // обе части закрыты
-    expect(await Y.creditLargest("нет-такого")).toEqual({ ok: false, error: "not_open" });
+    expect(await Y.creditLargest("нет-такого", "тест")).toEqual({ ok: false, error: "not_open" });
   });
 
   it("без номера счёта — по коду партнёра и сумме; без кода — по ИНН и сумме; чужой платёж — в «разобрать» и письмо, вручную к счёту или в аванс", async () => {
@@ -404,10 +404,10 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     // вручную: T43 к открытому мартовскому счёту a (12 999 < 13 000 — ждём), T42 в аванс b
     const [ia2] = (await invoices(a)).slice(1);
     const t43 = list.find((x) => x.docNo === "T43")!, t42 = list.find((x) => x.docNo === "T42")!;
-    expect(await Y.assignPayment(t43.id, ia2!.invoice_no as string)).toEqual({ ok: true, outcome: "waiting" });
-    expect(await Y.paymentToAdvance(t42.id, b)).toEqual({ ok: true });
+    expect(await Y.assignPayment(t43.id, ia2!.invoice_no as string, "тест")).toEqual({ ok: true, outcome: "waiting" });
+    expect(await Y.paymentToAdvance(t42.id, b, "тест")).toEqual({ ok: true });
     expect(await advance(b)).toBe(77700);
-    expect(await Y.paymentToAdvance(t42.id, b)).toEqual({ ok: false, error: "not_found" });   // второй раз — нельзя
+    expect(await Y.paymentToAdvance(t42.id, b, "тест")).toEqual({ ok: false, error: "not_found" });   // второй раз — нельзя
     expect(ia && ib).toBeTruthy();
   });
 
@@ -416,6 +416,6 @@ describe.skipIf(!URL)("подписка: заявка, ежемесячный с
     await sub(pid);
     const r = await importDocs([{ no: "T50", date: "16.02.2027", sum: "100.00", to: "7707083893", purpose: "нам не платят" }]);
     expect(r).toMatchObject({ total: 0, skipped: 1 });
-    await expect(Y.importStatement(Buffer.from("просто текст"), { ourInn: OUR_INN, send })).rejects.toThrow("not_1c");
+    await expect(Y.importStatement(Buffer.from("просто текст"), { ourInn: OUR_INN, actor: "тест", send })).rejects.toThrow("not_1c");
   });
 });
