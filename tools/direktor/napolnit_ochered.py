@@ -646,10 +646,20 @@ def prinyatye_z(stroki):
     return frozenset(r['z'] for r in (stroki or ()) if r.get('sost') == 'prinyata')
 
 
+PRIEMKA_IMYA = re.compile(r'-priemka\d*$')
+
+
+def eto_priemka(z):
+    """Задача-приёмка по имени («Z…-priemka», «Z…-priemka2»): она в запас готовых шагов НЕ засчитывается (приёмки замаскировали бы дефицит). Когда в main будет Q.eto_priemka (s3) — брать её."""
+    return bool(PRIEMKA_IMYA.search(str(z or '')))
+
+
 def gotovye_po_napr(stroki):
-    """{напр: сколько ГОТОВЫХ к выдаче (gotova+vozvrashchena)} по всем 7 направлениям."""
+    """{напр: сколько ГОТОВЫХ к выдаче (gotova+vozvrashchena)} по всем 7 направлениям; приёмки (имя …-priemka[N]) не считаются."""
     res = {n: 0 for n in Q.NAPR}
     for r in stroki or ():
+        if eto_priemka(r.get('z')):
+            continue
         if r.get('sost') in ('gotova', 'vozvrashchena') and r.get('napr') in res:
             res[r['napr']] += 1
     return res

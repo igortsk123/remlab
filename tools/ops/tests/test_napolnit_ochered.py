@@ -555,6 +555,19 @@ def test_defitsit_i_limity_po_okna_minus_gotovye():
     assert N.defitsit(gotovo, None) == {} and N.limity_po_defitsitu(gotovo, {}) == {}
 
 
+def test_priemka_v_zapas_ne_zachityvaetsya():
+    """Д1 r13: «приёмка в запас НЕ засчитывается» — 10 готовых приёмок ≠ запас, дефицит остаётся."""
+    for z in ('Z177-q11-priemka', 'Z177-q11-priemka2', 'Z180-ochered-s3-priemka12'):
+        assert N.eto_priemka(z), z
+    for z in ('Z180-ochered-s3', 'Z177-priemka-kabinet', 'Z177-priemkax', 'Z-priemka-q1', None, ''):
+        assert not N.eto_priemka(z), z
+    stroki = [dict(z=f'Z177-q{i}-priemka', napr=3, sost='gotova') for i in range(10)] + [dict(z='Z177-q99-priemka3', napr=3, sost='vozvrashchena'), dict(z='Z177-p3-s9', napr=3, sost='gotova')]
+    gotovo = N.gotovye_po_napr(stroki)
+    assert gotovo[3] == 1                                     # только настоящий шаг, 11 приёмок не считаются
+    assert N.defitsit(gotovo, {3: 4}) == {3: dict(d=3, okna=4, gotovo=1)}
+    assert N.limity_po_defitsitu(gotovo, {3: 4}) == {3: 3}
+
+
 def test_otobrat_limit_po_defitsitu_vmesto_pyati(vremennoe):
     b = brief(vremennoe)
     ks = [kand(f'Z91{i}', napr='3', brief_raw=b) for i in range(4)] + [kand('Z920', napr='4', brief_raw=b), kand('Z921', napr='6', brief_raw=b), kand('Z922', napr='6', brief_raw=b)]
