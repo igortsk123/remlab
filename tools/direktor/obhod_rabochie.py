@@ -1307,23 +1307,37 @@ PUSTO_DIR_MIN = 20         # …а если очередь так и пуста 
 PUSTO_PUNKTOV = 5
 SVERKA_KOM = ('d=$(ls -dt ~/remlab-logs/T-*-sverka 2>/dev/null | head -1); for f in "$d"/napr-[1-7].md; do [ -f "$f" ] && { echo "=== NAPR ${f##*/napr-}"; cat "$f"; }; done; '
               'echo "=== SVODKA"; cat ~/.local/state/remlab/svodka-obhoda.md 2>/dev/null')      # pakardev: файлы сверки направлений napr-K.md (самая свежая папка T-*-sverka) и сводка обхода
-RE_SVODKA_NAPR = re.compile(r'^\s*([1-7])\.\s.*?—\s*(\d{1,3})\s*%', re.M)
+RE_SVODKA_NAPR = re.compile(r'^\s*([1-7])\.\s(.*)$', re.M)
+RE_PROCENT = re.compile(r'—\s*(\d{1,3})\s*%')
+RE_IZ = re.compile(r'(\d+)\s+из\s+(\d+)')      # 30.12 11:25 сводка перешла с «— 88 %» на «в main 11 из 23»: берём оба вида
 RE_NE_NACHATO = re.compile(r'(?i)не\s+начат')
+RE_PUNKT = re.compile(r'^\s*(?:\d+[.)]\s|\|\s*\d+\s*\||[-*•]\s)')      # пункт сверки: «5. …», «| 5 | …», «- …» (napr-1…7.md, 30.12); строки без маркера — шапки, легенда, итоги
+RE_NE_PUNKT = re.compile(r'(?i)^(?:итог\w*|пунктов|запас\w*|легенд\w*|метки|не\s+начато\b)')      # итоговая строка или легенда после маркера («- Не начато → в очередь: 1 …»)
 RE_ZHDET_VLADELCA = re.compile(r'(?i)жд[её]т\s+(?:слова\s+|решения\s+)?владельца')
-RE_UZHE_V_OCHEREDI = re.compile(r'(?i)(?:в\s+очередь|очередь|→|положен\w*)\s*:?\s*Z\d{2,4}|не\s+планируется|решает\s+владелец|слов\w*\s+владельца')      # «не начато → в очередь Z163-…», «→Z177-q5», «положено Z441», «не планируется» — пункт уже в очереди или не наш (живая проба 30.12: 18 из 31 пункта)
+RE_UZHE_V_OCHEREDI = re.compile(r'(?i)(?:в\s+очеред\w+(?:\s+кодом)?(?:\s*№\s*\d+)?|очередь|→|положен\w*)\s*:?\s*Z\d{2,4}|не\s+планируется|решает\s+владелец|слов\w*\s+владельца')      # «не начато → в очередь Z163-…», «→Z177-q5», «положено Z441», «не планируется» — пункт уже в очереди или не наш (живая проба 30.12: 18 из 31 пункта)
 
 
 def procenty_napravlenij(svodka):
-    """«3. Кабинет (c2) — 84 %: …» в svodka-obhoda.md → {3: 84}."""
-    return {int(n): int(p_) for n, p_ in RE_SVODKA_NAPR.findall(svodka or '')}
+    """«3. Кабинет (c2) — 84 %: …» или «3. Кабинет (c2) — в main 15 из 44: …» в svodka-obhoda.md → {3: 84}, {3: 34}; строка без процента и без «X из Y» — направления нет в словаре (процент неизвестен)."""
+    res = {}
+    for n, tail in RE_SVODKA_NAPR.findall(svodka or ''):
+        m = RE_PROCENT.search(tail)
+        z = RE_IZ.search(tail)
+        if m:
+            res[int(n)] = int(m.group(1))
+        elif z and int(z.group(2)) > 0:
+            res[int(n)] = int(100 * int(z.group(1)) / int(z.group(2)))
+    return res
 
 
 def punkty_ne_nachato(tekst, kolvo=PUSTO_PUNKTOV):
     """Строки файла сверки направления со словами «не начато», кроме «ждёт владельца»: → [короткий текст пункта] (маркеры списка и таблицы срезаны, до 90 знаков)."""
     res = []
     for ln in (tekst or '').splitlines():
-        if RE_NE_NACHATO.search(ln) and not RE_ZHDET_VLADELCA.search(ln) and not RE_UZHE_V_OCHEREDI.search(ln):
+        if RE_PUNKT.match(ln) and RE_NE_NACHATO.search(ln) and not RE_ZHDET_VLADELCA.search(ln) and not RE_UZHE_V_OCHEREDI.search(ln):
             t_ = re.sub(r'^[\s|>*#\-•\d.)]+', '', ln).strip(' |')
+            if RE_NE_PUNKT.match(t_):
+                continue
             res.append(t_[:90] + ('…' if len(t_) > 90 else ''))
     return res[:kolvo]
 
@@ -1350,12 +1364,13 @@ def pustaya_ochered(zapas, pct, sverka, ved, zapusk, sost, teper, suho=False):
         d = (zapas or {}).get(n)
         punkty = punkty_ne_nachato((sverka or {}).get(n, ''))
         p_ = (pct or {}).get(n)
-        if not d or d['zapas'] != 0 or p_ is None or p_ >= 100 or not punkty:
+        if not d or d['zapas'] != 0 or (p_ is not None and p_ >= 100) or not punkty:      # процент неизвестен (формат сводки сменился) — пункты «не начато» в сверке сами говорят, что 100 % нет
             if not suho:
                 sost.pop(kl, None)
             continue
         st = dict(sost.get(kl)) if isinstance(sost.get(kl), dict) else {'t': teper}
-        row = dict(napr=n, pct=p_, punkty=punkty, itog='', dir=None, kl=kl)
+        pct_t = f'{p_} %' if p_ is not None else 'не 100 %'
+        row = dict(napr=n, pct=p_, pct_t=pct_t, punkty=punkty, itog='', dir=None, kl=kl)
         adr = ved.get(n) or ved.get(str(n))
         if suho:
             row['itog'] = 'сухо: пинок ведущему не шлём'
@@ -1364,15 +1379,15 @@ def pustaya_ochered(zapas, pct, sverka, ved, zapusk, sost, teper, suho=False):
         elif st.get('pinok') and teper - st['pinok'] < PUSTO_PINOK_MIN * 60:
             row['itog'] = 'недавно пинали'
         else:
-            tx = (f'[обход рабочих] очередь направления {n} пуста, а направление готово на {p_} % (сводка): положи в очередь (ochered-rabochih dobavit … {n}) пункты «не начато» из сверки: '
+            tx = (f'[обход рабочих] очередь направления {n} пуста, а направление готово на {pct_t} (сводка): положи в очередь (ochered-rabochih dobavit … {n}) пункты «не начато» из сверки: '
                   + '; '.join(punkty) + ' — или напиши в ХОД, что направление ждёт владельца (владелец TG 1084).')
-            rc = zapusk(adr[0], komanda_pinka(adr[1], tx), '')
+            rc = zapusk(adr[0], komanda_pinka(adr[1], tx, zanyato_ok=True), '')
             row['itog'] = 'отправлено' if rc == 0 else f'не дошло (код {rc})'
             if rc == 0:
                 st['pinok'] = teper
         ot = st.get('pinok') or st['t']
         if not suho and teper - ot >= PUSTO_DIR_MIN * 60:
-            row['dir'] = (f'❗ очередь направления {n} пуста уже {int((teper - ot) // 60)} мин при {p_} %: ведущий не положил пункты сверки («{punkty[0]}»' + (f' и ещё {len(punkty) - 1}' if len(punkty) > 1 else '')
+            row['dir'] = (f'❗ очередь направления {n} пуста уже {int((teper - ot) // 60)} мин при {pct_t}: ведущий не положил пункты сверки («{punkty[0]}»' + (f' и ещё {len(punkty) - 1}' if len(punkty) > 1 else '')
                           + ') — положить в очередь или записать в ХОД, что направление ждёт владельца')
         if not suho:
             sost[kl] = st
@@ -1636,7 +1651,7 @@ def main(argv=None):
     if bez_pinkov:
         pu_rows, pu_oshibka = pustaya_ochered_obhoda(None, zapusk_vyvod, ved, {}, teper, suho=True)      # проба Z436 без пинков и без записи состояния
         for r in pu_rows:
-            print(f'очередь №{r["napr"]} пуста при {r["pct"]} %, пинок ведущему был бы: пункты — ' + '; '.join(r['punkty']))
+            print(f'очередь №{r["napr"]} пуста при {r["pct_t"]}, пинок ведущему был бы: пункты — ' + '; '.join(r['punkty']))
         if pu_oshibka:
             print(f'очередь пуста: проба не удалась — {pu_oshibka}')
         pomnit_vedushchih(stroki, ved, hod, teper)
@@ -1672,7 +1687,7 @@ def main(argv=None):
         print(f'номер Z: ОШИБКА {zd_oshibka} — обход продолжается')
     pu_rows, pu_oshibka = pustaya_ochered_obhoda(zapusk, zapusk_vyvod, ved, sost, teper)
     for r in pu_rows:
-        print(f'очередь №{r["napr"]} пуста при {r["pct"]} %: {r["itog"]}')
+        print(f'очередь №{r["napr"]} пуста при {r["pct_t"]}: {r["itog"]}')
         if r['dir']:
             dir_itogi += pisat_direktoru([(f'pust-dir {r["napr"]}', r['dir'])], zapusk, sost, teper, raz_min=PUSTO_PINOK_MIN)
     if pu_oshibka:
