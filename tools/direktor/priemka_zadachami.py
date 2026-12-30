@@ -71,15 +71,15 @@ def nuzhnye(c, Q, teper, minut=PRIEMKA_MIN, maks_chasov=PRIEMKA_MAX_H):
 
 
 def vkl_priemki(put=None):
-    """→ множество номеров направлений ('1'…'7') или {'all'}; None — файла нет. Файл — ТОЛЬКО такие слова через пробел/запятую/перевод строки: любой мусор рядом или пусто → пустое множество (выключено)."""
+    """→ множество номеров направлений ('1'…'7') или {'all'}; None — файла нет. Файл — ТОЛЬКО такие слова через пробел/перевод строки (запятая не принимается; «all» — одним словом, без соседей): любой мусор рядом или пусто → пустое множество (выключено)."""
     try:
         with open(os.path.expanduser(put or PRIEMKA_VKL), encoding='utf-8') as f:
-            slova = re.split(r'[\s,]+', f.read().strip().lower())
+            slova = f.read().strip().lower().split()
     except (OSError, ValueError):
         return None
     slova = [w for w in slova if w]
-    if not slova or any(not re.fullmatch(r'all|[1-7]', w) for w in slova):
-        return set()
+    if not slova or any(not re.fullmatch(r'all|[1-7]', w) for w in slova) or ('all' in slova and len(set(slova)) > 1):
+        return set()                                       # мусор, запятая, «all» с соседями («all 3», «1 all») — выключено, а не «включено везде»
     return set(slova)
 
 

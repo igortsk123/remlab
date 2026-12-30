@@ -626,7 +626,7 @@ def _flag(mir, tekst):
     return PZ.vkl_priemki()
 
 
-@pytest.mark.parametrize('tekst,ozhid', [('1', {'1'}), ('1\n', {'1'}), ('1 3', {'1', '3'}), ('1,3', {'1', '3'}), ('all', {'all'}), ('ALL\n', {'all'}), (' 7 \n', {'7'}),
+@pytest.mark.parametrize('tekst,ozhid', [('1', {'1'}), ('1\n', {'1'}), ('1 3', {'1', '3'}), ('1 1', {'1'}), ('1\n3\n', {'1', '3'}), ('all all', {'all'}), ('1,3', set()), ('1, 3', set()), ('all,3', set()), ('all 3', set()), ('3 all', set()), ('1 all 3', set()), ('all\n1', set()), ('all', {'all'}), ('ALL\n', {'all'}), (' 7 \n', {'7'}),
                                          ('', set()), ('   \n', set()), ('on', set()), ('1 on', set()), ('13', set()), ('8', set()), ('0', set()), ('1x', set()), ('all 9', set()),
                                          ('# 1', set())])
 def test_flag_priemki_tolko_chistye_nomera(mir, tekst, ozhid):
