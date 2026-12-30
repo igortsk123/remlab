@@ -2,6 +2,7 @@
 Блокнот и недоставленные записи копий → knowledge proposed без повторов; исход I08 только с коммитом-предком и якорем;
 финальный исход не переписывается; репетиция E21/E22 комплекта на подставном блокноте с тремя открытыми делами."""
 import os
+import shutil
 import subprocess
 import sys
 
@@ -78,6 +79,7 @@ def test_reshit_tolko_s_kommitom(tmp_path):
         e.reshit(db, repo, key, 'rejected', 'передумал')
 
 
+@pytest.mark.skipif(shutil.which('node') is None, reason='нужен node: repeticiya запускает проверку через node (Z447)')
 def test_repeticiya_e21_e22(tmp_path):
     b = tmp_path / 'bloknot.md'
     b.write_text(BLOKNOT, encoding='utf-8')

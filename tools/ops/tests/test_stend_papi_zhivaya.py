@@ -7,6 +7,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -170,7 +171,7 @@ def bez_sekretov(r, S):
 def test_sintaksis():
     assert subprocess.run(['bash', '-n', str(SKRIPT)]).returncode == 0
     assert os.access(SKRIPT, os.X_OK), 'бит исполнения'
-    if subprocess.run(['node', '--version'], capture_output=True).returncode == 0:
+    if shutil.which('node'):                                                      # Z447: нет node в образе — проверку .mjs пропускаем, bash -n остаётся
         assert subprocess.run(['node', '--check', str(KADRY)]).returncode == 0
 
 

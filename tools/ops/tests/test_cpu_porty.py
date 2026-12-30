@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -56,6 +57,7 @@ def test_vzyat_otdat_i_chuzhoe(kor, monkeypatch):
         P.vzyat('../x', tr)
 
 
+@pytest.mark.skipif(shutil.which('ss') is None, reason='нужен ss (iproute2): занятые порты реестр видит только через ss (Z447)')
 def test_port_zanyat_serverom_ne_vydaetsya(kor, monkeypatch):
     p0 = _svobodnyj()
     monkeypatch.setitem(P.DIAPAZONY, 'tt', (p0, p0 + 1))
@@ -78,6 +80,7 @@ def test_zamok_parallelno_raznye_porty(kor, monkeypatch):
     assert p0
 
 
+@pytest.mark.skipif(shutil.which('ss') is None, reason='нужен ss (iproute2): занятые порты реестр видит только через ss (Z447)')
 def test_proverit_ne_127_i_ubrat_starye(kor, monkeypatch):
     p0 = _svobodnyj()
     monkeypatch.setitem(P.DIAPAZONY, 'tt', (p0, p0 + 1))

@@ -436,7 +436,14 @@ def nonce_net(vor):
     return not (vor['ptr'].parent / 'ZHIVOY.nonce').exists()
 
 
+def nuzhny_vorota(vor):
+    """Z447: проверки замка без папки ворот бессмысленны — без ssh-keygen тестового замка нет, скрипт честно в переходном режиме"""
+    if vor['vorota'] is None:
+        pytest.skip('нужен ssh-keygen')
+
+
 def test_g5_zapis_bez_podpisi_kod4(vor, capsys):
+    nuzhny_vorota(vor)
     assert ZS.main(vkl_args(vor, '--zapis', podpis=None)) == 4
     out = capsys.readouterr().out
     assert 'ОТКАЗ (код 4)' in out and 'нет подписи кнопки владельца' in out and 'ГОТОВО' not in out
@@ -636,6 +643,7 @@ def test_s8_perehod_bez_zamka_vkl_i_otkat_kak_ranshe_gromko(vor, tmp_path, capsy
 
 
 def test_s8_papka_zamka_est_tolko_s_podpisyu(vor, capsys):
+    nuzhny_vorota(vor)
     assert ZS.main(vkl_args(vor, "--zapis", podpis=None)) == 4                 # папка замка есть (тестовая) — без подписи нельзя
     out = capsys.readouterr().out
     assert "ЗАМОК НЕ ВКЛЮЧЁН" not in out and ne_zapisano(vor)
