@@ -86,11 +86,18 @@ def _okna_imena():
     return okna_imena
 
 
-def okno_remlab(sessiya, okno, cwd):
-    """Окно рабочего/ведущего remlab? Правило AD2 (okna_imena.okno_rabochego) + имена вида remlab-a5w1."""
+BRIF_RABOCHEGO = re.compile(r'\[рабочий [^\]]*\] Z\d+')
+
+
+def okno_remlab(sessiya, okno, cwd, z=''):
+    """Окно рабочего/ведущего remlab? Правило AD2 (okna_imena.okno_rabochego) + имена вида remlab-a5w1.
+    z — строка брифа «[рабочий c5 common] Z177» из прокрутки окна: окно с именем remlab-<буква><номер> и брифом remlab — наше, даже если папка не проект
+    (30.12: c5 стоял в /home/common, обход его не видел вовсе — r14 сверка)."""
     try:
         OI = _okna_imena()
         if OI.okno_rabochego(sessiya, okno, cwd):
+            return True
+        if IMYA_REMLAB.fullmatch(okno or '') and BRIF_RABOCHEGO.search(z or ''):
             return True
         return bool(IMYA_REMLAB.fullmatch(okno or '')) and OI.papka_remlab(cwd) is not False and not any(x in okno for x in OI.SOVETNIK)
     except Exception:  # noqa: BLE001 — модуль правила недоступен: по имени
@@ -450,7 +457,7 @@ def sobrat(mashina, vyvod):
     seichas, okna = razbor(vyvod)
     stroki = []
     for o in okna:
-        if not okno_remlab(o['sessiya'], o['okno'], o['cwd']):
+        if not okno_remlab(o['sessiya'], o['okno'], o['cwd'], o.get('z', '')):
             continue
         vid, mins, last = sostoyanie(o['tail'], seichas, o.get('p') or None)
         mins0, ost = mins, None

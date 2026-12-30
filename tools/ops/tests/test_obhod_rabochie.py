@@ -1537,3 +1537,16 @@ def test_main_mashina_iz_propuska_ne_poluchaet_pinkov_a_drugie_poluchayut(tmp_pa
 @pytest.fixture(autouse=True)
 def _bez_boevogo_propuska(tmp_path, monkeypatch):
     monkeypatch.setattr(O, "PROPUSK", str(tmp_path / "net-propuska.txt"))      # боевой pinok-propusk.txt машины тестам не мешает
+
+
+def test_n7_okno_s_imenem_remlab_i_brifom_v_chuzhoj_papke_vidno_a_bez_brifa_net():
+    brif = '[рабочий c5 common] Z177'
+    assert O.okno_remlab('common', 'remlab-c5', '/home/common', brif) is True      # c5 стоял в /home/common — обход его не видел (r14, сверка 30.12)
+    assert O.okno_remlab('common', 'remlab-c5', '/home/common', '') is False and O.okno_remlab('common', 'remlab-c5', '/home/common') is False
+    assert O.okno_remlab('common', 'remlab-c5', '/home/common/engine-perf', '[ведущий №1] напр') is False      # чужой проект без брифа remlab — по-прежнему не наше
+    assert O.okno_remlab('common', 'bash', '/home/common', brif) is False and O.okno_remlab('рабочие', 'sovetnik-remlab', '/home/common', brif) is False      # без имени remlab-<буква><номер> бриф сам не делает окно нашим; советник — не рабочий
+
+
+def test_n7_obhod_vidit_okno_s_brifom_v_chuzhoj_papke():
+    out = vyvod('18:05', okno('common', 'remlab-c5', prostoj('5:40 PM'), z='[рабочий c5 common] Z177', cwd='/home/common', i='@1'), okno('common', 'remlab-c9', prostoj('5:40 PM'), cwd='/home/common', i='@2'))
+    assert [s['okno'] for s in O.sobrat('common', out)] == ['common:remlab-c5']
