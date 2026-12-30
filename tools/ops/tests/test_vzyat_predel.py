@@ -251,3 +251,46 @@ def test_stroka_hod_okno_pisalo_formy_zapisi():
     assert O.okno_pisalo_v_hod(hod_stroka(t - 10 * MIN, 'a15', skobki=True), 'a15', t)
     assert not O.okno_pisalo_v_hod(hod_stroka(t - 10 * MIN, 'a15'), 'a1', t)
     assert not O.okno_pisalo_v_hod('', 'a15', t)
+
+
+def hod_xod(teper, avtor, s_datoj=False):
+    d = datetime.datetime.fromtimestamp(teper, ZoneInfo('Europe/London'))
+    return (f'Wed {d:%d.%m %H:%M} ХОД {avtor} → c2 · ВЗЯЛ Z1 · срок 10 мин' if s_datoj else f'[{d:%H:%M}] ХОД {avtor} → c2 · ВЗЯЛ Z1')
+
+
+def test_stroka_hod_s_slovom_hod_pered_oknom_priznana():
+    t = T0
+    assert O.okno_pisalo_v_hod(hod_xod(t - 10 * MIN, 'a14'), 'a14', t)
+    assert O.okno_pisalo_v_hod(hod_xod(t - 10 * MIN, 'd1', s_datoj=True), 'd1', t)
+    assert not O.okno_pisalo_v_hod(hod_xod(t - 10 * MIN, 'a14'), 'a1', t)      # чужое окно с общим началом имени
+    assert not O.okno_pisalo_v_hod(hod_xod(t - 90 * MIN, 'a14'), 'a14', t)      # старше часа
+    assert not O.okno_pisalo_v_hod('[%s] ХОД a5 → a14 · дал задачу' % datetime.datetime.fromtimestamp(t, ZoneInfo('Europe/London')).strftime('%H:%M'), 'a14', t)      # «a14» упомянуто, но пишет a5
+
+
+def test_okno_s_hod_strokoj_ne_chislitsya_zrya(c):
+    for z in ('Z901', 'Z902', 'Z903'):
+        zhdet_vzyata(c, z)
+    assert [r['okno'] for r in zrya(c)] == ['a15']
+    assert zrya(c, hod_xod(T0, 'a15')) == []      # пишет «ХОД a15 → …» — не зря
+
+
+def test_vedushchee_okno_ne_chislitsya_zrya(c):
+    for z in ('Z901', 'Z902', 'Z903'):
+        zhdet_vzyata(c, z)
+    assert [r['okno'] for r in O.zhdut_zrya(c, '', T0 + 5 * MIN, Q, vedushchie_okna={'a15'})] == []
+    assert [r['okno'] for r in O.zhdut_zrya(c, '', T0 + 5 * MIN, Q, vedushchie_okna={'a2'})] == ['a15']      # другая ведущая — a15 по-прежнему рабочий
+
+
+def test_obertka_obhoda_ne_zrya_dlya_vedushchej(c):
+    for z in ('Z901', 'Z902', 'Z903'):
+        zhdet_vzyata(c, z)
+    rows, osh = O.zhdut_zrya_obhoda('', T0 + 5 * MIN, {'2': ('algor', 'work:remlab-a15')})
+    assert osh is None and rows == []
+    rows, osh = O.zhdut_zrya_obhoda('', T0 + 5 * MIN, {'2': ('algor', 'work:remlab-a2')})
+    assert [r['okno'] for r in rows] == ['a15']
+
+
+def test_main_peredayot_vedushchih_v_zrya_v_obeih_vetkah():
+    import inspect
+    tx = inspect.getsource(O.main)
+    assert tx.count('zhdut_zrya_obhoda(hod_tekst, teper, ved)') == 2      # сухая проба и основной круг: без ved ведущие снова попали бы в ❗

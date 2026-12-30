@@ -1685,9 +1685,9 @@ ZRYA_RAZ_MIN = 60       # одну и ту же строку «снять» пр
 
 
 def okno_pisalo_v_hod(hod_tekst, imya, teper, minut=ZRYA_MIN):
-    """Z180-ochered-s17: есть ли в ХОД за последние minut мин СТРОКА САМОГО окна (имя — автор: «[ЧЧ:ММ] a15 …», «ЧЧ:ММ [рабочий a15 №3] …», «a15 → …»). Упоминание окна чужой строкой не считается."""
+    """Z180-ochered-s17: есть ли в ХОД за последние minut мин СТРОКА САМОГО окна (имя — автор: «[ЧЧ:ММ] a15 …», «ЧЧ:ММ [рабочий a15 №3] …», «a15 → …», «ХОД a14 → …» — так пишут a14, d1, a10). Упоминание окна чужой строкой не считается."""
     seichas = minuta_londona(teper)
-    rx = re.compile(r'^\W*(?:рабочий\s+)?' + re.escape(imya) + r'(?![\w-])', re.I)
+    rx = re.compile(r'^\W*(?:рабочий\s+|ХОД\s+)?' + re.escape(imya) + r'(?![\w-])', re.I)
     for ln in (hod_tekst or '').splitlines():
         m = HOD_VREMYA.match(ln.strip())
         if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
@@ -1697,13 +1697,16 @@ def okno_pisalo_v_hod(hod_tekst, imya, teper, minut=ZRYA_MIN):
     return False
 
 
-def zhdut_zrya(c, hod_tekst, teper, Q, porog=None, minut=ZRYA_MIN):
+def zhdut_zrya(c, hod_tekst, teper, Q, porog=None, minut=ZRYA_MIN, vedushchie_okna=()):
     """Z180-ochered-s17: окна, у которых ≥ порога задач в «жду» (приёмки пула не считаются) и ни одной своей строки в ХОД за minut мин — они числятся зря (перекос 19:46: a15 держал 9 «жду»).
-    Только чтение очереди. → [dict(okno, zadachi=[Z…], hod='❗ снять: …')], по окну одна строка, порядок по числу задач."""
+    Окна-ведущие (vedushchie_okna — короткие имена из sessii.tsv: a2, a5…) в «числятся зря» не входят: они пишут «ПРИНЯЛА a2», «№5 r12 →», а не «a2 →». Только чтение очереди.
+    → [dict(okno, zadachi=[Z…], hod='❗ снять: …')], по окну одна строка, порядок по числу задач."""
     porog = porog or Q.VZYATO_PREDEL_OKNA
     rows = []
     for r in c.execute("SELECT DISTINCT ispolnitel FROM zadachi WHERE sost='vzyata' AND ispolnitel IS NOT NULL ORDER BY ispolnitel").fetchall():
         okno = r['ispolnitel']
+        if korotkoe(okno) in vedushchie_okna:
+            continue
         zhd = [z for z, zh in Q.vzyato_okna(c, okno) if zh]
         if len(zhd) < porog or okno_pisalo_v_hod(hod_tekst, okno, teper, minut):
             continue
@@ -1711,13 +1714,13 @@ def zhdut_zrya(c, hod_tekst, teper, Q, porog=None, minut=ZRYA_MIN):
     return sorted(rows, key=lambda x: -len(x['zadachi']))
 
 
-def zhdut_zrya_obhoda(hod_tekst, teper):
+def zhdut_zrya_obhoda(hod_tekst, teper, ved=None):
     """Обёртка для main: очередь — только на router (чтение); любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
-        return zhdut_zrya(Q.otkryt_chtenie(), hod_tekst, teper, Q), None
+        return zhdut_zrya(Q.otkryt_chtenie(), hod_tekst, teper, Q, vedushchie_okna={korotkoe(ok) for _m, ok in (ved or {}).values()}), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 
@@ -2233,11 +2236,11 @@ def main(argv=None):
         print('вердикты приёмки (сухо): ' + ('ОШИБКА ' + vk_osh if vk_osh else (vk_schet or 'очередь недоступна на этой машине')))
         for r in vk_rows:
             print(f'  №{r["napr"]} {r["vid"]} — {r["itog"]}')
-        zr_rows, zr_osh = zhdut_zrya_obhoda(hod_tekst, teper)      # Z180-ochered-s17: проба, очередь только на чтение, в ХОД ничего не пишет
+        zr_rows, zr_osh = zhdut_zrya_obhoda(hod_tekst, teper, ved)      # Z180-ochered-s17: проба, очередь только на чтение, в ХОД ничего не пишет
         print('числятся зря (сухо): ' + ('ОШИБКА ' + zr_osh if zr_osh else ('нет' if not zr_rows else f'окон {len(zr_rows)}')))
         for r in zr_rows:
             print(f'  {r["okno"]} — {len(r["zadachi"])} в «жду»: {", ".join(r["zadachi"])}')
-        print('возврат зависших (сухо): ' +('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
+        print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
         for r in vz_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
         sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propuskaemye_mashiny(), suho=True)      # Z180-f3-svodka-prostoev: проба, состояние не пишется
@@ -2362,7 +2365,7 @@ def main(argv=None):
         dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=Z_DVAZHDY_RAZ_MIN)
     if zd_oshibka:
         print(f'номер Z: ОШИБКА {zd_oshibka} — обход продолжается')
-    zr_rows, zr_oshibka = zhdut_zrya_obhoda(hod_tekst, teper)      # Z180-ochered-s17: окно держит ≥3 «жду» без своей строки в ХОД ≥60 мин — «снять» ведущему и в сводку «числятся зря»
+    zr_rows, zr_oshibka = zhdut_zrya_obhoda(hod_tekst, teper, ved)      # Z180-ochered-s17: окно держит ≥3 «жду» без своей строки в ХОД ≥60 мин — «снять» ведущему и в сводку «числятся зря»
     if zr_rows:
         print(f'числятся зря: окон {len(zr_rows)}, задач {sum(len(r["zadachi"]) for r in zr_rows)}')
     for r in zr_rows:
