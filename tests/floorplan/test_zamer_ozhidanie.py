@@ -111,6 +111,14 @@ def test_median_itog_over_jobs(tmp_path):
     sv = [z.svod(str(_job(tmp_path, f'J{i}', ozh=[('heavy-slot-agent', w)]))) for i, w in enumerate((50.0, 100.0, 150.0))]
     m = z.mediana(sv)
     assert 'ИТОГО (медиана, n=3): работа 400.0 с (80 %) / ожидание 100.0 с (20 %) / всего 500.0 с' in m
+    # колонка «доля» у строк медианы — число, а не «-» (Н1 a4: переменная долей ИТОГО затирала доли стадий)
+    rows = [ln for ln in m.splitlines() if ln.startswith('    ') and ' | ' in ln and not ln.lstrip().startswith('стадия')]
+    assert rows, m
+    for ln in rows:
+        dolya = ln.split('|')[2].strip()
+        assert dolya.endswith('%') and dolya[:-1].strip().isdigit(), (dolya, ln)
+    row = [ln for ln in rows if 'heavy-slot-agent' in ln][0]
+    assert row.split('|')[2].strip() == '20 %', row   # медиана ожидания 100 с от «всего» 500 с
 
 
 def test_json_has_itog(tmp_path, capsys):
@@ -285,3 +293,135 @@ def test_zamer_slot_module_wraps_only_with_dir_and_keeps_sys_path(tmp_path, monk
     with ZS.obertka('heavy-slot-cams', _cm({'waited_s': 3.0})):
         pass
     assert _lines(tmp_path)[0]['stadiya'] == 'ozhidanie:heavy-slot-cams' and sys.path == before
+
+
+
+# ---- Н2 (a4, цикл 2): поведенческие тесты точек записи ожидания — агент, полный путь, ракурсы (раньше только поиск текста в файле) ----
+
+class SlotTimeout(Exception):
+    """Подставной отказ очереди: для строки замера важно лишь имя класса."""
+
+
+def _fake_heavy_slot(monkeypatch, cm_factory):
+    fake = type(sys)('heavy_slot')
+    fake.heavy_slot = lambda label, **kw: cm_factory()
+    monkeypatch.setitem(sys.modules, 'heavy_slot', fake)
+
+
+def _row(p, chto):
+    rs = [r for r in _lines(p) if r['stadiya'] == 'ozhidanie:' + chto]
+    assert len(rs) == 1, _lines(p)
+    return rs[0]
+
+
+def _ctx_etazhi(tmp_path):
+    from types import SimpleNamespace as NS
+    for d in ('wd', 'opus', 'run'):
+        (tmp_path / d).mkdir(exist_ok=True)
+    return NS(runs_base=None, job_id='J1', effort=None, py='python3', vdir=tmp_path, plans=tmp_path, sid='s1', run=tmp_path / 'run', opus=tmp_path / 'opus',
+              root=tmp_path, slot=True, timeout_s=100, wd=tmp_path / 'wd', t={}, stage=lambda s: None)
+
+
+def _agent_step_stubs(monkeypatch, TE):
+    from types import SimpleNamespace as NS
+    for name in ('nezakonchennyj_v_storonu', 'record_run', 'gemini_dlya_opus', 'popytka_postavit', 'popytka_proverit'):
+        monkeypatch.setattr(TE, name, lambda *a, **k: None)
+    monkeypatch.setattr(TE.PZ, 'vkl', lambda: False)
+    monkeypatch.setitem(sys.modules, 'try_effort', NS(resolve=lambda ctx: {'effort': 'low'}))
+
+    def stop(ctx):
+        raise RuntimeError('стоп после слота')                  # дальше — запуск агента: тесту нужен только вход в слот
+    monkeypatch.setattr(TE, 'flag_ocr_zaranee', stop)
+
+
+def test_agent_step_writes_queue_wait_row_at_entry(tmp_path, monkeypatch):
+    """Настоящий `try_etazhi.agent_step` под подставной очередью: получен слот после ожидания → `ozhidanie:heavy-slot-agent` с этим ожиданием (ошибка шага после слота — не отказ очереди)."""
+    import pytest
+    import try_etazhi as TE
+    ctx = _ctx_etazhi(tmp_path)
+    _agent_step_stubs(monkeypatch, TE)
+    _fake_heavy_slot(monkeypatch, lambda: _cm({'waited_s': 41.0}))
+    with pytest.raises(RuntimeError):
+        TE.agent_step(ctx)
+    r = _row(ctx.wd, 'heavy-slot-agent')
+    assert r['sek'] == 41.0 and 'prichina' not in r
+    assert ctx.t['slot_wait'] == 41.0
+
+
+def test_agent_step_writes_queue_refusal(tmp_path, monkeypatch):
+    """Очередь отказала (SlotTimeout после ожидания) → строка с `prichina=SlotTimeout` и временем ожидания; исключение идёт дальше."""
+    import pytest
+    import try_etazhi as TE
+    ctx = _ctx_etazhi(tmp_path)
+    _agent_step_stubs(monkeypatch, TE)
+    _fake_heavy_slot(monkeypatch, lambda: _cm(exc=SlotTimeout('слот не дали'), pause=0.12))
+    with pytest.raises(SlotTimeout):
+        TE.agent_step(ctx)
+    r = _row(ctx.wd, 'heavy-slot-agent')
+    assert r['prichina'] == 'SlotTimeout' and r['sek'] >= 0.1
+
+
+def test_agent_step_without_slot_writes_nothing(tmp_path, monkeypatch):
+    import pytest
+    import try_etazhi as TE
+    ctx = _ctx_etazhi(tmp_path)
+    ctx.slot = False
+    _agent_step_stubs(monkeypatch, TE)
+    with pytest.raises(RuntimeError):
+        TE.agent_step(ctx)
+    assert not (ctx.wd / z.FILE).exists()
+
+
+def _ctx_polnyj(tmp_path):
+    ctx = _ctx_etazhi(tmp_path)
+    return ctx
+
+
+def test_polnyj_schitat_writes_queue_wait_row(tmp_path, monkeypatch):
+    """`try_polnyj.schitat` под подставной очередью: ожидание слота → `ozhidanie:heavy-slot-polnyj`; отказ очереди → строка с причиной и «не запустился» строкой причины."""
+    from types import SimpleNamespace as NS
+    import try_polnyj as TP
+    ctx = _ctx_polnyj(tmp_path)
+    monkeypatch.setattr(TP.subprocess, 'run', lambda *a, **k: NS(returncode=1))
+    _fake_heavy_slot(monkeypatch, lambda: _cm({'waited_s': 33.0}))
+    assert 'не посчитан' in TP.schitat(ctx)
+    r = _row(ctx.wd, 'heavy-slot-polnyj')
+    assert r['sek'] == 33.0 and 'prichina' not in r
+    (ctx.wd / z.FILE).unlink()
+    _fake_heavy_slot(monkeypatch, lambda: _cm(exc=SlotTimeout('нет слота'), pause=0.12))
+    assert 'не запустился' in TP.schitat(ctx)
+    r = _row(ctx.wd, 'heavy-slot-polnyj')
+    assert r['prichina'] == 'SlotTimeout' and r['sek'] >= 0.1
+
+
+def _cams_stubs(monkeypatch, TB, tmp_path):
+    from types import SimpleNamespace as NS
+    monkeypatch.setitem(sys.modules, 'cams_par', NS(units_of=lambda root, path: [(1,), (2,)], cams=lambda root, path, jobs, budget, units=None: f'ракурсы ×{jobs}'))
+    monkeypatch.setattr(TB, 'cams_jobs', lambda: 1)
+    monkeypatch.setattr(TB, 'cams_budget', lambda *a, **k: 999.0)
+    monkeypatch.setattr(TB, '_stage_s', lambda: None)
+    monkeypatch.setenv('ZAMER_DIR', str(tmp_path))
+
+
+def test_cams_run_writes_queue_wait_row(tmp_path, monkeypatch):
+    """`trial_bundle._cams_run` с `ZAMER_DIR` под подставной очередью: ожидание → `ozhidanie:heavy-slot-cams`; отказ очереди (SlotTimeout) → строка с причиной, ракурсы считаются без слота."""
+    import trial_bundle as TB
+    _cams_stubs(monkeypatch, TB, tmp_path)
+    _fake_heavy_slot(monkeypatch, lambda: _cm({'waited_s': 27.0}))
+    assert TB._cams_run('x.json') == 'ракурсы ×1'
+    r = _row(tmp_path, 'heavy-slot-cams')
+    assert r['sek'] == 27.0 and 'prichina' not in r
+    (tmp_path / z.FILE).unlink()
+    _fake_heavy_slot(monkeypatch, lambda: _cm(exc=SlotTimeout('нет слота'), pause=0.12))
+    assert 'без слота машины' in TB._cams_run('x.json')
+    r = _row(tmp_path, 'heavy-slot-cams')
+    assert r['prichina'] == 'SlotTimeout' and r['sek'] >= 0.1
+
+
+def test_cams_run_without_zamer_dir_writes_nothing(tmp_path, monkeypatch):
+    import trial_bundle as TB
+    _cams_stubs(monkeypatch, TB, tmp_path)
+    monkeypatch.delenv('ZAMER_DIR')
+    _fake_heavy_slot(monkeypatch, lambda: _cm({'waited_s': 27.0}))
+    assert TB._cams_run('x.json') == 'ракурсы ×1'
+    assert not (tmp_path / z.FILE).exists()

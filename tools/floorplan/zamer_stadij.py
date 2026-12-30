@@ -379,8 +379,8 @@ def mediana(svody: list) -> str:
     it = [s['itog'] for s in svody if s.get('itog')]
     if it:
         m = {k: statistics.median(x[k] for x in it) for k in ('rabota', 'ozhidanie', 'vsego')}
-        dol = {k: statistics.median(100.0 * x[k] / x['vsego'] for x in it) for k in ('rabota', 'ozhidanie')}         # медиана ДОЛЕЙ по заданиям (медианы секунд в сумме доли не дают)
-        out.append(f'  ИТОГО (медиана, n={len(it)}): работа {m["rabota"]:.1f} с ({dol["rabota"]:.0f} %) / ожидание {m["ozhidanie"]:.1f} с ({dol["ozhidanie"]:.0f} %) / всего {m["vsego"]:.1f} с')
+        dol_itog = {k: statistics.median(100.0 * x[k] / x['vsego'] for x in it) for k in ('rabota', 'ozhidanie')}         # медиана ДОЛЕЙ по заданиям (медианы секунд в сумме доли не дают); имя не `dol` — иначе затирает доли стадий (колонка «доля» была «-»)
+        out.append(f'  ИТОГО (медиана, n={len(it)}): работа {m["rabota"]:.1f} с ({dol_itog["rabota"]:.0f} %) / ожидание {m["ozhidanie"]:.1f} с ({dol_itog["ozhidanie"]:.0f} %) / всего {m["vsego"]:.1f} с')
     for g in GRUPPY:
         rows = sorted(((n, vs) for (gg, n), vs in sek.items() if gg == g), key=lambda x: -statistics.median(x[1]))
         if not rows:
