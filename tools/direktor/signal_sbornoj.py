@@ -5,7 +5,7 @@
 Код считает очередь c1 и сам сигналит; собирает и пушит ТОЛЬКО c1 (исполнитель заливки один).
 
 ИСТОЧНИК. Файл c1 `ochered-zhdut-c1.tsv` (одна константа SB_FAJLY, читается на pakardev): строка на пачку, колонки через TAB:
-  пачка · окно-автор · Z · SHA · сдана ЧЧ:ММ (Лондон) · состояние zhdet|v_sborke|konflikt|v_main · [сборная №] · [причина]
+  sha · kto (автор или автор/ведущий) · zadacha (первая Z… — ключ пачки) · prinyato_HHMM (Лондон) · status: zhdet | zhdet-priemki и zhdet-ispravleniya (не считаем) | v-main | [v-sborke N | konflikt | ci-krasnyj — когда c1 начнёт их писать]
 Пачка = принятая задача окна (один диапазон SHA). Заголовок и «#…» пропускаются; непонятная строка — в счётчик ошибок формата. Файла нет, а в ХОД за час есть «В ОЧЕРЕДЬ c1» (старше SB_LAG_MIN мин
 и новее файла) — ❗ «очередь c1 не ведётся» (ХОД — только для этого, считать по нему пачки нельзя).
 
@@ -39,10 +39,12 @@ SB_HOD_MIN = 60
 SB_NE_VEDETSYA_RAZ_MIN = 30
 SB_STARYJ_MIN = 15              # файл c1 не обновлялся дольше — «очередь c1 не ведётся», пустой очередью НЕ считаем (Astra high)
 SB_POPYTOK = 6                  # пинков одному окну на одну пачку, потом считаем «не дошло»
-SOSTOYANIYA = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj', 'v_main')      # ci_krasnyj — красный CI: пачка сразу возвращается на разбор (строка ведущему автора)
+SOSTOYANIYA = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj', 'v_main')
+SOSTOYANIYA_NE_CHITAT = ('zhdet_priemki', 'zhdet_ispravleniya')      # ещё без приёмки / вернули автору — в «ждут сборную» не считаем      # ci_krasnyj — красный CI: пачка сразу возвращается на разбор (строка ведущему автора)
 RE_VREMYA = re.compile(r'(\d{1,2}):(\d{2})')
+RE_Z = re.compile(r'\b(Z[A-Za-z0-9.]*(?:-[A-Za-z0-9.]+)*)')
 RE_V_OCHERED = re.compile(r'(?i)\bв\s+очеред[ьи]\s+c1\b')
-SHABLON = '⏳ Ждём сборную c1. Пачку №{x} не дробить, не пересобирать и повторно не отправлять. Берите следующую независимую задачу.'
+SHABLON = '⏳ Ждём сборную c1. Пачку {x} не дробить, не пересобирать и повторно не отправлять. Берите следующую независимую задачу.'
 
 
 def razbor_tsv(tekst):
@@ -64,15 +66,24 @@ def razbor_tsv(tekst):
         if not ln.strip() or ln.lstrip().startswith('#'):
             continue
         p = [x.strip() for x in ln.split('\t')]
-        if p[0].lower().lstrip('№#') in ('pachka', 'пачка', 'n', ''):
+        if p[0].lower() in ('sha', ''):
             continue
-        sost = (p[5].lower().replace('-', '_').replace(' ', '_') if len(p) > 5 else '')
-        if len(p) < 6 or sost not in SOSTOYANIYA:
+        if len(p) < 5:
             res['oshibki'].append(ln.strip()[:80])
             continue
-        m = RE_VREMYA.search(p[4])
-        res['rows'].append(dict(pachka=p[0].lstrip('№# '), okno=O.korotkoe(p[1].split()[0]) if p[1].split() else '', z=p[2], sha=p[3][:9], t=(int(m.group(1)) * 60 + int(m.group(2))) if m else None,
-                                sost=sost, sborka=(p[6] if len(p) > 6 else ''), prichina=(p[7] if len(p) > 7 else '')))
+        st_ = p[4].lower()
+        mn = re.search(r'(\d+)\s*$', st_)
+        baza = re.sub(r'[\s:_-]*\d+\s*$', '', st_).strip().replace('-', '_').replace(' ', '_')
+        if baza in SOSTOYANIYA_NE_CHITAT:
+            continue
+        if baza not in SOSTOYANIYA:
+            res['oshibki'].append(ln.strip()[:80])
+            continue
+        mz = RE_Z.search(p[2])
+        m = RE_VREMYA.search(p[3])
+        okna = [x for x in re.split(r'[/\s]+', p[1]) if x]
+        res['rows'].append(dict(pachka=(mz.group(1) if mz else p[0][:9]), okno=O.korotkoe(okna[0]) if okna else '', z=(mz.group(1) if mz else ''), sha=p[0][:9],
+                                t=(int(m.group(1)) * 60 + int(m.group(2))) if m else None, sost=baza, sborka=(mn.group(1) if mn else ''), prichina=''))
     res['est'] = res['est'] or bool(res['rows'] or res['oshibki'])
     return res
 
@@ -208,23 +219,23 @@ def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fa
     res['stroki'].append(f'сборная: уровень {uroven}' + (f' (по порогам сейчас {syroj}, снятие — после {SB_SNYATIE} обходов подряд)' if syroj < uroven else '') + f' — {pr}')
     for r in rows:
         if r['sost'] != 'v_main':
-            res['stroki'].append(f'  пачка №{r["pachka"]} {r["okno"]} {r["z"]} {r["sost"]}' + (f' {r["vozrast"]} мин' if r['vozrast'] is not None else '') + (f' сборная {r["sborka"]}' if r['sborka'] else ''))
+            res['stroki'].append(f'  пачка {r["pachka"]} {r["okno"]} {r["sost"]}' + (f' {r["vozrast"]} мин' if r['vozrast'] is not None else '') + (f' сборная {r["sborka"]}' if r['sborka'] else ''))
     konf_aktiv = len(kon) >= SB_KONF_N or bool(starye_kon)
-    spisok = ', '.join('№' + r['pachka'] for r in zhd)
+    spisok = ', '.join(r['pachka'] for r in zhd)
     # --- ❗ директору
     if uroven >= 2:
         if staryj < 2 and not suho:
             sost.pop('sb-dir', None)
-        res['dir'].append(('sb-dir', f'❗ очередь заливки c1: в очереди {len(zhd)} готовых пачек' + (f', старшая {vozr} мин' if vozr is not None else '') + f' (порог ❗: ≥{SB_N2} или ≥{SB_MIN2_SBORKA if sbk and not zavisli else SB_MIN2} мин) — собрать сборную сейчас; исполнитель заливки один, c1. Пачки: {spisok}', SB_POVTOR_MIN))
+        res['dir'].append(('sb-dir', f'❗ очередь заливки c1: в очереди {len(zhd)} готовых пачек' + (f', старшая {vozr} мин' if vozr is not None else '') + f' (порог ❗: ≥{SB_N2} или ≥{SB_MIN2_SBORKA if sbk and not zavisli else SB_MIN2} мин) — собрать сборную сейчас; исполнитель заливки один, c1. Окна: {", ".join(sorted({r["okno"] for r in zhd}))}', SB_POVTOR_MIN))
         st['dir_poslan'] = True
     if konf_aktiv:
         if not st.get('konf_aktiv') and not suho:
             sost.pop('sb-konf', None)
-        res['dir'].append(('sb-konf', f'❗ очередь заливки c1: конфликтных пачек {len(kon)}' + (f', одна из них дольше {SB_KONF_MIN} мин' if starye_kon else '') + ' — вернуть авторам с причиной; пачки: ' + ', '.join('№' + r['pachka'] for r in kon), SB_POVTOR_MIN))
+        res['dir'].append(('sb-konf', f'❗ очередь заливки c1: конфликтных пачек {len(kon)}' + (f', одна из них дольше {SB_KONF_MIN} мин' if starye_kon else '') + ' — вернуть авторам с причиной; окна: ' + ', '.join(sorted({r['okno'] for r in kon})), SB_POVTOR_MIN))
         st['dir_poslan'] = True
     st['konf_aktiv'] = konf_aktiv
     if zavisli:
-        res['dir'].append(('sb-zavisla', f'❗ очередь заливки c1: сборная в сборке дольше {SB_ZAVISLA_MIN} мин' + (f' (№ {", ".join(zavisli)})' if zavisli != ['?'] else '') + ' — зависла или не отметила результат; пачек в сборке ' + str(len(sbk)), SB_POVTOR_MIN))
+        res['dir'].append(('sb-zavisla', f'❗ очередь заливки c1: сборная в сборке дольше {SB_ZAVISLA_MIN} мин' + (f' (сборная {", ".join(zavisli)})' if zavisli != ['?'] else '') + ' — зависла или не отметила результат; пачек в сборке ' + str(len(sbk)), SB_POVTOR_MIN))
         st['dir_poslan'] = True
     if staryj >= 1 and uroven == 0 and st.get('dir_poslan'):
         res['dir'].append(('sb-snyato', 'очередь заливки c1 разобрана: перегрузка снята (ждут ≤3 пачек, старшая <15 мин)', 0))
@@ -253,28 +264,28 @@ def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fa
                 res['adresaty'].append(dict(kto=avtor, tekst='', itog='окна нет среди живых — не шлём'))
                 continue
             res['ozhidayut'].add((s['mashina'], s['okno']))
-            _soobshit(st, f'okno {avtor}', pachki, lambda nov: '[обход заливки] ' + SHABLON.format(x=', №'.join(nov)), zapusk, s['mashina'], s['okno'], False, suho, res, f'окно {avtor}')
+            _soobshit(st, f'okno {avtor}', pachki, lambda nov: '[обход заливки] ' + SHABLON.format(x=', '.join(nov)), zapusk, s['mashina'], s['okno'], False, suho, res, f'окно {avtor}')
             adr = O.adresat(s, ved, hod)
             if adr and not (adr[1] == s['mashina'] and adr[2] == s['okno']):
                 po_vedushchim.setdefault((adr[1], adr[2]), {})[avtor] = pachki
         for (m, ok_), sl in sorted(po_vedushchim.items()):
-            vse = sorted((p for ps in sl.values() for p in ps), key=lambda p: (not p.isdigit(), int(p) if p.isdigit() else 0, p))      # номера по порядку, не по алфавиту окон
+            vse = sorted(p for ps in sl.values() for p in ps)      # по порядку, не по алфавиту окон
             sostav = {p: a for a, ps in sl.items() for p in ps}
-            _soobshit(st, f'ved {ok_}', vse, lambda nov, sostav=sostav: '[обход заливки] ' + SHABLON.format(x=', №'.join(nov)) + ' (окна: ' + ', '.join(f'{sostav[p]} №{p}' for p in nov) + ')',
+            _soobshit(st, f'ved {ok_}', vse, lambda nov, sostav=sostav: '[обход заливки] ' + SHABLON.format(x=', '.join(nov)) + ' (окна: ' + ', '.join(f'{sostav[p]} {p}' for p in nov) + ')',
                       zapusk, m, ok_, True, suho, res, f'ведущий {O.korotkoe(ok_)}')
     # красный CI — пачка сразу возвращается на разбор: строка ведущему автора (раз на пачку)
     for r in cik:
         s_ = idx.get(r['okno'])
         adr = O.adresat(s_, ved, hod) if s_ else None
         if adr:
-            _soobshit(st, f'konf ci{r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка №{r["pachka"]} ({r["okno"]}, {r["z"]}) вернулась на разбор: красный CI' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — починить на свежем main и сдать заново.',
+            _soobshit(st, f'konf ci{r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка {r["pachka"]} ({r["okno"]}) вернулась на разбор: красный CI' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — починить на свежем main и сдать заново.',
                       zapusk, adr[1], adr[2], True, suho, res, f'ведущий {O.korotkoe(adr[2])} (красный CI)')
     # конфликт — ведущему автора: «пачка вернулась»
     for r in kon:
         s = idx.get(r['okno'])
         adr = O.adresat(s, ved, hod) if s else None
         if adr:
-            _soobshit(st, f'konf {r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка №{r["pachka"]} ({r["okno"]}, {r["z"]}) вернулась из сборной c1: конфликт' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — переснять на свежий main и сдать заново.',
+            _soobshit(st, f'konf {r["pachka"]}', [r['pachka']], lambda nov, r=r: f'[обход заливки] пачка {r["pachka"]} ({r["okno"]}) вернулась из сборной c1: конфликт' + (f' — {r["prichina"]}' if r['prichina'] else ' (причину пишет c1)') + '. Автору — переснять на свежий main и сдать заново.',
                       zapusk, adr[1], adr[2], True, suho, res, f'ведущий {O.korotkoe(adr[2])} (конфликт)')
     # забыть то, чего в очереди уже нет
     zhivye = {r['pachka'] for r in zhd + sbk}

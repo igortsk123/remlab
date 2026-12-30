@@ -1,4 +1,4 @@
-"""Z180-f3-avtosbornaya (r14): сигнал заливки — signal_sbornoj.sbornaya по файлу очереди c1 (пачка · окно · Z · SHA · сдана ЧЧ:ММ · zhdet|v_sborke|konflikt|v_main · сборная № · причина).
+"""Z180-f3-avtosbornaya (r14): сигнал заливки — signal_sbornoj.sbornaya по файлу очереди c1 (настоящий формат c1: sha · kto · zadacha · prinyato_HHMM · status).
 Пороги Astra: ≥4 пачек или ≥15 мин — строка c1 + шаблон окнам/ведущим; ≥8 или ≥30 мин — ❗ директору; конфликты ≥3 или >30 мин — ❗; снятие — 2 обхода подряд; сборная в v_sborke >25 мин — «зависла»;
 файла нет, а в ХОД есть «В ОЧЕРЕДЬ c1» — «не ведётся». Окно с ждущей пачкой при уровне ≥1 — «ждёт сборную»: лестница простоя ему не идёт. Подставные zapusk/zapusk_vyvod и время, без ssh и без живого состояния."""
 import datetime
@@ -23,11 +23,12 @@ def hm(minut_nazad, t=T0):
 
 
 def tsv(*stroki, mtime=None, t=T0):
-    """stroki: (пачка, окно, Z, SHA, минут назад сдана, состояние[, сборная[, причина]])."""
-    out = [f'@@@MTIME {mtime if mtime is not None else "auto"}', '@@@PUT /home/pakar/remlab-logs/ochered-zhdut-c1.tsv', 'пачка\tокно\tZ\tSHA\tсдана\tсостояние\tсборная\tпричина']
+    """stroki: (номер → ключ пачки «Z<номер>», окно, прочее, SHA, минут назад принята, состояние[, сборная[, причина-не-пишется]]) → настоящий формат c1: sha kto zadacha prinyato_HHMM status."""
+    out = [f'@@@MTIME {mtime if mtime is not None else "auto"}', '@@@PUT /home/pakar/remlab-logs/ochered-zhdut-c1.tsv', 'sha\tkto\tzadacha\tprinyato_HHMM\tstatus']
     for r in stroki:
         r = list(r) + [''] * (8 - len(r))
-        out.append('\t'.join([str(r[0]), r[1], r[2], r[3], hm(r[4], t), r[5], r[6], r[7]]))
+        st = r[5].replace('_', '-') + (' ' + str(r[6]) if r[6] else '')
+        out.append('\t'.join([r[3], r[1], f'Z{r[0]} описание задачи ({r[2]})', hm(r[4], t), st]))
     return '\n'.join(out) + '\n'
 
 
@@ -80,11 +81,14 @@ def chetyre(minut=(12, 9, 6, 3), avtory=('c8', 'a5', 'a14', 'c7'), t=T0, dop=())
 def test_razbor_tsv_kolonki_zagolovok_oshibki():
     t = tsv((3, 'c8', 'Z436', 'abcdef123456', 12, 'zhdet', '', ''), (4, 'remlab-a5 №7', 'Z1', 'ffff', 5, 'v-sborke', '359', ''), (5, 'a14', 'Z2', 'aaaa', 40, 'konflikt', '', 'конфликт в obhod_rabochie.py'),
             (6, 'c7', 'Z3', 'bbbb', 80, 'v_main'))
-    t += 'мусорная строка без табов\n# комментарий\n\n7\tc8\tZ9\tabab\t11:00\tсовсем_другое\n'
+    t += 'мусорная строка без табов\n# комментарий\n\nabab\tc8\tZ9 x\t11:00\tсовсем-другое\n'
+    t += 'p1\ta4/r12\tZ183-most-kadrov (READY)\t11:5x\tzhdet\np2\ta1\tZ420 x\t11:49\tzhdet-priemki\np3\ta10\tZ177-q10 x\t11:34\tzhdet-ispravleniya\np4\tc3\t№6 c3/n6-v-main\t10:30\tzhdet\n'
     r = SB.razbor_tsv(t)
-    assert r['est'] and len(r['rows']) == 4 and len(r['oshibki']) == 2
-    assert [x['sost'] for x in r['rows']] == ['zhdet', 'v_sborke', 'konflikt', 'v_main']
-    assert r['rows'][1]['okno'] == 'a5' and r['rows'][1]['sborka'] == '359' and r['rows'][2]['prichina'].startswith('конфликт')
+    assert r['est'] and len(r['rows']) == 6 and len(r['oshibki']) == 2      # priemki/ispravleniya — не ошибка и не пачка
+    assert [x['sost'] for x in r['rows']] == ['zhdet', 'v_sborke', 'konflikt', 'v_main', 'zhdet', 'zhdet']
+    assert r['rows'][1]['okno'] == 'a5' and r['rows'][1]['sborka'] == '359'
+    assert r['rows'][4]['okno'] == 'a4' and r['rows'][4]['pachka'] == 'Z183-most-kadrov' and r['rows'][4]['t'] is None      # kto «a4/r12» — автор первый; время «11:5x» — неизвестно
+    assert r['rows'][5]['pachka'] == 'p4' and r['rows'][5]['z'] == ''      # без Z — ключ по sha
     assert r['rows'][0]['sha'] == 'abcdef123' and r['rows'][0]['t'] == 11 * 60 + 18 and r['put'].endswith('ochered-zhdut-c1.tsv')
     assert SB.razbor_tsv('@@@NET\n')['est'] is False and SB.razbor_tsv('')['est'] is False
 
@@ -106,8 +110,8 @@ def test_357_chetyre_pachki_za_12_min_stroka_c1_i_shablon_bez_vosklicaniya():
     kto = [a['kto'] for a in res['adresaty']]
     assert kto[0].startswith('c1') and 'окно c8' in kto and 'ведущий c2' in kto
     tx = {a['kto']: a['tekst'] for a in res['adresaty']}
-    assert 'ждут 4 пачек, старшая 12 мин' in tx['c1 (№4)'] and '№3, №4, №5, №6' in tx['c1 (№4)']
-    assert tx['окно c8'] == '[обход заливки] ⏳ Ждём сборную c1. Пачку №3 не дробить, не пересобирать и повторно не отправлять. Берите следующую независимую задачу.'
+    assert 'ждут 4 пачек, старшая 12 мин' in tx['c1 (№4)'] and 'Z3, Z4, Z5, Z6' in tx['c1 (№4)']
+    assert tx['окно c8'] == '[обход заливки] ⏳ Ждём сборную c1. Пачку Z3 не дробить, не пересобирать и повторно не отправлять. Берите следующую независимую задачу.'
     assert res['ozhidayut'] == {('common', 'common:remlab-c8'), ('algor', 'work:remlab-a5'), ('algor', 'work:remlab-a14'), ('common', 'common:remlab-c7')}
     assert 'remlab-c1' in z.vyzovy[0][1] and z.vyzovy[0][0] == 'common'
 
@@ -153,7 +157,7 @@ def test_krasnyj_ci_pachka_srazu_vozvrashchaetsya_vedushchemu_a_ne_konflikt():
     r, z = prohod(t, sost)
     assert r['dir'] == [] and r['n_ci'] == 3 and r['n_kon'] == 0 and r['uroven'] == 0       # красный CI — не конфликты: ❗ по конфликтам не идёт
     a = [x for x in r['adresaty'] if '(красный CI)' in x['kto']]
-    assert len(a) == 3 and 'пачка №1 (c8, Z1) вернулась на разбор: красный CI — CI main красный: test_rules_label' in a[0]['tekst']
+    assert len(a) == 3 and 'пачка Z1 (c8) вернулась на разбор: красный CI (причину пишет c1)' in a[0]['tekst']
     assert a[0]['kto'] == 'ведущий c2 (красный CI)' and any('(причину пишет c1)' in x['tekst'] for x in a)
     n = len(z.vyzovy)
     r, _ = prohod(t, sost, z, teper=T0 + 300)
@@ -184,10 +188,10 @@ def test_povtornyj_obhod_ne_dubliruet_a_novaya_pachka_idet_odna():
     assert n >= 4
     res, _ = prohod(chetyre(), sost, z, teper=T0 + 300)
     assert len(z.vyzovy) == n and res['adresaty'] == []
-    t = chetyre() + '99\tc8\tZ99\tzzz\t' + hm(1) + '\tzhdet\t\t\n'
+    t = chetyre() + 'zzz\tc8\tZ99 x\t' + hm(1) + '\tzhdet\n'
     res, _ = prohod(t, sost, z, teper=T0)
     novye = [a for a in res['adresaty'] if a['kto'] == 'окно c8']
-    assert len(novye) == 1 and '№99' in novye[0]['tekst'] and '№3' not in novye[0]['tekst']      # только новая пачка
+    assert len(novye) == 1 and 'Z99' in novye[0]['tekst'] and 'Z3' not in novye[0]['tekst']      # только новая пачка
 
 
 def test_snyatie_dva_obhoda_podryad_i_gisterezis_sbrasyvaetsya():
@@ -227,7 +231,7 @@ def test_sborka_zavisla_dolshe_25_min():
     r, _ = prohod(v, sost, teper=T0 + 44 * 60)
     assert r['dir'] == []
     r, _ = prohod(v, sost, teper=T0 + 46 * 60)
-    assert [d[0] for d in r['dir']] == ['sb-zavisla'] and '№ 360' in r['dir'][0][1] and 'дольше 45 мин' in r['dir'][0][1] and r['dir'][0][2] == 30
+    assert [d[0] for d in r['dir']] == ['sb-zavisla'] and 'сборная 360' in r['dir'][0][1] and 'дольше 45 мин' in r['dir'][0][1] and r['dir'][0][2] == 30
     r, _ = prohod(tsv((1, 'c8', 'Z1', 'a', 20, 'v_main', '360')), sost, teper=T0 + 47 * 60)      # сборная прошла — след забыт
     assert sost['sbornaya']['sborka_t'] == {} and r['dir'] == []
 
@@ -249,7 +253,7 @@ def test_konflikty_tri_dir_a_odin_svezhij_tolko_vedushchemu():
     r, z = prohod(tsv((1, 'c8', 'Z1', 'a', 10, 'konflikt', '', 'конфликт в ochered_rabochih.py')), sost)
     assert r['dir'] == [] and len(r['adresaty']) == 1
     a = r['adresaty'][0]
-    assert a['kto'] == 'ведущий c2 (конфликт)' and 'пачка №1 (c8, Z1) вернулась из сборной c1: конфликт — конфликт в ochered_rabochih.py' in a['tekst']
+    assert a['kto'] == 'ведущий c2 (конфликт)' and 'пачка Z1 (c8) вернулась из сборной c1: конфликт (причину пишет c1)' in a['tekst']
     r, _ = prohod(tsv((1, 'c8', 'Z1', 'a', 10, 'konflikt', '', 'конфликт в ochered_rabochih.py')), sost, z, teper=T0 + 300)
     assert r['adresaty'] == []       # раз на пачку
 
@@ -298,12 +302,12 @@ def test_okno_avtora_zanyato_ne_zapisyvaem_dostavlennym_i_povtoryaem_do_predela(
     sost = {}
     z = Zapusk({'common:remlab-c8': 5})
     prohod(chetyre(), sost, z)
-    assert 'okno c8' not in sost['sbornaya']['opov'] and sost['sbornaya']['opov']['okno a5'] == ['4']
+    assert 'okno c8' not in sost['sbornaya']['opov'] and sost['sbornaya']['opov']['okno a5'] == ['Z4']
     n0 = z.okna().count('common:remlab-c8')
     for i in range(1, SB.SB_POPYTOK + 2):
         prohod(chetyre(), sost, z, teper=T0 + 300 * i)
     assert z.okna().count('common:remlab-c8') == SB.SB_POPYTOK and n0 == 1
-    assert sost['sbornaya']['opov']['okno c8'] == ['3']      # отступились, но не спамим дальше
+    assert sost['sbornaya']['opov']['okno c8'] == ['Z3']      # отступились, но не спамим дальше
 
 
 def test_nezhivoe_okno_avtora_i_net_c1_sredi_vedushchikh():
@@ -377,7 +381,7 @@ def test_suho_nichego_ne_shlet_i_ne_pishet():
     assert sost == {} and not z.vyzovy and res['uroven'] == 1
     assert all(a['itog'] == 'сухо: не шлём' for a in res['adresaty']) and len(res['adresaty']) >= 5
     pe = SB.pechat_adresatov(res)
-    assert any('Ждём сборную c1' in s for s in pe) and any('пачка №3' in s for s in res['stroki'])
+    assert any('Ждём сборную c1' in s for s in pe) and any('пачка Z3' in s for s in res['stroki'])
 
 
 def test_suho_pokazyvaet_dir_i_ne_trogaet_klyuchi_dir():
@@ -394,7 +398,7 @@ def test_obertka_lovit_oshibku():
 
 
 def test_stroki_direktoru_bez_slov_vzyal_vydacha_sdal_zhdu_i_bez_nomerov_z():
-    t = tsv(*[(i, ['c8', 'a5'][i % 2], f'Z{900 + i}', f's{i}', 40, 'zhdet') for i in range(9)]) + '\n'.join(['20\tc8\tZ77\tx\t' + hm(40) + '\tkonflikt'] * 3) + '\n'
+    t = tsv(*[(i, ['c8', 'a5'][i % 2], f'Z{900 + i}', f's{i}', 40, 'zhdet') for i in range(9)]) + '\n'.join([f'x{i}\tc8\tZ7{i} x\t' + hm(40) + '\tkonflikt' for i in range(3)]) + '\n'
     res, _ = prohod(t, {})
     assert {d[0] for d in res['dir']} >= {'sb-dir', 'sb-konf'}
     dop, _ = prohod(tsv((1, 'c8', 'Z1', 'a', 5, 'zhdet'), mtime=T0 - 20 * 60), {})
@@ -434,7 +438,7 @@ def test_gisterezis_posle_snyatiya_schetchik_sbrasyvaetsya():
 
 def test_vozrast_cherez_polnoch():
     t = datetime.datetime(2026, 12, 31, 0, 5, tzinfo=datetime.timezone.utc).timestamp()
-    f = f'@@@MTIME {t - 60}\n1\tc8\tZ1\ta\t23:50\tzhdet\n2\ta5\tZ2\tb\t00:01\tzhdet\n'
+    f = f'@@@MTIME {t - 60}\nsha1\tc8\tZ1 x\t23:50\tzhdet\nsha2\ta5\tZ2 x\t00:01\tzhdet\n'
     r = SB.sbornaya(Zapusk(), zv(f), STROKI, VED, {}, {}, t)
     assert r['vozrast'] == 15 and r['uroven'] == 1
 
@@ -468,7 +472,7 @@ def test_dobavka_pokrytie_mutantov_perekhody_i_sostoyanie():
     assert O.pisat_direktoru([(d[0], d[1]) for d in r['dir']], z, sost, T0 + 300, raz_min=30)[0][1] == 'недавно писали'      # пока конфликты держатся — раз в 30 мин, не каждый обход
     r, _ = prohod(chetyre(), {})
     tx = {a['kto']: a['tekst'] for a in r['adresaty']}
-    assert 'Пачку №3, №6 не дробить' in tx['ведущий c2'] and '(окна: c8 №3, c7 №6)' in tx['ведущий c2']
+    assert 'Пачку Z3, Z6 не дробить' in tx['ведущий c2'] and '(окна: c8 Z3, c7 Z6)' in tx['ведущий c2']
     # «снято» — один раз за перегрузку
     sost = {}
     prohod(tsv(*[(i, 'c8', f'Z{i}', f's{i}', 6, 'zhdet') for i in range(8)]), sost)
@@ -492,7 +496,7 @@ def test_avtor_v_sborke_tozhe_zhdet_a_sam_sebe_ne_vedushchij_i_neskolko_pachek_v
     r, _ = prohod(t, {})
     assert ('algor', 'work:remlab-a14') in r['ozhidayut']      # пачка только в сборке — автор тоже «ждёт сборную»
     tx = {a['kto']: a['tekst'] for a in r['adresaty']}
-    assert 'Пачку №3, №5 не дробить' in tx['окно c8'] and 'Пачку №77 не дробить' in tx['окно a14']
+    assert 'Пачку Z3, Z5 не дробить' in tx['окно c8'] and 'Пачку Z77 не дробить' in tx['окно a14']
     # автор — он же свой ведущий: строки «ведущему» себе не шлём
     st2 = STROKI + [okno('c1')]
     r2 = SB.sbornaya(Zapusk(), zv(tsv(*[(i, 'c1', f'Z{i}', f's{i}', 6, 'zhdet') for i in range(4)]).replace('@@@MTIME auto', f'@@@MTIME {T0 - 60}')), st2, VED, {}, {}, T0)
@@ -522,8 +526,8 @@ def test_fajl_net_stroka_net_pri_prichine_i_ochered_bez_v_v_hod_ne_povod():
 
 
 def test_nomer_pachki_so_znakom_nomera():
-    r = SB.razbor_tsv('@@@MTIME 1\n№3\tc8\tZ1\ta\t11:00\tzhdet\n# комментарий\n')
-    assert [x['pachka'] for x in r['rows']] == ['3']
+    r = SB.razbor_tsv('@@@MTIME 1\nsha\tkto\tzadacha\tprinyato_HHMM\tstatus\nabc\tc8\tZ1 x\t11:00\tzhdet\n# комментарий\n')
+    assert [x['pachka'] for x in r['rows']] == ['Z1']
 
 
 # ---------- проводка в main ----------
@@ -570,7 +574,7 @@ def test_main_kruzhok_shlet_shablon_i_zapisyvaet_sostoyanie(glavnyj, capsys):
     assert any('Ждём сборную c1' in k and 'remlab-c8' in k for k in kom)
     import json
     sost = json.load(open(glavnyj['tmp'] / 'pinki.json', encoding='utf-8'))
-    assert sost['sbornaya']['uroven'] == 1 and sost['sbornaya']['opov']['okno c8'] == ['3']
+    assert sost['sbornaya']['uroven'] == 1 and sost['sbornaya']['opov']['okno c8'] == ['Z3']
     # окна c8/a5/a14/c7 — «ждут сборную»: лестница простоя для них не шла (ключей lest нет)
     assert not [k for k in sost if k.startswith('lest ')]
     n = len(glavnyj['vyz'])
@@ -587,8 +591,8 @@ def test_main_bez_pinkov_pokazyvaet_i_ne_shlet(glavnyj, capsys):
 
 def test_main_sbornaya_suho_na_fajle_fikstury(glavnyj, capsys, tmp_path):
     f = tmp_path / 'fix.tsv'
-    f.write_text('пачка\tокно\tZ\tSHA\tсдана\tсостояние\n3\tc8\tZ1\tabc\t11:10\tzhdet\n4\ta5\tZ2\tabd\t11:12\tzhdet\n5\tc7\tZ3\tabe\t11:20\tzhdet\n6\ta14\tZ4\tabf\t11:25\tzhdet\n', encoding='utf-8')
+    f.write_text('sha\tkto\tzadacha\tprinyato_HHMM\tstatus\nabc\tc8\tZ1 x\t11:10\tzhdet\nabd\ta5\tZ2 x\t11:12\tzhdet\nabe\tc7\tZ3 x\t11:20\tzhdet\nabf\ta14\tZ4 x\t11:25\tzhdet\n', encoding='utf-8')
     assert O.main(['--sbornaya-suho', str(f), '11:30']) == 0
     out = capsys.readouterr().out
-    assert 'сборная: уровень 1' in out and 'старшая 20 мин' in out and 'пачка №3 c8' in out
+    assert 'сборная: уровень 1' in out and 'старшая 20 мин' in out and 'пачка Z1 c8' in out
     assert not [k for _, k, _ in glavnyj['vyz'] if 'send-keys' in k] and not (glavnyj['tmp'] / 'pinki.json').exists()
