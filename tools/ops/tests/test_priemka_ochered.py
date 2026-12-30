@@ -318,7 +318,7 @@ def test_zhivaya_panel_okna_priznak_a_prostoj_net(c):
     sdana(c, 'Z901')
     Q.vzyat_priemku(c, 'b1', teper=T0)
     Q.vzyat_priemku(c, 'b2', teper=T0)
-    stroki = [dict(okno='work:remlab-b1', vid='rabotaet', minuty=None), dict(okno='work:remlab-b2', vid='prostoj', minuty=40)]
+    stroki = [dict(okno='work:remlab-b1', vid='zanyat', minuty=None), dict(okno='work:remlab-b2', vid='prostoj', minuty=40)]
     PZ.priemka_obhoda(T0 + 20 * MIN, stroki=stroki)
     assert dict(c.execute('SELECT proveryayushchij, status FROM priemka_proverka').fetchall()) == {'b1': 'aktivna', 'b2': 'perenaznachena'}
     assert c.execute("SELECT priznak_t FROM priemka_proverka WHERE proveryayushchij='b1'").fetchone()[0] == T0 + 20 * MIN
@@ -391,3 +391,87 @@ def test_baza_tolko_dlya_chteniya_so_staroj_shemoj_ochered_vybor_sostoyanie_ne_p
     assert Q.priemka_aktivnye(ro) == [] and Q.priemka_perenaznachit(ro, T0, suho=True) == []
     rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True, hod_tekst=hod('b1', T0))
     assert osh is None
+
+
+# --- Д4/Д5 глаза c6 -------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('vid', ['zakryt', 'mesto', 'sudo', 'dialog', 'vstavka', 'zhdet', 'hook', 'neizvestnyj'])
+def test_d4_nerabochij_vid_okna_ne_priznak_proverka_perenaznachaetsya(c, vid):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 16 * MIN, stroki=[dict(okno='work:remlab-b1', vid=vid, minuty=None)])
+    assert status(c) == ['perenaznachena']
+
+
+@pytest.mark.parametrize('vid', ['zanyat', 'fon', 'vvod'])
+def test_d4_rabochij_vid_okna_priznak(c, vid):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 16 * MIN, stroki=[dict(okno='work:remlab-b1', vid=vid, minuty=None)])
+    assert status(c) == ['aktivna']
+
+
+@pytest.mark.parametrize('vid', ['zakryt', 'mesto', 'sudo', 'dialog', 'vstavka', 'zhdet', 'hook'])
+def test_d4_nerabochij_vid_s_malymi_minutami_tozhe_ne_priznak(c, vid):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 16 * MIN, stroki=[dict(okno='work:remlab-b1', vid=vid, minuty=2)])      # «минуты» относятся к простою, не к закрытому/диску/диалогу
+    assert status(c) == ['perenaznachena']
+
+
+def test_d4_prostoj_bez_minut_ne_priznak(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 16 * MIN, stroki=[dict(okno='work:remlab-b1', vid='prostoj', minuty=None)])
+    assert status(c) == ['perenaznachena']
+
+
+def test_d4_predel_90_min_bez_verdikta_perenaznachaet_dazhe_pri_zanyato(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    zanyat = [dict(okno='work:remlab-b1', vid='zanyat', minuty=None)]
+    for k in range(5, 90, 5):
+        PZ.priemka_obhoda(T0 + k * MIN, stroki=zanyat)
+    assert status(c) == ['aktivna']      # 85 мин, признаки идут — ещё не предел
+    rows, osh = PZ.priemka_obhoda(T0 + 89 * MIN, suho=True, stroki=zanyat)
+    assert osh is None and not [r for r in rows if 'переназнач' in r['itog']] and status(c) == ['aktivna']
+    rows, _ = PZ.priemka_obhoda(T0 + 91 * MIN, suho=True, stroki=zanyat)
+    assert [r for r in rows if 'переназнач' in r['itog'] and 'без вердикта' in r['itog']] and status(c) == ['aktivna']      # сухо — только «переназначил бы», ничего не пишет
+    rows, _ = PZ.priemka_obhoda(T0 + 91 * MIN, stroki=zanyat)
+    assert [r for r in rows if 'без вердикта' in r['itog']] and status(c) == ['perenaznachena']
+    assert Q.vzyat_priemku(c, 'b2', teper=T0 + 92 * MIN)['z'] == 'Z900'      # версия снова свободна
+
+
+def test_d5_s5_vzyala_ranshe_s3_ne_sozdayot_priemku_ni_do_ni_posle_verdikta(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 1 * MIN)
+    t = T0 + (PZ.PRIEMKA_MIN + 1) * MIN
+    assert PZ.nuzhnye(c, Q, t) == []      # s5 уже проверяет — вторая проверка от s3 не нужна
+    for st in ('zakryta', 'perenaznachena'):      # и после вердикта, и после переназначения: версию отдаёт s5
+        c.execute('UPDATE priemka_proverka SET status=?', (st,))
+        assert PZ.nuzhnye(c, Q, t) == []
+    assert PZ.priemka_zadachami(c, Q, t, vkl={'all'}) == [] and not c.execute("SELECT 1 FROM zadachi WHERE z LIKE 'Z900-priemka%'").fetchone()
+
+
+def test_d5_novaya_versiya_sdachi_snova_nuzhna_s3(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 1 * MIN)
+    c.execute("UPDATE priemka_proverka SET status='zakryta'")
+    Q.vernut(c, 'Z900', 'dir', 'доработать', teper=T0 + 30 * MIN)
+    Q.vzyat_z(c, 'a1', 'Z900', teper=T0 + 31 * MIN)
+    Q.sdat(c, 'Z900', 'a1', 'SHA abc123 · снова', teper=T0 + 40 * MIN)
+    assert [x['z'] for x in PZ.nuzhnye(c, Q, T0 + 60 * MIN)] == ['Z900']      # проверка про прежнюю версию — не про эту
+
+
+def test_d5_bez_tablicy_proverok_s3_ne_skipaetsya(c):
+    sdana(c, 'Z900')
+    c.execute('DROP TABLE priemka_proverka')
+    assert Q.priemka_s5_est(c, 'Z900') is False
+    assert [x['z'] for x in PZ.nuzhnye(c, Q, T0 + (PZ.PRIEMKA_MIN + 1) * MIN)] == ['Z900']
+
+
+def test_d5_s3_prishla_ranshe_s5_ne_beryot_sdachu_obratnyj_poryadok(c):
+    sdana(c, 'Z900')
+    assert [x['imya'] for x in PZ.nuzhnye(c, Q, T0 + (PZ.PRIEMKA_MIN + 1) * MIN)] == ['Z900-priemka']
+    PZ.priemka_zadachami(c, Q, T0 + (PZ.PRIEMKA_MIN + 1) * MIN, vkl={'all'})
+    assert Q.priemka_ochered(c) == []      # s3-приёмка создана раньше — сдача ушла в неё, второго канала s5 нет (Д2)

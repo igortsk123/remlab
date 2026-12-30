@@ -519,6 +519,7 @@ def _arg(a, imya, po_umolchaniyu=None):
 # и эскалации 10/20 мин — шаг s10 (не здесь). Задачи-приёмки s3 («Z…-priemka») сами предметом приёмки не бывают.
 PRIEMKA_ZA_RAZ_MAX, PRIEMKA_ZA_RAZ_MIN, PRIEMKA_HVOST_BOLSHOJ = 10, 3, 10
 PRIEMKA_BEZ_PRIZNAKOV_MIN = 15
+PRIEMKA_PREDEL_MIN = 90      # Д4 глаза c6: проверка без вердикта дольше — переназначается, даже если окно «занято» (признаки идут, а вердикта нет)
 PUNKTOV_CHEKLISTA = 14
 RE_SHA = re.compile(r'[0-9a-f]{7,40}')
 ITOGI_VERDIKTA = ('PASS', 'CHANGES')
@@ -577,6 +578,15 @@ def _est_priemka_s3_novee(c, z, ver):
         if c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND id>?", (r['z'], ver)).fetchone():
             return True
     return False
+
+
+def priemka_s5_est(c, z):
+    """Д5 глаза c6: у ТЕКУЩЕЙ версии сдачи z уже есть проверка по s5 — любого статуса (активная, с вердиктом, переназначенная: версию отдаёт s5, не s3) — второй путь (задача «<Z>-priemka» s3)
+    не нужен. Нет таблицы — False."""
+    if not _tablica_est(c):
+        return False
+    ver = _versiya_sdachi(c, z)[0]
+    return ver is not None and c.execute("SELECT 1 FROM priemka_proverka WHERE z=? AND versiya=? LIMIT 1", (z, ver)).fetchone() is not None
 
 
 def priemka_ochered(c, napr=None):
@@ -647,9 +657,10 @@ def priemka_aktivnye(c):
     return [dict(z=p['z'], kto=p['proveryayushchij'], priznak_t=p['priznak_t']) for p in c.execute("SELECT z, proveryayushchij, priznak_t FROM priemka_proverka WHERE status='aktivna' ORDER BY id")]
 
 
-def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=False, priznaki=None):
+def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=False, priznaki=None, predel=PRIEMKA_PREDEL_MIN):
     """Проверки без признаков работы ≥ minut мин (и устаревшие) закрываются — версия снова свободна для другого окна. → [dict(z, kto, minut, prichina)]. suho — только список, ничего не пишет.
-    priznaki — {окно: время признака, найденного обходом, но ещё не записанного} (в сухом прогоне обход ничего не пишет, но и «переназначил бы» не должно врать)."""
+    priznaki — {окно: время признака, найденного обходом, но ещё не записанного} (в сухом прогоне обход ничего не пишет, но и «переназначил бы» не должно врать).
+    predel — проверка без вердикта дольше стольких минут от взятия закрывается и при живых признаках (окно «занято», а вердикта нет)."""
     t = int(teper if teper is not None else time.time())
     out = []
     try:
@@ -660,9 +671,11 @@ def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=F
         z = c.execute('SELECT sost FROM zadachi WHERE z=?', (p['z'],)).fetchone()
         ustarela = not (z and z['sost'] == 'na_priemke' and _versiya_sdachi(c, p['z'])[0] == p['versiya'])
         m = int((t - max(p['priznak_t'], int((priznaki or {}).get(p['proveryayushchij'], 0)))) // 60)
-        if not ustarela and m < minut:
+        dolgo = int((t - int(p['vzyata_t'] or t)) // 60)
+        if not ustarela and m < minut and dolgo < predel:
             continue
-        out.append(dict(z=p['z'], kto=p['proveryayushchij'], minut=m, prichina='задача уже не на приёмке или сдана заново' if ustarela else f'{m} мин без признаков работы'))
+        prichina = 'задача уже не на приёмке или сдана заново' if ustarela else (f'{m} мин без признаков работы' if m >= minut else f'{dolgo} мин без вердикта (предел {predel})')
+        out.append(dict(z=p['z'], kto=p['proveryayushchij'], minut=m, prichina=prichina))
         if suho:
             continue
         with _Tx(c):

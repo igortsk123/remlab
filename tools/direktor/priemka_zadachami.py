@@ -56,6 +56,8 @@ def nuzhnye(c, Q, teper, minut=PRIEMKA_MIN, maks_chasov=PRIEMKA_MAX_H):
         vozr = teper - ev['t']
         if vozr < minut * 60 or vozr > maks_chasov * 3600:
             continue
+        if Q.priemka_s5_est(c, z):
+            continue      # Д5 глаза c6: эту версию уже взял путь s5 (в любом статусе) — вторая проверка от s3 не нужна
         # «<Z>-priemka», «<Z>-priemka2»…: если какая-то создана после последней сдачи — эту сдачу уже приняли в работу
         imena = c.execute("SELECT z, sozd_t FROM zadachi WHERE z=? OR z GLOB ?", (z + '-priemka', z + '-priemka[0-9]*')).fetchall()
         imena = [x for x in imena if re.fullmatch(re.escape(z) + r'-priemka\d*', x['z'])]
@@ -189,6 +191,7 @@ def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna
     return rows
 
 
+PRIZNAK_VIDY = ('zanyat', 'fon', 'vvod')      # Д4 глаза c6: признак — только рабочие виды окна; zakryt/mesto/sudo/dialog/vstavka/zhdet/hook — окно НЕ работает
 PRIZNAK_TISHINA_MIN = 5      # окно простаивает меньше стольких минут — только что работало, это ещё признак
 
 
@@ -210,14 +213,14 @@ def hod_posle(hod_tekst, kto, teper, minut):
 
 
 def priemka_priznaki(c, Q, stroki, hod_tekst, teper, suho=False):
-    """Д1 глаза c6: проверяющий без команды priemka-priznak не должен терять проверку ровно через 15 мин. Признак работы — след окна проверяющего: живая панель (окно не «простой», либо
-    простаивает < PRIZNAK_TISHINA_MIN мин) или его строка в ХОД не старше срока переназначения. suho — ничего не пишет. → {окно: время признака}."""
+    """Д1 глаза c6: проверяющий без команды priemka-priznak не должен терять проверку ровно через 15 мин. Признак работы — след окна проверяющего: живая панель (вид из PRIZNAK_VIDY — занят/фон/набор текста, либо
+    простаивает < PRIZNAK_TISHINA_MIN мин; закрытое/диск полон/sudo/диалог/вставка/ждёт — не признак) или его строка в ХОД не старше срока переназначения. suho — ничего не пишет. → {окно: время признака}."""
     nashli = {}
     for p in Q.priemka_aktivnye(c):
         kto = p['kto']
         t = None
         for s in stroki or []:
-            if O.korotkoe(s.get('okno')).lower() == kto.lower() and (s.get('vid') != 'prostoj' or (s.get('minuty') is not None and s['minuty'] < PRIZNAK_TISHINA_MIN)):
+            if O.korotkoe(s.get('okno')).lower() == kto.lower() and (s.get('vid') in PRIZNAK_VIDY or (s.get('vid') == 'prostoj' and s.get('minuty') is not None and s['minuty'] < PRIZNAK_TISHINA_MIN)):
                 t = teper
                 break
         th = hod_posle(hod_tekst, kto, teper, Q.PRIEMKA_BEZ_PRIZNAKOV_MIN)
