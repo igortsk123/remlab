@@ -31,10 +31,16 @@ test("вебхуки и внутренняя ручка на главном им
   }
 });
 
-test("без личной ссылки — «Нет доступа», открыт только /api/health", async ({ baseURL }) => {
+// Z177-n88: стенд может работать без ключа (TEST_GATE=off в stend.env; Caddy тогда отвечает заголовком `X-Test-Gate: off`). Режим читаем из ответа, не из окружения:
+// заголовка нет — ворота закрыты, и 403 без ссылки обязателен (как было); есть `off` — без ссылки обязан быть НЕ 403 (иначе стенд не в том режиме, что объявлен).
+test("без личной ссылки — «Нет доступа» (ворота on) или открыто (TEST_GATE=off), /api/health открыт", async ({ baseURL }) => {
   const chuzhoj = await zapros.newContext({ baseURL, ignoreHTTPSErrors: true, storageState: { cookies: [], origins: [] } });
   try {
-    expect((await chuzhoj.get("/try", { maxRedirects: 0 })).status()).toBe(403);
+    const zdorove = await chuzhoj.get("/api/health");
+    const bezKlyucha = zdorove.headers()["x-test-gate"] === "off";
+    const try_ = await chuzhoj.get("/try", { maxRedirects: 0 });
+    if (bezKlyucha) expect(try_.status()).not.toBe(403);
+    else expect(try_.status()).toBe(403);
     expect((await chuzhoj.get("/api/health")).status()).toBe(200);
   } finally {
     await chuzhoj.dispose();

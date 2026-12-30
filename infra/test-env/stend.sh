@@ -155,6 +155,8 @@ case "$cmd" in
     ;;
   ssylka)
     set -a; . "$TEST_ENV_DIR/stend.env"; set +a
+    # Z177-n88: TEST_GATE=off — ключа в адресе нет и срока нет (ворота выключены, render_caddyfile.py); не off — как было
+    if [ "${TEST_GATE:-on}" = off ]; then echo "${TEST_PUBLIC_URL:-https://192.168.0.44:8443}/  (без ключа: TEST_GATE=off)"; exit 0; fi
     [ -n "${TEST_ACCESS_TOKEN:-}" ] || fail "в stend.env нет TEST_ACCESS_TOKEN"
     exp="${TEST_ACCESS_EXPIRES:-0}"
     [ "$exp" -gt "$(date +%s)" ] || fail "срок ссылки вышел — выпустить новую (test_env_update.py --novaya-ssylka)"

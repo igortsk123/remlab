@@ -12,6 +12,10 @@
   7. старый Try (Z183, цели №5): две папки `/srv/test/try-pokaz` и `/srv/test/try-klassifajdy` (и картинки товаров `/srv/test/etazhi-sotnya-a6/dimg`) (показ и «классифайды» — одна оболочка) отдаются как `/test/try-pokaz/` и
      `/test/try-klassifajdy/` — ПОСЛЕ ворот, только эти две папки (остальное `/test/` на стенд не переносим: compose, А5), без списка папки. Файлы кладут в
      `${TEST_ENV_DIR}/test/<папка>/` руками (sudo, слово владельца); на сайте `remont-lab.online/test/…` старые страницы остаются как есть.
+  8. переключатель TEST_GATE (Z177-n88, владелец TG 999/1000: «ключ на тестовом сайте не нужен»): `on` (по умолчанию) — ворота как выше; `off` — без проверки ссылки/куки и без 403
+     «Нет доступа» (сайт открыт тому, кто дошёл до порта; порт закрыт ufw до адресов владельца), CSP, 421 на чужой Host и всё остальное — как есть; в ответах заголовок
+     `X-Test-Gate: off` (по нему e2e/stend/zakryto.pk.ts знает, что 403 без ссылки ждать не надо). Значение: `--gate`, иначе env TEST_GATE, иначе ключ TEST_GATE в
+     `$TEST_ENV_DIR/stend.env` (читается ТОЛЬКО этот ключ); всё, кроме точного `off`, — `on` (отказ в сторону закрытого). Функция `render()` чистая: по умолчанию `on`.
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -20,6 +24,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -100,6 +105,18 @@ GATE = """(test_gate) {
 """.replace("__CSP__", CSP)
 
 
+# TEST_GATE=off: тот же сниппет `test_gate`, но только заголовки (CSP, Referrer-Policy) и признак режима; ни ссылки, ни куки, ни 403
+GATE_OFF = """(test_gate) {
+	header {
+		defer
+		Content-Security-Policy "__CSP__"
+		Referrer-Policy "no-referrer"
+		X-Test-Gate "off"
+	}
+}
+""".replace("__CSP__", CSP)
+
+
 def split_blocks(text: str) -> list[tuple[str, str]]:
     """Верхний уровень файла: [(заголовок, полный текст блока с комментарием перед ним)] — по строкам без отступа."""
     out, cur, head = [], [], None
@@ -120,7 +137,8 @@ def split_blocks(text: str) -> list[tuple[str, str]]:
     return out
 
 
-def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: str = "/certs/key.pem") -> str:
+def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: str = "/certs/key.pem", gate: str = "on") -> str:
+    assert gate in ("on", "off"), f"gate: on | off, не {gate!r}"
     text = SRC.read_text(encoding="utf-8")
     blocks = split_blocks(text)
     heads = [h for h, _ in blocks]
@@ -156,7 +174,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     chuzhoj = "".join(f"https://:{p} {{\n\ttls {cert} {key}\n\theader Cache-Control \"no-store\"\n\trespond \"Не тот адрес\" 421\n}}\n\n" for p in ports)
     out = [
         "# СОБРАНО infra/test-env/render_caddyfile.py из caddy/Caddyfile.rem-lab — руками не править (тест = тот же файл, объявленные отличия — в шапке скрипта).\n",
-        glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE, "\n",
+        glob, "\n", "".join(s + "\n" for s in sn), STUB, "\n", GATE_OFF if gate == "off" else GATE, "\n",
         f"{addr} {{\n\ttls {cert} {key}\n\timport test_gate\n", STARYJ_TRY, body, "}\n",
         "\n", chuzhoj,
     ]
@@ -164,13 +182,29 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     return "".join(out)
 
 
+def rezhim_vorot(arg: str | None = None, env: dict | None = None, env_dir: str | None = None) -> str:
+    """`on` | `off`: аргумент, иначе env TEST_GATE, иначе ключ TEST_GATE в stend.env; не нашли или не точное `off` — `on` (закрыто). Читается один ключ, остальное из файла не берётся и не печатается."""
+    env = os.environ if env is None else env
+    v = arg if arg is not None else env.get("TEST_GATE")
+    if v is None:
+        d = env_dir or env.get("TEST_ENV_DIR") or "/mnt/test-sreda/stend"
+        try:
+            for line in Path(d, "stend.env").read_text(encoding="utf-8").splitlines():
+                if line.startswith("TEST_GATE="):
+                    v = line.split("=", 1)[1]      # последняя запись главнее — как у shell `. файл`
+        except OSError:
+            v = None
+    return "off" if (v or "").strip().strip("\"\'").lower() == "off" else "on"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--adresa", nargs="+", default=ADRESA, help="адреса сайта стенда")
     ap.add_argument("--cert", default="/certs/cert.pem")
     ap.add_argument("--key", default="/certs/key.pem")
+    ap.add_argument("--gate", choices=("on", "off"), default=None, help="ворота стенда (по умолчанию — TEST_GATE из окружения или stend.env, иначе on)")
     a = ap.parse_args(argv)
-    sys.stdout.write(render(a.adresa, a.cert, a.key))
+    sys.stdout.write(render(a.adresa, a.cert, a.key, rezhim_vorot(a.gate)))
     return 0
 
 

@@ -646,7 +646,7 @@ def test_render_secrets_not_inlined():
 class TlsCaddy:
     """Настоящий Caddy (host-сеть) с тестовым файлом, свой сертификат и подставной app."""
 
-    def __init__(self, tmp: Path, expires: int = 9999999999, token: str = TOKEN, adres: str | None = None, ip: tuple = ("127.0.0.1", "10.129.102.85", "192.168.0.44")):
+    def __init__(self, tmp: Path, expires: int = 9999999999, token: str = TOKEN, adres: str | None = None, ip: tuple = ("127.0.0.1", "10.129.102.85", "192.168.0.44"), gate: str = "on"):
         self.tmp = tmp
         self.name = f"te-caddy-{uuid.uuid4().hex[:8]}"
         self.port = STAND.free_port()
@@ -667,7 +667,7 @@ class TlsCaddy:
         for p in (tmp / "certs").iterdir():
             # внутри контейнера Caddy читает от другого uid; ТОЛЬКО файлам: каталоги ca/ и proba/ с 0644 теряли `x` — в них не зайти и не удалить (24.12)
             p.chmod(0o644 if p.is_file() else 0o755)
-        conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"])
+        conf = R.render([f"https://{adres or '127.0.0.1'}:{self.port}"], gate=gate)
         conf = conf.replace("remlab-app:3000", f"127.0.0.1:{self.app.server_port}")
         (tmp / "Caddyfile").write_text(conf)
         self.token, self.expires = token, expires
@@ -715,6 +715,14 @@ def caddy(tmp_path):
 
 
 COOKIE = {"Cookie": f"rt_k={TOKEN}"}
+
+
+@pytest.fixture()
+def caddy_bez_klyucha(tmp_path):
+    c = TlsCaddy(tmp_path, gate="off")
+    c.start()
+    yield c
+    c.stop()
 
 
 @needs_caddy
@@ -1648,3 +1656,83 @@ def test_old_try_pages_gate_two_folders_only(caddy):
     for p in ("/test/drugaya/index.html", "/test/drugaya/", "/test/try-pokaz/../drugaya/index.html", "/test/"):
         st, _, body = caddy.ask("GET", p, headers=COOKIE)
         assert "SEKRET-DRUGOJ-PAPKI" not in body and st != 200, (p, st)           # соседняя папка и корень /test/ не отдаются
+
+
+# ── Z177-n88 (владелец TG 999/1000): стенд без ключа — переключатель TEST_GATE ──
+
+def test_gate_on_po_umolchaniyu_i_off_bez_vorot():
+    on, off = R.render(), R.render(gate="off")
+    assert R.render(gate="on") == on and "rt_k=" in on and "Нет доступа" in on and "X-Test-Gate" not in on, "on — как было, без новых заголовков"
+    for nuzhno in ("Content-Security-Policy", "Referrer-Policy", 'respond "Не тот адрес" 421', "import test_gate"):
+        assert nuzhno in off, f"в режиме off пропало: {nuzhno}"
+    for lishnee in ("rt_k=", "Нет доступа", "@gate_link", "@gate_closed", "Set-Cookie", "{$TEST_ACCESS_TOKEN}", "{$TEST_ACCESS_EXPIRES}"):
+        assert lishnee not in off, f"в режиме off остались ворота: {lishnee}"
+    assert 'X-Test-Gate "off"' in off
+    # off не открывает ничего сверх ворот: тот же сайт, те же обработчики, чужой Host по-прежнему 421, заглушки кадров на месте
+    assert off.count("respond \"Не тот адрес\" 421") == on.count("respond \"Не тот адрес\" 421") and "draft_stub" in off
+    with pytest.raises(AssertionError):
+        R.render(gate="vkl")
+
+
+@pytest.mark.parametrize("znach,ozhid", [("off", "off"), (" OFF ", "off"), ('"off"', "off"), ("on", "on"), ("", "on"), ("0", "on"), ("false", "on"), ("offf", "on"), ("no", "on")])
+def test_rezhim_vorot_tolko_tochnoe_off_otkryvaet(znach, ozhid):
+    assert R.rezhim_vorot(env={"TEST_GATE": znach}) == ozhid
+
+
+def test_rezhim_vorot_istochniki_i_otkaz_v_zakrytoe(tmp_path):
+    assert R.rezhim_vorot(env={}, env_dir=str(tmp_path)) == "on", "нет stend.env — закрыто"
+    (tmp_path / "stend.env").write_text("A=1\nTEST_GATE=on\nSECRET=zzz\nTEST_GATE=off\n")
+    assert R.rezhim_vorot(env={}, env_dir=str(tmp_path)) == "off", "последняя запись главнее (как у shell `. файл`)"
+    assert R.rezhim_vorot(env={"TEST_ENV_DIR": str(tmp_path)}) == "off"
+    assert R.rezhim_vorot("on", env={"TEST_GATE": "off"}, env_dir=str(tmp_path)) == "on", "аргумент главнее env и файла"
+    assert R.rezhim_vorot(env={"TEST_GATE": "on"}, env_dir=str(tmp_path)) == "on", "env главнее файла"
+    (tmp_path / "stend.env").write_text("A=1\n# TEST_GATE=off\n  TEST_GATE=off\n")
+    assert R.rezhim_vorot(env={}, env_dir=str(tmp_path)) == "on", "закомментированное и с отступом — не считается"
+    (tmp_path / "stend.env").chmod(0)
+    if os.geteuid() != 0:
+        assert R.rezhim_vorot(env={}, env_dir=str(tmp_path)) == "on", "файл не читается — закрыто"
+
+
+def test_render_main_gate_off_i_chitaet_stend_env(tmp_path, capsys):
+    (tmp_path / "stend.env").write_text("TEST_ACCESS_TOKEN=" + TOKEN + "\nTEST_GATE=off\n")
+    os.environ["TEST_ENV_DIR"] = str(tmp_path)
+    try:
+        os.environ.pop("TEST_GATE", None)
+        assert R.main([]) == 0
+        out = capsys.readouterr().out
+        assert 'X-Test-Gate "off"' in out and "rt_k=" not in out and TOKEN not in out, "ключ из stend.env в Caddyfile не попадает"
+        assert R.main(["--gate", "on"]) == 0
+        assert "rt_k=" in capsys.readouterr().out
+    finally:
+        os.environ.pop("TEST_ENV_DIR", None)
+
+
+def test_stend_sh_ssylka_bez_klyucha_pri_gate_off(tmp_path):
+    r = stend(tmp_path, "ssylka", env_extra={"TEST_GATE": "off", "TEST_PUBLIC_URL": "https://192.168.0.44:8443"})
+    assert r.returncode == 0 and "?k=" not in r.stdout and TOKEN not in r.stdout and "https://192.168.0.44:8443/" in r.stdout, (r.stdout, r.stderr)
+    r = stend(tmp_path / "b", "ssylka", env_extra={"TEST_PUBLIC_URL": "https://192.168.0.44:8443"}) if (tmp_path / "b").mkdir() is None else None
+    assert r.returncode == 0 and f"/?k={TOKEN}" in r.stdout, "без TEST_GATE — ссылка с ключом, как было"
+    r = stend(tmp_path / "c", "ssylka", env_extra={"TEST_GATE": "vkl"}) if (tmp_path / "c").mkdir() is None else None
+    assert r.returncode == 0 and f"/?k={TOKEN}" in r.stdout, "не точное off — ссылка с ключом"
+
+
+@needs_caddy
+def test_gate_off_nastoyashchij_caddy_bez_klyucha(caddy_bez_klyucha):
+    """Z177-n88: TEST_GATE=off — страницы и API доходят до приложения без ключа и куки (ответ приложения, не 403); /api/health открыт; чужой Host по-прежнему 421; куку ворот не ставит."""
+    c = caddy_bez_klyucha
+    for method, path in [("GET", "/try"), ("GET", "/"), ("GET", "/lk/vhod"), ("GET", "/api/health"), ("GET", "/demo/"), ("GET", "/try?k=lyuboe")]:
+        st, h, body = c.ask(method, path)
+        assert st != 403 and "Нет доступа" not in body and "set-cookie" not in h, (method, path, st)
+        if not path.startswith("/demo"):      # статику /demo отдаёт file_server — его ответы идут мимо заголовков обработчиков сайта
+            assert h.get("x-test-gate") == "off" and "content-security-policy" in h, (path, h)
+    st, h, body = c.ask("GET", "/api/health")
+    assert st == 200
+    for hdrs in ({"Host": "evil.example"}, {"Host": "rem-lab.online"}):
+        st, h, body = c.ask("GET", "/try", headers=hdrs)
+        assert st == 421 and "UP:" not in body, ("чужой Host при off", hdrs, st)
+
+
+@needs_caddy
+def test_gate_on_po_umolchaniyu_nastoyashchij_caddy_ne_pomenyalsya(caddy):
+    st, h, _ = caddy.ask("GET", "/try")
+    assert st == 403 and "x-test-gate" not in h
