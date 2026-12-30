@@ -244,11 +244,20 @@ curl "$API/plans/$ID/vector?format=svg" -H "Authorization: Bearer $KEY" -o plan.
   "planId": "…", "externalRef": "flat-1024", "vectorVersion": 1, "units": "mm",
   "floors": [{
     "id": "f_…", "title": "",
-    "walls":    [{ "id": "w_…", "a": [0, 0], "b": [8000, 0], "thickness": 250, "exterior": true }],
-    "openings": [{ "id": "o_…", "type": "door", "center": [4000, 2250], "width": 800, "exterior": false, "leaves": 1,
-                   "wall": "w_…", "swing": { "toward": [1, 0], "hinge": [4000, 1850] } }],
-    "rooms":    [{ "id": "r_…", "name": "Гостиная", "type": "living", "contour": [[0, 0], [4000, 0], [4000, 4500], [0, 4500]],
-                   "areaM2": 18, "areaApprox": false }]
+    "walls": [
+      { "id": "w_…", "a": [0, 0], "b": [8000, 0],
+        "thickness": 250, "exterior": true }
+    ],
+    "openings": [
+      { "id": "o_…", "type": "door", "center": [4000, 2250],
+        "width": 800, "exterior": false, "leaves": 1, "wall": "w_…",
+        "swing": { "toward": [1, 0], "hinge": [4000, 1850] } }
+    ],
+    "rooms": [
+      { "id": "r_…", "name": "Гостиная", "type": "living",
+        "contour": [[0, 0], [4000, 0], [4000, 4500], [0, 4500]],
+        "areaM2": 18, "areaApprox": false }
+    ]
   }]
 }
 ```
