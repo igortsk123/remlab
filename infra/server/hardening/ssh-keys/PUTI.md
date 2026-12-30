@@ -119,6 +119,7 @@
 | `tools/scout/salad/receiver_purge.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/salad/recolor_rollback.sh` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/scout/salad/recolor_window.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
+| `tools/ops/stend_lab_modeli.py` | 22222 | только чтение: `ssh -p 22222 -o BatchMode=yes` с фиксированным набором команд (psql read-only, du, find, cat, tar -cf -) — копия моделей /lab с прода на стенд (Z177-q10); от SUDO_USER листа sudo; строка добавлена c1 механически 30.12 (a10: сверь описание) |
 
 ### Ж. Не ssh: чтение по https и адрес прода как данные (Z101 Д5; T-20261223-taucloud)
 
