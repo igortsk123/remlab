@@ -15,10 +15,10 @@ describe("журнал партнёра: подпись у каждого код
   for (const k of all(/audit\(\s*"([a-z_.]+)"/g, read("lib/lk/company.ts"))) kody.add(k);
   const union = /export type AccessEventName = ([^;]+);/.exec(read("lib/access/events.ts"))?.[1] ?? "";
   for (const k of all(/"([a-z_.]+)"/g, union)) kody.add(k);
-  for (const f of [...files("lib/admin"), ...files("app/api/admin")]) for (const k of all(/"(partner\.[a-z_]+)"/g, read(f))) kody.add(k);
+  for (const f of [...files("lib/admin"), ...files("lib/subscription"), ...files("app/api/admin")]) for (const k of all(/"((?:partner|subscription)\.[a-z_.]+)"/g, read(f))) kody.add(k);
 
   it("коды нашлись (сверка не пустая): доступ, кабинет, партнёр", () => {
-    for (const k of ["login.success", "api_key.created", "lk.company", "lk.staff.add", "partner.invoice", "partner.stop"]) expect(kody.has(k), k).toBe(true);
+    for (const k of ["login.success", "api_key.created", "lk.company", "lk.staff.add", "partner.invoice", "partner.stop", "subscription.cancel", "subscription.change", "subscription.statement.file"]) expect(kody.has(k), k).toBe(true);
   });
 
   it("каждый код, кроме просмотров загрузок (у них «Просмотр»/«Выгрузка»), подписан словами", () => {

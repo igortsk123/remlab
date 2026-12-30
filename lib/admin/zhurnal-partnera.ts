@@ -42,6 +42,10 @@ export const ZHURNAL_CHTO: Record<string, string> = {
   "login.success": "Вход в кабинет", "api_key.created": "Ключ API", "api_key.revoked": "Ключ API отозван",
   "perm_code.revoked": "Постоянный код отозван", "lk.staff.add": "Сотрудник добавлен", "lk.staff.change": "Сотрудник изменён",
   "lk.company": "Реквизиты", "admin.tour_open": "Тур открыт",
+  // подписки (lib/subscription/repo.ts и ручки app/api/admin/podpiski): a1 приёмка q11 16:11 — коды были без подписи, в «Что» шёл сырой код
+  "subscription.create": "Подписка создана", "subscription.assign": "Подписка назначена", "subscription.cancel": "Подписка отменена",
+  "subscription.change": "Подписка изменена", "subscription.to_advance": "Перевод в аванс", "subscription.largest": "Крупнейший счёт",
+  "subscription.refund": "Возврат по подписке", "subscription.statement": "Выписка", "subscription.statement.file": "Файл выписки",
 };
 
 const isView = (action: string): boolean => viewAction(action) !== null;
