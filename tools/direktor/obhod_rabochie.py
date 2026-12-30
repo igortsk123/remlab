@@ -1974,6 +1974,12 @@ def modul_vozvrata():
     return vozvrat_zavisshih
 
 
+def modul_vzyatoj():
+    """Z180-ochered-s18: взятая окном и молчащая ≥ 60 мин задача → окну строка «пометь ждёт или сдай» — отдельный модуль (лениво, как соседние)."""
+    import vzyata_bez_raboty
+    return vzyata_bez_raboty
+
+
 def svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk=(), suho=False):
     """Z180-f3-svodka-prostoev: тонкая обёртка (модуль грузится лениво; любой сбой — строка ошибки, обход идёт). → (результат | None, ошибка | None)."""
     try:
@@ -2273,6 +2279,10 @@ def main(argv=None):
         print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
         for r in vz_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
+        vb_rows, vb_osh = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True)      # Z180-ochered-s18: проба, окну не пишет, очередь только на чтение
+        print('взятые без работы (сухо): ' + ('ОШИБКА ' + vb_osh if vb_osh else modul_vzyatoj().schetchik(vb_rows)))
+        for r in vb_rows:
+            print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
         sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propuskaemye_mashiny(), suho=True)      # Z180-f3-svodka-prostoev: проба, состояние не пишется
         if sp_osh:
             print(f'простои (сухо): ОШИБКА {sp_osh}')
@@ -2354,6 +2364,12 @@ def main(argv=None):
         print(f'взятые: {zh_schet}')
     if zh_oshibka:
         print(f'zhdet по событию: ОШИБКА {zh_oshibka} — обход продолжается')
+    vb_rows, vb_oshibka = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper)      # Z180-ochered-s18: взятая без строки окна в ХОД ≥ 60 мин → окну «пометь ждёт или сдай»; очередь только на чтение
+    for r in vb_rows:
+        print(f'взятая без работы: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
+    print(modul_vzyatoj().schetchik(vb_rows))
+    if vb_oshibka:
+        print(f'взятая без работы: ОШИБКА {vb_oshibka} — обход продолжается')
     pr_rows, pr_oshibka = modul_priemki().priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)      # Z180-ochered-s3: сданное без приёмки ≥15 мин → задача «<Z>-priemka» в очередь направления (до выдачи: её сразу может взять свободное окно)
     for r in pr_rows:
         print(f'приёмка задачами: {r["z"]} (№{r["napr"]}) — {r["itog"]}')
