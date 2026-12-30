@@ -603,15 +603,17 @@ def tekst_pinka(s, adr):
 DIALOG_AWK = ('{if($0 !~ /^[[:space:]]*$/) l[++n]=$0} END{s=n-11; if(s<1)s=1; for(i=s;i<=n;i++){'
               'if(l[i] ~ /Enter to confirm|Esc to cancel/ && l[i] !~ /^[[:space:]]*(●|⎿)/){d=1} '
               'else if(d && l[i] ~ /^[[:space:]│]*❯[[:space:]]*([^0-9[:space:]]|$)/){d=0}} exit !d}')      # диалог внизу экрана (r14 Д9): цитата или старый диалог выше строки ввода — не диалог
+BASH_SZHATIE = r'Compacting|Compact conversation'      # Z180-f2-kod5: ведущему — только сжатие контекста мешает, спиннер хода нет
 BASH_RABOTA = r'(^[[:space:]]*|[·(] *)esc to interrupt *([)·]|$)|Compacting|… \([0-9]+(m [0-9]+)?s|Running.{0,60}(…|\.\.\.) *(\(|·) *([0-9]+m )?[0-9]+s'      # то же, что rabotaet()+SZHATIE, для bash (код 5)
 
 
-def komanda_pinka(okno, tekst):
-    """Строка в окно: нет окна — код 4; диалог выбора — 3 (клавиши выбрали бы пункт); занято или сжимает контекст — 5; в строке ввода набран текст — 6 (Z180-n33: будим только готовое окно); иначе текст + Enter."""
+def komanda_pinka(okno, tekst, zanyato_ok=False):
+    """zanyato_ok=True (ступень «ведущему»): код 5 «занято» не возвращаем — ведущие почти всегда в ходе, ступень 12 мин иначе не доходит (лог 30.12: «ведущему: не дошло (код 5)» ×6). Строка в окно: нет окна — код 4; диалог выбора — 3 (клавиши выбрали бы пункт); занято или сжимает контекст — 5; в строке ввода набран текст — 6 (Z180-n33: будим только готовое окно); иначе текст + Enter."""
     win = shlex.quote(okno)
+    zan = (f'if tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_SZHATIE)}; then exit 5; fi; ') if zanyato_ok else (f'if tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; ')      # Z180-f2-kod5: ведущему «занято» не помеха — строка встаёт в очередь его ввода (так же ложатся письма директора и ведущих); окну — по-прежнему только готовому
     return (f'p={win}; tmux list-panes -a -F "#{{session_name}}:#{{window_name}}" 2>/dev/null | grep -qxF "$p" || exit 4; '
             f'if tmux capture-pane -p -t "$p" | awk {shlex.quote(DIALOG_AWK)}; then exit 3; fi; '
-            f'if tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then exit 5; fi; '
+            f'{zan}'
             f'if tmux capture-pane -p -e -t "$p" | grep -a "❯" | tail -1 | sed -e "s/\\x1b\\[2m[^\\x1b]*//g" -e "s/\\x1b\\[[0-9;]*m//g" -e "s/\\xc2\\xa0/ /g" | grep -qE "^[[:space:]]*❯ +[^ ]"; then exit 6; fi; '
             f'tmux send-keys -t "$p" -l -- {shlex.quote(tekst.rstrip() + " " if tekst.rstrip().endswith(";") else tekst)} && tmux send-keys -t "$p" Enter || exit 1; sleep 2; '
             f'if {VVOD_BASH} && ! tmux capture-pane -p -t "$p" | grep -v "^[[:space:]]*$" | tail -14 | grep -v "^[[:space:]]*●" | grep -vE "^[[:space:]]*⎿ +[^R[:space:]]" | grep -vE {shlex.quote(BG_BASH)} | grep -qE {shlex.quote(BASH_RABOTA)}; then tmux send-keys -t "$p" Enter; fi; exit 0')
@@ -711,7 +713,7 @@ def razoslat(spisok, ved, zapusk, teper, povtor_min=POVTOR_MIN, sost=None, hod=N
         if teper - sost.get(kluch, 0) < povtor_min * 60:
             itogi.append((s, adr, 'недавно пинали'))
             continue
-        rc = zapusk(adr[1], komanda_pinka(adr[2], tekst_pinka(s, adr) + dop), '')
+        rc = zapusk(adr[1], komanda_pinka(adr[2], tekst_pinka(s, adr) + dop, zanyato_ok=True), '')
         if rc == 0:
             sost[kluch] = teper
         itogi.append((s, adr, 'отправлено' if rc == 0 else f'не дошло (код {rc})'))
