@@ -1381,6 +1381,79 @@ def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(),
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
 
+VYDACHA_SUHO_KRUGOV = 2          # Z180-ochered-s14: столько штатных кругов подряд «сухо: выдал бы» на ВЫКЛЮЧЕННОМ направлении — и ❗ директору
+VYDACHA_SUHO_RAZ_MIN = 30        # одна и та же тревога по направлению — не чаще раза в 30 мин
+VYDACHA_SUHO_KRUG_MIN_S = 120    # два вызова ближе 2 мин — один круг (повторный замер не копит счёт)
+VYDACHA_SUHO_SPISOK = 6          # сколько «окно → Z» перечислить в строке (остальные — «и ещё N»)
+
+
+def rezhim_vydachi(vkl=None, pul=None):
+    """Z180-ochered-s14: постоянная строка режима «выдача: 1,3 · пул: выкл» (в сводку директора каждый раз). vkl — как у vydacha_vkl() (None — файла нет → «выкл»); pul — bool | None (None — прочитать сам).
+    Любой сбой чтения — «?», строка не роняет вызывающего."""
+    try:
+        v = vydacha_vkl() if vkl is None else vkl
+        if not v:
+            vs = 'выкл'
+        elif 'all' in v:
+            vs = 'все'
+        else:
+            vs = ','.join(sorted(v, key=int))
+    except Exception:      # noqa: BLE001
+        vs = '?'
+    try:
+        if pul is None:
+            import raspredelenie_okon as _R
+            pul = _R.pul_vkluchen()
+        ps = 'вкл' if pul else 'выкл'
+    except Exception:      # noqa: BLE001
+        ps = '?'
+    return f'выдача: {vs} · пул: {ps}'
+
+
+def vydacha_suho_trevoga(vyd_rows, sost, teper, suho=False, vkl=None):
+    """Z180-ochered-s14 (Astra по выдаче 30.12): обход ДВА штатных круга подряд говорит «сухо: выдал бы Z» на ВЫКЛЮЧЕННОМ направлении — это возможности выдачи, которые молча пропадают.
+    → [(ключ, строка ❗ директору, raz_min)] — на каждое такое направление не чаще раза в 30 мин: «Автовыдача выключена №N. За M мин пропущено K возможностей выдачи. окно → Z… Включение: vydacha-vkl N».
+    Счёт кругов — sost['vs'][N]; сбрасывается, когда направление включили (и таймер повтора тоже) или спрос исчез (круг без «выдал бы»). suho (явный --vydacha-suho) — тишина и состояние не трогаем.
+    Любой сбой — [] (обход не падает)."""
+    if suho:
+        return []
+    try:
+        razresheno = vydacha_vkl() if vkl is None else vkl
+        suhie = {}
+        for r in vyd_rows or ():
+            if r.get('z') and str(r.get('itog') or '').startswith('сухо: выдал бы') and str(r.get('napr')).isdigit():
+                suhie.setdefault(int(r['napr']), []).append((r['okno'], r['z']))
+        vs = sost.get('vs')
+        if not isinstance(vs, dict):
+            vs = sost['vs'] = {}
+        for n in list(vs):      # спрос исчез или направление включили — счёт заново
+            if int(n) not in suhie or (razresheno and ('all' in razresheno or str(n) in razresheno)):
+                vs.pop(n, None)
+                if razresheno and ('all' in razresheno or str(n) in razresheno):
+                    sost.pop(f'vsuho {n}', None)      # включили — следующая пауза выдачи снова даст тревогу сразу
+        itogi = []
+        for n, pary in sorted(suhie.items()):
+            if razresheno and ('all' in razresheno or str(n) in razresheno):
+                continue      # включено — «выдал бы» тут не бывает, но не тревожим при любом раскладе
+            st = vs.get(str(n))
+            if not isinstance(st, dict) or not st.get('t0'):
+                st = vs[str(n)] = dict(k=0, t0=teper, last=0.0, pary={})
+            if teper - float(st.get('last') or 0) >= VYDACHA_SUHO_KRUG_MIN_S or not st['k']:
+                st['k'] += 1
+                st['last'] = teper
+            for okno, z in pary:
+                st['pary'][okno] = z
+            if st['k'] < VYDACHA_SUHO_KRUGOV:
+                continue
+            spisok = [f'{o} → {z}' for o, z in sorted(st['pary'].items())]
+            ostalo = len(spisok) - VYDACHA_SUHO_SPISOK
+            minut = max(1, int((teper - float(st['t0'])) // 60))
+            itogi.append((f'vsuho {n}', f'❗ Автовыдача выключена №{n}. За {minut} мин пропущено {len(spisok)} возможностей выдачи. ' + '; '.join(spisok[:VYDACHA_SUHO_SPISOK])
+                          + (f'; и ещё {ostalo}' if ostalo > 0 else '') + f'. Включение: vydacha-vkl {n}', VYDACHA_SUHO_RAZ_MIN))
+        return itogi
+    except Exception:      # noqa: BLE001
+        return []
+
 
 Z_DVAZHDY_MIN = 60              # Z180-f2-nomera: строки ХОД «ВЗЯЛ/ВЫДАЧА окно Z…» за последний час
 Z_DVAZHDY_RAZ_MIN = 24 * 60     # одна и та же пара окно+Z — не чаще раза в сутки («один раз»)
@@ -2040,6 +2113,10 @@ def main(argv=None):
             dir_itogi += pisat_direktoru([(f'vyd-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
     if vyd_oshibka:
         print(f'выдача: ОШИБКА {vyd_oshibka} — обход продолжается без выдачи')
+    print('РЕЖИМ ВЫДАЧИ: ' + rezhim_vydachi())      # Z180-ochered-s14: постоянная строка в сводку директора
+    for kl, tx, raz in vydacha_suho_trevoga(vyd_rows, sost, teper):
+        print(f'выдача (тревога): {tx}')
+        dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=raz)
     sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk)      # Z180-f3-svodka-prostoev: замер простоев; строка в ХОД — раз в час, без пинков
     if sp_res and sp_res['zapisano']:
         print('простои: строка за час записана в ХОД')
