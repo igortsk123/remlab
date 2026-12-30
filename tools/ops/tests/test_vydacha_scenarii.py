@@ -117,6 +117,98 @@ def test_s1_dva_kruga_podryad_povtor_toj_zhe_zadachi_drugomu_oknu_ne_uhodit(tmp_
     assert len(calls) == 1 and sost_zadach(c) == {'Z500': 'vzyata'} and Q.spisok(c)[0]['ispolnitel'] == 'a1'
 
 
+# ───────────── Z180-f2-pauza-vzyata: отказ «уже взята Zn» — пауза окну 60 мин, строка один раз ─────────────
+KV = 'vzy algor work:remlab-a1'
+
+
+def _okno_s_vzyatoj(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    Q.dobavit(c, 'Z501', 3, kto='c2')
+    Q.vzyat(c, 'a1', napr=3, teper=int(_t(7, 0)))      # у a1 взята Z500, и она стоит
+    return c
+
+
+def test_pauza_otkaz_uzhe_vzyata_stroka_odin_raz_potom_okno_molchit_chas(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost, calls = {}, []
+    r1 = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(7, 30))
+    assert len(r1) == 1 and r1[0]['itog'].startswith('не выдана:') and 'уже взята Z500' in r1[0]['itog'] and sost[KV] == _t(7, 30)
+    for chas, minuta in ((7, 46), (8, 0), (8, 29)):      # круги каждые ≥15 мин внутри часа — строки отказа больше нет
+        assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(chas, minuta)) == []
+    assert sost[KV] == _t(7, 30) and not calls      # время паузы не сдвигается от молчаливых кругов, ничего не отправлено
+    r2 = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, calls=calls, teper=_t(8, 31))      # час прошёл — снова один отказ
+    assert len(r2) == 1 and 'уже взята Z500' in r2[0]['itog'] and sost[KV] == _t(8, 31)
+    assert sost_zadach(c) == {'Z500': 'vzyata', 'Z501': 'gotova'}
+
+
+def test_pauza_ne_trogaet_drugie_okna_i_drugie_otkazy(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost = {}
+    krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
+    rows = krug(c, [stroka(okno_=A1), stroka(okno_=A8)], vkl={'3'}, sost=sost, teper=_t(7, 50))
+    assert [r['okno'] for r in rows] == ['algor work:remlab-a8'] and rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z501'      # a8 получает своё
+    assert 'vzy algor work:remlab-a8' not in sost      # отказ — только за «уже взята»
+
+
+def test_pauza_snimaetsya_kogda_okno_sdalo_zadachu(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost = {}
+    krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
+    Q.sdat(c, 'Z500', 'a1', 'ok', teper=int(_t(7, 40)))
+    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 50))      # до часа, но задачи у окна нет — пауза снята
+    assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z501' and KV not in sost
+
+
+def test_pauza_snimaetsya_kogda_okno_pometilo_zhdu(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost = {}
+    krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
+    Q.zhdet(c, 'Z500', 'a1', 'жду CI', teper=int(_t(7, 40)))
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 50))[0]['itog'] == 'выдана'
+
+
+def test_pauza_suhoj_krug_ne_pishet_klyuch_i_chuzhie_otkazy_pauzy_ne_dayut(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost = {}
+    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, suho=True, teper=_t(7, 30))
+    assert rows[0]['itog'].startswith('сухо:') and sost == {}      # сухой круг — состояния нет, отказа «уже взята» нет
+    c2 = _q(tmp_path, 'q2.sqlite')
+    Q.dobavit(c2, 'Z600', 3, kto='c2')
+    sost2 = {}
+    assert krug(c2, [stroka(okno_=A1)], vkl={'3'}, sost=sost2, rc=1, teper=_t(7, 30))[0]['itog'].startswith('не дошла')
+    assert KV not in sost2      # не дошла — другая причина, паузы 60 мин нет (повтор через 5 мин, как раньше)
+
+
+def test_pauza_chtenie_ocheredi_upalo_pauza_derzhitsya(tmp_path, monkeypatch):
+    c = _okno_s_vzyatoj(tmp_path)
+    sost = {KV: _t(7, 30)}
+    monkeypatch.setattr(Q, 'spisok', lambda *a, **k: (_ for _ in ()).throw(OSError('диск')))
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 50)) == [] and sost[KV] == _t(7, 30)
+
+
+def test_pauza_chuzhaya_vzyataya_zadacha_ne_derzhit_pauzu_okna(tmp_path):
+    c = _okno_s_vzyatoj(tmp_path)
+    Q.dobavit(c, 'Z502', 3, kto='c2')
+    Q.vzyat(c, 'a8', napr=3, teper=int(_t(7, 5)))      # у a8 тоже взята своя — она к a1 отношения не имеет
+    sost = {}
+    krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
+    Q.sdat(c, 'Z500', 'a1', 'ok', teper=int(_t(7, 40)))
+    assert krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 50))[0]['itog'] == 'выдана'
+
+
+def test_pauza_drugaya_oshibka_ocheredi_pauzy_ne_stavit(tmp_path, monkeypatch):
+    c = _okno_s_vzyatoj(tmp_path)
+    monkeypatch.setattr(Q, 'vzyat', lambda *a, **k: (_ for _ in ()).throw(Q.OcheredError('другое нарушение')))
+    sost = {}
+    rows = krug(c, [stroka(okno_=A1)], vkl={'3'}, sost=sost, teper=_t(7, 30))
+    assert rows[0]['itog'] == 'не выдана: другое нарушение' and KV not in sost
+
+
+def test_pauza_klass_oshibki_uzhe_vzyata_podklass_ocheredi():
+    assert issubclass(Q.UzheVzyataError, Q.OcheredError)
+
+
 # ───────────── 2. ПЕРЕЗАПУСК ОБХОДА ─────────────
 def test_s2_perezapusk_obhoda_vtoraya_vydacha_okny_ne_uhodit_zadacha_ne_teryaetsya_posle_osvobodit_uhodit_drugomu(tmp_path):
     c = _q(tmp_path)

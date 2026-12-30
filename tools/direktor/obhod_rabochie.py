@@ -932,6 +932,7 @@ def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pusty
 VYDACHA_MIN = 10          # простой ≥10 мин и про окно нет ВЫДАЧА/ВЗЯЛ в ХОД → сторож сам выдаёт верхнюю готовую задачу очереди направления окна (владелец TG 932 «кодом все пинаться должно»)
 VYDACHA_SRC = ('sil',)     # источники направления окна, по которым можно выдавать: шапка в панели сейчас
 VYDACHA_HOD_MIN = 15      # «про окно в ХОД» — за последние 15 мин
+VYDACHA_PAUZA_VZYATA_MIN = 60      # Z180-f2-pauza-vzyata: отказ «у окна уже взята Zn» — окну пауза 60 мин и строка отказа один раз (a5w2: шумело каждый круг)
 VYDACHA_OKNU_MIN = 15     # одному окну не чаще раза в 15 мин (при неудаче — повтор через 5)
 VYDACHA_VKL = '~/.local/state/remlab/vydacha-napr.txt'      # номера направлений через пробел или «all»; нет файла — сухо (печатает «выдал бы», ничего не берёт и не шлёт). Включает директор своим словом
 
@@ -1117,6 +1118,21 @@ def napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q):
     return raznye[0], 'slabyj', ', '.join(f'{k} №{x}' for k, x in sl.items())
 
 
+def pauza_vzyata(sost, kv, teper, Q, c, kto):
+    """Окно в паузе после отказа «уже взята Zn» (меньше VYDACHA_PAUZA_VZYATA_MIN мин назад)? Пауза снимается, как только у окна не осталось взятой задачи без «жду» — сдал, освободили: выдача снова вправе. Чтение очереди упало — пауза держится."""
+    t = float(sost.get(kv, 0) or 0)
+    if not t or teper - t >= VYDACHA_PAUZA_VZYATA_MIN * 60:
+        return False
+    try:
+        svoya = [r for r in Q.spisok(c) if r['sost'] == 'vzyata' and r['ispolnitel'] == kto and not r.get('zhdet_prichina')]
+    except Exception:      # noqa: BLE001
+        return True
+    if svoya:
+        return True
+    sost.pop(kv, None)
+    return False
+
+
 def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None):
     """Z180-n36 фаза 2б: простаивающему ≥10 мин окну без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин — верхняя готовая задача очереди ЕГО направления (vzyat от имени окна → строка в окно;
     не дошло — задача сразу обратно в готовые). Не включено (нет файла vydacha-napr.txt для направления) или suho — только «выдал бы». Окна ведущих, чужие машины propusk,
@@ -1132,6 +1148,9 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
         kto = korotkoe(s['okno'])
         k = f'vyd {s["mashina"]} {s["okno"]}'
         if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper) or zhdu_do(hod_tekst, kto, teper):
+            continue
+        kv = f'vzy {s["mashina"]} {s["okno"]}'
+        if pauza_vzyata(sost, kv, teper, Q, c, kto):
             continue
         napr, src, pochemu = napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
         if napr is None and src == 'net':
@@ -1160,6 +1179,8 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
         except Q.OcheredError as e:
             row['itog'] = f'не выдана: {e}'
+            if isinstance(e, Q.UzheVzyataError) and not suho:
+                sost[kv] = teper      # строка отказа — один раз, дальше пауза VYDACHA_PAUZA_VZYATA_MIN
             continue
         if not z:
             row['itog'] = f'очередь направления {napr} пуста'

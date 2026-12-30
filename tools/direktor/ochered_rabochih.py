@@ -44,6 +44,10 @@ class OcheredError(Exception):
     """Нарушено правило очереди (дубль, не то состояние, не тот исполнитель…) — код 4."""
 
 
+class UzheVzyataError(OcheredError):
+    """У окна уже есть взятая задача без пометки «жду» (Z180-f2-pauza-vzyata: обход по ней даёт окну паузу, а не строку каждый круг)."""
+
+
 def put_db():
     return os.path.expanduser(os.environ.get('OCHERED_DB') or DB)
 
@@ -136,7 +140,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
     with _Tx(c):
         svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
         if svoi:
-            raise OcheredError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
+            raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
         r = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id LIMIT 1", (int(napr),)).fetchone()
         if not r:
             return None
