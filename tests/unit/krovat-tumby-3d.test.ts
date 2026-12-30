@@ -55,7 +55,8 @@ describe("кровать + тумбы: в 3D — у изголовья с обе
       expect([sc.bed.x, sc.bed.y, sc.bed.rot]).toEqual([bed.x, bed.y, bed.rot % 360]);
       const sides: number[] = [];
       tumbs.forEach((t, i) => {
-        const p = atHead({ ...sc.bed, wCm: sc.bed.wCm, dCm: sc.bed.dCm }, { ...sc.tumbs[i], wCm: sc.tumbs[i].wCm, dCm: sc.tumbs[i].dCm });
+        const st = sc.tumbs[i]!;
+        const p = atHead({ ...sc.bed, wCm: sc.bed.wCm, dCm: sc.bed.dCm }, { ...st, wCm: st.wCm, dCm: st.dCm } as P & { wCm: number; dCm: number });
         const q = atHead({ ...bed, wCm: BED.w, dCm: BED.d }, { ...t, wCm: t.w, dCm: t.d });
         // от сцены = от данных плана
         expect(p.along).toBeCloseTo(q.along, 3);
