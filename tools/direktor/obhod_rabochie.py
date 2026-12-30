@@ -867,11 +867,12 @@ def kopii_git(zapusk_vyvod):
         return None
 
 
-def mesto_tmp_stroki(zapusk_vyvod):
-    """Z180-ochered-s12: /tmp pakardev занят больше порога → [(ключ, строка директору)] со списком «чьё» (mesto_tmp_storozh); только чтение; сбой — пусто, обход не падает."""
+def mesto_tmp_stroki(zapusk_vyvod, sost=None, teper=None):
+    """Z180-ochered-s12: /tmp pakardev занят больше порога → [(ключ, строка директору)] со списком «чьё» (mesto_tmp_storozh); только чтение; сбой — пусто, обход не падает.
+    sost/teper — строку писали меньше 30 мин назад: pakardev не опрашиваем вовсе (du по /tmp не каждые 5 мин)."""
     try:
         import mesto_tmp_storozh
-        return mesto_tmp_storozh.stroki_direktoru(zapusk_vyvod)
+        return mesto_tmp_storozh.stroki_direktoru(zapusk_vyvod, sost=sost, teper=teper)
     except Exception:  # noqa: BLE001
         return []
 
@@ -1973,7 +1974,7 @@ def main(argv=None):
     rz_rows = zhdut_razresheniya(stroki, sost, teper)
     stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + rz_rows + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
-    dir_itogi += pisat_direktoru(mesto_tmp_stroki(zapusk_vyvod), zapusk, sost, teper, raz_min=30)      # Z180-ochered-s12: место в /tmp pakardev — не чаще раза в 30 мин (mesto_tmp_storozh.RAZ_MIN)
+    dir_itogi += pisat_direktoru(mesto_tmp_stroki(zapusk_vyvod, sost, teper), zapusk, sost, teper, raz_min=30)      # Z180-ochered-s12: место в /tmp pakardev — не чаще раза в 30 мин (mesto_tmp_storozh.RAZ_MIN)
     sd_rows, sd_oshibka = avtosdat_obhoda(hod_tekst, teper)      # Z180-f3-avtosdat: ДО выдачи — сдавшее окно освобождается в этом же круге
     for r in sd_rows:
         print(f'автосдача: {r["okno"]} {r["z"]} — {r["itog"]}')

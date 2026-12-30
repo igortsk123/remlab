@@ -19,11 +19,13 @@ MIN_MB = 5         # мельче — в список не идёт
 SNIPPET_DF = '''df -Pk /tmp 2>/dev/null | awk 'NR==2{print "@@@DF", $2, $3, $5}'\n'''
 SNIPPET_DIRS = '''now=$(date +%s)
 for p in /proc/[0-9]*; do readlink "$p/cwd" 2>/dev/null; done | sort -u | sed 's/^/@@@CWD /'
-find /tmp -mindepth 1 -maxdepth 1 -printf '%u %T@ %p\\n' 2>/dev/null | head -300 | while read -r u t p; do
-  mb=$(timeout 10 du -sm "$p" 2>/dev/null | cut -f1)
-  echo "@@@DIR $u $(( (now - ${t%.*}) / 60 )) ${mb:-0} $p"
+timeout 90 du -x -a -m --max-depth=1 /tmp 2>/dev/null | sort -rn | awk '$2!="/tmp"' | head -40 | while read -r mb p; do
+  set -- $(stat -c '%U %Y' -- "$p" 2>/dev/null)
+  [ -n "${2:-}" ] && echo "@@@DIR $1 $(( (now - $2) / 60 )) $mb $p"
 done
 '''
+# r13/r14 (30.12 18:5x): один проход du по /tmp (7388 каталогов), сортировка по РАЗМЕРУ и только потом владелец/возраст у топ-40 — а не первые 300 «как лежат в каталоге»
+# (крупные /tmp/c7-kadry62 76 МБ и др. туда не попадали). Файлы тоже считаются (-a): крупный файл в /tmp занимает место так же.
 
 
 def razobrat(out):
@@ -64,7 +66,7 @@ def stroka(r, porog=PORIG_PCT, starshe=STARSHE_MIN):
         if d['zanyat']:
             pometka = 'есть процесс'
         elif d['min'] >= starshe:
-            pometka = 'процессов нет — можно убрать'
+            pometka = 'возможно можно убрать; проверь fuser/lsof'      # cwd процессов ненадёжен (pytest с TMPDIR, чужие процессы)
         else:
             pometka = 'свежий, не трогать'
         chast.append(f'{d["kto"]}: {imya} {d["mb"]} МБ ({_vozrast(d["min"])}, {pometka})')
@@ -74,13 +76,16 @@ def stroka(r, porog=PORIG_PCT, starshe=STARSHE_MIN):
     spisok = '; '.join(chast) if chast else 'крупных каталогов в /tmp не видно (занято чем-то вне списка)'
     moy = sum(d['mb'] for d in krupnye if not d['zanyat'] and d['min'] >= starshe)
     return (f'❗ ПОМЕХА {MASHINA}: /tmp занят {r["pct"]} % ({_gb(r["zanyato_kb"])} из {_gb(r["vsego_kb"])} ГБ) — при 100 % у всех «Disk quota exceeded». Чьё: {spisok}. '
-            f'Можно убрать сразу ≈{moy} МБ. Сторож сам не удаляет: убирает владелец каталога (свою копию git — `git worktree remove`) или c2. '
+            f'Возможно можно убрать ≈{moy} МБ (перед удалением — fuser/lsof). Сторож сам не удаляет: убирает владелец каталога (свою копию git — `git worktree remove`) или c2. '
             f'Копии для приёмки/глаза — только в ~/remlab-wt/<окно>-<Z>, не в /tmp')
 
 
-def stroki_direktoru(zapusk_vyvod, porog=PORIG_PCT):
-    """→ [(ключ, строка)] — пусто, если занято не больше порога или pakardev не ответил. Исключений наружу не бросает."""
+def stroki_direktoru(zapusk_vyvod, porog=PORIG_PCT, sost=None, teper=None):
+    """→ [(ключ, строка)] — пусто, если занято не больше порога или pakardev не ответил. Исключений наружу не бросает.
+    sost/teper (состояние обхода и время): строку писали меньше RAZ_MIN мин назад — pakardev вообще не опрашиваем (du по тысячам каталогов каждые 5 мин — лишняя нагрузка)."""
     try:
+        if sost is not None and teper is not None and teper - float(sost.get(KLYUCH, 0) or 0) < RAZ_MIN * 60:
+            return []
         rc, out = zapusk_vyvod(MASHINA, 'bash -s', SNIPPET_DF)
         r = razobrat(out) if rc == 0 else None
         if not r or r['pct'] <= porog:
