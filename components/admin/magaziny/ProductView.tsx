@@ -11,7 +11,7 @@ import { Tabs, TabList, TabPanel } from "@/components/application/tabs/tabs";
 import { LinkExternal01 } from "@untitledui/icons";
 import { cx } from "@/utils/cx";
 import { fmtDateTime, fmtDay } from "@/lib/admin/dates";
-import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, TABS_44, useLoad } from "@/components/admin/magaziny/bits";
+import { ExternalButton, Failed, Loading, PageHead, Pill, StageMark, StageRow, TABS_44, useLoad } from "@/components/admin/magaziny/bits";
 import { Thumb } from "@/components/admin/magaziny/ProductsList";
 import { isNotFound, realApi, type Api } from "@/components/admin/magaziny/api";
 import { NAL_COLOR, NAL_LABEL, SOST_COLOR, SOST_LABEL, STAGES, STIL_LABEL, dash, noteOf, rub, safeUrl, shopHref } from "@/components/admin/magaziny/model";
@@ -35,8 +35,19 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 }
 const Panel = ({ children }: { children: ReactNode }) => <div className="overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs">{children}</div>;
 
+export function ExtraLines({ t }: { t: TovarKarta }) {
+  return (
+    <div data-testid="harakteristiki-vse">
+      <Line label="Этап в ведомости">{t.etap == null ? "нет данных" : `${t.etap} из 10`}</Line>
+      <Line label="Код ведомости"><span className="break-all font-mono text-xs">{t.kod ?? "нет данных"}</span></Line>
+    </div>
+  );
+}
+
+/** «Показать все» (макет n59 v4, блок 10): сначала главное, по кнопке — служебные строки ведомости конвейера; ни одна не выдумана — нет значения, «нет данных». */
 export function Characteristics({ t }: { t: TovarKarta }) {
   const c = CATALOG[t.status_kataloga];
+  const [all, setAll] = useState(false);
   return (
     <Panel>
       <Line label="Тип">{dash(t.tip)}</Line>
@@ -44,36 +55,77 @@ export function Characteristics({ t }: { t: TovarKarta }) {
       <Line label="Главный стиль">{t.stil ? (STIL_LABEL[t.stil] ?? t.stil) : "не оценён"}</Line>
       <Line label="Фид">{t.fid_domain}</Line>
       <Line label="В каталоге"><Pill color={c.color}>{c.label}</Pill></Line>
+      {all && <ExtraLines t={t} />}
+      <div className="flex justify-center border-t border-secondary">
+        <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className="min-h-11 px-5 text-sm font-semibold text-brand-secondary">
+          {all ? "Свернуть" : "Показать все"}
+        </button>
+      </div>
     </Panel>
   );
 }
 
-/** Пять стадий: пройденные подряд с начала сворачиваем в одну строку, непройденная — отдельно, с причинами (по макету «не годен»). */
+/** Подпись пройденной стадии, если конвейер своей не дал (макет n59 v4: «активен, в наличии», «фото живое», габариты, «главный: …», «допущена»); только для ✓ и только из того, что есть в карточке. */
+export function stageNote(t: TovarKarta, i: number): string | null {
+  const s = t.put3d[i];
+  if (!s) return null;
+  if (s.tekst) return s.tekst;
+  if (s.status !== "ok") return null;
+  switch (STAGES[i]) {
+    case "Выбор": return `${CATALOG[t.status_kataloga].label}${t.nalichie === "есть" ? ", в наличии" : ""}`;
+    case "Загрузка": return "фото живое";
+    case "Габариты": return t.gabarity ? `${t.gabarity.w} × ${t.gabarity.d} × ${t.gabarity.h}` : null;
+    case "Стили": return t.stil ? `главный: ${STIL_LABEL[t.stil] ?? t.stil}` : null;
+    default: return "допущена";
+  }
+}
+
+/** Пять стадий. Все пройдены — пять строк с подписями (макет, блок 11). Есть непройденная — пройденные подряд (две и больше) сворачиваем в одну строку «Выбор · Загрузка · …»,
+ *  непройденная — отдельно, с причинами и «в этапе: …» справа (блоки 12 и 13); сверху — ряд из пяти значков. */
 export function PathPanel({ t }: { t: TovarKarta }) {
-  const firstBad = t.put3d.findIndex((s) => s.status !== "ok");
-  const groupTo = firstBad === -1 ? 0 : firstBad;
-  const rows = t.put3d.map((s, i) => ({ s, name: STAGES[i], i })).filter((r) => groupTo < 2 || r.i >= groupTo);
+  const allOk = t.put3d.every((s) => s.status === "ok");
+  type Row = { kind: "one"; i: number } | { kind: "run"; from: number; to: number };
+  const rows: Row[] = [];
+  for (let i = 0; i < t.put3d.length; ) {
+    let j = i;
+    while (!allOk && t.put3d[j]?.status === "ok") j += 1;
+    if (j - i >= 2) { rows.push({ kind: "run", from: i, to: j }); i = j; } else { rows.push({ kind: "one", i }); i += 1; }
+  }
   return (
     <Panel>
-      {groupTo >= 2 && (
-        <div className="flex items-center gap-3 border-b border-secondary px-5 py-4">
-          <StageMark status="ok" size="lg" />
-          <span className="text-sm font-semibold text-primary">{STAGES.slice(0, groupTo).join(" · ")}</span>
-        </div>
-      )}
-      {rows.map(({ s, name }) => (
-        <div key={name} className="flex items-start gap-3 border-b border-secondary px-5 py-4 last:border-b-0">
-          <StageMark status={s.status} label={name} size="lg" />
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-sm font-semibold text-primary">{name}</span>
-            {s.tekst && <span className="text-xs text-tertiary">{s.tekst}</span>}
-            {(s.status === "zhdet" || s.status === "net") && <span className="text-xs text-tertiary">{`в этапе: ${t.vozrast_v_etape_dnej == null ? "нет данных" : `${t.vozrast_v_etape_dnej} дн. · по последней проверке`}`}</span>}
-            {name === "Модель" && t.prichiny.length > 0 && (
-              <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color={t.sostoyanie === "model_est" ? "gray" : "error"}>{p.fraza}</Pill>)}</span>
-            )}
+      <div className="flex items-center justify-between gap-3 border-b border-secondary px-5 py-4">
+        <span className="text-sm font-semibold text-primary">Путь в 3D</span>
+        <StageRow stages={t.put3d} />
+      </div>
+      {rows.map((r) => {
+        if (r.kind === "run") {
+          return (
+            <div key={`run${r.from}`} className="flex items-center gap-3 border-b border-secondary px-5 py-4 last:border-b-0">
+              <StageMark status="ok" size="lg" />
+              <span className="text-sm font-semibold text-primary">{STAGES.slice(r.from, r.to).join(" · ")}</span>
+            </div>
+          );
+        }
+        const s = t.put3d[r.i]!;
+        const name = STAGES[r.i]!;
+        const note = stageNote(t, r.i);
+        const stuck = s.status === "zhdet" || s.status === "net";
+        return (
+          <div key={name} className="flex flex-col gap-1.5 border-b border-secondary px-5 py-4 last:border-b-0 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <StageMark status={s.status} label={name} size="lg" />
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <span className="text-sm font-semibold text-primary">{name === "Модель" && s.status === "net" ? "Модель не допущена" : name}</span>
+                {note && <span className="text-xs text-tertiary">{note}</span>}
+                {name === "Модель" && t.prichiny.length > 0 && (
+                  <span className="flex flex-wrap gap-1.5">{t.prichiny.map((p) => <Pill key={p.kod} color={t.sostoyanie === "model_est" ? "gray" : "error"}>{p.fraza}</Pill>)}</span>
+                )}
+              </div>
+            </div>
+            {stuck && <span className="pl-9 text-xs text-tertiary sm:pl-0 sm:text-right">{`в этапе: ${t.vozrast_v_etape_dnej == null ? "нет данных" : `${t.vozrast_v_etape_dnej} дн. · по последней проверке`}`}</span>}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </Panel>
   );
 }
@@ -87,6 +139,10 @@ export function StylesPanel({ t }: { t: TovarKarta }) {
     <Panel>
       <div className="flex items-center justify-between px-5 pt-4 text-xs text-tertiary">
         <span>{ocenen_kogda ? `оценено ${fmtDay(ocenen_kogda)} · сырой балл` : t.stili ? "сырой балл" : "оценок пока нет"}</span><span>наш порог {String(porog).replace(".", ",")}</span>
+      </div>
+      <div className="mx-5 mt-3 flex items-center justify-between gap-4 rounded-xl bg-secondary px-4 py-3" data-testid="glavnyj-stil">
+        <span className="text-sm text-tertiary">Главный стиль</span>
+        <span className="text-right text-sm font-semibold text-primary">{t.stil ? (STIL_LABEL[t.stil] ?? t.stil) : "не оценён"}</span>
       </div>
       <ul className="flex flex-col gap-1 px-5 pb-4 pt-2">
         {ocenki.map((o) => (
@@ -138,6 +194,19 @@ export function Gallery({ t }: { t: TovarKarta }) {
           <Thumb src={t.preview} alt={t.nazvanie} size="fill" className="rounded-none bg-transparent" />
         )}
       </div>
+      {/* полоса миниатюр под окном (макет n59 v4): фото всегда, 3D — если модель есть; те же два режима, что у переключателя, цель нажатия ≥ 44 px */}
+      <div className="flex gap-2" data-testid="miniatyury">
+        <button type="button" aria-label="Показать фото" aria-pressed={mode === "foto"} onClick={() => setMode("foto")}
+          className={cx("size-14 overflow-hidden rounded-lg border-2 bg-secondary", mode === "foto" ? "border-brand" : "border-transparent")}>
+          <Thumb src={t.preview} alt="" size="fill" className="rounded-none bg-transparent" />
+        </button>
+        {model && (
+          <button type="button" aria-label="Показать 3D" aria-pressed={mode === "3d"} onClick={() => setMode("3d")}
+            className={cx("flex size-14 items-center justify-center rounded-lg border-2 bg-secondary text-sm font-semibold text-secondary", mode === "3d" ? "border-brand" : "border-transparent")}>
+            3D
+          </button>
+        )}
+      </div>
       {!model && <p className="text-xs text-tertiary" data-testid="net-modeli">3D: модели нет</p>}
     </div>
   );
@@ -156,7 +225,7 @@ export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realA
         <div className="flex min-w-0 flex-col gap-4">
           <p className="text-display-sm font-semibold text-primary">{rub(t.cena)}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Pill color={NAL_COLOR[t.nalichie]}>{NAL_LABEL[t.nalichie]}</Pill>
+            <Pill color={NAL_COLOR[t.nalichie]}>{t.nalichie === "нет" ? "Нет в наличии" : NAL_LABEL[t.nalichie]}</Pill>
             <Pill color={SOST_COLOR[t.sostoyanie]}>{SOST_LABEL[t.sostoyanie]}</Pill>
             {note && t.sostoyanie !== "model_est" && <Pill color="error">{note}</Pill>}
           </div>
