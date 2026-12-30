@@ -11,8 +11,8 @@
 
 ПРАВИЛА.
   * Пишет ТОЛЬКО в базу стенда через `stend.sh psql` (у стенда своя база). Прод не трогает, секреты, ключи и `.env` не читает и не печатает.
-  * Всё выдуманное: компании `test-nabor-1230` и `test-nabor-1230-b` (режим test), почты `@example.invalid`, телефонов, ключей API и кодов входа НЕТ
-    (вход сотрудника и ключи — честно кнопками кабинета/«Админ»). Данных /try (фото, планов, туров) нет: у заданий нет файлов.
+  * Всё выдуманное: компании `test-nabor-1230` и `test-nabor-1230-b` (режим test), почты `@example.invalid`, телефоны сотрудников
+    `+7 000 123-00-0N` (такого кода в РФ нет — ничей номер). Ключей API и кодов входа НЕТ: вход — постоянный код кнопкой «Админ», ключи — кнопкой кабинета. Данных /try (фото, планов, туров) нет: у заданий нет файлов.
   * Метка набора — `test-nabor-1230`: в id компаний, в начале id заданий (`tn1230…`), в `note` журнала пакетов. Откат удаляет только строки этих двух компаний
     (любая таблица с колонкой `partner_id`) и этих заданий (колонка `job_id` с началом `tn1230`), затем сотрудников и сами компании; чужое не трогает.
   * Отказ, если компания с таким id уже есть в режиме live (значит, это не наш набор).
@@ -74,6 +74,14 @@ def inn10(seed: str) -> str:
     d = [9, 9] + [b % 10 for b in h[:7]]                    # начало 99 — несуществующий код региона
     w = [2, 4, 10, 3, 5, 9, 4, 6, 8]
     return "".join(map(str, d)) + str(sum(a * b for a, b in zip(d, w)) % 11 % 10)
+
+
+def telefon(n: int) -> str:
+    """Телефон для входа сотрудника набора: «+7 000 123-00-0n». Код после +7 начинается с 0 — таких номеров в РФ нет (ничей настоящий не занят),
+    а проверка входа (`lib/lk/phone.ts normalizePhone`: 7 и 10 цифр) его принимает. Вход: «Админ» → карточка → «постоянный код» сотруднику → /lk/vhod."""
+    if not 1 <= n <= 99:
+        raise ValueError(n)
+    return f"7000123{n:04d}"
 
 
 def lit(v) -> str:
@@ -148,9 +156,9 @@ def sql_vstavit() -> str:
         s.append("insert into partners (id, name, mode, email, legal_name, inn, kpp, address, contract_no, contract_date) values "
                  f"({lit(pid)}, {lit(name)}, 'test', {lit('info-' + seed + '@test-nabor.example.invalid')}, {lit(legal)}, {lit(inn10(seed))}, '990001001', "
                  f"'г. Тестовск, ул. Примерная, д. 1', {lit('ТН-1230-' + seed.upper()) if dog else 'null'}, {lit('2026-12-01') if dog else 'null'});")
-    for pid, key, role, name, can_try in SOTRUDNIKI:
-        s.append("insert into partner_staff (partner_id, email, role, name, active, can_try) values "
-                 f"({lit(pid)}, {lit(key + '@test-nabor.example.invalid')}, {lit(role)}, {lit(name)}, true, {lit(can_try)});")
+    for n, (pid, key, role, name, can_try) in enumerate(SOTRUDNIKI, 1):
+        s.append("insert into partner_staff (partner_id, email, phone, role, name, active, can_try) values "
+                 f"({lit(pid)}, {lit(key + '@test-nabor.example.invalid')}, {lit(telefon(n))}, {lit(role)}, {lit(name)}, true, {lit(can_try)});")
     # пакеты: пробные 10 у обеих, оплаченный 50 у А (по цене ступени — выдуманная круглая)
     for pid in (PA, PB):
         s.append(f"insert into partner_limit_ledger (partner_id, kind, qty, note, created_at) values ({lit(pid)}, 'test', 10, {lit(METKA + ' · пробные')}, now() - interval '20 days');")
@@ -258,7 +266,8 @@ def proba(s, vyvod=print) -> int:
         vyvod(f"  ОТКАЗ при записи: компания {PA}/{PB} уже есть в режиме live — это не наш набор")
         return 2
     vyvod("  компании: Тест-компания А (договор ТН-1230-А, пакет 50 + пробные 10, подписка 20/мес) и Б (без договора — «Пополнить» закрыто)")
-    vyvod("  телефонов, ключей API, кодов входа нет: вход сотрудника и ключи — кнопками; файлов /try нет")
+    vyvod("  сотрудники: " + ", ".join(f"{name} +7 000 123-{telefon(n)[-4:-2]}-{telefon(n)[-2:]}" for n, (_, _, _, name, _) in enumerate(SOTRUDNIKI, 1)))
+    vyvod("  ключей API и кодов входа нет: вход — «Админ» → компания → постоянный код сотруднику → /lk/vhod; файлов /try нет")
     return 0
 
 
@@ -296,7 +305,8 @@ def _selftest() -> int:
     chk(inn10("a") != inn10("b") and len(inn10("a")) == 10, "ИНН 10 цифр, разные")
     vs = sql_vstavit()
     chk("'live'" not in vs and "mode" in vs, "набор только в режиме test")
-    chk("phone" not in vs and "code_hash" not in vs and "partner_keys" not in vs, "без телефонов, кодов, ключей")
+    chk("code_hash" not in vs and "partner_keys" not in vs, "без кодов входа и ключей")
+    chk(all(telefon(n).startswith("7000") for n in range(1, len(SOTRUDNIKI) + 1)), "телефоны только +7 000 (несуществующий код)")
     chk("input_path" not in vs, "без файлов /try")
     ot = sql_otkat()
     chk(PA in ot and PB in ot and JOB_PREFIX in ot and "truncate" not in ot.lower(), "откат только набора")

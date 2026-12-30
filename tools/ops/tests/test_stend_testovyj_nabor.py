@@ -80,7 +80,10 @@ def test_rashozhdenie_vidno(capsys):
 
 def test_bez_telefonov_klyuchej_i_fajlov():
     vs = N.sql_vstavit()
-    assert 'phone' not in vs and 'code_hash' not in vs and 'partner_keys' not in vs and 'input_path' not in vs
+    assert 'code_hash' not in vs and 'partner_keys' not in vs and 'input_path' not in vs
+    import re
+    tel = re.findall(r"'(7\d{10})'", vs)
+    assert len(tel) == len(N.SOTRUDNIKI) and len(set(tel)) == len(tel) and all(t.startswith('7000') for t in tel)   # только несуществующий код +7 000
     assert "'live'" not in vs and '@test-nabor.example.invalid' in vs
 
 
