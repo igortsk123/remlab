@@ -285,4 +285,3 @@ def test_zamer_slot_module_wraps_only_with_dir_and_keeps_sys_path(tmp_path, monk
     with ZS.obertka('heavy-slot-cams', _cm({'waited_s': 3.0})):
         pass
     assert _lines(tmp_path)[0]['stadiya'] == 'ozhidanie:heavy-slot-cams' and sys.path == before
-
