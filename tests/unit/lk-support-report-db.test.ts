@@ -152,7 +152,9 @@ describe.skipIf(!URL)("Z177-q20: отчёт партнёра в поддержк
     await pg`insert into lk_tg_contacts (phone, chat_id) values (${A1}, 111)`;
     const body = rep();
     expect((await send(a.admin, body)).body).toMatchObject({ ok: true, notified: true });
-    for (let i = 0; i < 3; i++) expect((await send(a.admin, body)).body).toEqual({ ok: true, duplicate: true });
+    const first = (await send(a.admin, body)).body as { id: number };
+    for (let i = 0; i < 3; i++) expect((await send(a.admin, body)).body).toEqual({ ok: true, duplicate: true, id: expect.any(Number), notified: true });   // дубль ВСЕГДА с номером записи
+    expect(((await send(a.admin, body)).body as { id: number }).id).toBe(first.id);
     expect(await count(a.id)).toBe(1);
     expect((await lines()).length).toBe(1);
   });
@@ -164,8 +166,11 @@ describe.skipIf(!URL)("Z177-q20: отчёт партнёра в поддержк
     const second = await send(a.admin, rep({ responseText: "другой текст" }));
     expect(second.status).toBe(429);
     expect(Number(second.retry)).toBeGreaterThanOrEqual(1);
+    const dupRes = await send(a.admin, { ...first, reportId: uuid() });   // тот же текст — дубль отвечает и при занятом лимите (до его счёта), с номером первой записи
+    expect(dupRes.status).toBe(200);
+    expect(dupRes.body).toMatchObject({ ok: true, duplicate: true, id: expect.any(Number) });
     await clearRate();
-    expect((await send(a.admin, { ...first, reportId: uuid() })).body).toEqual({ ok: true, duplicate: true });
+    expect((await send(a.admin, { ...first, reportId: uuid() })).body).toMatchObject({ ok: true, duplicate: true, id: expect.any(Number) });
     expect(await count(a.id)).toBe(1);
     await clearRate();
     expect((await send(a.admin, rep({ responseText: "другой текст" }))).status).toBe(200);
