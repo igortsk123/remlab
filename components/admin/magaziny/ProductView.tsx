@@ -164,7 +164,7 @@ export function ProductPage({ shopMid, domain, t, rol = "sotrudnik", api = realA
           {t.zamechaniya.filter((z) => z !== note).length > 0 && <div className="flex flex-wrap items-center gap-1.5" data-testid="ogrehi"><span className="text-sm text-tertiary">Замечания:</span>{t.zamechaniya.filter((z) => z !== note).map((z) => <Pill key={z} color="gray">{z}</Pill>)}</div>}
           {t.sostoyanie === "model_est" && <ProverkaPanel key={t.id} mid={shopMid} id={t.id} status={statusOf(t)} itog={itogOf(t)} gk={t.gk} prichina={t.proverka?.brak_comment ?? null} rol={rol} api={api} />}
           <div className="flex items-center justify-between rounded-xl border border-secondary px-4 py-3"><span className="text-sm text-tertiary">Артикул</span><span className="text-sm font-semibold text-primary">{dash(t.artikul)}</span></div>
-          <div className="flex flex-col gap-3 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap [&>*]:min-h-11 [&>*]:sm:min-h-0">
             {shop && <ExternalButton href={shop} color="primary">В магазине</ExternalButton>}
             {model && <Button href={model} target="_blank" rel="noopener noreferrer" size="md" color="secondary" iconTrailing={LinkExternal01}>3D-модель</Button>}
           </div>

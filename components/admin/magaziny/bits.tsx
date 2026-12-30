@@ -17,10 +17,17 @@ export { Pill };
 
 /** Числа-итоги в одной карточке с разделителями (правило «Д»: плитки — только числа). Красное число — то, что требует решения. */
 export function Stats({ items, className }: { items: { label: string; value: string; alert?: boolean; note?: string }[]; className?: string }) {
+  // Z177-n59т (768 px: меню Админа слева, под содержимое ~408 px): 5 плиток — в один ряд только с xl (1280), до этого по 2 в ряд, как на телефоне; 4 плитки — с md, как было.
+  const five = items.length === 5;
+  const cols = five ? "xl:grid-cols-5" : "md:grid-cols-4";
+  const noBl = five ? "xl:border-l-0" : "md:border-l-0";
+  const noBt = five ? "xl:border-t-0" : "md:border-t-0";
+  const bl = five ? "xl:border-l xl:border-secondary" : "md:border-l md:border-secondary";
+  const span1 = five ? "xl:col-span-1" : "md:col-span-1";
   return (
-    <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : cx("grid-cols-2", items.length === 5 ? "md:grid-cols-5" : "md:grid-cols-4"), className)}>
+    <dl className={cx("grid overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", items.length === 3 ? "grid-cols-3" : cx("grid-cols-2", cols), className)}>
       {items.map((s, i) => (
-        <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary md:border-l-0", i >= 2 && "border-t border-secondary md:border-t-0", i > 0 && "md:border-l md:border-secondary", items.length % 2 === 1 && i === items.length - 1 && "col-span-2 md:col-span-1"))}>
+        <div key={s.label} className={cx("flex flex-col gap-1 px-4 py-4 md:px-5", items.length === 3 ? i > 0 && "border-l border-secondary" : cx(i % 2 === 1 && "border-l border-secondary", i % 2 === 1 && noBl, i >= 2 && "border-t border-secondary", i >= 2 && noBt, i > 0 && bl, items.length % 2 === 1 && i === items.length - 1 && "col-span-2", items.length % 2 === 1 && i === items.length - 1 && span1))}>
           <dt className="text-sm text-tertiary">{s.label}</dt>
           <dd className={cx("text-display-xs font-semibold tabular-nums", s.alert ? "text-error-primary" : "text-primary")}>{s.value}</dd>
           {s.note && <dd className="text-xs text-tertiary" data-testid="stat-note">{s.note}</dd>}

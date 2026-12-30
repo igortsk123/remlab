@@ -31,7 +31,7 @@ export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, com
       </div>
       {prichina && (v === "brak" || v === "zamena") && <p className="text-sm text-secondary" data-testid="prichina-braka">{`Брак: ${prichina}`}</p>}
       {knopki.length > 0 && !ask && (
-        <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="knopki-vladelca">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="knopki-vladelca">
           {knopki.map((a) => <Button key={a} size="md" color={a === "brak" ? "secondary-destructive" : "secondary"} isDisabled={busy} onPress={() => onAsk(a)}>{KNOPKA_LABEL[a]}</Button>)}
         </div>
       )}
@@ -45,7 +45,7 @@ export function ProverkaView({ status, itog, gk = null, rol, ask, msg, busy, com
               <span className="text-xs text-tertiary">{comment.length > COMMENT_MAX - 100 ? `${comment.length}/${COMMENT_MAX}` : "Не больше 300 символов. Можно оставить пустым."}</span>
             </div>
           )}
-          <div className="flex flex-col gap-2 sm:flex-row [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="podtverzhdenie-knopki">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap [&>*]:min-h-11 [&>*]:sm:min-h-0" data-testid="podtverzhdenie-knopki">
             <Button size="md" color={ask === "brak" ? "primary-destructive" : "primary"} isDisabled={busy} onPress={onYes} className="sm:w-48">{PODTVERDI_LABEL[ask]}</Button>
             <Button size="md" color="secondary" isDisabled={busy} onPress={onNo} className="sm:w-48">Отмена</Button>
           </div>
