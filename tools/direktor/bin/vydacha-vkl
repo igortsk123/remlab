@@ -1,0 +1,3 @@
+#!/bin/bash
+# Z180-f2-vkl-pravki: включение/откат выдачи задач кодом — логика в tools/direktor/vydacha_vkl.py (на router ~/.local/bin/vydacha-vkl = ссылка/обёртка на этот файл).
+exec python3 "$(dirname "$(readlink -f "$0")")/../vydacha_vkl.py" "$@"
