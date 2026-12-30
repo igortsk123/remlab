@@ -35,6 +35,14 @@ ASSETS = os.path.abspath(os.path.join(HERE, '..', '..', 'assets'))
 if ASSETS not in sys.path:
     sys.path.insert(0, ASSETS)
 
+
+def _sides_sheet():
+    """sides_sheet — из tools/assets: путь ставится ПЕРЕД каждым импортом, а не побочным эффектом импорта этого модуля (monkeypatch.syspath_prepend в conftest при откате возвращает sys.path и стирает ASSETS, пока list уже в sys.modules — тест красный по порядку, Z1672)."""
+    if ASSETS not in sys.path:
+        sys.path.insert(0, ASSETS)
+    import sides_sheet  # noqa: PLC0415
+    return sides_sheet
+
 FRONT_ELEV = 0                 # вид «перед» строго спереди: 12° сверху давали ложную «крышку» на корпусе (владелец/директор 11.12)
 FRONT_NAME = 'перед'
 JPEG_Q = 92                    # лист в паспорте — JPEG (имя `list` в договоре — list.jpg); качество — чтобы глаз видел ткань
@@ -98,7 +106,7 @@ def rules_for_komnata(sh: dict) -> dict:
 def ryad_sveta_tura(shirina: int, vysota: int) -> tuple:
     """(y0, y1) ряда «6 сторон при свете тура» в готовом листе. Считается от низа: сверху бывает полоса со словом владельца. Новый лист — под рядом
     ещё стыки; старый (два ряда, выше половины ширины не бывает) — ряд самый нижний."""
-    import sides_sheet as SS  # noqa: PLC0415
+    SS = _sides_sheet()
     sh = SS.load_rules()
     h = round(shirina / 7 * (sh['size'] + sh['header_px']) / sh['size'])              # в ряду фото + 6 видов
     y1 = vysota - h if vysota > shirina / 2 else vysota
@@ -292,7 +300,7 @@ def sdelat_list(glb: str, foto: str | None, papka: str, az: float = 0.0, batch=N
     if not os.path.exists(glb):
         res['prichina'] = P_VHOD
         return res
-    import sides_sheet as SS
+    SS = _sides_sheet()
     batch = batch or SS.batch
     sh = rules_for_list(SS.load_rules(rules))
     if not three_ok(sh):
@@ -431,7 +439,7 @@ def run(tovar, kontekst=None):
             from . import zhurnal_tovara as ZH  # noqa: PLC0415
             slovo = ZH.poslednee_slovo(tovar.nomer)
             if slovo:
-                import sides_sheet as SS  # noqa: PLC0415
+                SS = _sides_sheet()
                 img = podpisat(img, f'Владелец: «{slovo["slova"]}»' + (f' ({slovo["tg"]})' if slovo['tg'] else ''), SS.load_rules()['font'])
             img.save(dst, 'JPEG', quality=JPEG_Q)
             vyhod = {'list': dst}
