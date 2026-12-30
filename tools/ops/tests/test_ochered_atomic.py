@@ -488,3 +488,84 @@ def test_baza_posle_vsego_celaya_wal_chitaetsya_novym_soedineniem():
     ro = sqlite3.connect('file:' + _put() + '?mode=ro', uri=True)
     assert ro.execute("SELECT sost FROM zadachi WHERE z='Z1'").fetchone()[0] == 'vzyata'      # читатель видит закоммиченное без блокировки писателей
     assert ro.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+
+# ---- vozvrat: очищается при сдаче и приёмке, vernut пишет новый (правка oc_vozvrat.py, r13 09:15) ----
+
+
+def test_vozvrat_vidna_do_sdachi_a_sdat_obnulyaet():
+    c = Q.otkryt(_put())
+    Q.dobavit(c, 'Z1', 3, kto='c2')
+    Q.vzyat(c, 'a1', napr=3)
+    Q.sdat(c, 'Z1', 'a1', 'v1')
+    Q.vernut(c, 'Z1', 'c2', 'переделай')
+    r = Q.vzyat(c, 'a2', napr=3)
+    assert r['vozvrat'] == 'переделай' and r['rezultat'] == 'v1'      # рабочий видит причину, пока работает
+    assert _zad(c, 'Z1')['vozvrat'] == 'переделай'
+    Q.sdat(c, 'Z1', 'a2', 'v2')
+    z = _zad(c, 'Z1')
+    assert z['sost'] == 'na_priemke' and not z['vozvrat'] and z['rezultat'] == 'v2'
+    assert [e['tekst'] for e in _sobytiya(c, 'Z1', 'vozvrashchena')] == ['переделай']      # история в журнале остаётся
+
+
+def test_prinyat_obnulyaet_vozvrat_i_vernut_pishet_novyj():
+    c = Q.otkryt(_put())
+    Q.dobavit(c, 'Z1', 3, kto='c2')
+    Q.vzyat(c, 'a1', napr=3)
+    Q.sdat(c, 'Z1', 'a1', 'v1')
+    Q.vernut(c, 'Z1', 'c2', 'первая причина')
+    Q.vzyat(c, 'a2', napr=3)
+    Q.sdat(c, 'Z1', 'a2', 'v2')
+    Q.vernut(c, 'Z1', 'c2', 'вторая причина')      # повторный возврат — новая причина, не старая
+    assert _zad(c, 'Z1')['vozvrat'] == 'вторая причина'
+    assert Q.vzyat(c, 'a3', napr=3)['vozvrat'] == 'вторая причина'
+    Q.sdat(c, 'Z1', 'a3', 'v3')
+    Q.prinyat(c, 'Z1', 'c2')
+    z = _zad(c, 'Z1')
+    assert z['sost'] == 'prinyata' and not z['vozvrat']
+
+
+def test_prinyat_bez_vozvrata_vozvrat_pust_i_prezhnyaya_sdacha_tozhe_obnulyaet():
+    c = Q.otkryt(_put())
+    Q.dobavit(c, 'Z1', 3, kto='c2')
+    Q.vzyat(c, 'a1', napr=3)
+    Q.sdat(c, 'Z1', 'a1', 'v1')
+    Q.vernut(c, 'Z1', 'c2', 'причина')
+    Q.vzyat(c, 'a2', napr=3)
+    Q.osvobodit(c, 'Z1', 'c2', 'окно упало')
+    assert _zad(c, 'Z1')['vozvrat'] == 'причина'      # освобождение причину возврата не трогает: задача вернётся в работу с ней
+    Q.sdat(c, 'Z1', 'a2', 'доделал')      # сдача прежнего исполнителя (пересадка) тоже обнуляет
+    z = _zad(c, 'Z1')
+    assert z['sost'] == 'na_priemke' and not z['vozvrat']
+    Q.prinyat(c, 'Z1', 'c2')
+    assert not _zad(c, 'Z1')['vozvrat']
+
+
+def test_isklyuchenie_v_log_pri_sdache_ne_obnulyaet_vozvrat(monkeypatch):
+    c = Q.otkryt(_put())
+    Q.dobavit(c, 'Z1', 3, kto='c2')
+    Q.vzyat(c, 'a1', napr=3)
+    Q.sdat(c, 'Z1', 'a1', 'v1')
+    Q.vernut(c, 'Z1', 'c2', 'причина')
+    Q.vzyat(c, 'a2', napr=3)
+    do = _snimok(c, 'Z1')
+    orig = Q._log
+    monkeypatch.setattr(Q, '_log', _boom)
+    with pytest.raises(_Boom):
+        Q.sdat(c, 'Z1', 'a2', 'ок')
+    monkeypatch.setattr(Q, '_log', orig)
+    assert _snimok(c, 'Z1') == do and do['vozvrat'] == 'причина'      # откат: причина на месте, задача у a2
+
+
+def test_staraya_zapis_na_priemke_so_staroj_prichinoj_prinyat_i_vernut_chistyat():
+    """Данные до правки: задача на приёмке со «зависшей» причиной (сдана прежним кодом). prinyat чистит, vernut заменяет, а не дописывает."""
+    c = Q.otkryt(_put())
+    for z in ('Z1', 'Z2'):
+        Q.dobavit(c, z, 3, kto='c2')
+        Q.vzyat(c, 'a1', napr=3)
+        Q.sdat(c, z, 'a1', 'v1')
+        c.execute("UPDATE zadachi SET vozvrat='старая причина' WHERE z=?", (z,))
+    Q.prinyat(c, 'Z1', 'c2')
+    assert _zad(c, 'Z1')['sost'] == 'prinyata' and not _zad(c, 'Z1')['vozvrat']
+    Q.vernut(c, 'Z2', 'c2', 'новая')
+    assert _zad(c, 'Z2')['vozvrat'] == 'новая'

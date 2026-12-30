@@ -186,7 +186,7 @@ def sdat(c, z, kto, rezultat, teper=None):
         if r0['sost'] == 'gotova' and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto):
             c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=? WHERE id=?", (kto_norm(kto), r0['id']))
         r = _svoya(c, z, kto, 'vzyata')
-        c.execute("UPDATE zadachi SET sost='na_priemke', rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL WHERE id=?", (rezultat, t, r['id']))
+        c.execute("UPDATE zadachi SET sost='na_priemke', rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL, vozvrat=NULL WHERE id=?", (rezultat, t, r['id']))
         _log(c, t, z, r['napr'], kto, 'sdana', rezultat)
 
 
@@ -194,7 +194,7 @@ def prinyat(c, z, kto, teper=None):
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         r = _svoya(c, z, kto, 'na_priemke')
-        c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята' WHERE id=?", (t, r['id']))
+        c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята', vozvrat=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'prinyata')
 
 
