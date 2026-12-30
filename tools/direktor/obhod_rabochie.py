@@ -1559,6 +1559,15 @@ def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     return itogi
 
 
+def pisat_vozvrat(vz_rows, zapusk, sost, teper):
+    """Z180-f3-vozvrat-zavisshih: строка «ВОЗВРАТ окно: …» в ХОД по каждой реально возвращённой задаче (у «сухо» строки нет — пишется только настоящий возврат). → [(строка, итог)]."""
+    itogi = []
+    for r in vz_rows:
+        if r.get('hod'):
+            itogi += pisat_direktoru([(f'vozvrat-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    return itogi
+
+
 def opros(zapusk_vyvod, du_nuzhno=(), du=None):
     """Все машины: zapusk_vyvod(машина, команда, вход) → (код, вывод). → (строки, [❗ про машины без ответа]).
     du_nuzhno — машины, где заодно мерить du /tmp/claude-<uid>; du — словарь, куда кладём {машина: (МБ, путь)} (Z180-n32)."""
@@ -1855,8 +1864,7 @@ def main(argv=None):
     vz_rows, vz_oshibka = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper)      # Z180-f3-vozvrat-zavisshih: взятая выдачей и не дошедшая до окна — назад в готовые ДО выдачи этого круга
     for r in vz_rows:
         print(f'возврат: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
-        if r.get('hod'):
-            dir_itogi += pisat_direktoru([(f'vozvrat-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    dir_itogi += pisat_vozvrat(vz_rows, zapusk, sost, teper)
     if vz_oshibka:
         print(f'возврат: ОШИБКА {vz_oshibka} — обход продолжается')
     vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)

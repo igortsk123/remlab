@@ -476,3 +476,66 @@ def test_uslovie_6_posle_otkata_koda_i_vklyucheniya_snova_indeks_vozvrashchaetsy
     c.close()
     c2 = Q.otkryt()
     assert c2.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='u_okno_aktivnaya'").fetchone()[0] == 1
+
+
+# ───────── дополнения по чужому глазу a16 (пробелы мутантов М2, М10, М12а, М16) ─────────
+def test_uslovie_1_odnu_i_tu_zhe_zadachu_vtoroe_okno_ne_beryot(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    assert Q.vzyat_z(c, 'a1', 'Z500', teper=1000, metka='vydacha')['ispolnitel'] == 'a1'
+    assert Q.vzyat_z(c, 'a8', 'Z500', teper=1001, metka='vydacha') is None      # другое окно хочет ту же задачу — отказ, а не вторая выдача
+    assert {r['z']: r['ispolnitel'] for r in Q.spisok(c)} == {'Z500': 'a1'}
+    assert c.execute("SELECT COUNT(*) FROM sobytiya WHERE z='Z500' AND dejstvie='vzyata'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('soderzhimoe', ['yes', '1', 'ON', 'On', 'true', 'onn', 'xon', 'off on', '', '   \n', '\n\non\n'.replace('on', '')])
+def test_uslovie_6_musor_v_flage_pula_prezhnyaya_vydacha(mir, soderzhimoe):
+    (mir / 'pul.txt').write_text(soderzhimoe, encoding='utf-8')
+    assert R.pul_vkluchen() is False
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    assert krug(c, [okno_s(A(1))], vkl=('3',)) is None and _inv(c)[1] == {'Z500': 'gotova'}
+
+
+@pytest.mark.parametrize('soderzhimoe', ['on', 'on\n', 'on # включено директором\n', '  on  \n'])
+def test_uslovie_6_flag_on_vklyuchaet_pul(mir, soderzhimoe):
+    (mir / 'pul.txt').write_text(soderzhimoe, encoding='utf-8')
+    assert R.pul_vkluchen() is True
+
+
+def test_uslovie_4_resursy_mashin_napryamuyu_isklyuchenie_ssh_kod_i_musor_dayut_pustoe(mir):
+    def padayu(m, k, v=''):
+        raise OSError('ssh: нет связи')
+
+    assert VP.resursy_mashin(padayu) == {}
+    assert VP.resursy_mashin(lambda m, k, v='': (255, LIMITY)) == {}
+    assert VP.resursy_mashin(lambda m, k, v='': (0, 'мусор без цифр')) == {}
+    assert set(VP.resursy_mashin(lambda m, k, v='': (0, LIMITY))) == {'algor', 'common'}
+
+
+def test_uslovie_2_isklyuchenie_vnutri_zakrepleniya_otkatyvaet_tranzakciyu_zadacha_gotova(mir, monkeypatch):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    nastoyashchij = Q._log
+
+    def boom(*a, **k):
+        raise RuntimeError('диск полон между UPDATE и записью события')
+
+    monkeypatch.setattr(Q, '_log', boom)
+    with pytest.raises(RuntimeError):
+        Q.vzyat_z(c, 'a1', 'Z500', teper=1000, metka='vydacha')
+    assert _inv(c)[1] == {'Z500': 'gotova'} and not c.in_transaction      # COMMIT вместо ROLLBACK оставил бы задачу взятой без события
+    monkeypatch.setattr(Q, '_log', nastoyashchij)
+    assert Q.vzyat_z(c, 'a1', 'Z500', teper=1001, metka='vydacha')['sost'] == 'vzyata'      # окно не заблокировано
+
+
+def test_uslovie_3_tri_svobodnyh_okna_bez_raboty_v_svoem_napravlenii_pri_nehvatke_raznosyatsya_po_napravleniyam(mir):
+    """Мутант чужого глаза: «все окна — одному направлению» (счёт назначенных в круге не учитывается). Минимум каждого направления 2 (по умолчанию), свободных окон 3 (в их направлении работы нет)."""
+    c = Q.otkryt()
+    for n in (3, 4, 5):
+        zadachi(c, n, *[f'Z{n}0{i}' for i in range(4)], prioritet=1)
+    pk = []
+    VP.vydacha_pula([okno_s(A(1), n='7'), okno_s(A(8), n='7'), okno_s(A(9), n='7')], VED7, {}, HOD_TIHIJ, lambda m, k, v='': pk.append((m, k)) or 0, {}, _t(7, 30),
+                    vkl={'3', '4', '5', '7'}, Q=Q, c=c, konf=KONF, resursy=RES)
+    vz, _sost = _inv(c, pk)
+    assert len(vz) == 3 and len({r['napr'] for r in vz}) == 3, [r['napr'] for r in vz]      # по одному из РАЗНЫХ направлений, а не два-три одному

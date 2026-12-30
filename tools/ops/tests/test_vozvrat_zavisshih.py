@@ -229,3 +229,46 @@ def test_podklyuchenie_v_obhod_do_vydachi_i_v_probu_suho(mir):
     kr = src.index('vz_rows, vz_oshibka = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper)')
     assert src.index('sd_rows, sd_oshibka = avtosdat_obhoda(hod_tekst, teper)      ') < kr < src.index('vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)')
     assert 'modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper, suho=True)' in src
+
+
+def test_stroka_vozvrat_realno_uhodit_v_hod_cherez_pisat_direktoru(mir):
+    c = Q.otkryt()
+    vzyata_obhodom(c)
+    rows = vozvrat(c)
+    zapisi = []
+    sost_ = {}
+    itogi = O.pisat_vozvrat(rows, lambda m, k, v='': zapisi.append((m, k)) or 0, sost_, T0 + 25 * 60)
+    assert itogi == [(rows[0]['hod'], 'записано в ХОД')]
+    assert len(zapisi) == 1 and zapisi[0][0] == 'pakardev' and 'ВОЗВРАТ a1: Z500' in zapisi[0][1] and 'hod_vremya.py' in zapisi[0][1]
+    assert sost_.get('vozvrat-hod a1 Z500') == T0 + 25 * 60      # запись удалась — отмечена
+    bad = O.pisat_vozvrat(rows, lambda m, k, v='': 7, {}, T0 + 25 * 60)
+    assert bad == [(rows[0]['hod'], 'не записано (код 7)')]
+
+
+def test_stroka_vozvrat_suho_i_bez_vozvrata_v_hod_ne_uhodit(mir):
+    c = Q.otkryt()
+    vzyata_obhodom(c)
+    zapisi = []
+    zp = lambda m, k, v='': zapisi.append(k) or 0  # noqa: E731
+    assert O.pisat_vozvrat(vozvrat(c, suho=True), zp, {}, T0 + 25 * 60) == [] and O.pisat_vozvrat([], zp, {}, T0) == [] and zapisi == []
+
+
+def test_main_obhoda_pishet_vozvrat_cherez_pisat_vozvrat(mir):
+    src = open(O.__file__, encoding='utf-8').read()
+    assert 'dir_itogi += pisat_vozvrat(vz_rows, zapusk, sost, teper)' in src
+
+
+def test_dokstring_govorit_pro_otsutstvie_pauzy_i_hvost_hod(mir):
+    d = VZ.__doc__
+    assert 'Паузы «60 мин» после возврата НЕТ' in d and '1500 строк' in d
+
+
+def test_stroka_vozvrat_povtornyj_vozvrat_togo_zhe_okna_i_zadachi_tozhe_pishetsya(mir):
+    c = Q.otkryt()
+    vzyata_obhodom(c)
+    rows = vozvrat(c)
+    zapisi = []
+    zp = lambda m, k, v='': zapisi.append(k) or 0  # noqa: E731
+    sost_ = {}
+    O.pisat_vozvrat(rows, zp, sost_, T0 + 25 * 60)
+    assert O.pisat_vozvrat(rows, zp, sost_, T0 + 26 * 60)[0][1] == 'записано в ХОД' and len(zapisi) == 2      # без «не чаще раза в N мин»: каждый возврат виден директору
