@@ -2727,8 +2727,14 @@ def _cams_run(path: str, skip: frozenset = frozenset()) -> str:
         sys.path.insert(0, ops)
     try:
         import heavy_slot as HS
-        with HS.heavy_slot('trial_cams', min_gb=CAMS_SLOT_GB, timeout=min(CAMS_SLOT_WAIT_S, budget / 3), cores=jobs,
-                           cmd=f'trial_cams {os.path.basename(path)} ×{jobs}'):
+        cm = HS.heavy_slot('trial_cams', min_gb=CAMS_SLOT_GB, timeout=min(CAMS_SLOT_WAIT_S, budget / 3), cores=jobs,
+                           cmd=f'trial_cams {os.path.basename(path)} ×{jobs}')
+        try:
+            import zamer_slot
+            cm = zamer_slot.obertka('heavy-slot-cams', cm)      # Z183-zamer2: очередь ракурсов (и её отказ — до 30 с) → ozhidanie:* в папку задания (ZAMER_DIR)
+        except Exception:  # noqa: BLE001
+            pass
+        with cm:
             return CP.cams(root, path, jobs, deadline - time.monotonic(), units=units)
     except ImportError:
         pass

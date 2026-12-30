@@ -1690,15 +1690,16 @@ def agent_step(ctx: Ctx) -> int:
         slot = hs.heavy_slot('trial-etazhi', min_gb=2.0, timeout=ctx.timeout_s, cmd=f'trial-etazhi {ctx.job_id}')
     else:
         slot = contextlib.nullcontext({'waited_s': 0.0})
+    if ctx.slot:
+        try:
+            import zamer_stadij
+            slot = zamer_stadij.ozhidanie_slota(ctx.wd, 'heavy-slot-agent', slot)      # Z183-zamer2: очередь тяжёлых перед агентом (и отказ очереди) → ozhidanie:* в zamer.jsonl
+        except Exception:  # noqa: BLE001
+            pass
     t0 = time.time()
     try:
         with slot as s:
             ctx.t['slot_wait'] = round(float((s or {}).get('waited_s') or 0.0), 1) if isinstance(s, dict) else 0.0
-            try:
-                import zamer_stadij
-                zamer_stadij.zapisat_ozhidanie(ctx.wd, 'heavy-slot-agent', ctx.t['slot_wait'])      # Z183-zamer2: очередь тяжёлых перед агентом
-            except Exception:  # noqa: BLE001
-                pass
             flag_ocr_zaranee(ctx)                              # под той же очередью тяжёлых, до прогонщика
             ctx.t['agent_t0'] = t_a = time.time()
             with open(ctx.root / 'runner.log', 'ab') as out:     # своя группа процессов: при обрыве останавливаем агента вместе с его `claude`, и только его

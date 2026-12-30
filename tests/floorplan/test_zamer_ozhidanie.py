@@ -99,9 +99,12 @@ def test_server_only_total_already_includes_queue(tmp_path):
     assert s['itog'] == {'rabota': 420.0, 'ozhidanie': 180.0, 'vsego': 600.0}     # без zamer.jsonl «всего» уже с очередью — второй раз её не прибавляем
 
 
-def test_wait_is_capped_by_total(tmp_path):
-    s = z.svod(str(_job(tmp_path, ozh=[('heavy-slot-agent', 400.0), ('heavy-slot-walls', 400.0)])))     # параллельные ожидания не дают «работа < 0»
-    assert s['itog'] == {'rabota': 0.0, 'ozhidanie': 500.0, 'vsego': 500.0}
+def test_wait_over_total_is_flagged_not_hidden(tmp_path):
+    """З5 (a4): ожидание больше «всего» — двойной счёт/пересечения: число остаётся как есть (не зажато), «работа» не уходит ниже нуля, в таблице пометка «!»."""
+    s = z.svod(str(_job(tmp_path, ozh=[('heavy-slot-agent', 400.0), ('heavy-slot-walls', 400.0)])))
+    assert s['itog'] == {'rabota': 0.0, 'ozhidanie': 800.0, 'vsego': 500.0, 'proverit': True}
+    assert '! ожидание больше «всего»' in z.tablica(s)
+    assert '! ожидание' not in z.tablica(z.svod(str(_job(tmp_path, 'J2', ozh=[('heavy-slot-agent', 60.0)]))))
 
 
 def test_median_itog_over_jobs(tmp_path):
@@ -168,8 +171,118 @@ def test_machine_slot_survives_broken_zamer(tmp_path, monkeypatch):
         assert info['waited_s'] == 5.0                                       # стадия идёт как обычно
 
 
-def test_agent_and_walls_hooks_present_in_code():
-    """Точки записи ожидания стоят там, где ждём очередь тяжёлых: агент (try_etazhi), стены (pipeline), conveyor-стадии (ZAMER_DIR + trial_demo)."""
-    for fn, needle in (('tools/floorplan/try_etazhi.py', "zapisat_ozhidanie(ctx.wd, 'heavy-slot-agent'"), ('tools/floorplan/pipeline.py', "zapisat_ozhidanie(workdir, 'heavy-slot-walls'"),
-                       ('tools/scout/trial_demo.py', 'zapisat_ozhidanie_env(')):
+def test_hooks_present_in_code():
+    """Точки записи ожидания стоят там, где ждём очередь тяжёлых: агент и полный путь (floorplan), стены (pipeline), конвейерные процессы (trial_demo, trial_bundle: ZAMER_DIR + zamer_slot)."""
+    for fn, needle in (('tools/floorplan/try_etazhi.py', "ozhidanie_slota(ctx.wd, 'heavy-slot-agent'"), ('tools/floorplan/pipeline.py', "ozhidanie_slota(zamer_dir, 'heavy-slot-walls'"),
+                       ('tools/floorplan/pipeline.py', 'stage, slot, job, zamer_dir=workdir)'), ('tools/floorplan/pipeline.py', 'guess_ppm=ppm2, zamer_dir=workdir)'), ('tools/floorplan/try_polnyj.py', "ozhidanie_slota(ctx.wd, 'heavy-slot-polnyj'"),
+                       ('tools/scout/trial_demo.py', "zamer_slot.obertka('heavy-slot-'"), ('tools/scout/trial_bundle.py', "zamer_slot.obertka('heavy-slot-cams'")):
         assert needle in (ROOT / fn).read_text(encoding='utf-8'), fn
+
+
+# ── цикл 1 по просмотру a4 (zamer2) ─────────────────────────────────────────────────────────────────────────────────────
+
+class SlotTimeout(Exception):
+    pass
+
+
+def _cm(info=None, exc=None, pause=0.0):
+    @contextlib.contextmanager
+    def cm():
+        import time
+        time.sleep(pause)
+        if exc:
+            raise exc
+        yield info
+    return cm()
+
+
+def test_ozhidanie_slota_writes_at_entry_with_waited_seconds(tmp_path):
+    with z.ozhidanie_slota(tmp_path, 'heavy-slot-walls', _cm({'waited_s': 30.0})) as info:
+        assert info == {'waited_s': 30.0}                                      # обёртка отдаёт то же, что отдал слот
+    r = _lines(tmp_path)[0]
+    assert r['stadiya'] == 'ozhidanie:heavy-slot-walls' and r['sek'] == 30.0 and 'prichina' not in r
+    assert abs(r['konec'] - __import__('time').time()) < 5.0                  # строка стоит в момент ПОЛУЧЕНИЯ слота, а не позже
+
+
+def test_ozhidanie_slota_records_queue_refusal_with_reason(tmp_path):
+    """З1 (a4): отказ очереди (SlotTimeout) — самое долгое ожидание; пишется со временем от входа до отказа, исключение идёт дальше."""
+    try:
+        with z.ozhidanie_slota(tmp_path, 'heavy-slot-agent', _cm(exc=SlotTimeout('очередь'), pause=0.12)):
+            raise AssertionError('сюда не должны попасть')
+    except SlotTimeout:
+        pass
+    r = _lines(tmp_path)[0]
+    assert r['stadiya'] == 'ozhidanie:heavy-slot-agent' and r['prichina'] == 'SlotTimeout' and 0.1 <= r['sek'] < 3.0
+
+
+def test_ozhidanie_slota_body_error_is_not_a_queue_refusal(tmp_path):
+    try:
+        with z.ozhidanie_slota(tmp_path, 'heavy-slot-agent', _cm({'waited_s': 0.0})):
+            __import__('time').sleep(0.12)                                  # шаг работал, потом упал
+            raise ValueError('упал сам шаг')
+    except ValueError:
+        pass
+    assert not (tmp_path / z.FILE).exists()                                    # слот получили мгновенно, шаг упал — ожидания нет
+
+
+def test_ozhidanie_slota_without_dir_or_with_broken_dir_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv('ZAMER_DIR', raising=False)
+    with z.ozhidanie_slota(None, 'x', _cm({'waited_s': 5.0})) as info:
+        assert info['waited_s'] == 5.0
+    assert not (tmp_path / z.FILE).exists()
+    with z.ozhidanie_slota(tmp_path / 'net-takoj', 'x', _cm({'waited_s': 5.0})) as info:
+        assert info['waited_s'] == 5.0                                         # папки нет — шаг идёт как обычно
+
+
+def test_ozhidanie_slota_env_dir_for_child_process(tmp_path, monkeypatch):
+    monkeypatch.setenv('ZAMER_DIR', str(tmp_path))
+    with z.ozhidanie_slota(None, 'heavy-slot-cams', _cm({'waited_s': 7.0})):
+        pass
+    assert _lines(tmp_path)[0]['stadiya'] == 'ozhidanie:heavy-slot-cams'
+
+
+def test_pipeline_slot_wrapper_writes_walls_wait_at_entry(tmp_path, monkeypatch):
+    """Настоящий `pipeline._slot` под подставной очередью: строка `ozhidanie:heavy-slot-walls` в папку задания (раньше — суммой после стен, на конце стадии)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pl_floorplan_z183", str(ROOT / "tools" / "floorplan" / "pipeline.py"))      # по пути: в tools/scout есть другой pipeline.py
+    PL = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(PL)
+    fake = type(sys)('heavy_slot')
+    fake.heavy_slot = lambda label, **kw: _cm({'waited_s': 41.0})
+    monkeypatch.setitem(sys.modules, 'heavy_slot', fake)
+    with PL._slot(True, 'J1', tmp_path) as info:
+        assert info['waited_s'] == 41.0
+    assert _lines(tmp_path)[0]['stadiya'] == 'ozhidanie:heavy-slot-walls' and _lines(tmp_path)[0]['sek'] == 41.0
+    (tmp_path / z.FILE).unlink()
+    with PL._slot(True, 'J1') as info:                                          # без папки (clean-вариант) — как было
+        pass
+    assert not (tmp_path / z.FILE).exists()
+
+
+def test_slot_from_steps_adds_only_what_rows_do_not_cover(tmp_path):
+    """З4 (a4): первая попытка записала слот только во «время шагов», вторая — и строкой: берём строки + РАЗНИЦУ, а не «есть строка — шаги отброшены»."""
+    d = tmp_path / 'J1'
+    a1, a2 = d / 'a1-100000', d / 'a2-101000'
+    a1.mkdir(parents=True)
+    a2.mkdir()
+    (a1 / 'pipeline.log').write_text('[try_etazhi] время шагов: {"slot_wait": 40.0}\n', encoding='utf-8')
+    (a2 / 'pipeline.log').write_text('[try_etazhi] время шагов: {"slot_wait": 25.0}\n', encoding='utf-8')
+    z.zapisat(a1, 'stage:labels', 1000.0, 1300.0)
+    z.zapisat(a2, 'stage:labels', 5000.0, 5300.0)
+    z.zapisat_ozhidanie(a2, 'heavy-slot-agent', 25.0, konec=5100.0)
+    s = z.svod(str(d))
+    assert sum(v for (g, n), v in s['stroki'].items() if g == 'ozhidanie') == 65.0        # 25 (строка 2-й попытки) + 40 (только в шагах 1-й)
+
+
+def test_zamer_slot_module_wraps_only_with_dir_and_keeps_sys_path(tmp_path, monkeypatch):
+    """Обёртка для tools/scout: без ZAMER_DIR возвращает тот же объект; с ним — пишет; `tools/floorplan` в sys.path НЕ добавляется (имена pipeline/worker/… не появляются)."""
+    import zamer_slot as ZS
+    before = list(sys.path)
+    cm = _cm({'waited_s': 3.0})
+    monkeypatch.delenv('ZAMER_DIR', raising=False)
+    assert ZS.obertka('x', cm) is cm
+    monkeypatch.setenv('ZAMER_DIR', str(tmp_path))
+    with ZS.obertka('heavy-slot-cams', _cm({'waited_s': 3.0})):
+        pass
+    assert _lines(tmp_path)[0]['stadiya'] == 'ozhidanie:heavy-slot-cams' and sys.path == before
+

@@ -593,6 +593,12 @@ def schitat(ctx, plan_path=None, out: str = 'polnyj', mesto: tuple | None = None
         slot = hs.heavy_slot('trial-etazhi-polnyj', min_gb=2.0, timeout=ctx.timeout_s, cmd=f'trial-etazhi-polnyj {ctx.job_id}')
     else:
         slot = contextlib.nullcontext({'waited_s': 0.0})
+    if ctx.slot:
+        try:
+            import zamer_stadij
+            slot = zamer_stadij.ozhidanie_slota(ctx.wd, 'heavy-slot-polnyj', slot)      # Z183-zamer2: очередь тяжёлых полного пути
+        except Exception:  # noqa: BLE001
+            pass
     t0 = time.time()
     try:
         with slot:

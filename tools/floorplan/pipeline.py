@@ -355,15 +355,22 @@ class _GuessScale:
         return self._fc.convention(fit)
 
 
-def _slot(enabled: bool, job: str):
+def _slot(enabled: bool, job: str, zamer_dir=None):
     if not enabled:
         return contextlib.nullcontext({'waited_s': 0.0})
     import heavy_slot as hs
-    return hs.heavy_slot(SLOT_LABEL, min_gb=SLOT_MIN_GB, timeout=SLOT_TIMEOUT_S, cmd=f'trial {job}')
+    cm = hs.heavy_slot(SLOT_LABEL, min_gb=SLOT_MIN_GB, timeout=SLOT_TIMEOUT_S, cmd=f'trial {job}')
+    if zamer_dir is not None:
+        try:
+            import zamer_stadij
+            return zamer_stadij.ozhidanie_slota(zamer_dir, 'heavy-slot-walls', cm)      # Z183-zamer2: очередь перед стенами (и отказ очереди) пишется в момент получения слота
+        except Exception:  # noqa: BLE001
+            pass
+    return cm
 
 
 def walls(plan: str, image: Path, out: Path, G: dict, C: dict, stage, slot: bool, job: str,
-          guess_ppm: float | None = None) -> tuple[dict, dict]:
+          guess_ppm: float | None = None, zamer_dir=None) -> tuple[dict, dict]:
     """`run_plan` под общей очередью тяжёлых DEV. → (журнал run_plan, {'slot_wait', 'guess_ppm'}).
     `guess_ppm` — масштаб листа без подписей размеров задан снаружи (повтор по общей площади, `area_rerun`), а не по толщине стены."""
     import bench
@@ -384,7 +391,7 @@ def walls(plan: str, image: Path, out: Path, G: dict, C: dict, stage, slot: bool
             return bench.run_plan(plan, str(image.parent), str(out), gold=G, cfg=C)
 
     try:
-        with _slot(slot, job) as info:
+        with _slot(slot, job, zamer_dir) as info:
             meta['slot_wait'] = round(float(info.get('waited_s') or 0.0), 1)
             stage('walls')
             has_dims = any('dims_m' in g for g in G['rooms'])
@@ -1093,13 +1100,13 @@ def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_di
         C = bench.auto_cfg(cv2.imread(str(image), cv2.IMREAD_COLOR))
         T['labels'] = time.time() - t0
         t1 = time.time()
-        log, meta = walls(plan, image, out, G, C, stage, slot, job)
+        log, meta = walls(plan, image, out, G, C, stage, slot, job, zamer_dir=workdir)
         ppm2 = area_rerun_ppm(log, out, plan, G, area, meta['guess_ppm'])
         if ppm2:
             out2 = workdir / 'bench-area'
             out2.mkdir(parents=True, exist_ok=True)
             try:
-                log2, meta2 = walls(plan, image, out2, G, C, stage, slot, job, guess_ppm=ppm2)
+                log2, meta2 = walls(plan, image, out2, G, C, stage, slot, job, guess_ppm=ppm2, zamer_dir=workdir)
             except TrialError:
                 log2 = None                           # повтор не собрался — остаётся первый прогон (масштаб — по площади)
             if log2 is not None:
@@ -1107,11 +1114,6 @@ def run(image_path, listing_text, workdir, *, source: dict | None = None, vlm_di
                 meta = dict(meta2, slot_wait=meta['slot_wait'] + meta2['slot_wait'])
                 fl.append('area_rerun')
     T['slot_wait'] = meta['slot_wait']
-    try:
-        import zamer_stadij
-        zamer_stadij.zapisat_ozhidanie(workdir, 'heavy-slot-walls', meta['slot_wait'])      # Z183-zamer2: очередь тяжёлых перед стенами
-    except Exception:  # noqa: BLE001
-        pass
     T['walls'] = time.time() - t1 - meta['slot_wait']
     t2 = time.time()
     stage('export')

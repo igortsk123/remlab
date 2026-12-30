@@ -10,9 +10,11 @@
   • `konveyer` — процессы конвейера (`pipeline`, `living`, `bedrooms`, `bundle-<n>-<метка>` — сборка версии тура с ракурсами): пишет `conveyor._stage` в `zamer.jsonl`;
   • `shagi`    — секунды шагов чтения плана (подписи, таблица, агент, толщина, проёмы…) из строки `[try_etazhi] время шагов: {…}` в `pipeline.log` (были и раньше; ВЛОЖЕНЫ в stage);
   • `zhurnal`  — старые задания без `zamer.jsonl`: строка `conveyor <id>: итог: …, время {…}` из ЖУРНАЛА ВОРКЕРА (`--zhurnal`) — living_s, bedrooms_s, v1_s, fon_s, total_s;
-  • `ozhidanie` — ОЖИДАНИЕ, не работа (Z183-zamer2): очередь тяжёлых `heavy-slot-agent` / `heavy-slot-walls` / `heavy-slot-trial-living|bedroom` (строки `ozhidanie:*` пишут try_etazhi, pipeline и
-                  `trial_demo.machine_slot` через `ZAMER_DIR`), ожидание фона (`ozhidanie_fona` из «времени шагов»), очередь задания на сервере (`--api`: queued → старт первой стадии);
-                  итог «работа / ожидание / всего» — строкой в конце таблицы и медианой по N заданиям;
+  • `ozhidanie` — ОЖИДАНИЕ, не работа (Z183-zamer2): очередь тяжёлых — `heavy-slot-agent`, `heavy-slot-walls`, `heavy-slot-polnyj` (try_etazhi, pipeline, try_polnyj), `heavy-slot-trial-<…>` (trial_demo), `heavy-slot-cams`
+                  (ракурсы bundle-N); пишет `ozhidanie_slota` в момент ПОЛУЧЕНИЯ слота, отказ очереди (SlotTimeout) — строкой с `prichina`; дочерние процессы — через `ZAMER_DIR` (ставит conveyor._stage);
+                  ожидание фона (`ozhidanie_fona` из «времени шагов»); очередь задания на сервере (`--api`: queued → старт первой стадии; повторные queued после возврата в очередь не считаются);
+                  слот из «времени шагов» берётся ТОЛЬКО сверх строк агента/стен (попытка без строки замера не теряется, двойного счёта нет); ожидание > «всего» не зажимается — пометка «!»;
+                  итог «работа / ожидание / всего» — строкой в конце таблицы и медианой по N заданиям. НЕ измеряется: готовность кадров тура (метку пишет сервис кадров), ожидание ответа нейросети внутри агента (это его работа);
   • `server`   — ответ `GET /api/trial/<id>` (`--api файл.json`): `stages=[{stage, at}]` — момент старта стадии на сервере, конец стадии = старт следующей.
 Доля — от общего времени задания: сумма по попыткам (для каждой папки `aN-…` — размах от первого начала до последнего конца её записей); разрыв без записей дольше PAUZA_FAZ_S (120 с — человек
 жмёт «Далее» между фазами komnaty и build в одной папке) в «всего» НЕ входит и показывается строкой «пауза … — не считается»; паузы между попытками тоже не считаются. Нет `zamer.jsonl` — от
@@ -31,6 +33,7 @@ createdAt до finishedAt из `--api`, потом `total_s` из журнала
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -48,10 +51,11 @@ ITOG_ZHURNALA = re.compile(r'conveyor\s+(\S+):\s+итог:.*?время\s+(\{.*?
 GRUPPY = ('stage', 'konveyer', 'shagi', 'zhurnal', 'server', 'ozhidanie')
 GRUPPA_TEXT = {'stage': 'стадии воркера (смена `stage`)', 'konveyer': 'процессы конвейера', 'shagi': 'шаги чтения плана (pipeline.log, вложены в стадии)',
                'zhurnal': 'итог конвейера из журнала воркера (старые задания)', 'server': 'стадии на сервере (GET /api/trial/<id>, старт → старт)',
-               'ozhidanie': 'ОЖИДАНИЕ (не работа): очередь тяжёлых, ждём фон, очередь задания на сервере'}
+               'ozhidanie': 'ОЖИДАНИЕ (не работа): очередь тяжёлых, ждём фон, очередь задания на сервере (секунды слота и фона — те же, что в [shagi]: группы не складывать)'}
 # Z183-zamer2: шаги чтения плана из «время шагов», которые на самом деле ожидание (нет `ozhidanie:*` в zamer.jsonl — берём отсюда, старые задания тоже)
 OZHIDANIE_IZ_SHAGOV = {'slot_wait': 'heavy-slot (очередь тяжёлых)', 'ozhidanie_fona': 'фон (ждём мебель по ответу нейросети)'}
 OCHERED_SERVER = 'ochered-zadaniya (сервер: queued → старт)'
+SLOT_V_SHAGAH = ('heavy-slot-agent', 'heavy-slot-walls')      # эти два слота уже входят в `slot_wait` «времени шагов» (agent — try_etazhi, walls — pipeline)
 
 
 # ── запись (зовут воркер и конвейер) ───────────────────────────────────────────────────────────────────────────────────
@@ -87,14 +91,14 @@ def _dopisat(papka, rec: dict) -> None:
         os.close(fd)
 
 
-def zapisat_ozhidanie(papka, chto: str, waited_s, konec: float | None = None) -> None:
+def zapisat_ozhidanie(papka, chto: str, waited_s, konec: float | None = None, **dop) -> None:
     """Z183-zamer2: ожидание, которое только что кончилось (очередь тяжёлых и т. п.): строка `ozhidanie:<что>` с началом = конец − waited_s. Меньше 0,05 с — не пишем (шум). Не бросает."""
     try:
         w = float(waited_s or 0.0)
         if w < 0.05:
             return
         konec = time.time() if konec is None else float(konec)
-        zapisat(papka, f'ozhidanie:{chto}', konec - w, konec)
+        zapisat(papka, f'ozhidanie:{chto}', konec - w, konec, **dop)
     except Exception:  # noqa: BLE001
         pass
 
@@ -104,6 +108,33 @@ def zapisat_ozhidanie_env(chto: str, waited_s) -> None:
     d = os.environ.get('ZAMER_DIR')
     if d:
         zapisat_ozhidanie(d, chto, waited_s)
+
+
+@contextlib.contextmanager
+def ozhidanie_slota(papka, chto: str, cm):
+    """Обёртка вокруг менеджера очереди (`heavy_slot(...)`): `with ozhidanie_slota(папка, 'heavy-slot-walls', slot) as info:` ведёт себя как `with slot as info:`, а ожидание пишет строкой
+    `ozhidanie:<chto>` в момент ПОЛУЧЕНИЯ слота (начало = конец − waited_s: положение на оси времени верное). Отказ очереди (`SlotTimeout` — самое долгое ожидание, до 15 мин) — строка с
+    `prichina=<имя исключения>` и временем от входа до отказа; исключение идёт дальше как было. `papka=None` — из `ZAMER_DIR` (дочерний процесс конвейера); нет и её — только `cm`. Запись не бросает."""
+    t0 = time.time()
+    voshli = False
+
+    def pisat(w, **dop):
+        try:
+            kuda = papka or os.environ.get('ZAMER_DIR')
+            if kuda:
+                zapisat_ozhidanie(kuda, chto, w, **dop)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        with cm as info:
+            voshli = True
+            w = info.get('waited_s') if isinstance(info, dict) else None
+            pisat(time.time() - t0 if w is None else w)
+            yield info
+    except BaseException as e:
+        if not voshli:
+            pisat(time.time() - t0, prichina=type(e).__name__)
+        raise
 
 
 # ── чтение ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -266,9 +297,11 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
     shagi = chitat_shagi(papka)
     for k, v in shagi.items():
         add('shagi', k, v)
-    for k, nm in OZHIDANIE_IZ_SHAGOV.items():                 # ожидание из «времени шагов»: слот — только если нет своих строк `ozhidanie:heavy-slot*` (иначе двойной счёт), фон — всегда
-        if shagi.get(k) and not (k == 'slot_wait' and any(g == 'ozhidanie' and n.startswith('heavy-slot') for g, n in stroki)):
-            add('ozhidanie', nm, shagi[k])
+    own = sum(v for (g, n), v in stroki.items() if g == 'ozhidanie' and n in SLOT_V_SHAGAH)
+    for k, nm in OZHIDANIE_IZ_SHAGOV.items():                 # ожидание из «времени шагов»: слот — только то, чего нет в строках замера (попытка без строки; иначе двойной счёт), фон — всегда
+        v = round((shagi.get(k) or 0.0) - (own if k == 'slot_wait' else 0.0), 1)
+        if v > 0.05:
+            add('ozhidanie', nm, v)
     ochered = 0.0
     if zhurnal and not any(g == 'konveyer' for g, _ in stroki):          # старые задания: конвейер только строкой журнала воркера
         for k, v in chitat_zhurnal(zhurnal, os.path.basename(os.path.normpath(papka))).items():
@@ -294,8 +327,9 @@ def svod(papka: str, zhurnal: str | None = None, api: str | None = None) -> dict
     ozh = round(sum(v for (g, _), v in stroki.items() if g == 'ozhidanie'), 1)
     itog = None
     if obshchee:
-        ozh = min(ozh, obshchee)
-        itog = {'rabota': round(obshchee - ozh, 1), 'ozhidanie': ozh, 'vsego': obshchee}
+        itog = {'rabota': round(max(0.0, obshchee - ozh), 1), 'ozhidanie': ozh, 'vsego': obshchee}      # ожидание НЕ зажимаем: больше «всего» — двойной счёт или пересечения, пометка ниже
+        if ozh > obshchee + 0.05:
+            itog['proverit'] = True
     return {'imya': os.path.basename(os.path.normpath(papka)) or papka, 'obshchee': obshchee, 'stroki': stroki, 'itog': itog,
             'pauza_faz': pauza_faz, 'pauza_popytok': pauza_popytok, 'otkrytye': otkrytye}
 
@@ -326,6 +360,8 @@ def tablica(s: dict) -> str:
     t = s.get('itog')
     if t:
         out.append(f'  ИТОГО: работа {t["rabota"]:.1f} с ({_dolya(t["rabota"], t["vsego"])}) / ожидание {t["ozhidanie"]:.1f} с ({_dolya(t["ozhidanie"], t["vsego"])}) / всего {t["vsego"]:.1f} с')
+    if t and t.get('proverit'):
+        out.append('  ! ожидание больше «всего» — двойной счёт или пересекающиеся интервалы (параллельные ожидания), цифры проверь')
     return '\n'.join(out)
 
 
