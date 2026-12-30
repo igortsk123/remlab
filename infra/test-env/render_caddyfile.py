@@ -19,6 +19,8 @@
   9. страницы проверки конвейера (Z177-n54щ): `/lab/{mesh-audit,mesh-check,cutout-check,z44-nekorrektnye}` и их ручки `/api/lab/{mesh-audit,cutout-check,mesh-review,z44-nekorrektnye}/*` идут к приложению
      (на проде и в боевом файле они — 404, Д2). Без этого флаг `LAB_OPEN_FOR_ADMIN=1` (открывает их вошедшему админу) на стенде ничего бы не открыл. Само приложение по-прежнему решает, кого пускать
      (`reviewerOk`: админ при флаге или кука проверяющего; машинные ручки — Bearer); публичные `/api/lab/count`, `/api/lab/review` и страница `/lab` остаются 404. Боевой `caddy/Caddyfile.rem-lab` не тронут.
+ 10. модели страниц /lab/* (Z177-q10): `/test/mesh-audit/releases/<токен 16 hex>/<папка>/model.glb` отдаются из `/srv/test/mesh-audit/releases` — только `.glb`, GET/HEAD, после ворот; в боевом файле их нет
+     (на проде `/test/*` — 404, Д2). Файлы и строку в базу стенда кладёт `tools/ops/stend_lab_modeli.py` (лист директору).
 Секретов в файле нет: токен и срок читаются Caddy из окружения (`{$TEST_ACCESS_TOKEN}`, `{$TEST_ACCESS_EXPIRES}`).
 
   python3 infra/test-env/render_caddyfile.py > Caddyfile.test
@@ -72,6 +74,14 @@ KONEC_BLOKA = "\thandle {\n\t\trespond \"Не найдено\" 404\n\t}\n"
 
 # Страницы проверки конвейера на стенде (Z177-n54щ): те четыре страницы, куда ведут пункты «Каталога» меню «Админ», и ручки, которые эти страницы зовут. Не открываем: `/lab`, `/api/lab/count`,
 # `/api/lab/review`, `/api/lab/demo-modeli/*`, `/lab/mesh-review` (вход ключом). `Next-Action` не пускаем — серверных действий у страниц нет.
+# Модели страниц /lab/* (только стенд, Z177-q10): партия лежит в `${TEST_ENV_DIR}/test/mesh-audit/releases/<токен 16 hex>/<папка товара>/model.glb` (кладёт `tools/ops/stend_lab_modeli.py`).
+# Отдаём только `.glb` на ровно такой глубине, только GET/HEAD, после ворот; `manifest.json`, списки папок, точки в имени папки (`..`) — 404. `{16}` в регулярном выражении Caddy читал бы как
+# подстановку, поэтому токен — шестнадцать классов подряд.
+LAB_MODELI = ("\t# модели страниц /lab/* (только стенд, Z177-q10): файлы партии, решает ли показывать — страница\n"
+              "\t@lab_modeli {\n\t\tmethod GET HEAD\n\t\tpath_regexp ^/test/mesh-audit/releases/" + "[0-9a-f]" * 16 + "/[^/.][^/]*/model\\.glb$\n\t}\n"
+              "\thandle @lab_modeli {\n\t\turi strip_prefix /test/mesh-audit/releases\n\t\troot * /srv/test/mesh-audit/releases\n"
+              "\t\theader X-Robots-Tag \"noindex, nofollow\"\n\t\theader Cache-Control \"public, max-age=3600\"\n\t\tfile_server\n\t}\n")
+
 LAB_STEND = """\t# проверка конвейера (только стенд, Z177-n54щ): решает приложение (`reviewerOk`), здесь — только дорога до него
 \t@lab_proverka {
 \t\tpath /lab/mesh-audit /lab/mesh-audit/* /lab/mesh-check /lab/mesh-check/* /lab/cutout-check /lab/cutout-check/* /lab/z44-nekorrektnye /lab/z44-nekorrektnye/* /api/lab/mesh-audit/* /api/lab/cutout-check/* /api/lab/mesh-review/* /api/lab/z44-nekorrektnye/*
@@ -178,7 +188,7 @@ def render(adresa: list[str] | None = None, cert: str = "/certs/cert.pem", key: 
     body = body.replace("\tredir / /try 302\n", "\t@kornevoj path /\n\thandle @kornevoj {\n\t\tredir * /try 302\n\t}\n")
     # страницы проверки конвейера — только на стенде (Z177-n54щ): ПЕРЕД последним «всё остальное — закрыто»; в боевом файле их нет
     assert body.count(KONEC_BLOKA) == 1, "в блоке основного имени нет единственного последнего `handle { respond 404 }` — проверить Д1"
-    body = body.replace(KONEC_BLOKA, LAB_STEND + KONEC_BLOKA)
+    body = body.replace(KONEC_BLOKA, LAB_MODELI + LAB_STEND + KONEC_BLOKA)
     pat = r"reverse_proxy draft:8099 \{\n\t+import retry_restart\n\t+\}"
     body = re.sub(pat, "import draft_stub", body)
     sn, n = [], 0

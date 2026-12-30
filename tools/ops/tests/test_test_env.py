@@ -1794,3 +1794,50 @@ def test_lab_proverka_gate_off_reaches_app_without_key_closed_stays_closed(caddy
         assert st == 404 and "UP:" not in body, f"остаётся закрытым и при gate=off: {p} ({st})"
     st, _, body = c.ask("POST", "/lab/mesh-audit", headers={"Next-Action": "a" * 40}, body=b"{}")
     assert st == 404 and "UP:" not in body, "серверные действия не пускаем и при gate=off"
+
+
+# ── Z177-q10: модели страниц /lab/* на стенде ────────────────────────────────────────────────────────────────────────────
+TOK_M = "0123456789abcdef"
+
+
+def test_render_lab_modeli_only_in_stand_file_before_catch_all():
+    prod = (ROOT / "caddy" / "Caddyfile.rem-lab").read_text(encoding="utf-8")
+    assert "lab_modeli" not in prod and "mesh-audit/releases" not in "\n".join(l for l in prod.splitlines() if not l.lstrip().startswith("#")), "в боевом файле моделей /lab нет"
+    out = R.render()
+    assert out.count("\n\t@lab_modeli {\n") == 1 and "handle @lab_modeli {" in out
+    assert R.LAB_MODELI + R.LAB_STEND + R.KONEC_BLOKA in out, "модели — перед страницами /lab, оба перед последним «всё остальное — закрыто»"
+    assert out.index("import test_gate") < out.index("@lab_modeli"), "после ворот"
+    assert "{16}" not in R.LAB_MODELI, "`{16}` Caddy прочёл бы как подстановку"
+    assert R.render(gate="off").count("handle @lab_modeli {") == 1
+
+
+@needs_caddy
+def test_lab_modeli_glb_behind_gate_only(caddy):
+    d = caddy.tmp / "test" / "mesh-audit" / "releases" / TOK_M
+    (d / "sku_1").mkdir(parents=True)
+    (d / "sku_1" / "model.glb").write_bytes(b"glTF-OK")
+    (d / "sku_1" / "model.json").write_text("SEKRET-JSON")
+    (d / "manifest.json").write_text("SEKRET-MANIFEST")
+    p = f"/test/mesh-audit/releases/{TOK_M}/sku_1/model.glb"
+    st, _, body = caddy.ask("GET", p)
+    assert st == 403 and "glTF" not in body, "без ссылки закрыто"
+    st, h, body = caddy.ask("GET", p, headers=COOKIE)
+    assert st == 200 and body == "glTF-OK" and "noindex" in h.get("x-robots-tag", "")
+    assert caddy.ask("HEAD", p, headers=COOKIE)[0] == 200
+    for bad in (f"/test/mesh-audit/releases/{TOK_M}/manifest.json", f"/test/mesh-audit/releases/{TOK_M}/sku_1/model.json", f"/test/mesh-audit/releases/{TOK_M}/sku_1/",
+                f"/test/mesh-audit/releases/{TOK_M}/", "/test/mesh-audit/releases/", f"/test/mesh-audit/releases/{TOK_M[:-1]}/sku_1/model.glb",
+                f"/test/mesh-audit/releases/{TOK_M.upper()}/sku_1/model.glb", f"/test/mesh-audit/releases/{TOK_M}/../x/model.glb",
+                f"/test/mesh-audit/releases/{TOK_M}/.hid/model.glb", f"/test/mesh-audit/releases/{TOK_M}/a/b/model.glb", "/test/mesh-audit/posters/x.png"):
+        st, _, body = caddy.ask("GET", bad, headers=COOKIE)
+        assert st in (400, 404) and "SEKRET" not in body and "glTF" not in body, (bad, st)
+    st, _, _ = caddy.ask("POST", p, headers=COOKIE, body=b"{}")
+    assert st == 404, "только GET/HEAD"
+
+
+@needs_caddy
+def test_lab_modeli_gate_off_without_key(caddy_bez_klyucha):
+    d = caddy_bez_klyucha.tmp / "test" / "mesh-audit" / "releases" / TOK_M / "sku_1"
+    d.mkdir(parents=True)
+    (d / "model.glb").write_bytes(b"glTF-OK")
+    st, _, body = caddy_bez_klyucha.ask("GET", f"/test/mesh-audit/releases/{TOK_M}/sku_1/model.glb")
+    assert st == 200 and body == "glTF-OK"
