@@ -109,7 +109,7 @@ LAB_MODELI = ("\t# модели страниц /lab/* (только стенд, 
 
 # постеры и фото товара карточек /lab/mesh-* (Z177-n88л, фото — n88м): рендеры 320 и 1024 px и копии фото магазина (`foto`), только GET/HEAD, после ворот; имя — латиница/цифры/`._-`, расширение png/jpg/jpeg/webp, без вложенных папок.
 LAB_POSTERY = ("\t# постеры страниц /lab/mesh-* (только стенд, Z177-n88л)\n"
-               "\t@lab_postery {\n\t\tmethod GET HEAD\n\t\tpath_regexp ^/test/mesh-audit/(posters(-hd)?|foto)/[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpe?g|webp|gif)$\n\t}\n"
+               "\t@lab_postery {\n\t\tmethod GET HEAD\n\t\tpath_regexp ^/test/mesh-audit/(posters(-hd)?|foto|vyrezki)/[A-Za-z0-9][A-Za-z0-9._-]*\\.(png|jpe?g|webp|gif)$\n\t}\n"
                "\thandle @lab_postery {\n\t\turi strip_prefix /test/mesh-audit\n\t\troot * /srv/test/mesh-audit\n"
                "\t\theader X-Robots-Tag \"noindex, nofollow\"\n\t\theader Cache-Control \"no-cache\"\n\t\tfile_server\n\t}\n")
 
