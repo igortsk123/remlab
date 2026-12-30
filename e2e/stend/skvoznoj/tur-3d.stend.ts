@@ -23,6 +23,7 @@ test.use({
 test.setTimeout(300_000);
 
 type Zhurnal = { bad: string[]; photos: number[]; fotoPost: number[]; errors: string[] };
+type Dannye = { variants?: { items?: { sku?: { img?: string } }[] }[] };   // данные тура: variants[].items[].sku.img — миниатюра товара (Z455)
 
 function slushat(page: Page): Zhurnal {
   const z: Zhurnal = { bad: [], photos: [], fotoPost: [], errors: [] };
@@ -106,6 +107,16 @@ test("TUR · тур готового задания: стартовая карт
   obs(testInfo, "TUR3", `GET /photos → ${r.status()} ${JSON.stringify({ ok: tel.ok, shots: Array.isArray(tel.shots) ? tel.shots.length : null, pending: tel.pending })}; запросы страницы к /photos: ${z.photos.join(",") || "нет"}`);
   obs(testInfo, "TUR4", `ответы ≥400: ${z.bad.slice(0, 8).join("; ") || "нет"}; POST …/photo (задумано 404): ${z.fotoPost.join(",") || "не было"}; ошибок страницы: ${z.errors.length}${z.errors[0] ? ` (${z.errors[0]})` : ""}`);
 
+  // картинки товаров (Z455): у каждого предмета со `sku.img` запрос …/tour/<img> (сервер → 302 на /demo/img) → 200. Ни у одного нет `img` (тур собран до докачки плиток) — тест
+  // НЕ красный: пишет в аннотацию, что нужен перевыпуск (carried_tiles). Только GET, платного нет.
+  const dd = (await (await request.get(`/try/${ID}/tour/demo-data.json`)).json().catch(() => ({}))) as Dannye;
+  const imgs = [...new Set((dd.variants ?? []).flatMap((v) => (v.items ?? []).map((i) => i.sku?.img ?? "")).filter(Boolean))];
+  const kody: number[] = [];
+  for (const u of imgs) kody.push((await request.get(`/try/${ID}/tour/${u}`)).status());
+  const ok200 = kody.filter((c) => c === 200).length;
+  obs(testInfo, "TUR5", `картинки товаров: в данных ${imgs.length}, отдаются 200: ${ok200}${imgs.length ? ` (доля ${Math.round((100 * ok200) / imgs.length)} %)` : ""}${kody.some((c) => c !== 200) ? `; не 200: ${kody.filter((c) => c !== 200).join(",")}` : ""}`);
+  if (!imgs.length) testInfo.annotations.push({ type: "картинки товаров", description: "картинок в данных нет: нужен перевыпуск тура (carried_tiles)" });
+
   // проверки — после кадров, чтобы кадры остались при любом исходе
   expect.soft(gl, "в кадре тура доступен WebGL").toBe(true);
   expect.soft(itog.ok, "3D снят: холст не пустой").toBe(true);
@@ -114,4 +125,5 @@ test("TUR · тур готового задания: стартовая карт
   expect.soft(z.photos.filter((s) => s !== 200), "запросы страницы к /photos без отказов").toEqual([]);
   expect.soft(z.bad.filter((s) => !s.includes("/photos")), "прочие ответы ≥400").toEqual([]);
   expect.soft(z.fotoPost.filter((s) => s !== 404), "POST /photo задания партнёра api: ручка закрыта openTrialId — строго 404").toEqual([]);
+  expect.soft(kody.filter((c) => c !== 200), "картинки товаров тура (sku.img) → 200 через переадресацию на /demo/img").toEqual([]);
 });
