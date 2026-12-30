@@ -23,6 +23,8 @@ export const partnerPlanView = z.object({
   status: partnerPlanStatus,
   error: partnerPlanError.nullable(),
   createdAt: z.string(),
+  /** Z177-q17 (ADR-0591): когда мы взяли планировку в работу (ISO-время). `null` — ещё стоит в очереди; поле всегда есть в ответе. Не меняется после первого взятия (повтор после сбоя его не сдвигает). */
+  startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
   expiresAt: z.string().nullable(),
   /** Ссылка на 3D-тур для покупателя (договор п. 1.2): есть, пока планировка готова, не снята и срок не вышел; иначе `null`. Открывается без входа. */

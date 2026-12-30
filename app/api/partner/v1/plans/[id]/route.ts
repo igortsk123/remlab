@@ -22,7 +22,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const status = partnerStatus(j.status);
   const view: PartnerPlanView = {
     id: j.id, externalRef: j.partner_ref, status, error: partnerError(status, j.error_code),
-    createdAt: j.created_at, finishedAt: j.finished_at, expiresAt: j.result_expires_at,
+    createdAt: j.created_at, startedAt: j.started_at, finishedAt: j.finished_at, expiresAt: j.result_expires_at,
     tourUrl: j.tour_live ? tourPageUrl(tourOrigin(req), j.id) : null,
     furniture: partnerFurniture(status, j.error_code),
   };

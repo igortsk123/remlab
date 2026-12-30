@@ -370,7 +370,8 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await ledger(okId)).length).toBe(2);                                           // (−) второй расчёт того же задания отброшен индексом
     const v = (await (await get(key, npId)).json()) as Record<string, unknown>;
     expect(v).toEqual({ id: npId, externalRef: "np", status: "failed", error: "not_plan", tourUrl: null, furniture: null, createdAt: expect.any(String),
-      finishedAt: expect.any(String), expiresAt: expect.any(String) });
+      startedAt: expect.any(String), finishedAt: expect.any(String), expiresAt: expect.any(String) });
+    expect(new Date(String(v.startedAt)).getTime()).toBeGreaterThanOrEqual(new Date(String(v.createdAt)).getTime());   // Z177-q17: время взятия в работу не раньше создания
     expect(JSON.stringify(v)).not.toContain("Gemini");
     expect(((await (await get(key, okId)).json()) as { status: string }).status).toBe("ready");
     await pg`update trial_jobs set error_code = 'vlm_error' where id = ${npId}`;                // наш сбой — партнёру одним кодом internal (директор 23.12)

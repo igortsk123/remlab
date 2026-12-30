@@ -24,6 +24,17 @@ describe("примеры ответа GET /plans/{id} в документаци�
     expect([v.finishedAt, v.expiresAt, v.tourUrl, v.furniture, v.error]).toEqual([null, null, null, null, null]);
   });
 
+  it("startedAt: у «в работе» и «готово» — время взятия не раньше создания и не позже окончания; в примерах поле всегда есть", () => {
+    for (const v of views) expect(Object.keys(v), String(v.status)).toContain("startedAt");
+    const t = (x: unknown) => new Date(String(x)).getTime();
+    for (const s of ["running", "ready"]) {
+      const v = views.find((x) => x.status === s)!;
+      expect(typeof v.startedAt, s).toBe("string");
+      expect(t(v.startedAt), s).toBeGreaterThanOrEqual(t(v.createdAt));
+      if (v.finishedAt) expect(t(v.startedAt), s).toBeLessThanOrEqual(t(v.finishedAt));
+    }
+  });
+
   it("failed: код ошибки из закрытого списка, ссылки на тур нет, время окончания есть", () => {
     const v = views.find((x) => x.status === "failed")!;
     expect(v.error).toBe("not_plan");

@@ -122,7 +122,7 @@ export async function acceptPartnerUpload(
 
 export type PartnerJobRow = {
   id: string; partner_ref: string; status: string; error_code: string | null;
-  created_at: string; finished_at: string | null; result_expires_at: string | null;
+  created_at: string; started_at: string | null; finished_at: string | null; result_expires_at: string | null;
   /** Тур открыт покупателю (`open-id.ts:TOUR_LIVE_SQL`): готово, не снято, срок не вышел — только тогда в ответе API есть `tourUrl`. */
   tour_live: boolean;
 };
@@ -137,7 +137,7 @@ export async function partnerJobResult(partnerId: string, id: string): Promise<{
 /** Задание только своего партнёра: чужое — как «нет такого» (404, план § «Защита»: изоляция). */
 export async function partnerJob(partnerId: string, id: string): Promise<PartnerJobRow | null> {
   const [r] = await rows<PartnerJobRow>(sql`select j.id, j.partner_ref, j.status, j.error_code, ${iso(sql`j.created_at`)} as created_at,
-      ${iso(sql`j.finished_at`)} as finished_at, ${iso(sql`j.result_expires_at`)} as result_expires_at, ${TOUR_LIVE_SQL} as tour_live
+      ${iso(sql`j.started_at`)} as started_at, ${iso(sql`j.finished_at`)} as finished_at, ${iso(sql`j.result_expires_at`)} as result_expires_at, ${TOUR_LIVE_SQL} as tour_live
     from trial_jobs j where j.id = ${id} and j.partner_id = ${partnerId}`);
   return r ?? null;
 }

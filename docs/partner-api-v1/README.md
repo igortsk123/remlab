@@ -166,15 +166,17 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "ready", "error": null,
-  "createdAt": "2026-12-24T09:30:00.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-12-24T09:41:12.000Z",
+  "createdAt": "2026-12-24T09:30:00.000Z", "startedAt": "2026-12-24T09:30:41.000Z", "finishedAt": "2026-12-24T09:41:12.000Z", "expiresAt": "2027-12-24T09:41:12.000Z",
   "tourUrl": "https://rem-lab.online/try/…/tour?quiz=1", "furniture": true }
 ```
 
-Пока планировка в работе, ответ такой же по форме, но без результата: `finishedAt`, `expiresAt`, `tourUrl` и `furniture` пустые (`null`). Вот ответ, когда мы её читаем (`running`):
+Пока планировка в работе, ответ такой же по форме, но без результата: `finishedAt`, `expiresAt`, `tourUrl` и `furniture` пустые (`null`).
+
+Поле `startedAt` — время, когда мы взяли планировку в работу. Пока она стоит в очереди (`queued`), там `null`. Оно не меняется, даже если мы начали заново после сбоя. По нему видно, сколько планировка ждала (`startedAt` минус `createdAt`) и сколько считалась (`finishedAt` минус `startedAt`). Вот ответ, когда мы её читаем (`running`):
 
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "running", "error": null,
-  "createdAt": "2026-12-29T20:47:54.348Z", "finishedAt": null, "expiresAt": null,
+  "createdAt": "2026-12-29T20:47:54.348Z", "startedAt": "2026-12-29T20:47:55.102Z", "finishedAt": null, "expiresAt": null,
   "tourUrl": null, "furniture": null }
 ```
 
@@ -182,7 +184,7 @@ curl "$API/plans/$ID" -H "Authorization: Bearer $KEY"
 
 ```json
 { "id": "…", "externalRef": "flat-1024", "status": "failed", "error": "not_plan",
-  "createdAt": "2026-12-29T20:47:54.551Z", "finishedAt": "2026-12-29T20:47:54.650Z", "expiresAt": null,
+  "createdAt": "2026-12-29T20:47:54.551Z", "startedAt": "2026-12-29T20:47:54.590Z", "finishedAt": "2026-12-29T20:47:54.650Z", "expiresAt": null,
   "tourUrl": null, "furniture": null }
 ```
 

@@ -40,7 +40,7 @@ describe("Z152-n2: furniture в ответе API", () => {
   });
 
   it("поле в закрытом виде ответа есть и обязательно (лишних полей по-прежнему нет)", () => {
-    const base = { id: "i", externalRef: "r", status: "ready", error: null, createdAt: "a", finishedAt: "b", expiresAt: "c", tourUrl: "u" };
+    const base = { id: "i", externalRef: "r", status: "ready", error: null, createdAt: "a", startedAt: "s", finishedAt: "b", expiresAt: "c", tourUrl: "u" };
     expect(partnerPlanView.safeParse({ ...base, furniture: false }).success).toBe(true);
     expect(partnerPlanView.safeParse({ ...base, furniture: null }).success).toBe(true);
     expect(partnerPlanView.safeParse(base).success).toBe(false);

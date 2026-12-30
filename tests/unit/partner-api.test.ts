@@ -75,9 +75,11 @@ describe("статус и поля наружу", () => {
   });
 
   it("вид планировки — закрытый список: лишнее поле (версия промпта, модель, стадия) не проходит", () => {
-    const ok = { id: "a", externalRef: "r", status: "ready", error: null, createdAt: "t", finishedAt: null, expiresAt: null, tourUrl: null, furniture: null };
+    const ok = { id: "a", externalRef: "r", status: "ready", error: null, createdAt: "t", startedAt: null, finishedAt: null, expiresAt: null, tourUrl: null, furniture: null };
     expect(partnerPlanView.safeParse(ok).success).toBe(true);
     expect(partnerPlanView.safeParse({ ...ok, furniture: undefined }).success).toBe(false);   // `furniture` — всегда в ответе: true, false или null (Z152-n2)
+    expect(partnerPlanView.safeParse({ ...ok, startedAt: undefined }).success).toBe(false);   // `startedAt` — всегда в ответе: время или null (Z177-q17)
+    expect(partnerPlanView.safeParse({ ...ok, startedAt: "2026-12-30T10:00:00.000Z" }).success).toBe(true);
     expect(partnerPlanView.safeParse({ ...ok, tourUrl: undefined }).success).toBe(false);   // `tourUrl` — всегда в ответе: ссылка или null
     for (const extra of ["promptVersion", "model", "stage", "trace", "confidence"]) {
       expect(partnerPlanView.safeParse({ ...ok, [extra]: "x" }).success).toBe(false);
