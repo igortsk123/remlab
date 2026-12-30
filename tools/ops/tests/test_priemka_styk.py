@@ -242,6 +242,18 @@ def test_s5_vzyata_pervoj_s3_priemka_ne_sozdayotsya(c):
     assert [r['z'] for r in c.execute("SELECT z FROM zadachi WHERE z GLOB 'Z900-priemka*'")] == []
 
 
+def test_s5_perenaznachena_s3_priemka_ne_sozdayotsya(c):
+    """Д5 глаза c6: проверка в статусе perenaznachena (окно молчало, обход её отпустил) — версию всё равно ведёт s5 (она вернётся в очередь), задачу «<Z>-priemka» s3 не создаём."""
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 16 * MIN, hod_tekst='')      # ни одной строки окна в ХОД за 15 мин — переназначена
+    assert [r['status'] for r in c.execute('SELECT status FROM priemka_proverka')] == ['perenaznachena']
+    assert Q.priemka_s5_est(c, 'Z900') is True
+    assert PZ.nuzhnye(c, Q, T0 + 40 * MIN) == []
+    PZ.priemka_zadachami(c, Q, T0 + 40 * MIN, vkl={'all'})
+    assert [r['z'] for r in c.execute("SELECT z FROM zadachi WHERE z GLOB 'Z900-priemka*'")] == []
+
+
 def test_s5_zakryta_s3_priemka_tozhe_ne_sozdayotsya(c):
     zakryta_s5(c, 'Z900', 'b1')
     assert PZ.nuzhnye(c, Q, T0 + 40 * MIN) == []
