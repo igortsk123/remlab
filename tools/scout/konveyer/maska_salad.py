@@ -8,7 +8,9 @@
 
 ВЫКЛЮЧЕНО по умолчанию (`rules/maska-salad.json`: `vklyucheno=false`; `MASKA_SALAD=0` гасит и при true). Реальный запуск — только `MASKA_SALAD_APPLY=1` и `obraz` (по digest): без них
 `zapusk_recount` — сухой прогон `salad_recount` (бесплатно). Деньги: одна машина, потолок на шаг и на слот (жёсткие границы кода ниже: правило их превысить не может), нет машины
-`net_mashiny_min` мин → стоп, `otkazov_podryad_max` отказов фото подряд → stop-файл (снимает только человек), stop-файл — стоп на любом шаге.
+`net_mashiny_min` мин → стоп, `otkazov_podryad_max` отказов фото подряд ОТ ЗАПУЩЕННОГО УЗЛА → stop-файл (снимает только человек), stop-файл — стоп на любом шаге.
+Фото, которое узел не обрабатывал (не запускался, запуск отклонён сторожем, нет машины — нет `<хеш>.json` в ответе), отказом не считается: пометка и причина в счётчике
+(`ne_zapuskalsya`, `prichina_ne_zapuska`), stop-файла нет (Z1648: ложный стоп Z1637 30.12 18:38 — сторож отказал до запуска узла, а код принял это за 10 отказов фото).
 """
 from __future__ import annotations
 
@@ -82,14 +84,22 @@ def schetchik(p: dict) -> dict:
         return {'podryad': 0, 'vsego_otkazov': 0, 'slot': '', 'potracheno_verh': 0.0}
 
 
-def uchest(p: dict, itogi: list[bool], slot: str, cap: float) -> dict:
-    """Счётчик отказов и верхняя оценка трат слота. Подряд ≥ `otkazov_podryad_max` → stop-файл."""
+def uchest(p: dict, itogi: list, slot: str, cap: float, prichina: str = '') -> dict:
+    """Счётчик отказов и верхняя оценка трат слота. Подряд ≥ `otkazov_podryad_max` → stop-файл.
+    `itogi`: True — маска принята; False — отказ фото ОТ ЗАПУЩЕННОГО УЗЛА (фото не скачалось, sha не тот, веса не те); None — узел это фото не обработал
+    (не запускался, запуск отклонён сторожем, нет машины): в счёт отказов подряд НЕ идёт и серию не обрывает (Z1648, ложный стоп Z1637 30.12 18:38).
+    Такие фото пишутся отдельно (`ne_zapuskalsya`) с причиной последнего раза (`prichina_ne_zapuska`)."""
     s = schetchik(p)
     if s.get('slot') != slot:
         s.update(slot=slot, potracheno_verh=0.0)
     for ok in itogi:
+        if ok is None:
+            s['ne_zapuskalsya'] = s.get('ne_zapuskalsya', 0) + 1
+            continue
         s['podryad'] = 0 if ok else s['podryad'] + 1
         s['vsego_otkazov'] += (not ok)
+    if prichina:
+        s['prichina_ne_zapuska'] = prichina
     s['potracheno_verh'] = round(s['potracheno_verh'] + cap, 4)
     os.makedirs(os.path.dirname(_put(p, 'schetchik_file')), exist_ok=True)
     json.dump(s, open(_put(p, 'schetchik_file'), 'w', encoding='utf-8'))
@@ -151,6 +161,22 @@ def svesti(out: str, ozhidaemyj: str) -> int:
     return n
 
 
+def otvety_uzla(out: str) -> set[str]:
+    """Хеши фото, по которым УЗЕЛ оставил ответ (`<хеш>.json` с полем sha256; любой итог, и отказ тоже). Нет ответа = узел фото не обрабатывал."""
+    est: set[str] = set()
+    for kor, _d, fajly in os.walk(out):
+        for f in fajly:
+            if not f.endswith('.json') or f in ('spec.json', 'kontrol.json'):
+                continue
+            try:
+                s = json.load(open(os.path.join(kor, f), encoding='utf-8')).get('sha256')
+            except Exception:  # noqa: BLE001 — битый файл = ответа нет
+                continue
+            if isinstance(s, str) and s:
+                est.add(s)
+    return est
+
+
 def podgotovit(jobs: list, papka: str, sha: str, ozhidaemyj: str, zapusk=None, p: dict | None = None, slot: str = '', kontrol=None) -> tuple[list, str | None]:
     """Пакет масок до вырезки. `jobs` — работы `cutout_sync` (sku, роль, адрес, sha). → (работы, у которых маска есть; причина остановки или None).
     Выключено / stop-файл / нет денег слота → ([], причина), ничего не запускается."""
@@ -166,9 +192,17 @@ def podgotovit(jobs: list, papka: str, sha: str, ozhidaemyj: str, zapusk=None, p
     zadanie(uniq, papka, sha, p, kontrol)
     kod = (zapusk or zapusk_recount)(os.path.join(papka, 'spec.json'), os.path.join(papka, 'otvet'), p, cap)
     svesti(os.path.join(papka, 'otvet'), ozhidaemyj)
-    s = uchest(p, [s_ in MASKI for s_, _u in uniq], slot, cap)
+    otvetil = otvety_uzla(os.path.join(papka, 'otvet'))
+    itogi = [True if s_ in MASKI else (False if s_ in otvetil else None) for s_, _u in uniq]     # None — узел фото не брал: не отказ фото
+    ne_bral = sum(i is None for i in itogi)
+    why_ne = f'узел не запускался или не ответил по {ne_bral} из {len(uniq)} фото (код {kod}: запуск отклонён сторожем, нет машины или сбой до узла) — в отказы фото не считаю, stop-файл не ставлю' if ne_bral else ''
+    s = uchest(p, itogi, slot, cap, why_ne)
     gotovye = [j for j in jobs if j[3] in MASKI]
-    return gotovye, (None if gotovye else f'масок Salad нет (код {kod}, отказов подряд {s["podryad"]})')
+    if gotovye:
+        return gotovye, None
+    if itogi and ne_bral == len(itogi):
+        return [], f'масок Salad нет: {why_ne}'
+    return [], f'масок Salad нет (код {kod}, отказов подряд {s["podryad"]})' + (f'; {why_ne}' if why_ne else '')
 
 
 def maska(raw: bytes):

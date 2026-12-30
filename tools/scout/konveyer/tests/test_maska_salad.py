@@ -124,6 +124,76 @@ def test_schetchik_otkazov_podryad_stavit_stop(tmp_path):
     assert why is None and MS.schetchik(p)['podryad'] == 0                                      # удачные фото счётчик обнуляют
 
 
+def _zapusk_ne_zapustilsya(calls, kod=3):
+    """Сторож отказал ДО запуска узла (случай Z1637): код ≠ 0, ответов узла нет вовсе."""
+    def z(spec_put, out, p, cap):
+        calls.append(kod)
+        return kod
+    return z
+
+
+def _zapusk_chast(fotki, otvechennye, calls, itog='sboj'):
+    """Узел запущен, ответил по части фото (`otvechennye` — сколько первых), по остальным ответа нет."""
+    def z(spec_put, out, p, cap):
+        calls.append(0)
+        _uzel_otvet(os.path.join(out, 'maski', 'm0000'), dict(list(fotki.items())[:otvechennye]), itog=itog)
+        return 0
+    return z
+
+
+def test_z1648_uzel_ne_zapuskalsya_ne_otkaz_foto_stop_ne_stavitsya(tmp_path):
+    fotki, jobs = _zadachi(10)
+    p = _pr(tmp_path, otkazov_podryad_max=10, potolok_slot_usd=5.0)       # потолок слота тут не предмет (не запущенный шаг тоже учитывается как трата — консервативно)
+    calls = []
+    gotovo, why = MS.podgotovit(jobs, str(tmp_path / 'w'), 'abc', OTP, _zapusk_ne_zapustilsya(calls), p)
+    s = MS.schetchik(p)
+    assert gotovo == [] and calls == [3]
+    assert not MS.stop_est(p) and s['podryad'] == 0 and s['vsego_otkazov'] == 0                 # 10 «узел не запускался» → stop-файла нет
+    assert s['ne_zapuskalsya'] == 10 and 'не запускался' in s['prichina_ne_zapuska'] and 'код 3' in s['prichina_ne_zapuska']
+    assert 'не запускался' in why and 'stop-файл не ставлю' in why                              # причина — строкой, не «10 отказов фото»
+    for _ in range(3):                                                                          # и дальше: сколько ни отклоняй запуск — отказами фото это не становится
+        MS.podgotovit(jobs, str(tmp_path / 'w'), 'abc', OTP, _zapusk_ne_zapustilsya(calls), p, slot='s')
+    assert not MS.stop_est(p) and MS.schetchik(p)['podryad'] == 0
+
+
+def test_z1648_nastoyashchie_otkazy_foto_ot_zapushchennogo_uzla_stavyat_stop(tmp_path):
+    fotki, jobs = _zadachi(10)
+    p = _pr(tmp_path, otkazov_podryad_max=10, potolok_slot_usd=5.0)       # потолок слота тут не предмет (не запущенный шаг тоже учитывается как трата — консервативно)
+    gotovo, why = MS.podgotovit(jobs, str(tmp_path / 'w'), 'abc', OTP, _zapusk_chast(fotki, 10, []), p)
+    assert gotovo == [] and MS.schetchik(p)['podryad'] == 10 and MS.stop_est(p)                 # 10 настоящих отказов фото → stop-файл, как было
+    assert 'отказов подряд 10' in why and 'ne_zapuskalsya' not in MS.schetchik(p)
+
+
+def test_z1648_smes_5_otkazov_i_5_ne_zapusk_stop_ne_stavitsya(tmp_path):
+    fotki, jobs = _zadachi(10)
+    p = _pr(tmp_path, otkazov_podryad_max=10, potolok_slot_usd=5.0)       # потолок слота тут не предмет (не запущенный шаг тоже учитывается как трата — консервативно)
+    gotovo, why = MS.podgotovit(jobs, str(tmp_path / 'w'), 'abc', OTP, _zapusk_chast(fotki, 5, []), p)        # по 5 узел ответил отказом, по 5 — молчание
+    s = MS.schetchik(p)
+    assert gotovo == [] and not MS.stop_est(p) and s['podryad'] == 5 and s['ne_zapuskalsya'] == 5 and s['vsego_otkazov'] == 5
+    assert 'отказов подряд 5' in why and 'не запускался' in why
+
+
+def test_z1648_ne_zapusk_seriyu_ne_obryvaet_i_ne_prodlevaet(tmp_path):
+    fotki, jobs = _zadachi(10)
+    p = _pr(tmp_path, otkazov_podryad_max=10, potolok_slot_usd=5.0)       # потолок слота тут не предмет (не запущенный шаг тоже учитывается как трата — консервативно)
+    MS.podgotovit(jobs, str(tmp_path / 'w1'), 'abc', OTP, _zapusk_chast(fotki, 5, []), p, slot='s')      # 5 настоящих отказов
+    MS.podgotovit(jobs, str(tmp_path / 'w2'), 'abc', OTP, _zapusk_ne_zapustilsya([]), p, slot='s')       # запуск отклонён: серия 5 как была
+    assert MS.schetchik(p)['podryad'] == 5 and not MS.stop_est(p)
+    MS.podgotovit(jobs, str(tmp_path / 'w3'), 'abc', OTP, _zapusk_chast(fotki, 5, []), p, slot='s')      # ещё 5 настоящих → 10 подряд
+    assert MS.schetchik(p)['podryad'] == 10 and MS.stop_est(p)
+
+
+def test_z1648_otvety_uzla_tolko_json_s_hashem(tmp_path):
+    out = tmp_path / 'o' / 'm'
+    os.makedirs(out)
+    (out / ('a' * 64 + '.json')).write_text(json.dumps({'sha256': 'a' * 64, 'itog': 'sboj'}), encoding='utf-8')
+    (out / 'spec.json').write_text(json.dumps({'sha256': 'b' * 64}), encoding='utf-8')
+    (out / 'kontrol.json').write_text(json.dumps({'sha256': 'c' * 64}), encoding='utf-8')
+    (out / 'bit.json').write_text('{', encoding='utf-8')
+    (out / 'bez.json').write_text(json.dumps({'itog': 'ok'}), encoding='utf-8')
+    assert MS.otvety_uzla(str(tmp_path / 'o')) == {'a' * 64} and MS.otvety_uzla(str(tmp_path / 'net')) == set()
+
+
 def test_potolok_slota(tmp_path):
     fotki, jobs = _zadachi()
     p = _pr(tmp_path, otkazov_podryad_max=99)
