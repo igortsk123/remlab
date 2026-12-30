@@ -14,6 +14,7 @@
   "bedroom_enrich": {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
   "bedroom_golden": {"allowed": true, "kind": "llm", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
   "improve_probe":  {"allowed": true, "kind": "image", "owner_word": "дневной лимит 5 долл. (владелец 17.08)", "cap_usd_day": null},
+  "drawing_dims":   {"allowed": false, "kind": "llm", "owner_word": "слова директора нет (Z1632): чтение чертежей шлюзом Vercel (Gemini flash, ≈0,005 долл. за картинку); включит директор после пилота 6 картинок; предел шага 0,50 долл. в день, потолок прогона 0,50 долл. — в drawing_mebel.py", "cap_usd_day": 0.5},
   "check":          {"allowed": true, "kind": "dry_run", "owner_word": "только проверка `openai_budget.py --check`: ничего не отправляет", "cap_usd_day": null}
  },
  "duplicate_key": {"enabled": false, "steps": ["enrich", "pack_qty", "orient"], "_why": "Z475: ключ партии (sha256 шаг|модель|extra|отсортированные id входа) для пакетных шагов — тот же вход сегодня второй раз не уйдёт (duplicate_send). ВЫКЛ: ключ не передаётся, поведение как было. Включает только директор/владелец. Риск: повтор после обрыва ПОСЛЕ первого запроса тоже блокируется до полуночи (снять — paid_control.forget(ключ))."},
@@ -24,7 +25,7 @@
  },
  "infrastructure": ["llm_gateway.py", "env_keys.py", "openai_budget.py", "paid_control.py", "refresh_daily.sh", "konveyer/otpechatok.py"],
  "ungated_legacy": [
-  "draft_render.py", "drawing_dims.py", "fixone.py", "golden_label.py", "judge_layout.py", "measure_angle.py",
+  "draft_render.py", "fixone.py", "golden_label.py", "judge_layout.py", "measure_angle.py",
   "pipeline.py", "pipeline2.py", "rug_kids.py", "style_bench.py", "style_model_bench.py",
   "viz10.py", "viz11.py", "viz5.py", "viz7.py", "viz8.py", "viz9.py", "viz_frame.py", "viz_objects.py", "viz_plan.py", "viz_qa.py",
   "salad/render/vlm_judge.py"

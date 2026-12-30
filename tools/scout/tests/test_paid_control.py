@@ -127,7 +127,10 @@ def test_все_шаги_нынешних_allow_внесены_в_реестр()
 
 
 def test_шаги_реестра_разрешены_как_были_и_нет_лишних_с_allowed_false():
-    assert all(v['allowed'] is True for v in REAL['steps'].values())                      # на 28.12 запрещать нечего — поведение ночи не меняется
+    # на 28.12 запрещать нечего — поведение ночи не меняется; с Z1632 один шаг заведён ЗАПРЕЩЁННЫМ: чтение чертежей `drawing_dims`
+    # (ручной запуск, ночью не зовётся: refresh_daily.sh берёт только --cache-only) — включит директор; других allowed=false быть не должно
+    assert {k for k, v in REAL['steps'].items() if v['allowed'] is not True} == {'drawing_dims'}
+    assert REAL['steps']['drawing_dims']['allowed'] is False
     assert all(v.get('owner_word') for v in REAL['steps'].values())                        # у каждого шага записано, на чьём слове он
 
 

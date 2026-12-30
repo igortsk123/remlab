@@ -52,6 +52,8 @@ DRAWING_MIN_SHARE = 0.70
 GATE_MIN_CANDIDATES = 100
 POLICY_VER = 1                          # версия правил выбора d (`decide`) — в evidence; смена = контролируемая миграция
 STOP_STREAK = 3                         # столько сбоев модели/разбора подряд — стоп прогона (шлюз лёг или ответ не по схеме)
+STEP = 'drawing_dims'                   # имя платного шага в rules/paid-steps.json (ворота денег; Z1632)
+PRICE_EST_USD = 0.0072                  # цена одного чтения, если шлюз не вернул usage.cost: p90 по 81 прочтению дивана (Z517, медиана 0,0049, макс 0,0139)
 
 VIEWS, AXES = ('front', 'top', 'side'), ('horizontal', 'vertical')
 TYPES = ('overall', 'subdimension', 'seat', 'sleeping')
@@ -275,19 +277,51 @@ def prep_image(img: bytes) -> bytes:
     return buf.getvalue()
 
 
-def ask(img: bytes) -> dict:
+class GateStop(RuntimeError):
+    """Ворота денег (`paid_control` через `openai_budget.allow`) отказали: шаг не разрешён, рубильник openai.off, дневной
+    предел шага или всего. Не сбой модели — прогон останавливается сразу, ничего не уходит (Z1632)."""
+
+
+def _log_cost(note: str, usage: dict | None) -> float:
+    """Учёт расхода шага в общий журнал `openai_budget` ПО ФАКТУ: цена шлюза (`usage.cost`), иначе оценка PRICE_EST_USD.
+    `openai_budget.log_spend` для модели без прайса пишет «оценку» 0,10 долл. за вызов и за 4 чертежа выбрал бы дневной
+    предел шага — поэтому строка пишется здесь, с настоящей ценой. Учёт не роняет вызов, но и не молчит."""
+    u = usage or {}
+    try:
+        cost = float(u.get('cost')) if u.get('cost') is not None else PRICE_EST_USD
+    except (TypeError, ValueError):
+        cost = PRICE_EST_USD
+    try:
+        sys.path.insert(0, HERE)
+        import openai_budget  # noqa: E402
+        with open(openai_budget.SPEND_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': MODEL, 'n': 1, 'batch': False,
+                                'prompt_tokens': int(u.get('prompt_tokens') or 0), 'completion_tokens': int(u.get('completion_tokens') or 0),
+                                'cost_usd': round(cost, 6), 'est_usd': None, 'note': note}, ensure_ascii=False) + '\n')
+    except Exception as e:  # noqa: BLE001
+        print(f'WARN:drawing_dims_spend_log: расход не записан — {type(e).__name__}: {e}', file=sys.stderr, flush=True)
+    return cost
+
+
+def ask(img: bytes, prompt: str | None = None, note: str = STEP) -> dict:
     """Платный вызов: только шлюз Vercel (`llm_gateway.chat(direct_fallback=False)`) — прямой OpenAI для модели google/…
-    некорректен и тратит другие деньги (Codex 04.11)."""
+    некорректен и тратит другие деньги (Codex 04.11). ПЕРЕД отправкой — ворота денег `openai_budget.allow` (шаг `drawing_dims`
+    в `rules/paid-steps.json`: пока в реестре allowed=false, платных вызовов нет; Z1632); отказ — `GateStop`."""
     sys.path.insert(0, HERE)
+    import openai_budget  # noqa: E402
+    if not openai_budget.allow(MODEL, 1, note=note, step=STEP):
+        raise GateStop(f'ворота денег отказали шагу «{STEP}» (см. строку «платный шаг» выше)')
     import llm_gateway  # noqa: E402
     # max_tokens с запасом: у думающих моделей рассуждение входит в ответ — пилот Т3: gemini-3.1-pro на П-образном съел
     # 3 838 из 4 000 на рассуждение, JSON оборвался (finish=length)
     msg = [{'role': 'user', 'content': [
-        {'type': 'text', 'text': PROMPT},
+        {'type': 'text', 'text': prompt or PROMPT},
         {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(prep_image(img)).decode()}}]}]
     out = llm_gateway.chat(MODEL, msg, timeout=180, tries=3, direct_fallback=False, temperature=0, max_tokens=16000)
     ch = out['choices'][0]
-    return {'raw': ch['message']['content'] or '', 'usage': out.get('usage'), 'finish': ch.get('finish_reason'),
+    usage = out.get('usage')
+    cost = _log_cost(note, usage)
+    return {'raw': ch['message']['content'] or '', 'usage': usage, 'finish': ch.get('finish_reason'), 'cost_usd': cost,
             'meta': {k: v for k, v in out.items() if k not in ('choices', 'usage')}}
 
 
@@ -349,6 +383,11 @@ def scan(items: list[dict], cache: dict, paid: bool = False, max_calls: int = 0,
         calls += 1
         try:
             a = ask_fn(b)
+        except GateStop as e:                   # ворота денег отказали — не сбой модели: стоп сразу, серию не копим
+            cnt['gate_stop'] = 1
+            calls -= 1                          # вызова не было
+            print(f'  СТОП ворот денег: {str(e)[:160]}', flush=True)
+            break
         except Exception as e:  # noqa: BLE001 — сбой вызова ≠ вердикт
             fails[sha] = 'model: ' + str(e)[:120]
             streak += 1
@@ -569,6 +608,9 @@ def _age_days(at: str | None, today: str | None = None) -> int:
 
 
 def main(a: list[str]) -> int:
+    if '--mebel' in a:                          # чертежи не-диванов (Z1632): отдельный модуль, за рубильником, диваны не трогает
+        import drawing_mebel  # noqa: E402
+        return drawing_mebel.main(a)
     paid = '--paid' in a
     cache_only = '--cache-only' in a
     max_calls = int(a[a.index('--max-calls') + 1]) if '--max-calls' in a else 0

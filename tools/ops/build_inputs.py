@@ -39,7 +39,9 @@ START = 'tools/scout/flat215_demo.py'
 # и читает таблицу `room_catalog` из базы — сама правило не открывает и каталог не пишет (данные базы в метку не входят). Страховка на ходу — `watch_rules()`.
 # mesh_card_dims.py — список «ждёт проверки человеком» (`rules/razmery-proverka-cheloveka.json`) читает только выдача новой генерации `mesh_queue.export`;
 # витрина берёт из mesh_queue лишь db и выдачу не зовёт (Z187 ч.2); на ходу — build_stamp.watch_rules() даст WARN, если сборка реально откроет файл
-SKIP = ('tools/scout/build_stamp.py', 'tools/scout/bank_tiers.py', 'tools/scout/mesh_type_passports.py', 'tools/scout/photo_bg.py', 'tools/scout/karantin.py', 'tools/scout/mesh_card_dims.py')
+# drawing_mebel.py — рубильник чертежей не-диванов (`rules/drawing-dims-mebel.json`, Z1632): читает только ручной запуск `drawing_dims.py --mebel`
+# (платное чтение единицы по чертежу); витрина берёт из drawing_dims лишь `overlay` (диваны) и путь не-диванов не зовёт; на ходу — build_stamp.watch_rules()
+SKIP = ('tools/scout/build_stamp.py', 'tools/scout/bank_tiers.py', 'tools/scout/mesh_type_passports.py', 'tools/scout/photo_bg.py', 'tools/scout/karantin.py', 'tools/scout/mesh_card_dims.py', 'tools/scout/drawing_mebel.py')
 PY_DIRS = ('tools/scout', 'services/planner-solver', 'tools/assets', 'tools/flat3d', 'tools/ops')
 RUNNERS = {'run', 'Popen', 'check_output', 'check_call', 'call'}
 SCRIPT = re.compile(r'[\w./-]*?([\w-]+\.(?:py|mjs|cjs|js))(?![\w.])')
