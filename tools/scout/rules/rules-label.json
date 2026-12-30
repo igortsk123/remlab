@@ -70,7 +70,8 @@
   "text_display": {
     "_tv": "совпадение имён: tools/scout/solver_run.py:1082-1086 ПИШЕТ свой out['_tv'] (раскладка), из improve-rooms.json его не читает; в правилах — пояснение «в спальне нет ТВ»",
     "_source": "tools/scout/canon_bedroom.py:179 — подпись источника размеров спальни в HTML-отчёте шаблонов; на расстановку и покраску не влияет",
-    "_why": "tools/scout/canon_bedroom.py, compose_hall.py, compose_bedroom.py — пояснение к записи, печатается в отчёте/HTML; решения не принимает"
+    "_why": "tools/scout/canon_bedroom.py, compose_hall.py, compose_bedroom.py — пояснение к записи, печатается в отчёте/HTML; решения не принимает",
+    "_snimok": "tools/scout/z187_pravila.py:509 ПИШЕТ дату снимка в razmery-proverka-cheloveka.json (Z187 ч.2); код её не читает (mesh_card_dims.load_review берёт только items), решения не принимает — только пометка, когда список снят"
   },
   "env_recipe": "tools/scout/rules/paint-run-all.json",
   "env_extra": {
