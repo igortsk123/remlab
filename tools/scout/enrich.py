@@ -341,10 +341,13 @@ def log_spend(model, usage, n_req=1, note='', batch=False, channel=None):
         _log_spend(model, usage, n_req, note, batch)
 
 
-def ask_azure(it: dict, model: str = MODEL, vision: bool = False) -> dict | None:
+def ask_azure(it: dict, model: str = MODEL, vision: bool = False, usage_out: list | None = None, body: dict | None = None) -> dict | None:
     """Z1646: тот же запрос, что `ask`, но через канал Azure (azure_channel). Запасного канала НЕТ: сбой канала целиком (нет развёртывания, другая модель, нет ключа) — `AzureFatal` наружу,
-    прогон останавливается с понятной строкой; сбой одной карточки (повторы кончились, мусор в ответе) — строка в stderr и None, как отказ модели."""
-    body = body_for(it, model, vision)
+    прогон останавливается с понятной строкой; сбой одной карточки (повторы кончились, мусор в ответе) — строка в stderr и None, как отказ модели.
+    Z1667 (проба, обе добавки необязательные — боевой вызов `ask(...)` их не передаёт и работает как раньше): `body` — уже собранное тело запроса (проба проверяет, что фото легло, и шлёт ровно его, без второго
+    скачивания фото); `usage_out` — список, в который кладётся `usage` ответа (проба считает токены и цену; учёт расхода в журнал — здесь же, как всегда)."""
+    if body is None:
+        body = body_for(it, model, vision)
     try:
         r = AZ.chat(body['messages'], **{k: v for k, v in body.items() if k not in ('model', 'messages')})
     except AZ.AzureFatal:
@@ -353,6 +356,8 @@ def ask_azure(it: dict, model: str = MODEL, vision: bool = False) -> dict | None
         print(f'enrich: {it.get("mid")}:{it.get("eid")} — {e}', file=sys.stderr, flush=True)
         return None
     log_spend(model, r.get('usage'), 1, 'ask' + ('+vision' if vision else ''), channel='azure')
+    if usage_out is not None:
+        usage_out.append(r.get('usage'))
     msg = r['choices'][0]['message']
     if msg.get('refusal'):
         return None

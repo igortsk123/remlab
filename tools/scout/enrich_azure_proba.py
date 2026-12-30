@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""ПРОБА канала Azure для обогащения (Z1646, правка Z1661). НЕ ЗАПУСКАТЬ без слова директора: это платные вызовы Azure (10 товаров = 20 вызовов, ≈ несколько центов) и чтение базы.
+"""ПРОБА канала Azure для обогащения (Z1646, правки Z1661, Z1667). НЕ ЗАПУСКАТЬ без слова директора: это платные вызовы Azure (10 товаров = 10 вызовов, ≈ 3 цента; режим `--para` — 20) и чтение базы.
 
-ПРОБА ИДЁТ БОЕВЫМ ПУТЁМ `enrich.py --vision`: на товар ДВА вызова — ТЕКСТ (`body_for(vision=False)`: роль, функция) и ФОТО (`body_for(vision=True)`: стиль, масса, цвет и др. по `VISION_FIELDS`) —
+РЕЖИМЫ (Z1667, находка Z1665: боевой путь Azure делает ОДИН вызов на товар — `enrich.run_sync` → `ask` → `ask_azure(vision=True)`: текст и фото в одном запросе, в журнале «ask+vision»; пара «текст + фото» и слияние
+`slit` — только пакетный режим, где Azure не подключён):
+  • по умолчанию и `--odin-vyzov` — ОДИН вызов на товар через `enrich.ask_azure(…, vision=True)` (та же функция, что в боевом `run_sync`, не копия логики); ответ — целый, без слияния; бюджет `allow(1 × n)`, расход n вызовов;
+    учёт расхода ведёт сама `ask_azure` (канал azure, «ask+vision»). `enrich.ask` не годится: при выключенном рубильнике `vklyucheno` он ушёл бы на шлюз/OpenAI, а проба только Azure;
+  • `--para` — прежний режим Z1661: ДВА вызова (текст, затем фото) и слияние `enrich.slit`; `allow(2 × n)`. Оба флага сразу — отказ.
+
+ПАРНЫЙ РЕЖИМ (`--para`) ИДЁТ ПУТЁМ `enrich.py --vision` пакетного вида: на товар ДВА вызова — ТЕКСТ (`body_for(vision=False)`: роль, функция) и ФОТО (`body_for(vision=True)`: стиль, масса, цвет и др. по `VISION_FIELDS`) —
 и слияние ровно как при записи (`enrich.slit`, то же место, что в `save`). Сверяется слитый ответ с прежним ответом модели (`payload->'model'`, он тоже слитый). Один текстовый вызов против слитого
 ответа сравнивать нельзя: стиль и массу из фото он не воспроизведёт при любой модели (находка Z1660).
 
@@ -16,11 +22,11 @@
 ПЕРЕД ВЫЗОВОМ — проверка, что фото живое (запрос первых 1024 байт: 200/206, `image/*`, тело не пустое) и что оно легло в запрос; мёртвое → строка-пропуск с причиной, вызовов нет, расход не растёт.
 
 В БАЗУ НИЧЕГО НЕ ПИШЕТ (ни payload, ни версии): только читает прежние ответы и пишет файл `--out`. Расход пишется в журнал openai-spend.jsonl отдельным каналом `azure` (по записи на вызов).
-Потолок: `openai_budget.allow` считает 2 вызова на товар по типовому запросу из rules/enrich-azure.json (вход 11 300 / выход 500 токенов — по журналу); потолок дня 0 → отказ ДО базы и ДО вызовов.
+Потолок: `openai_budget.allow` считает 1 вызов на товар (`--para` — 2) по типовому запросу из rules/enrich-azure.json (вход 11 300 / выход 500 токенов — по журналу); потолок дня 0 → отказ ДО базы и ДО вызовов.
 
 Условия запуска: ключи в env_keys (AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY), развёртывание `gpt-5.6-luna` существует, потолок дня Azure в правилах > 0. Рубильник `vklyucheno` пробе не нужен и им не меняется.
 
-  ~/venvs/scout/bin/python enrich_azure_proba.py --run --keys keys.txt [--out azure-proba.tsv]      # без --run ничего не делает; без --keys — --n 10 по хэшу
+  ~/venvs/scout/bin/python enrich_azure_proba.py --run --keys keys.txt [--out azure-proba.tsv] [--odin-vyzov | --para]      # без --run ничего не делает; без --keys — --n 10 по хэшу
 """
 from __future__ import annotations
 
@@ -100,12 +106,14 @@ def stroka(r: dict) -> str:
     return '\t'.join(c)
 
 
-def itog(rows: list[dict]) -> list[str]:
+def itog(rows: list[dict], rezhim: str | None = None) -> list[str]:
     ok = [r for r in rows if not r.get('propusk')]
     pr = [r for r in rows if r.get('propusk')]
     n = len(ok)
     need = math.ceil(DOLYA_POROGA * n)
-    out = [f'# товаров обработано: {n}, вызовов: {2 * n}, пропущено: {len(pr)}']
+    out = [f'# товаров обработано: {n}, вызовов: {sum(r.get("vyzovov", 2) for r in ok)}, пропущено: {len(pr)}']
+    if rezhim:
+        out.insert(0, '# режим: ' + {'odin': 'ОДИН вызов на товар (как боевой run_sync / ask_azure, vision)', 'para': 'ПАРА вызовов на товар (текст + фото, слияние slit)'}[rezhim])
     chet = {}
     for f in POLYA:
         chet[f] = sum(1 for r in ok if r['s'][f][2])
@@ -159,12 +167,22 @@ def _summa(a: dict | None, b: dict | None) -> dict:
     return {k: int((a or {}).get(k) or 0) + int((b or {}).get(k) or 0) for k in ('prompt_tokens', 'completion_tokens')}
 
 
-def proba(items: list[dict], starye: dict, chat, cena_fn, path: str, zhivoe=None, propuski: list | None = None) -> list[dict]:
-    """Ядро пробы (без базы и без сети — их подаёт вызывающий): items — товары для промпта, starye — {«mid:eid»: прежний (слитый) model-ответ}, chat(messages, **extra) → ответ API (с usage),
-    cena_fn(usage) → цена | None, zhivoe(url) → (да/нет, причина) | None (не проверять), propuski — [(ключ, причина)] товаров, отброшенных ещё до пробы (нет в базе/пуле).
-    На товар ДВА вызова (текст, затем фото) и слияние `enrich.slit`, как в `save`. Мёртвое фото или фото, не легшее в запрос, — строка-пропуск, вызовов нет. Сбой ВЫЗОВА — исключение наружу
-    (проба останавливается, молча не пропускаем). Пишет tsv в path, возвращает строки (включая пропуски)."""
+def _ask_boevoj(it: dict, body: dict, usage_out: list):
+    """Один вызов боевой функцией `enrich.ask_azure` (vision, готовое тело; usage — наружу; расход в журнал пишет она сама)."""
     import enrich as E
+    return E.ask_azure(it, E.MODEL, True, usage_out=usage_out, body=body)
+
+
+def proba(items: list[dict], starye: dict, chat, cena_fn, path: str, zhivoe=None, propuski: list | None = None, rezhim: str = 'odin', ask=None) -> list[dict]:
+    """Ядро пробы (без базы и без сети — их подаёт вызывающий): items — товары для промпта, starye — {«mid:eid»: прежний (слитый) model-ответ}, chat(messages, **extra) → ответ API (с usage; нужен только
+    режиму 'para'), cena_fn(usage) → цена | None, zhivoe(url) → (да/нет, причина) | None (не проверять), propuski — [(ключ, причина)] товаров, отброшенных ещё до пробы (нет в базе/пуле).
+    rezhim 'odin' (по умолчанию, как боевой run_sync): на товар ОДИН вызов `ask(it, body, usage_out)` (по умолчанию — `enrich.ask_azure(vision=True)`), ответ целый, без слияния; None (отказ модели, не JSON,
+    сбой карточки) — строка-пропуск. rezhim 'para': ДВА вызова (текст, затем фото) через chat и слияние `enrich.slit`, как в `save`. Мёртвое фото или фото, не легшее в запрос, — строка-пропуск, вызовов нет.
+    Сбой ВЫЗОВА целиком (AzureFatal) — исключение наружу (проба останавливается, молча не пропускаем). Пишет tsv в path, возвращает строки (включая пропуски)."""
+    import enrich as E
+    if rezhim not in ('odin', 'para'):
+        raise ValueError(f'режим пробы «{rezhim}» не odin/para')
+    ask = ask or _ask_boevoj
     rows = [dict(key=k, name='', propusk=why) for k, why in (propuski or [])]
     for it in items:
         key = f'{it["mid"]}:{it["eid"]}'
@@ -173,22 +191,32 @@ def proba(items: list[dict], starye: dict, chat, cena_fn, path: str, zhivoe=None
             if not ok:
                 rows.append(dict(key=key, name=it.get('name'), propusk=why))
                 continue
-        bt, bv = E.body_for(it, E.MODEL, False), E.body_for(it, E.MODEL, True)
+        bv = E.body_for(it, E.MODEL, True)
         if not isinstance(bv['messages'][-1]['content'], list):      # фото не легло в запрос (не скачалось) — «вызов по фото» без фото боевой путь не делает
             rows.append(dict(key=key, name=it.get('name'), propusk='фото не легло в запрос (не скачалось)'))
             continue
+        if rezhim == 'odin':
+            usage_out: list = []
+            new = ask(it, bv, usage_out)      # тело — то самое, что проверено выше: шлём ровно его
+            if not new:
+                rows.append(dict(key=key, name=it.get('name'), propusk='Azure не дал ответа по карточке (отказ модели, не JSON или сбой после повторов — см. stderr)'))
+                continue
+            usage = usage_out[0] if usage_out else None
+            rows.append(dict(key=key, name=it.get('name'), s=sravnit(starye[key], new), usage=usage, cena=cena_fn(usage) if usage else None, vyzovov=1))
+            continue
+        bt = E.body_for(it, E.MODEL, False)
         extra = lambda b: {k: v for k, v in b.items() if k not in ('model', 'messages')}      # noqa: E731
         rt = chat(bt['messages'], **extra(bt))
         rv = chat(bv['messages'], **extra(bv))
         new = E.slit(_otvet(rt), _otvet(rv))
         usage = _summa(rt.get('usage'), rv.get('usage'))
         ceny = [cena_fn(rt.get('usage')), cena_fn(rv.get('usage'))]
-        rows.append(dict(key=key, name=it.get('name'), s=sravnit(starye[key], new), usage=usage, cena=None if None in ceny else sum(ceny)))
+        rows.append(dict(key=key, name=it.get('name'), s=sravnit(starye[key], new), usage=usage, cena=None if None in ceny else sum(ceny), vyzovov=2))
     with open(path, 'w', encoding='utf-8') as f:
         f.write(shapka() + '\n')
         for r in rows:
             f.write(stroka(r) + '\n')
-        f.write('\n'.join(itog(rows)) + '\n')
+        f.write('\n'.join(itog(rows, rezhim)) + '\n')
     return rows
 
 
@@ -241,6 +269,10 @@ def main(argv: list[str]) -> int:
     if '--run' not in argv:
         print(__doc__)
         return 2
+    if '--para' in argv and '--odin-vyzov' in argv:
+        print('--para и --odin-vyzov вместе нельзя: выберите один режим (по умолчанию — один вызов)')
+        return 2
+    rezhim = 'para' if '--para' in argv else 'odin'
     n = int(argv[argv.index('--n') + 1]) if '--n' in argv else 10
     out = argv[argv.index('--out') + 1] if '--out' in argv else 'azure-proba.tsv'
     keys = chitat_klyuchi(argv[argv.index('--keys') + 1]) if '--keys' in argv else None
@@ -251,7 +283,7 @@ def main(argv: list[str]) -> int:
         n = len(keys)
     import azure_channel as AZ
     import openai_budget as OB
-    if not OB.allow(AZ.MODEL, 2 * n, note='enrich proba-azure', channel='azure'):      # два вызова на товар: текст и фото
+    if not OB.allow(AZ.MODEL, (2 if rezhim == 'para' else 1) * n, note='enrich proba-azure', channel='azure'):      # один вызов на товар (как боевой путь) или пара «текст + фото»
         return 3
     starye, items, propuski = vybrat(n, keys)
     for k, why in propuski:
@@ -262,8 +294,8 @@ def main(argv: list[str]) -> int:
         OB.log_spend(AZ.MODEL, r.get('usage'), 1, 'proba-azure', channel='azure')
         return r
 
-    rows = proba(items, starye, chat, AZ.cena, out, zhivoe=foto_zhivoe, propuski=propuski)
-    print('\n'.join(itog(rows)))
+    rows = proba(items, starye, chat, AZ.cena, out, zhivoe=foto_zhivoe, propuski=propuski, rezhim=rezhim)
+    print('\n'.join(itog(rows, rezhim)))
     print(f'таблица: {out}')
     return 0
 

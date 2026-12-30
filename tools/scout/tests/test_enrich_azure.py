@@ -67,6 +67,11 @@ def az(monkeypatch, tmp_path):
     return ctx
 
 
+def proba_para(*a, **k):
+    """Z1667: прежние тесты Z1646/Z1661 проверяют ПАРУ вызовов — режим теперь флагом (по умолчанию один вызов)."""
+    return PR.proba(*a, rezhim="para", **k)
+
+
 MSG = [{'role': 'user', 'content': 'x'}]
 
 
@@ -382,7 +387,7 @@ def test_proba_pishet_tablicu_i_itog_i_ne_trogaet_bazu(monkeypatch, tmp_path, as
     it2 = dict(ask_env.it, eid='a2', name='Кресло\tс табуляцией')
     starye = {'1:a1': STARYJ, '1:a2': dict(STARYJ, role='кресло')}
     out = tmp_path / 'p.tsv'
-    rows = PR.proba([ask_env.it, it2], starye, lambda m, **k: OTVET, lambda u: 0.002, str(out))
+    rows = proba_para([ask_env.it, it2], starye, lambda m, **k: OTVET, lambda u: 0.002, str(out))
     tx = out.read_text(encoding='utf-8').splitlines()
     assert tx[0].startswith('key\tname\trole_bylo') and len(tx[0].split('\t')) == len(tx[1].split('\t')) == len(tx[2].split('\t'))
     assert '\t' not in tx[2].split('\t')[1] and '# товаров обработано: 2, вызовов: 4, пропущено: 0' in tx and '# совпало role: 1 из 2' in tx
@@ -392,7 +397,7 @@ def test_proba_pishet_tablicu_i_itog_i_ne_trogaet_bazu(monkeypatch, tmp_path, as
 
 def test_proba_bez_tarifa_pishet_chto_cena_ne_poschitana(tmp_path, ask_env):
     out = tmp_path / 'p.tsv'
-    PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: OTVET, AZ.cena, str(out))
+    proba_para([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: OTVET, AZ.cena, str(out))
     tx = out.read_text(encoding='utf-8').splitlines()
     assert any('тариф Azure не внесён' in x for x in tx) and tx[1].split('\t')[-1] == ''
 
@@ -401,7 +406,7 @@ def test_proba_sboj_vyzova_ostanavlivaet_probu(tmp_path, ask_env):
     def chat(m, **k):
         raise AZ.AzureFatal('нет развёртывания')
     with pytest.raises(AZ.AzureFatal):
-        PR.proba([ask_env.it], {'1:a1': STARYJ}, chat, AZ.cena, str(tmp_path / 'p.tsv'))
+        proba_para([ask_env.it], {'1:a1': STARYJ}, chat, AZ.cena, str(tmp_path / 'p.tsv'))
     assert not (tmp_path / 'p.tsv').exists()
 
 
@@ -416,7 +421,7 @@ def test_proba_dva_vyzova_na_tovar_tekst_potom_foto(tmp_path, ask_env):
     def chat(messages, **extra):
         zov.append((messages, extra))
         return OTVET
-    PR.proba([ask_env.it], {'1:a1': STARYJ}, chat, lambda u: 0.001, str(tmp_path / 'p.tsv'))
+    proba_para([ask_env.it], {'1:a1': STARYJ}, chat, lambda u: 0.001, str(tmp_path / 'p.tsv'))
     assert len(zov) == 2
     assert isinstance(zov[0][0][-1]['content'], str) and isinstance(zov[1][0][-1]['content'], list)      # 1-й — только текст, 2-й — с картинкой
     assert all('model' not in e and 'messages' not in e and e['reasoning_effort'] == 'low' for _, e in zov)
@@ -425,7 +430,7 @@ def test_proba_dva_vyzova_na_tovar_tekst_potom_foto(tmp_path, ask_env):
 def test_proba_sliyanie_kak_boevoe_tekst_dayot_rol_foto_dayot_stil_i_massu(tmp_path, ask_env):
     otvety = [otvet_tekst(role='диван', functional_subtype='прямой', visual_mass='тяжёлая', styles={'сканди': 'низкая', 'лофт': 'низкая'}),
               otvet_tekst(role='кресло', functional_subtype='угловой', visual_mass='лёгкая', styles={'сканди': 'высокая', 'лофт': 'низкая'}, style_strength='умеренный')]
-    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: otvety.pop(0), lambda u: 0.001, str(tmp_path / 'p.tsv'))
+    rows = proba_para([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: otvety.pop(0), lambda u: 0.001, str(tmp_path / 'p.tsv'))
     s = rows[0]['s']
     assert s['role'][1] == 'диван' and s['functional_subtype'][1] == 'прямой'      # роль и функция — из ТЕКСТА (VISION_FIELDS их не содержат)
     assert s['visual_mass'][1] == 'лёгкая' and s['style'][1] == 'сканди|умеренный'      # масса и стили — из ФОТО поверх текста
@@ -438,7 +443,7 @@ def test_slit_odno_mesto_dlya_save_i_proby(monkeypatch, tmp_path, ask_env):
     assert base['visual_mass'] == 'тяжёлая'      # исходный ответ не портится
     metka = {'role': 'ИЗ-slit'}
     monkeypatch.setattr(E, 'slit', lambda b, m: metka)      # проба берёт слияние из enrich, а не своё
-    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: OTVET, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    rows = proba_para([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: OTVET, lambda u: 0.0, str(tmp_path / 'p.tsv'))
     assert rows[0]['s']['role'][1] == 'ИЗ-slit'
     import inspect
     assert inspect.getsource(E.save).count('slit(') == 2      # обе ветки записи — тоже через неё
@@ -453,7 +458,7 @@ def test_proba_mertvoe_foto_propusk_bez_vyzova_i_rashoda(tmp_path, ask_env):
         zov.append(m)
         return OTVET
     out = tmp_path / 'p.tsv'
-    rows = PR.proba([it2, ask_env.it], starye, chat, lambda u: 0.001, str(out), zhivoe=lambda url: (False, 'фото не открывается: HTTP 404') if 'mertvoe' in (url or '') else (True, ''))
+    rows = proba_para([it2, ask_env.it], starye, chat, lambda u: 0.001, str(out), zhivoe=lambda url: (False, 'фото не открывается: HTTP 404') if 'mertvoe' in (url or '') else (True, ''))
     assert len(zov) == 2 and rows[0]['propusk'] == 'фото не открывается: HTTP 404' and 's' not in rows[0]      # вызовов на мёртвое нет — только 2 на живое
     tx = out.read_text(encoding='utf-8').splitlines()
     assert tx[1].startswith('1:a2\t') and 'ПРОПУСК: фото не открывается: HTTP 404' in tx[1]
@@ -463,7 +468,7 @@ def test_proba_mertvoe_foto_propusk_bez_vyzova_i_rashoda(tmp_path, ask_env):
 def test_proba_foto_ne_leglo_v_zapros_propusk(tmp_path, ask_env, monkeypatch):
     monkeypatch.setattr(E, 'body_for', lambda it, model, vision=False: {'model': model, 'messages': [{'role': 'user', 'content': 'только текст'}]})
     zov = []
-    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: zov.append(m), lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    rows = proba_para([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: zov.append(m), lambda u: 0.0, str(tmp_path / 'p.tsv'))
     assert zov == [] and 'не легло в запрос' in rows[0]['propusk']
 
 
@@ -551,7 +556,7 @@ def test_proba_main_keys_dva_zaprosa_na_tovar_v_byudzhet_i_v_zhurnal(monkeypatch
     monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: ({'1:a1': STARYJ}, [ask_env.it], []) if keys == ['1:a1'] else (_ for _ in ()).throw(AssertionError('не по ключам')))
     monkeypatch.setattr(PR, 'foto_zhivoe', lambda u: (True, ''))
     out = tmp_path / 'p.tsv'
-    assert PR.main(['--run', '--keys', str(k), '--out', str(out)]) == 0
+    assert PR.main(['--run', '--keys', str(k), '--out', str(out), '--para']) == 0
     assert vyzovy == [2] and len(uchet.zaprosy) == 2      # n=1 товар → 2 запроса в бюджет и 2 вызова Azure
     zh = [r for r in uchet.zhurnal() if not r.get('blocked')]
     assert len(zh) == 2 and all(r['channel'] == 'azure' for r in zh)
@@ -594,3 +599,148 @@ def test_foto_zhivoe_adres_bez_skhemy_kak_v_boevom_puti_i_musor_ne_valit_probu()
     assert zapr == ['https://imgng.gdeslon.ru/commodities/1/big.jpg']
     assert PR.foto_zhivoe('не адрес', ok) == (False, 'фото не открывается: ValueError')      # мусор — пропуск товара, не падение пробы
     assert len(zapr) == 1
+
+
+# ── Z1667: режим «один вызов» — как боевой run_sync / ask_azure (находка Z1665) ──────────────────────────────────────────────────────
+def net_chat(m, **k):
+    raise AssertionError('в режиме «один вызов» chat (пара) не зовётся — только enrich.ask_azure')
+
+
+def test_proba_po_umolchaniyu_odin_vyzov_cherez_ask_azure(tmp_path, ask_env):
+    out = tmp_path / 'p.tsv'
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.003, str(out))
+    assert len(ask_env.zaprosy) == 1      # ОДИН вызов Azure на товар, не два
+    (a, k), = ask_env.spend      # расход — один раз и от ask_azure (как в боевом run_sync): канал azure, учёт «ask+vision»
+    assert a[0] == 'gpt-5.6-luna' and a[1] == OTVET['usage'] and a[3] == 'ask+vision' and k == {'channel': 'azure'}
+    assert rows[0]['vyzovov'] == 1 and rows[0]['usage'] == OTVET['usage'] and rows[0]['cena'] == pytest.approx(0.003)
+    tx = out.read_text(encoding='utf-8').splitlines()
+    assert '# товаров обработано: 1, вызовов: 1, пропущено: 0' in tx and any(x.startswith('# режим: ОДИН вызов') for x in tx)
+    assert any(x.startswith('# токены: вход 4000, выход 1000') for x in tx)      # один вызов — токены одного ответа
+
+
+def test_proba_odin_vyzov_zovyot_boevuyu_ask_azure_s_foto_i_tem_zhe_telom(tmp_path, ask_env, monkeypatch):
+    zov = []
+
+    def boevaya(it, model='m', vision=False, usage_out=None, body=None):
+        zov.append((it['eid'], model, vision, body))
+        usage_out.append({'prompt_tokens': 7, 'completion_tokens': 3})
+        return dict(STARYJ)
+    monkeypatch.setattr(E, 'ask_azure', boevaya)
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    (eid, model, vision, body), = zov
+    assert (eid, model, vision) == ('a1', E.MODEL, True) and isinstance(body['messages'][-1]['content'], list)      # vision=True и готовое тело с фото (то, что проверено до вызова)
+    assert rows[0]['usage'] == {'prompt_tokens': 7, 'completion_tokens': 3}
+
+
+def test_proba_odin_vyzov_otvet_celyj_bez_sliyaniya(tmp_path, ask_env, monkeypatch):
+    monkeypatch.setattr(E, 'slit', lambda b, m: (_ for _ in ()).throw(AssertionError('слияние только в режиме para')))
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    assert rows[0]['s']['role'][1] == 'диван' and rows[0]['s']['visual_mass'][1] == 'тяжёлая'      # поля берутся из единственного ответа как есть
+
+
+def test_proba_odin_vyzov_v_zaprose_est_foto_i_rubilnik_ne_nuzhen(tmp_path, ask_env):
+    ask_env.pravila(vklyucheno=False)      # рубильник боевого пути выключен — проба всё равно только Azure (enrich.ask ушёл бы на шлюз)
+    PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    assert ask_env.gw == [] and len(ask_env.zaprosy) == 1 and b'image_url' in ask_env.zaprosy[0].data
+    assert ask_env.zaprosy[0].full_url.startswith(ADRES)
+
+
+def test_proba_odin_vyzov_otkaz_modeli_i_ne_json_propusk_a_ne_padenie(tmp_path, ask_env, capsys):
+    ask_env.otvety[:] = [dict(OTVET, choices=[{'message': {'refusal': 'нет', 'content': None}}])]
+    out = tmp_path / 'p.tsv'
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(out))
+    assert 's' not in rows[0] and 'не дал ответа' in rows[0]['propusk']
+    tx = out.read_text(encoding='utf-8').splitlines()
+    assert '# товаров обработано: 0, вызовов: 0, пропущено: 1' in tx and any('# порог не посчитан' in x for x in tx)
+    ask_env.otvety[:] = [oshibka(400)]      # сбой одной карточки: ask_azure → None + строка в stderr
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p2.tsv'))
+    assert 'не дал ответа' in rows[0]['propusk'] and 'Azure' in capsys.readouterr().err
+
+
+def test_proba_odin_vyzov_fatal_ostanavlivaet_probu(tmp_path, ask_env):
+    ask_env.otvety[:] = [oshibka(401)]
+    with pytest.raises(AZ.AzureFatal):
+        PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    assert not (tmp_path / 'p.tsv').exists() and ask_env.gw == []
+
+
+def test_proba_odin_vyzov_mertvoe_foto_i_foto_ne_leglo_bez_vyzova(tmp_path, ask_env, monkeypatch):
+    it2 = dict(ask_env.it, eid='a2', img='https://mertvoe/x.jpg')
+    rows = PR.proba([it2], {'1:a2': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'), zhivoe=lambda url: (False, 'фото не открывается: HTTP 404'))
+    assert rows[0]['propusk'] == 'фото не открывается: HTTP 404' and ask_env.zaprosy == [] and ask_env.spend == []
+    monkeypatch.setattr(E, 'body_for', lambda it, model, vision=False: {'model': model, 'messages': [{'role': 'user', 'content': 'только текст'}]})
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p2.tsv'))
+    assert 'не легло в запрос' in rows[0]['propusk'] and ask_env.zaprosy == [] and ask_env.spend == []
+
+
+def test_proba_para_flagom_dva_vyzova_i_slit_kak_prezhde(tmp_path, ask_env):
+    zov = []
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: zov.append(m) or OTVET, lambda u: 0.001, str(tmp_path / 'p.tsv'), rezhim='para')
+    assert len(zov) == 2 and rows[0]['vyzovov'] == 2 and ask_env.spend == []      # в паре учёт ведёт chat вызывающего, ask_azure не зовётся
+    tx = (tmp_path / 'p.tsv').read_text(encoding='utf-8').splitlines()
+    assert any(x.startswith('# режим: ПАРА') for x in tx) and '# товаров обработано: 1, вызовов: 2, пропущено: 0' in tx
+
+
+def test_proba_neizvestnyj_rezhim_otkaz(tmp_path, ask_env):
+    with pytest.raises(ValueError, match='режим'):
+        PR.proba([ask_env.it], {'1:a1': STARYJ}, net_chat, lambda u: 0.0, str(tmp_path / 'p.tsv'), rezhim='dva')
+
+
+def test_ask_azure_usage_out_i_gotovoe_telo_boevoj_vyzov_ne_menyaetsya(ask_env, monkeypatch):
+    u = []
+    m = E.ask_azure(ask_env.it, E.MODEL, True, usage_out=u)
+    assert m['role'] == 'диван' and u == [OTVET['usage']] and len(ask_env.spend) == 1
+    gotovoe = {'model': E.MODEL, 'messages': [{'role': 'user', 'content': 'GOTOVOE'}]}
+    monkeypatch.setattr(E, 'body_for', lambda *a, **k: (_ for _ in ()).throw(AssertionError('тело уже готово — второй раз не собираем')))
+    E.ask_azure(ask_env.it, E.MODEL, True, body=gotovoe)
+    assert b'GOTOVOE' in ask_env.zaprosy[-1].data
+    import inspect
+    assert 'usage_out' not in inspect.getsource(E.run_sync) and 'usage_out' not in inspect.getsource(E.ask)      # боевые вызовы доп. аргументов не передают
+
+
+def prover_main(monkeypatch, uchet, ask_env, tmp_path, argv):
+    uchet.pravila(daily_cap_usd=0.5, prices={'input_per_1m': 0.2, 'output_per_1m': 1.2})
+    k = tmp_path / 'k.txt'
+    k.write_text('1:a1\n', encoding='utf-8')
+    vyzovy = []
+    nastoyashchij = OB.allow
+    monkeypatch.setattr(OB, 'allow', lambda model, n_req, *a, **kw: vyzovy.append(n_req) or nastoyashchij(model, n_req, *a, **kw))
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: ({'1:a1': STARYJ}, [ask_env.it], []))
+    monkeypatch.setattr(PR, 'foto_zhivoe', lambda u: (True, ''))
+    rc = PR.main(['--run', '--keys', str(k), '--out', str(tmp_path / 'p.tsv'), *argv])
+    return rc, vyzovy
+
+
+@pytest.mark.parametrize('argv', [[], ['--odin-vyzov']])
+def test_main_odin_vyzov_po_umolchaniyu_allow_1_i_odin_zapros(monkeypatch, uchet, ask_env, tmp_path, argv):
+    rc, vyzovy = prover_main(monkeypatch, uchet, ask_env, tmp_path, argv)
+    assert rc == 0 and vyzovy == [1] and len(uchet.zaprosy) == 1      # n=1 товар → 1 запрос в бюджет и 1 вызов Azure
+    assert len(ask_env.spend) == 1 and ask_env.spend[0][1] == {'channel': 'azure'}      # расход — один раз, от ask_azure (без второй записи пробы)
+
+
+def test_main_para_flagom_allow_2_i_dva_zaprosa_i_zhurnal(monkeypatch, uchet, ask_env, tmp_path):
+    rc, vyzovy = prover_main(monkeypatch, uchet, ask_env, tmp_path, ['--para'])
+    assert rc == 0 and vyzovy == [2] and len(uchet.zaprosy) == 2
+    zh = [r for r in uchet.zhurnal() if not r.get('blocked')]
+    assert len(zh) == 2 and all(r['channel'] == 'azure' for r in zh)
+
+
+def test_main_oba_rezhima_srazu_otkaz_do_vsego(monkeypatch, uchet, tmp_path, capsys):
+    uchet.pravila(daily_cap_usd=0.5)
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: (_ for _ in ()).throw(AssertionError('база прочитана при отказе по флагам')))
+    monkeypatch.setattr(OB, 'allow', lambda *a, **k: (_ for _ in ()).throw(AssertionError('бюджет трогать рано — флаги не прошли')))
+    assert PR.main(['--run', '--para', '--odin-vyzov']) == 2 and uchet.zaprosy == [] and 'вместе нельзя' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('argv', [[], ['--para']])
+def test_main_potolok_nol_otkaz_do_bazy_v_oboih_rezhimah(monkeypatch, uchet, tmp_path, argv):
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: (_ for _ in ()).throw(AssertionError('база прочитана при отказе бюджета')))
+    monkeypatch.setattr(PR, 'foto_zhivoe', lambda u: (_ for _ in ()).throw(AssertionError('сеть при отказе бюджета')))
+    assert PR.main(['--run', *argv]) == 3 and uchet.zaprosy == []      # daily_cap_usd 0 → отказ ДО базы и ДО вызовов
+
+
+def test_ocenka_odin_vyzov_pyat_desyatykh_na_desyat_tovarov(uchet):
+    """Бриф Z1667: ≈0,003 долл. на товар, проба на 10 ≈ 0,03 (а не 0,06 парой)."""
+    uchet.pravila(daily_cap_usd=0.5, prices={'input_per_1m': 0.2, 'output_per_1m': 1.2})
+    zapros = OB.estimate_request('gpt-5.6-luna', channel='azure')
+    assert 0.0028 < zapros < 0.0030 and 0.028 < 10 * zapros < 0.030 and 0.056 < 2 * 10 * zapros < 0.058
