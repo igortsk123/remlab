@@ -159,7 +159,7 @@ export function ApiProverkaView({ appUrl, company, companies, pick0 }: { appUrl:
 
       <Block title="2. Загрузить планировку">
         <FileTrigger acceptedFileTypes={ACCEPT.split(",")} onSelect={(list) => onFile(list?.[0] ?? null)}>
-          <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null}>Выбрать файл или снять</Button>
+          <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null}>Выбрать файл или фото</Button>
         </FileTrigger>
         <p className="text-sm text-tertiary">{file ? `Файл: ${file.name}` : "JPEG, PNG, WebP, PDF или HEIC (фото с iPhone)"}</p>
         <Input label="Номер (необязательно)" size="md" value={ref} onChange={(v) => setRef(v)} placeholder={autoRef.current || "proverka-<время>"} maxLength={120} />
