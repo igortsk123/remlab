@@ -27,7 +27,7 @@
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-12-04 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
-| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-29 |
+| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2026-12-30 |
 | `lr-composition.md` | lr-composition | Композиция гостиной — доли | `../domain/lr-composition-guide.md` | 2026-11-18 |
 | `manager-links.md` | manager-links | Ссылка менеджера покупателю | `../domain/manager-links.md` | 2026-12-14 |
 | `market.md` | market | Рынок RU/UK — спрос, монетизация | `../domain/market-research.md` | 2026-12-25 |
@@ -52,7 +52,7 @@
 | `try-isklyucheniya.md` | try-isklyucheniya | Исключения /try | `../domain/try-isklyucheniya.md` | 2026-12-24 |
 | `user-flow.md` | user-flow | Stage 1 UX-flow, аналитика | `../domain/user-flow-details.md` | 2026-12-13 |
 | `bedroom.md` | bedroom | Спальня — каталог, наборы, показ, детская | `../domain/pipeline-order-details.md` | 2026-11-24 |
-| `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-11-10 |
+| `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-12-30 |
 | `lr-checklist.md` | lr-checklist | Состав гостиной — роли и пригодность | `../domain/living-room-checklist.md` | 2026-11-13 |
 | `onboarding-quiz.md` | onboarding-quiz | Опрос на /demo | `../domain/onboarding-quiz.md` | 2026-11-18 |
 | `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-25 |

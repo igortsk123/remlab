@@ -3,13 +3,13 @@ tier: 1
 topic: design-figma
 scope: Дизайн демо в Фигме
 tier2: "../completed_plans/design-01-figma-export.md"
-updated: 2026-11-10
+updated: 2026-12-30
 importance: med
 source: manual
 status: working
 source_of_truth: supporting
-last_verified: 2026-12-09
-review_after: 2027-01-09
+last_verified: 2026-12-30
+review_after: 2027-01-30
 ---
 
 # Дизайн демо в Фигме — Tier 1 сводка
@@ -30,7 +30,7 @@ Mobile 375 — `KeoB3huA9ce58swtNrDyrx`, Desktop 1440 — `lFSqAHtIH4gb45d1zvIXE
 структурной проверки — в `tools/design/figma/shots/*/` (happy-*.js, audit-structure.js — старый).
 
 **Не переживёт пересборку из данных** (доведено руками, перечислено в «Нюансах»): кольцо выбранного цвета («Образцы», «Карточка
-товара», списки окна), план квартиры по комнатам (`plan-rooms.js`), фото в средней карточке «Избранного», «Изменить расстановку» в
+товара»), план квартиры по комнатам (`plan-rooms.js`), фото в средней карточке «Избранного», «Изменить расстановку» в
 2 строки, ряд «Со стороны двери / окна» по ширине; «(кадр)» — руками, вне «Нюансов».
 
 **Грабли:** SF Pro в коннекторе меряется в 0 → Inter; WebP Фигма не показывает; hash картинки свой в каждой книге; версию
