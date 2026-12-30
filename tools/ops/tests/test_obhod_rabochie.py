@@ -1639,3 +1639,93 @@ def test_1t_json_i_snimok_bez_zagolovka(tmp_path, monkeypatch, capsys):
     assert not txt.startswith('[') and json.loads(txt)['rows']      # obhod-sobytie читает весь вывод как JSON
     O.main(['--snimok'])
     assert not re.match(r'\[\d{2}:\d{2}\] обход$', capsys.readouterr().out.splitlines()[0])
+
+
+OB_SH = "/bin/bash -c source /home/x/.claude/shell-snapshots/snapshot-bash-1.sh 2>/dev/null || true && eval 'komanda'"
+
+
+def _sh(*listy):
+    """Секция @@@S окна: обёртка шелла и листья (args, возраст с, cpu) — как печатает SNIPPET_SHELL."""
+    s = ['@@@S', '100|1|100000|0.0|Ss|' + OB_SH]
+    for i, (a, v, c) in enumerate(listy):
+        s.append('%d|100|%d|%s|S|%s' % (200 + i, v, c, a))
+    return '\n'.join(s) + '\n'
+
+
+def test_n35_snippet_dobavlyaet_derevo_shella_tolko_oknam_s_podvalom_shell_i_bash_ego_prinimaet():
+    assert '@@@S' in O.SNIPPET and "grep -qE '[0-9]+ shells?'" in O.SNIPPET and O.SNIPPET.rstrip().endswith('done')
+    r = subprocess.run(['bash', '-n'], input=O.SNIPPET, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_n35_razbor_skladyvaet_derevo_shella_v_okno():
+    _, okna = O.razbor(vyvod('18:05', okno('work', 'remlab-a1', _fon('')) + _sh(('cat', 10800, '0.0'))))
+    assert len(okna) == 1 and okna[0]['sh'][0].startswith('100|1|') and len(okna[0]['sh']) == 2 and okna[0]['tail'][0].startswith('● Жду')
+
+
+def test_n35_myortvyj_shell_v_podvale_delaet_fon_prostoem_s_prichinoj_a_zhivoj_ostaetsya_fonom():
+    mertv = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('cat', 10800, '0.0')))
+    s = O.sobrat('algor', mertv)[0]
+    assert s['vid'] == 'prostoj' and s['minuty'] == 25 and 'cat' in s['shell_mertv']
+    assert 'фоновый шелл мёртв' in O.podpis(s) and 'но он мёртв' in O.prichina(s)
+    zhiv = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('sleep 2580', 100, '0.0')))
+    s = O.sobrat('algor', zhiv)[0]
+    assert s['vid'] == 'fon' and s['shell_mertv'] == ''
+    mlad = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('cat', 60, '0.0')))      # шелл моложе порога — не мёртв
+    assert O.sobrat('algor', mlad)[0]['vid'] == 'fon'
+
+
+def test_n35_srok_v_khod_i_podval_s_monitorom_ne_perebivayutsya_myortvym_shellom():
+    s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a3', _fon(', до 18:30')) + _sh(('cat', 10800, '0.0'))))[0]
+    assert s['vid'] == 'fon' and s['shell_mertv'] == ''      # срок записан и не вышел — верим сроку
+    mon = _fon('')
+    mon[3] = '  ⏵⏵ auto mode on · 1 shell · 1 monitor · ↓ to manage'
+    s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a3', mon) + _sh(('cat', 10800, '0.0'))))[0]
+    assert s['vid'] == 'fon'      # монитор — настоящая работа, шелл не решает
+    s = O.sobrat('algor', vyvod('18:05', okno('work', 'remlab-a3', _fon(''))))[0]
+    assert s['vid'] == 'fon'      # дерева нет (модуль не сработал/шелл ушёл) — как раньше
+
+
+def test_n35_ps_pakardev_nuzhen_tolko_dlya_ssh(monkeypatch):
+    zv = []
+    mertv_cat = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('cat', 10800, '0.0')))
+    O.sobrat('algor', mertv_cat, lambda: zv.append(1))
+    assert zv == []      # без ssh ps pakardev не нужен
+    ssh = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('ssh pakar@192.168.0.44 sleep 5000', 10800, '0.0')))
+    O.sobrat('algor', ssh, lambda: zv.append(1) or None)
+    assert zv == [1]
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    st, osh = O.opros(lambda m, k, v: (0, mertv_cat), (), None)
+    assert [s['vid'] for s in st] == ['prostoj'] and osh == []      # опрос машины собирает дерево шелла и считает мёртвым
+
+
+def test_n35_opros_beryot_ps_pakardev_odin_raz_i_otlichaet_zhivuyu_ssh_komandu_ot_propavshej(monkeypatch):
+    monkeypatch.setattr(O, 'MASHINY', ('algor', 'common', 'pakardev'))
+    okna = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('ssh pakar@192.168.0.44 sleep 5000; echo marker-dolgoj-komandy', 10800, '0.0')), okno('work', 'remlab-a4', _fon('')) + _sh(('ssh pakar@192.168.0.44 sleep 5000; echo marker-dolgoj-komandy', 10800, '0.0')))
+    vyz = []
+
+    def zapusk(m, k, v):
+        vyz.append((m, v == O.SZ.SNIPPET_UDALENNYE))
+        if v == O.SZ.SNIPPET_UDALENNYE:
+            return 0, PS_PAKARDEV
+        return (0, okna) if m in ('algor', 'common') else (0, '@@@NOW 18:05\n')
+    global PS_PAKARDEV
+    PS_PAKARDEV = '  500 1 9000 0.0 S sleep 5000; echo marker-dolgoj-komandy\n'
+    st, _ = O.opros(zapusk, (), None)
+    assert [s['vid'] for s in st] == ['fon'] * 4 and sum(1 for x in vyz if x[1]) == 1      # ps pakardev снят один раз на все окна
+    vyz.clear()
+    PS_PAKARDEV = '  1 0 100 0.0 S init\n'
+    st, _ = O.opros(zapusk, (), None)
+    assert [s['vid'] for s in st] == ['prostoj'] * 4 and sum(1 for x in vyz if x[1]) == 1      # команды на pakardev нет — ssh мёртв
+
+
+def test_n35_ps_pakardev_ne_otvetil_ssh_ostaetsya_neizvestnym_a_ne_mertvym(monkeypatch):
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    okna = vyvod('18:05', okno('work', 'remlab-a3', _fon('')) + _sh(('ssh pakar@192.168.0.44 sleep 5000; echo marker-dolgoj-komandy', 10800, '0.0')))
+
+    def zapusk(m, k, v):
+        if v == O.SZ.SNIPPET_UDALENNYE:
+            return 255, '  1 0 100 0.0 S init\n'      # ssh к pakardev упал, но вывод похож на ps
+        return 0, okna
+    st, _ = O.opros(zapusk, (), None)
+    assert [s['vid'] for s in st] == ['fon']

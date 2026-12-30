@@ -41,6 +41,14 @@ tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_curr
   tmux capture-pane -p -e -t "$i" 2>/dev/null | grep -a '❯' | tail -1
 done
 '''
+try:
+    import shell_zhiv as SZ      # Z180-n35 (r14): живой или мёртвый шелл окна — по дереву процессов, без модели
+except ImportError:      # noqa: E722 — модуля нет рядом: обход работает как раньше, «фон» не проверяем
+    SZ = None
+else:
+    SNIPPET = SNIPPET[:-len('done\n')] + (
+        '  if tmux capture-pane -p -t "$i" 2>/dev/null | grep -v \'^[[:space:]]*$\' | tail -4 | grep -qE \'[0-9]+ shells?\'; then\n'
+        + SZ.SNIPPET_SHELL + '  fi\ndone\n')
 
 MESTO = re.compile(r'Disk quota exceeded|No space left on device|ENOSPC|EDQUOT')      # Z180-n32: окно видит «нет места» — причина простоя, а не лень рабочего
 DU_PORIG_MB = 800
@@ -112,7 +120,7 @@ def razbor(vyvod):
             seichas = ln[7:].strip()
         elif ln.startswith('@@@W|'):
             p = ln.split('|', 4)
-            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='', p='')
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='', p='', sh=[])
             okna.append(tek)
             rezhim = 'tail'
         elif ln.startswith('@@@DU'):
@@ -125,11 +133,15 @@ def razbor(vyvod):
             rezhim = 'v'
         elif ln.startswith('@@@P'):
             rezhim = 'p'
+        elif ln.startswith('@@@S'):
+            rezhim = 's'
         elif tek is not None:
             if rezhim == 'tail':
                 tek['tail'].append(ln)
             elif rezhim == 'p':
                 tek['p'] = ln
+            elif rezhim == 's':
+                tek['sh'].append(ln)
             elif ln.strip() and rezhim == 'z':
                 tek['z'] = ln.strip()
             elif ln.strip() and rezhim == 'v':
@@ -452,7 +464,7 @@ def ucheniki_iz_hod(tekst, ved):
     return {**ot_rabochih, **ot_vedushchih}
 
 
-def sobrat(mashina, vyvod):
+def sobrat(mashina, vyvod, udal=None):
     """Строки таблицы одной машины: dict(mashina, okno 'сессия:окно', vid, minuty, last, z, napravlenie)."""
     seichas, okna = razbor(vyvod)
     stroki = []
@@ -467,13 +479,23 @@ def sobrat(mashina, vyvod):
                 vid, mins = 'fon', None
             else:
                 mins = min(mins, -ost)      # срок прошёл — зависание, простой считаем от срока
+        shell_mertv = ''
+        podval = '\n'.join([x for x in o['tail'] if x.strip()][-3:])
+        if SZ and vid == 'fon' and ost is None and o.get('sh') and {m.group(1) for m in FON.finditer(podval)} == {'shell'}:      # срок в ХОД есть — верим сроку; только шеллы в подвале (монитор/агент — настоящая работа)
+            tx = '\n'.join(o['sh'])
+            try:
+                verd, prich = SZ.zhiv_ili_mertv(SZ.razbor_derevo(tx), udalennye=(udal() if udal and 'ssh' in tx else None))
+            except Exception:  # noqa: BLE001 — разбор не удался: «фон» как раньше
+                verd, prich = 'neizvestno', ''
+            if verd == 'mertv':
+                vid, mins, shell_mertv = 'prostoj', mins0, prich
         mz = BRIF.search(o['z'])
         z = mz.group(2) if mz else (o['zm'] if re.fullmatch(r'Z\d{2,3}', o.get('zm', '')) else '')
         mn = re.search(r'№(\d)', mz.group(1)) if mz else None      # «[рабочий a4 №7 от a5] Z228»: ведущий сам вписал своё направление в бриф — запасной путь, пока Z нет в реестре
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(razr_t=razreshenie(o['tail']) if vid == 'dialog' else None, vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(razr_t=razreshenie(o['tail']) if vid == 'dialog' else None, vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', shell_mertv=shell_mertv, mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -682,6 +704,8 @@ def prichina(s):
     """Почему окно стоит — для строки ведущему и директору."""
     if OTVET.search(s['last']):
         return f'ждёт ответа на вопрос — «{s["last"]}»'
+    if s.get('shell_mertv'):
+        return f'в подвале «shell», но он мёртв ({s["shell_mertv"]}); сдал, новой задачи нет — последняя строка: «{s["last"]}»'
     if s.get('fon_srok') is not None and s['fon_srok'] <= 0:
         return f'фоновая работа: срок вышел {-s["fon_srok"]} мин назад, прогон завис или не записал итог'
     return f'сдал, новой задачи нет — последняя строка: «{s["last"]}»'
@@ -823,6 +847,17 @@ def opros(zapusk_vyvod, du_nuzhno=(), du=None):
     """Все машины: zapusk_vyvod(машина, команда, вход) → (код, вывод). → (строки, [❗ про машины без ответа]).
     du_nuzhno — машины, где заодно мерить du /tmp/claude-<uid>; du — словарь, куда кладём {машина: (МБ, путь)} (Z180-n32)."""
     stroki, oshibki = [], []
+    ud_kesh = []
+
+    def udal():
+        """ps pakardev для ssh-шеллов окон — один раз за проход, только когда понадобился; нет ответа — None (такие ssh остаются «неизвестно»)."""
+        if not ud_kesh:
+            try:
+                rc_, out_ = zapusk_vyvod('pakardev', 'bash -s', SZ.SNIPPET_UDALENNYE)
+                ud_kesh.append(SZ.razbor_udalennye(out_) if rc_ == 0 and SZ else None)
+            except Exception:  # noqa: BLE001
+                ud_kesh.append(None)
+        return ud_kesh[0]
     for m in MASHINY:
         skript = SNIPPET.replace('\n', '\n' + DU_STROKA + '\n', 1) if m in du_nuzhno else SNIPPET
         rc, out = zapusk_vyvod(m, 'bash -s', skript)
@@ -833,7 +868,7 @@ def opros(zapusk_vyvod, du_nuzhno=(), du=None):
         if rc != 0 or '@@@NOW' not in out:
             oshibki.append(f'{m}: не опрошена (код {rc}) — окон этой машины в таблице НЕТ')
             continue
-        stroki += sobrat(m, out)
+        stroki += sobrat(m, out, udal)
     return stroki, oshibki
 
 
@@ -872,7 +907,7 @@ def zapisat_zhdet(d):
 
 
 def podpis(s):
-    vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин', 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
+    vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин' + (f' — фоновый шелл мёртв ({s["shell_mertv"]})' if s.get('shell_mertv') else ''), 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
            'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'sudo': 'ПОМЕХА: ждёт пароль sudo', 'szhatie': 'сжимает контекст (не простой)',
            'vvod': 'в строке ввода набран текст — не трогаю', 'hook': f'ЗАВИС ХУК ({s["minuty"]} мин «running … hook») — Esc окну и ❗ директору', 'fon': 'фоновая работа' + (f' до срока (осталось {s["fon_srok"]} мин)' if s.get('fon_srok') is not None else ' — срок не записан (записать срок и % в ХОД)'), 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
     return vid
