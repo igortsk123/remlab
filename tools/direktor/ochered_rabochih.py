@@ -342,6 +342,14 @@ def zapas(c):
     return out
 
 
+def okna_po_napr(c):
+    """Z180-ochered-s6: {напр: число рабочих окон} по последнему снимку обхода (snimki: rol='rabochij', окно не закрыто, направление известно). Снимков нет — {} (число окон неизвестно)."""
+    t = c.execute('SELECT MAX(t) FROM snimki').fetchone()[0]
+    if t is None:
+        return {}
+    return {int(r[0]): int(r[1]) for r in c.execute("SELECT napr, COUNT(*) FROM snimki WHERE t=? AND rol='rabochij' AND vid<>'zakryt' AND napr>0 GROUP BY napr", (t,))}
+
+
 def zapisat_snimki(c, stroki, teper=None, veduschie=()):
     """Снимок состояния окон от обхода (раз в обход): для мер часовой сводки. stroki — как у obhod_rabochie.sobrat; veduschie — множество «машина окно» ведущих."""
     t = int(teper if teper is not None else time.time())
@@ -533,6 +541,8 @@ def main(argv=None):
         elif kom == 'zastoyalis':
             for r in zastoyalis(c, minut=float(_arg(a, '--min', '60'))):
                 print(f'{r["z"]}\tнапр {r["napr"]}\t{r["ispolnitel"]}\tбез шага {r["minut"]} мин\t{r["shag"] or ""}' + (f'\tжду: {r["zhdet"]}' if r['zhdet'] else ''))
+        elif kom == 'okna':
+            print(json.dumps({str(n): k for n, k in okna_po_napr(c).items()}))
         elif kom == 'metriki-vse':
             print('\n'.join(metriki_stroki(c, chas=float(_arg(a, '--chas', '1')))))
         elif kom == 'metriki':

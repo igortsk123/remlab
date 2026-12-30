@@ -289,6 +289,9 @@ PREF_NE_GOTOV = 'пункт не готов: нет '
 STATE = os.path.expanduser('~/.local/state/remlab/napolnenie.json')      # состояние контроля (Z180-f3); в crontab router ничего не пишем
 PLANY_TSV = LOGS + '/napolnenie-plany.tsv'                               # планы ведущих сверх PLANY: «Z0<TAB>путь от remlab-logs<TAB>направление (можно пусто — из реестра)»
 PUSTO_VED_MIN, PUSTO_DIR_MIN, POVTOR_MIN, SUTKI = 10, 20, 30, 86400
+# Z180-ochered-s6: запас готовых шагов у ведущего. Готовых в очереди направления < числа его рабочих окон = дефицит: ≥10 мин — служебное поручение ведущему «разметь N шагов»
+# (одно на направление, обновляется при смене N или раз в 30 мин, не плодится), ≥15 мин — одна строка директору с причиной; план-поручение без шагов ≥30 мин — просрочка.
+DEF_VED_MIN, DEF_DIR_MIN, BEZ_SHAGOV_MIN, PO_BEZ_OKON = 10, 15, 30, 5      # PO_BEZ_OKON — прежний лимит --po 5, пока число окон неизвестно
 RE_GOTOV_TXT = re.compile(r'(?i)(?<![\w])готов\s+к\s+работе(?![\w])')
 RE_GOTOV_YACH = re.compile(r'(?i)(?<![\w])(?:готов|✓|✔|да)(?![\w])')
 RE_OTRICANIE = re.compile(r'(?i)(?<![\w])(?:не|нет|ещё|еще|пока|почти|будет)(?![\w])')
@@ -406,6 +409,10 @@ def plan_stroki(z0, put, napr, prinyat_reestr=False):
         tekst = open(p, encoding='utf-8').read()
     except OSError:
         return res, st
+    try:
+        st['vozrast_min'] = int((time.time() - os.path.getmtime(p)) // 60)      # сколько минут плану-поручению (для «без шагов ≥30 мин — просрочка»)
+    except OSError:
+        pass
     vorota = '' if (prinyat_reestr or RE_PRINYAT.search(tekst)) else VOROTA_PLAN
     utv = plan_utverzhden(tekst, prinyat_reestr)
     k = 0
@@ -494,6 +501,13 @@ def stroka(k, brief):
 STAROST_SUT = 3     # реестр zadachi.tsv давно не обновлялся: задача, чей бриф не менялся дольше этого, считается неподтверждённой
 
 
+def limit_napr(po, nap):
+    """Сколько пунктов можно положить направлению: число (--po N) или словарь {напр: дефицит запаса}; направления нет в словаре (окон не знаем) — прежние PO_BEZ_OKON."""
+    if not isinstance(po, dict):
+        return po
+    return po.get(int(nap), PO_BEZ_OKON) if str(nap).isdigit() else PO_BEZ_OKON
+
+
 def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset(), snyatye=frozenset(), prinyatye=frozenset()):
     """→ (polozhit [kand + 'tekst'], otsecheno [(z, источник, причина)]). Порядок причин: закрыта → взята окном (ХОД) → у окна на панели → закрыта в ХОД → направление → ворота плана → нет брифа → устарел бриф → требует владельца → длина → дубль → лимит."""
     pol, ots, schet = [], [], {}
@@ -540,8 +554,8 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
                     ots.append((z, ist, 'дубль, снята (snyata) — повторно не кладу'))
                 elif zhivye is not None and z in zhivye:
                     ots.append((z, ist, 'дубль: Z уже в очереди'))
-                elif schet.get(nap, 0) >= po:
-                    ots.append((z, ist, f'сверх лимита {po} на направление'))
+                elif schet.get(nap, 0) >= limit_napr(po, nap):
+                    ots.append((z, ist, f'сверх лимита {limit_napr(po, nap)} на направление' + (' (готовых в очереди уже не меньше числа окон)' if isinstance(po, dict) and not limit_napr(po, nap) else '')))
                 else:
                     schet[nap] = schet.get(nap, 0) + 1
                     pol.append(dict(k, napr=nap, tekst=t, brief=brief))
@@ -641,6 +655,95 @@ def gotovye_po_napr(stroki):
     return res
 
 
+def okna_napr(ssh_run=None):
+    """{напр: число рабочих окон} из снимков обхода (на router — база, с других машин — `ochered-rabochih okna`); None — не прочиталось (старый CLI без `okna`, нет связи): тогда лимит прежний."""
+    try:
+        if Q.dostupna():
+            return Q.okna_po_napr(Q.otkryt_chtenie())
+        rc, out = (ssh_run or ssh)(['okna'])
+        return {int(k): int(v) for k, v in json.loads(out).items()} if rc == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def defitsit(gotovo, okna):
+    """{напр: {'d': нехватка, 'okna', 'gotovo'}} — только где окон известно и готовых в очереди меньше, чем окон (запас меньше числа окон)."""
+    return {n: dict(d=o - gotovo.get(n, 0), okna=o, gotovo=gotovo.get(n, 0)) for n, o in sorted((okna or {}).items()) if o > 0 and gotovo.get(n, 0) < o}
+
+
+def limity_po_defitsitu(gotovo, okna):
+    """{напр: сколько класть} вместо фиксированных 5: окна − готовые (≥0) для каждого направления, где окна известны."""
+    return {n: max(0, o - gotovo.get(n, 0)) for n, o in sorted((okna or {}).items()) if o > 0}
+
+
+def prichiny_defitsita(defz, ne_legli, plany_itog):
+    """{напр: причина дефицита одной строкой}: готовые пункты не легли / в планах нет помеченных «готов» / планы исчерпаны / планов с шагами нет / всё помеченное уже в очереди или ждёт зависимостей."""
+    res = {}
+    for n in (defz or {}):
+        if (ne_legli or {}).get(n):
+            res[n] = 'готовые пункты не легли в очередь: ' + ', '.join(ne_legli[n][:4])
+            continue
+        pl = {z0: d for z0, d in (plany_itog or {}).items() if str(d.get('napr', '')) == str(n)}
+        if not pl or not any(d.get('vsego') for d in pl.values()):
+            res[n] = 'у направления нет плана с таблицей шагов'
+        elif any(d.get('nepomecheno') and not d.get('pomecheno') for d in pl.values()):
+            res[n] = 'в плане нет пунктов с отметкой «готов»: ' + ', '.join(z0 for z0, d in sorted(pl.items()) if d.get('nepomecheno') and not d.get('pomecheno'))
+        elif all(d.get('ischerpan') for d in pl.values()):
+            res[n] = 'планы исчерпаны: все шаги уже в очереди или закрыты'
+        else:
+            res[n] = 'все помеченные «готов» шаги уже в очереди или ждут зависимостей'
+    return res
+
+
+def dostavit(dei, ved=None, zapusk=None, komanda=None, hod_put=None, suho=False):
+    """Доставка тревог контроля (Z180-ochered-s6): 'vedushchij' — строкой в окно ведущего направления (tmux, как пинок обхода; удачно = код 0 «ввод принят»), 'direktor' — строкой в ХОД,
+    'info' — никуда. Каждая доставка оставляет след в ХОД (кому, текст, итог). suho — только «доставил бы». → [(тревога, итог)]. ved — {напр: (машина, окно)}; zapusk(машина, команда, вход) → код."""
+    rows, zapisi_hod = [], []
+    if not any(d['kuda'] in ('vedushchij', 'direktor') for d in dei):
+        return [(d, 'не требует доставки') for d in dei]
+    if ved is None or zapusk is None or komanda is None:
+        _tut = os.path.dirname(os.path.abspath(__file__))
+        sys.path[:0] = [p for p in (_tut, _tut + '/napravleniya') if p not in sys.path]
+        import obhod_rabochie as O  # noqa: E402
+        import napr as NAPR  # noqa: E402
+        ved = O.vedushchie() if ved is None else ved
+        zapusk = zapusk or (lambda m, k, v: NAPR.zapusk(m, k, v, taimaut=60)[0])
+        komanda = komanda or (lambda okno, t: O.komanda_pinka(okno, t, zanyato_ok=True))
+        kody = O.ITOG_KOD
+    else:
+        kody = {}
+    kogda = london_seychas().strftime('%a %d.%m %H:%M')
+    for d in dei:
+        if d['kuda'] == 'info':
+            rows.append((d, 'не требует доставки'))
+            continue
+        if d['kuda'] == 'direktor':
+            zapisi_hod.append(f'{kogda} ХОД napolnit-kron → директору, напр {d["napr"] or "—"}: {d["tekst"]}')
+            rows.append((d, 'строка в ХОД' + (' (сухо — не писал)' if suho else '')))
+            continue
+        adr = (ved or {}).get(str(d['napr']))
+        if not adr:
+            zapisi_hod.append(f'{kogda} ХОД napolnit-kron → директору: ❗ тревога ведущему направления {d["napr"] or "—"} не доставлена — ведущий не определён (sessii.tsv): {d["tekst"]}')
+            rows.append((d, 'не доставлена: ведущий не определён → строка директору'))
+            continue
+        tekst = f'[napolnit-kron → ведущему №{d["napr"]}] {d["tekst"]}'
+        if suho:
+            rows.append((d, f'доставил бы {adr[0]} {adr[1]}'))
+            continue
+        rc = zapusk(adr[0], komanda(adr[1], tekst), '')
+        itog = 'доставлена (ввод принят окном)' if rc == 0 else f'НЕ доставлена: {kody.get(rc, f"код {rc}")}'
+        rows.append((d, f'{itog} · {adr[0]} {adr[1]}'))
+        zapisi_hod.append(f'{kogda} ХОД napolnit-kron → ведущему №{d["napr"]} ({adr[0]} {adr[1]}): {d["tekst"]} · {itog}'
+                          + ('' if rc == 0 else ' · ❗ директору: тревога до ведущего не дошла'))
+    if zapisi_hod and not suho:
+        try:
+            with open(hod_put or HOD, 'a', encoding='utf-8') as f:
+                f.write('\n'.join(zapisi_hod) + '\n')
+        except OSError as e:
+            rows.append(({'kuda': 'hod', 'napr': '', 'tekst': ''}, f'❗ ХОД не записан: {e}'))
+    return rows
+
+
 def chitat_sostoyanie(put=None):
     try:
         with open(put or STATE, encoding='utf-8') as f:
@@ -679,12 +782,14 @@ def plany_itogi(stat, kand, zhiv):
     return res
 
 
-def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False):
+def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False, defitsit_=None, prichiny_=None):
     """Контроль наполнения (Z180-f3, TG 1088). Кодом, без модели. → [{'kuda': 'vedushchij'|'direktor'|'info', 'napr', 'kl', 'tekst'}]; `sost` — словарь состояния (napolnenie.json).
     ne_legli — {напр: [Z]} готовые пункты, которые прошли все ворота, но в очередь не легли; v_ocheredi — {напр: готовых в очереди}; svobodnye — {напр: свободных окон} (None — неизвестно = свободны).
     Очередь направления пуста + есть невзятые готовые пункты + есть свободное окно: ≥10 мин — ведущему, ≥20 мин — директору (не чаще раза в 30 мин). Условие пропало — счёт сбрасывается.
     «пункт не готов: нет …» — ведущему раз в сутки на пункт и набор полей. План исчерпан (все шаги в очереди/закрыты, не помеченных нет) — одна строка «план исчерпан» раз в сутки, БЕЗ тревоги.
-    Не помечено ни одного готового, очередь направления пуста — ведущему «пункты плана не помечены готовыми» раз в сутки. suho — состояние не меняем."""
+    Не помечено ни одного готового, очередь направления пуста — ведущему «пункты плана не помечены готовыми» раз в сутки. suho — состояние не меняем.
+    Z180-ochered-s6: defitsit_ — {напр: {'d','okna','gotovo'}} (готовых меньше числа окон), prichiny_ — {напр: причина}. Дефицит ≥10 мин — ведущему служебное «разметь N независимых шагов» (одно на направление: повтор только при смене N или раз в 30 мин),
+    ≥15 мин — одна строка директору с причиной (раз в 30 мин). Условие пропало — счёт и «служебная» сбрасываются. План без шагов ≥30 мин (plany_itog[z0]['vsego']==0, 'vozrast_min') — просрочка: ведущему и директору, раз в 4 ч."""
     s = sost if not suho else json.loads(json.dumps(sost))
     out = []
 
@@ -708,6 +813,28 @@ def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), pl
                 out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'ved:{n}', 'tekst': f'очередь направления {n} пуста {vozr} мин, готовые пункты не легли: {spis} — проверь отметку «готов» и поля пункта'})
         else:
             s.pop(kp, None)
+    for n in Q.NAPR:
+        dd, kd, kz = (defitsit_ or {}).get(n), f'defz:{n}', f'zapas:{n}'
+        if not dd:
+            s.pop(kd, None)
+            s.pop(kz, None)
+            continue
+        vozr = int((teper - float(s.setdefault(kd, teper))) // 60)
+        opis = f'готовых шагов в очереди {dd["gotovo"]} при {dd["okna"]} окнах'
+        if vozr >= DEF_VED_MIN:
+            prev = s.get(kz) if isinstance(s.get(kz), dict) else {}
+            if prev.get('d') != dd['d'] or teper - float(prev.get('t', 0)) >= POVTOR_MIN * 60:
+                s[kz] = {'d': dd['d'], 't': teper}
+                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': kz, 'tekst': f'служебное: разметь {dd["d"]} независимых шагов плана «готов» — {opis}, дефицит {vozr} мин; окна без готовой задачи простаивают'})
+        if vozr >= DEF_DIR_MIN and raz(f'defdir:{n}', POVTOR_MIN * 60):
+            out.append({'kuda': 'direktor', 'napr': n, 'kl': f'defdir:{n}', 'tekst': f'❗ запас готовых шагов направления {n}: {opis}, дефицит {vozr} мин; причина: {(prichiny_ or {}).get(n) or "не определена"}'})
+    for z0, d in sorted((plany_itog or {}).items()):
+        n = int(d['napr']) if str(d.get('napr', '')).isdigit() else 0
+        if d.get('vsego') == 0 and (d.get('vozrast_min') or 0) >= BEZ_SHAGOV_MIN and raz(f'bs:{z0}', 4 * 3600):
+            t = f'поручение {z0} без шагов уже {d["vozrast_min"]} мин — просрочка: впиши в план таблицу шагов «| № | Шаг | Проверка | … |», проверка — napolnit_ochered.py --proverit <план>'
+            if n:
+                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'bs:{z0}', 'tekst': t})
+            out.append({'kuda': 'direktor', 'napr': n, 'kl': f'bsd:{z0}', 'tekst': f'❗ {t}'})
     for z, n, netu in ne_gotovy_ or ():
         if raz(f'ng:{z}:{netu}', SUTKI):
             out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'ng:{z}', 'tekst': f'{z}: {PREF_NE_GOTOV}{netu} — пункт помечен «готов», в очередь не кладу'})
@@ -757,7 +884,7 @@ def tablica(pol, ots, bez_z=()):
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if '-h' in a or '--help' in a:
-        print('napolnit_ochered [--napr N] [--po N] [--kto c7] [--zapisat] [--json]  (по умолчанию — СУХО: печатает, что положил бы)\n'
+        print('napolnit_ochered [--napr N] [--po N] [--kto c7] [--zapisat] [--kontrol] [--dostavit] [--json]  (по умолчанию — СУХО: печатает, что положил бы; --po не задан — лимит по дефициту запаса «окна − готовые»; --dostavit — тревоги контроля ведущему в окно и директору в ХОД)\n'
               'napolnit_ochered --proverit <план.md>  — проверка плана до сдачи: по шагам, чего не хватает для «Готов: да»; ничего не читает из очереди и не пишет (код 0 годен, 1 нет, 2 план не прочитан)')
         return 0
     if '--proverit' in a:                              # только план: ни очереди, ни ХОД, ни ssh
@@ -771,7 +898,8 @@ def main(argv=None):
     napr = Q._arg(a, '--napr')
     kto = Q._arg(a, '--kto', 'c7')
     try:
-        po = int(Q._arg(a, '--po', '5'))
+        po_arg = Q._arg(a, '--po')
+        po = int(po_arg) if po_arg is not None else None      # не задан — по дефициту запаса (число окон − готовые); окон не знаем — прежние PO_BEZ_OKON
         if napr is not None and int(napr) not in Q.NAPR:
             raise ValueError
     except ValueError:
@@ -790,6 +918,9 @@ def main(argv=None):
     if zhiv is not None and snyat is None:
         zhiv = None                                   # снятые не прочитались — дубли проверены не полностью: как «очередь недоступна»
     stroki = stroki_ocheredi()
+    okna = okna_napr() if stroki is not None else None
+    if po is None:
+        po = limity_po_defitsitu(gotovye_po_napr(stroki), okna) if okna else PO_BEZ_OKON
     pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset(), prinyatye=prinyatye_z(stroki) | frozenset(k['z'] for k in kand if k.get('zakryta')))
     kontrol_nuzhen = '--kontrol' in a or '--zapisat' in a
     if '--json' in a:
@@ -799,6 +930,8 @@ def main(argv=None):
             print('❗ очередь недоступна — дубли НЕ проверены')
         if dyra:
             print(f'❗ панели окон не учтены ({dyra}) — «кто сейчас ведёт» только по ХОД за 6 ч')
+        if isinstance(po, dict):
+            print('ЛИМИТ по дефициту запаса (окон − готовых): ' + ', '.join(f'напр {n}: до {k}' for n, k in sorted(po.items())) + f'; без данных о окнах — до {PO_BEZ_OKON}')
         print(tablica(pol, ots, bez_z))
     ok, bad, rc = [], [], 0
     if '--zapisat' in a:
@@ -830,7 +963,9 @@ def main(argv=None):
                 return 2
         sost = chitat_sostoyanie()
         suho = '--suho' in a
-        dei = kontrol(sost, time.time(), ne_legli, gotovo, svob, ne_gotovy(kand, nr), plany_itogi(stat, kand, zhiv), suho=suho)
+        pit = plany_itogi(stat, kand, zhiv)
+        defz = defitsit(gotovo, okna)
+        dei = kontrol(sost, time.time(), ne_legli, gotovo, svob, ne_gotovy(kand, nr), pit, suho=suho, defitsit_=defz, prichiny_=prichiny_defitsita(defz, ne_legli, pit))
         if not suho:
             try:
                 pisat_sostoyanie(sost)
@@ -840,6 +975,9 @@ def main(argv=None):
             print(f'КОНТРОЛЬ → {d["kuda"]} · напр {d["napr"] or "—"} · {d["tekst"]}')
         if not dei:
             print('КОНТРОЛЬ: тревог нет')
+        if '--dostavit' in a:
+            for d, itog in dostavit(dei, suho=suho):
+                print(f'ДОСТАВКА → {d["kuda"]} · напр {d["napr"] or "—"} · {itog}')
     return rc
 
 

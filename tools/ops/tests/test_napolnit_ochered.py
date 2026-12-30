@@ -527,3 +527,196 @@ def test_proverit_sovpadaet_s_plan_stroki(vremennoe, capsys):
     N.main(['--proverit', p])
     vyvod = capsys.readouterr().out.splitlines()
     assert [('не хватает' in x) for x in vyvod if x.startswith('шаг ')] == [False, False, True]
+
+
+# ───────────── Z180-ochered-s6: запас готовых шагов у ведущего ─────────────
+T0 = 1_000_000.0
+
+
+def snimok(mashina, okno, napr, vid='prostoj'):
+    return {'mashina': mashina, 'okno': okno, 'napravlenie': str(napr), 'vid': vid, 'minuty': 7}
+
+
+def test_okna_po_napr_poslednij_snimok_tolko_rabochie_bez_zakrytyh(vremennoe):
+    c = Q.otkryt()
+    assert Q.okna_po_napr(c) == {}                                      # снимков нет — окон не знаем
+    Q.zapisat_snimki(c, [snimok('common', 'work:remlab-a1', 3)], teper=T0 - 600)                      # старый снимок не считается
+    Q.zapisat_snimki(c, [snimok('common', 'work:remlab-a1', 3), snimok('common', 'work:remlab-a2', 3, 'zanyat'), snimok('algor', 'work:remlab-a3', 3, 'zakryt'),
+                         snimok('router', 'рабочие:r5', 5), snimok('common', 'work:remlab-c2', 3), snimok('common', 'work:remlab-a9', 0)],
+                     teper=T0, veduschie={'common work:remlab-c2'})
+    assert Q.okna_po_napr(c) == {3: 2, 5: 1}                           # 3: a1+a2 (a3 закрыто, c2 — ведущий); 5: r5; без направления — нет
+
+
+def test_defitsit_i_limity_po_okna_minus_gotovye():
+    gotovo = {1: 0, 2: 3, 3: 1, 4: 5}
+    okna = {1: 0, 2: 3, 3: 4, 4: 2, 6: 2}
+    assert N.defitsit(gotovo, okna) == {3: dict(d=3, okna=4, gotovo=1), 6: dict(d=2, okna=2, gotovo=0)}        # у 1 окон нет, у 2 запас = окнам, у 4 больше окон
+    assert N.limity_po_defitsitu(gotovo, okna) == {2: 0, 3: 3, 4: 0, 6: 2}
+    assert N.defitsit(gotovo, None) == {} and N.limity_po_defitsitu(gotovo, {}) == {}
+
+
+def test_otobrat_limit_po_defitsitu_vmesto_pyati(vremennoe):
+    b = brief(vremennoe)
+    ks = [kand(f'Z91{i}', napr='3', brief_raw=b) for i in range(4)] + [kand('Z920', napr='4', brief_raw=b), kand('Z921', napr='6', brief_raw=b), kand('Z922', napr='6', brief_raw=b)]
+    pol, ots = N.otobrat(ks, po={3: 2, 4: 0})                           # 3 — дефицит 2; 4 — запас полон; 6 — окон не знаем: прежние 5
+    assert [x['z'] for x in pol] == ['Z910', 'Z911', 'Z921', 'Z922']
+    pr = prichiny(ots)
+    assert 'сверх лимита 2' in pr['Z912'] and 'не меньше числа окон' in pr['Z920']
+    assert [x['z'] for x in N.otobrat(ks, po=1)[0]] == ['Z910', 'Z920', 'Z921']        # число — как раньше
+
+
+def test_kontrol_defitsit_10_min_vedushchemu_odin_raz_i_obnovlyaetsya():
+    s = {}
+    dd = {3: dict(d=2, okna=4, gotovo=2)}
+    prich = {3: 'в плане нет пунктов с отметкой «готов»: Z152'}
+    assert N.kontrol(s, T0, {}, {3: 2}, defitsit_=dd, prichiny_=prich) == []                      # счёт пошёл
+    assert N.kontrol(s, T0 + 9 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich) == []
+    a = N.kontrol(s, T0 + 10 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich)
+    assert [(x['kuda'], x['napr']) for x in a] == [('vedushchij', 3)] and 'разметь 2 независимых шагов' in a[0]['tekst'] and 'при 4 окнах' in a[0]['tekst']
+    assert N.kontrol(s, T0 + 12 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich) == []            # повтор в те же 30 мин — не плодим
+    b = N.kontrol(s, T0 + 13 * 60, {}, {3: 1}, defitsit_={3: dict(d=3, okna=4, gotovo=1)}, prichiny_=prich)
+    assert [x['kuda'] for x in b] == ['vedushchij'] and 'разметь 3' in b[0]['tekst']             # смена N — то же поручение, обновлённое
+
+
+def test_kontrol_defitsit_to_zhe_chislo_povtor_cherez_30_min():
+    s = {}
+    dd = {3: dict(d=2, okna=4, gotovo=2)}
+    N.kontrol(s, T0, {}, {3: 2}, defitsit_=dd)
+    assert len(N.kontrol(s, T0 + 10 * 60, {}, {3: 2}, defitsit_=dd)) == 1
+    assert all(x['kuda'] != 'vedushchij' for x in N.kontrol(s, T0 + 39 * 60, {}, {3: 2}, defitsit_=dd))
+    assert [x['kuda'] for x in N.kontrol(s, T0 + 40 * 60, {}, {3: 2}, defitsit_=dd) if x['kuda'] == 'vedushchij'] == ['vedushchij']      # тем же числом — напоминание через 30 мин, одно
+
+
+def test_kontrol_defitsit_15_min_odna_stroka_direktoru_s_prichinoj():
+    s = {}
+    dd = {3: dict(d=2, okna=4, gotovo=2)}
+    prich = {3: 'планы исчерпаны: все шаги уже в очереди или закрыты'}
+    N.kontrol(s, T0, {}, {3: 2}, defitsit_=dd, prichiny_=prich)
+    N.kontrol(s, T0 + 10 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich)
+    a = N.kontrol(s, T0 + 15 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich)
+    assert [x['kuda'] for x in a] == ['direktor'] and 'причина: планы исчерпаны' in a[0]['tekst'] and 'дефицит 15 мин' in a[0]['tekst']
+    assert all(x['kuda'] != 'direktor' for x in N.kontrol(s, T0 + 25 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich))
+    c = N.kontrol(s, T0 + 46 * 60, {}, {3: 2}, defitsit_=dd, prichiny_=prich)
+    assert sum(x['kuda'] == 'direktor' for x in c) == 1                                          # раз в 30 мин, не чаще
+
+
+def test_kontrol_defitsit_propal_schet_sbrasyvaetsya():
+    s = {}
+    dd = {3: dict(d=2, okna=4, gotovo=2)}
+    N.kontrol(s, T0, {}, {3: 2}, defitsit_=dd)
+    N.kontrol(s, T0 + 10 * 60, {}, {3: 2}, defitsit_=dd)
+    assert 'defz:3' in s and 'zapas:3' in s
+    assert N.kontrol(s, T0 + 11 * 60, {}, {3: 4}, defitsit_={}) == [] and 'defz:3' not in s and 'zapas:3' not in s
+    N.kontrol(s, T0 + 12 * 60, {}, {3: 2}, defitsit_=dd)
+    assert N.kontrol(s, T0 + 13 * 60, {}, {3: 2}, defitsit_=dd) == []                           # снова с нуля: 10 мин не прошло
+
+
+def test_kontrol_suho_ne_menyaet_sostoyanie():
+    s = {}
+    N.kontrol(s, T0, {}, {3: 2}, defitsit_={3: dict(d=2, okna=4, gotovo=2)}, suho=True)
+    assert s == {}
+
+
+def test_kontrol_poruchenie_bez_shagov_30_min_prosrochka():
+    s = {}
+    pit = {'Z9': {'napr': '3', 'vsego': 0, 'pomecheno': 0, 'nepomecheno': 0, 'vozrast_min': 29}, 'Z8': {'napr': '3', 'vsego': 2, 'pomecheno': 2, 'nepomecheno': 0, 'vozrast_min': 500}}
+    assert N.kontrol(s, T0, {}, {3: 5}, plany_itog=pit) == []
+    pit['Z9']['vozrast_min'] = 30
+    a = N.kontrol(s, T0 + 60, {}, {3: 5}, plany_itog=pit)
+    assert sorted(x['kuda'] for x in a) == ['direktor', 'vedushchij'] and all('Z9 без шагов уже 30 мин' in x['tekst'] for x in a) and 'Z8' not in str(a)
+    assert N.kontrol(s, T0 + 600, {}, {3: 5}, plany_itog=pit) == []                              # не плодим
+
+
+def test_prichiny_defitsita():
+    pit = {'Z1': {'napr': '3', 'vsego': 2, 'pomecheno': 0, 'nepomecheno': 2, 'ischerpan': False}, 'Z2': {'napr': '4', 'vsego': 3, 'pomecheno': 3, 'nepomecheno': 0, 'ischerpan': True},
+           'Z3': {'napr': '5', 'vsego': 3, 'pomecheno': 3, 'nepomecheno': 0, 'ischerpan': False}}
+    defz = {n: dict(d=1, okna=2, gotovo=1) for n in (1, 3, 4, 5, 6)}
+    p = N.prichiny_defitsita(defz, {1: ['Z101', 'Z102']}, pit)
+    assert 'не легли в очередь: Z101, Z102' in p[1] and 'нет пунктов с отметкой «готов»: Z1' in p[3] and 'планы исчерпаны' in p[4] and 'ждут зависимостей' in p[5] and 'нет плана с таблицей шагов' in p[6]
+
+
+def test_plan_stroki_vozrast_min(vremennoe):
+    papka = vremennoe / 'logs' / 'T-1-z777'
+    papka.mkdir()
+    pl = papka / 'plan.md'
+    pl.write_text('статус: active\n\n| № | Шаг | Проверка |\n|---|---|---|\n', encoding='utf-8')
+    os.utime(pl, (time.time() - 45 * 60, time.time() - 45 * 60))
+    ks, st = N.plan_stroki('Z777', 'T-1-z777/plan.md', '3')
+    assert ks == [] and st['vsego'] == 0 and 44 <= st['vozrast_min'] <= 46
+
+
+def vedushchij(zapusk_rc=0):
+    zvali = []
+
+    def zapusk(m, k, v):
+        zvali.append((m, k))
+        return zapusk_rc
+    return zvali, zapusk
+
+
+def test_dostavit_vedushchemu_dohodit_i_ostavlyaet_sled_v_hod(vremennoe):
+    zvali, zapusk = vedushchij(0)
+    hod = vremennoe / 'hod-d.txt'
+    dei = [{'kuda': 'vedushchij', 'napr': 3, 'kl': 'zapas:3', 'tekst': 'служебное: разметь 2 независимых шагов'}, {'kuda': 'info', 'napr': 3, 'kl': 'isch:Z1', 'tekst': 'план Z1 исчерпан'}]
+    r = N.dostavit(dei, ved={'3': ('common', 'common:remlab-c2')}, zapusk=zapusk, komanda=lambda okno, t: f'{okno}|{t}', hod_put=str(hod))
+    assert [x[1].split(' · ')[0] for x in r] == ['доставлена (ввод принят окном)', 'не требует доставки']
+    assert zvali == [('common', 'common:remlab-c2|[napolnit-kron → ведущему №3] служебное: разметь 2 независимых шагов')]
+    s = hod.read_text(encoding='utf-8')
+    assert 'ХОД napolnit-kron → ведущему №3 (common common:remlab-c2): служебное: разметь 2' in s and s.endswith('доставлена (ввод принят окном)\n') and 'директору' not in s
+
+
+def test_dostavit_ne_dohodit_strochka_direktoru(vremennoe):
+    zvali, zapusk = vedushchij(5)
+    hod = vremennoe / 'hod-d.txt'
+    r = N.dostavit([{'kuda': 'vedushchij', 'napr': 3, 'kl': 'k', 'tekst': 'тревога'}], ved={'3': ('common', 'w')}, zapusk=zapusk, komanda=lambda o, t: t, hod_put=str(hod))
+    assert r[0][1].startswith('НЕ доставлена: код 5') and 'тревога до ведущего не дошла' in hod.read_text(encoding='utf-8')
+
+
+def test_dostavit_vedushchij_ne_opredelen_i_direktoru_v_hod(vremennoe):
+    zvali, zapusk = vedushchij(0)
+    hod = vremennoe / 'hod-d.txt'
+    dei = [{'kuda': 'vedushchij', 'napr': 6, 'kl': 'k', 'tekst': 'А'}, {'kuda': 'direktor', 'napr': 3, 'kl': 'k2', 'tekst': '❗ Б'}]
+    r = N.dostavit(dei, ved={'3': ('common', 'w')}, zapusk=zapusk, komanda=lambda o, t: t, hod_put=str(hod))
+    assert zvali == [] and 'ведущий не определён' in r[0][1] and r[1][1].startswith('строка в ХОД')
+    s = hod.read_text(encoding='utf-8')
+    assert 'ведущий не определён (sessii.tsv): А' in s and 'ХОД napolnit-kron → директору, напр 3: ❗ Б' in s
+
+
+def test_dostavit_suho_ne_zovet_i_ne_pishet(vremennoe):
+    zvali, zapusk = vedushchij(0)
+    hod = vremennoe / 'hod-d.txt'
+    r = N.dostavit([{'kuda': 'vedushchij', 'napr': 3, 'kl': 'k', 'tekst': 'А'}, {'kuda': 'direktor', 'napr': 3, 'kl': 'k2', 'tekst': 'Б'}], ved={'3': ('common', 'w')}, zapusk=zapusk, komanda=lambda o, t: t, hod_put=str(hod), suho=True)
+    assert zvali == [] and not hod.exists() and r[0][1].startswith('доставил бы')
+
+
+def test_main_dostavit_defitsit_do_okna_vedushchego(vremennoe, monkeypatch, capsys):
+    """Сквозной: окон 8, готовых 1 → лимит 7, легло 5 → дефицит 2; он уже 12 мин в состоянии → ведущему №3 «разметь 2» уходит в окно и ложится в ХОД; повтор не плодит."""
+    b = brief(vremennoe)
+    podmena(monkeypatch, vremennoe, [kand(f'Z93{i}', napr='3', brief_raw=b) for i in range(5)])
+    Q.dobavit(Q.otkryt(), 'Z990', 3, kto='x', prioritet=3, srok='', tekst='Z990 · готовая · бриф: x')
+    monkeypatch.setattr(N, 'okna_napr', lambda ssh_run=None: {3: 8})
+    zvali, zapusk = vedushchij(0)
+    import types
+    monkeypatch.setitem(sys.modules, 'obhod_rabochie', types.SimpleNamespace(vedushchie=lambda: {'3': ('common', 'common:remlab-c2')}, komanda_pinka=lambda o, t, zanyato_ok=False: f'{o}|{t}', ITOG_KOD={}))
+    monkeypatch.setitem(sys.modules, 'napr', types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=60: (zapusk(m, k, v), '', '')))
+    os.makedirs(os.path.dirname(N.STATE), exist_ok=True)
+    import json as _j
+    open(N.STATE, 'w', encoding='utf-8').write(_j.dumps({'defz:3': time.time() - 12 * 60}))
+    assert N.main(['--zapisat', '--kontrol', '--dostavit']) == 0
+    out = capsys.readouterr().out
+    assert 'ЛИМИТ по дефициту запаса (окон − готовых): напр 3: до 7' in out and 'ЗАПИСАНО: 5' in out                  # 8 окон − 1 готовая = до 7; кандидатов 5 — все легли, готовых 6 < 8 окон
+    assert 'ДОСТАВКА → vedushchij · напр 3 · доставлена' in out and len(zvali) == 1
+    assert 'разметь 2 независимых шагов' in zvali[0][1] and 'готовых шагов в очереди 6 при 8 окнах' in zvali[0][1]
+    assert 'ХОД napolnit-kron → ведущему №3' in (vremennoe / 'hod.txt').read_text(encoding='utf-8')
+    capsys.readouterr()
+    assert N.main(['--kontrol', '--dostavit']) == 0
+    assert 'ДОСТАВКА → vedushchij' not in capsys.readouterr().out and len(zvali) == 1                # повтор не плодит
+
+
+def test_main_okna_neizvestny_ostaetsya_po_pyat(vremennoe, monkeypatch, capsys):
+    b = brief(vremennoe)
+    podmena(monkeypatch, vremennoe, [kand(f'Z94{i}', napr='3', brief_raw=b) for i in range(7)])
+    monkeypatch.setattr(N, 'okna_napr', lambda ssh_run=None: None)
+    assert N.main([]) == 0
+    out = capsys.readouterr().out
+    assert 'ПОЛОЖИЛ БЫ: 5' in out and 'ЛИМИТ по дефициту' not in out
