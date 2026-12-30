@@ -29,9 +29,13 @@ def okno_s(n_okna, n='3', mins=12, mashina='algor', vid='prostoj'):
     return dict(mashina=mashina, okno=f'work:remlab-a{n_okna}', vid=vid, minuty=mins, last='', z='Z177', napravlenie=n, vedN=n)
 
 
-def zadachi(c, napr, *zs, prioritet=5):
+def zadachi(c, napr, *zs, prioritet=5, gotova_t=None):
+    """Готовые задачи; время «стали готовы» — T0 − 2 ч (чтобы возраст работы не ограничивал ожидание), если не задано иначе."""
     for z in zs:
         Q.dobavit(c, z, napr, kto='c2', prioritet=prioritet, tekst=f'задача {z}')
+        t = int(T0 - 7200 if gotova_t is None else gotova_t)
+        c.execute('UPDATE zadachi SET sozd_t=? WHERE z=?', (t, z))
+        c.execute('UPDATE sobytiya SET t=? WHERE z=?', (t, z))
 
 
 class Hod:
@@ -102,15 +106,16 @@ def test_zamer_dobavlyaet_minuty_ne_bolshe_potolka_i_raznesyon_po_klassam(mir):
 def test_zhdyot_do_schitaetsya_ot_pervogo_zamera_i_sbrasyvaetsya_kogda_okno_zanyato(mir):
     c = Q.otkryt()
     zadachi(c, 3, 'Z500', 'Z501')
-    okna = klass(c, [okno_s(1)])
+    okna = klass(c, [okno_s(1, mins=2)])
     sp = SP.novoe(T0)
     SP.zamer(sp, okna, T0)
-    SP.zamer(sp, okna, T0 + 360)
-    assert sp['mx']['3'] == 6.0
+    assert sp['mx']['3'] == 2.0      # окно свободно 2 мин, работа лежит давно — ждёт 2 мин уже в первом замере
+    SP.zamer(sp, klass(c, [okno_s(1, mins=8)]), T0 + 360)
+    assert sp['mx']['3'] == 8.0
     SP.zamer(sp, [], T0 + 420)      # окно занято — отсчёт ожидания заново
     assert sp['ozhid'] == {}
-    SP.zamer(sp, okna, T0 + 480)
-    assert sp['mx']['3'] == 6.0 and sp['ozhid'] == {'algor work:remlab-a1': T0 + 480}
+    SP.zamer(sp, klass(c, [okno_s(1, mins=1)]), T0 + 480)
+    assert sp['mx']['3'] == 8.0 and sp['ozhid'] == {'algor work:remlab-a1': T0 + 480 - 60}
 
 
 def test_stroka_hod_polya_i_cel_5_minut(mir):
@@ -118,16 +123,15 @@ def test_stroka_hod_polya_i_cel_5_minut(mir):
     zadachi(c, 3, 'Z500', 'Z501')
     zadachi(c, 3, 'Z900', prioritet=1)
     sp = SP.novoe(T0)
-    okna = klass(c, [okno_s(1)])
-    SP.zamer(sp, okna, T0)
-    SP.zamer(sp, okna, T0 + 240)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=1)]), T0)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=4)]), T0 + 240)
     tab = R.potrebnost([dict(r) for r in Q.spisok(c)], KONF)
     st = SP.stroka_hod(sp, tab, KONF)
     assert st.startswith('ПРОСТОИ по направлениям за 4 мин (замеров: 2')
-    assert '№3 минимум 2 · работают 0 · приоритетных 1 · добавка +1 из 3 · простой 4 мин (устранимый 4, ждал до 4)' in st
+    assert '№3 минимум 2 · работают 0 · приоритетных 1 · добавка +1 из 3 · простой 4 мин (устранимый 4, ждал до 5)' in st
     assert '№1 минимум 2 · работают 0 · приоритетных 0 · добавка +0 из 0 · простой 0 мин (устранимый 0) · очередь пуста' in st
     assert 'цель ≤5 мин достигнута' in st and 'без направления 0 мин' in st
-    SP.zamer(sp, okna, T0 + 400)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=9)]), T0 + 400)
     assert '❗ цель ≤5 мин НЕ достигнута' in SP.stroka_hod(sp, tab, KONF)
 
 
@@ -218,6 +222,36 @@ def test_obhoda_obertka_slovlyvaet_sboi_i_rabotaet_na_vremennoj_baze(mir, monkey
     assert O.svodka_obhoda([], VED7, {}, '', Hod(), {}, T0) == (None, 'ImportError: нет модуля')
 
 
+def test_minuty_okna_ogranichivayut_shag_zamera(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500')
+    sp = SP.novoe(T0)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=1), okno_s(8, n='5', mins=2)]), T0 + 300)
+    assert sp['ust'] == {'3': 1.0} and sp['pust'] == {'5': 2.0}      # шаг 5 мин, но окна свободны 1 и 2 мин (чужой глаз a16, правка 1)
+
+
+def test_ozhidanie_ne_dlinnee_vozrasta_gotovoj_raboty(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=T0 - 7 * 60)      # готова 7 мин назад, окно свободно 40 мин — ждали только 7
+    o = klass(c, [okno_s(1, mins=40)])[0]
+    assert o['zhdet_min'] == 7.0
+    sp = SP.novoe(T0)
+    SP.zamer(sp, [o], T0)
+    assert sp['mx']['3'] == 7.0
+    c.execute('UPDATE zadachi SET sozd_t=?', (int(T0 - 3 * 3600),))
+    c.execute('UPDATE sobytiya SET t=?', (int(T0 - 120),))      # старая задача, но её вернули/освободили 2 мин назад — готова заново
+    assert klass(c, [okno_s(1, mins=40)])[0]['zhdet_min'] == 2.0
+    c.execute('UPDATE sobytiya SET t=?', (int(T0 - 3 * 3600),))
+    assert klass(c, [okno_s(1, mins=40)])[0]['zhdet_min'] == 40.0      # работа лежит давно — ждёт всё время, пока окно свободно
+
+
+def test_ozhidanie_po_samoj_staroj_gotovoj_zadache_napravleniya(mir):
+    c = Q.otkryt()
+    zadachi(c, 3, 'Z500', gotova_t=T0 - 3 * 60)
+    zadachi(c, 3, 'Z501', gotova_t=T0 - 30 * 60)
+    assert klass(c, [okno_s(1, mins=60)])[0]['zhdet_min'] == 30.0
+
+
 def test_chasy_poshli_nazad_minuty_ne_uhodyat_v_minus(mir):
     c = Q.otkryt()
     zadachi(c, 3, 'Z500')
@@ -229,13 +263,12 @@ def test_chasy_poshli_nazad_minuty_ne_uhodyat_v_minus(mir):
 def test_cel_rovno_5_minut_dostignuta_a_5_s_lishnim_net(mir):
     c = Q.otkryt()
     zadachi(c, 3, 'Z500')
-    okna = klass(c, [okno_s(1)])
     tab = R.potrebnost([dict(r) for r in Q.spisok(c)], KONF)
     sp = SP.novoe(T0)
-    SP.zamer(sp, okna, T0)
-    SP.zamer(sp, okna, T0 + 300)
-    assert 'цель ≤5 мин достигнута' in SP.stroka_hod(sp, tab, KONF)
-    SP.zamer(sp, okna, T0 + 301)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=1)]), T0)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=5)]), T0 + 240)      # свободно с T0−60 с → ждёт ровно 5 мин
+    assert sp['mx']['3'] == 5.0 and 'цель ≤5 мин достигнута' in SP.stroka_hod(sp, tab, KONF)
+    SP.zamer(sp, klass(c, [okno_s(1, mins=6)]), T0 + 301)
     assert 'НЕ достигнута' in SP.stroka_hod(sp, tab, KONF)
 
 

@@ -39,12 +39,15 @@ def klassifikatsiya(stroki, zadachi, ved, hod, hod_tekst, c, Q, teper, propusk=(
     """→ [dict(okno, kto, minuty, klass 'ustranimyj'|'pusto'|'bez_napr'|'zanyato', napr|None)] по простаивающим не-ведущим окнам."""
     okna_ved = {(m, o) for m, o in (ved or {}).values()}
     vzyaty = {R.kto_norm(r.get('ispolnitel')) for r in zadachi if r.get('sost') == 'vzyata' and r.get('ispolnitel')}
-    gotovo = {}
+    gotovo, gotova_s = {}, {}      # готовых по направлению; самая ранняя минута, с которой готовая работа уже ждёт
+    posledn = {z: t for z, t in c.execute('SELECT z, MAX(t) FROM sobytiya GROUP BY z')}      # возврат/освобождение делает задачу готовой заново
     for r in zadachi:
         if r.get('sost') in R.GOTOVYE:
             n = R.napr_str(r.get('napr'))
             if n:
                 gotovo[n] = gotovo.get(n, 0) + 1
+                t = max(int(r.get('sozd_t') or 0), int(posledn.get(r['z']) or 0))
+                gotova_s[n] = min(gotova_s.get(n, t), t)
     out = []
     for s in stroki:
         if s.get('vid') != 'prostoj' or s.get('minuty') is None or (s['mashina'], s['okno']) in okna_ved or s['mashina'] in propusk:
@@ -59,7 +62,10 @@ def klassifikatsiya(stroki, zadachi, ved, hod, hod_tekst, c, Q, teper, propusk=(
             out.append(dict(okno=nm, kto=kto, minuty=s['minuty'], klass='bez_napr', napr=None))
             continue
         napr = str(napr)
-        out.append(dict(okno=nm, kto=kto, minuty=s['minuty'], klass='ustranimyj' if gotovo.get(napr) else 'pusto', napr=napr))
+        o = dict(okno=nm, kto=kto, minuty=s['minuty'], klass='ustranimyj' if gotovo.get(napr) else 'pusto', napr=napr)
+        if gotovo.get(napr):      # ждёт не дольше, чем окно свободно, и не дольше, чем готовая работа лежит (чужой глаз a16: отсчёт не с первого замера)
+            o['zhdet_min'] = max(0.0, min(float(s['minuty']), (teper - gotova_s[napr]) / 60.0))
+        out.append(o)
     return out
 
 
@@ -69,18 +75,19 @@ def zamer(sp, okna, teper):
     ozhid = sp.setdefault('ozhid', {})
     zhivy = set()
     for o in okna:
+        dw = min(dt, float(o.get('minuty') or 0))      # окно свободно 1 мин — в простой +1 мин, а не весь шаг между замерами (чужой глаз a16)
         if o['klass'] == 'ustranimyj':
-            sp['ust'][o['napr']] = sp['ust'].get(o['napr'], 0.0) + dt
-            ozhid.setdefault(o['okno'], teper)
+            sp['ust'][o['napr']] = sp['ust'].get(o['napr'], 0.0) + dw
+            ozhid.setdefault(o['okno'], teper - o.get('zhdet_min', 0.0) * 60)
             zhivy.add(o['okno'])
             zhdet = (teper - ozhid[o['okno']]) / 60.0
             sp['mx'][o['napr']] = max(sp['mx'].get(o['napr'], 0.0), zhdet)
         elif o['klass'] == 'pusto':
-            sp['pust'][o['napr']] = sp['pust'].get(o['napr'], 0.0) + dt
+            sp['pust'][o['napr']] = sp['pust'].get(o['napr'], 0.0) + dw
         elif o['klass'] == 'bez_napr':
-            sp['bez'] = sp.get('bez', 0.0) + dt
+            sp['bez'] = sp.get('bez', 0.0) + dw
         else:
-            sp['zan'] = sp.get('zan', 0.0) + dt
+            sp['zan'] = sp.get('zan', 0.0) + dw
     for k in list(ozhid):
         if k not in zhivy:
             del ozhid[k]      # окно заняли / готовых не осталось — отсчёт ожидания заново
