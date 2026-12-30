@@ -521,7 +521,7 @@ class Bot:
             return otvet(f"❗ Не принято: не смог проверить, что показ ещё актуален ({e}). Нажмите /vylozhit_{pr['rezhim']} снова.", "не принято")
         if ustarelo:
             otvet(f"⌛ Показ устарел: {ustarelo} Ничего не выложено — ниже новый показ.", "показ устарел")
-            self.predlozhit(pr["rezhim"])
+            self.predlozhit(pr["rezhim"], kuda)
             return
         try:
             itog = self.prinyat(pr)

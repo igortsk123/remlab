@@ -897,3 +897,21 @@ def test_konfig_gruppa(bot, tmp_path, chto, plokho):
             B.konfig_chitat(str(p))
     else:
         assert B.konfig_chitat(str(p))["gruppa_tema"] == TEMA
+
+
+def test_pokaz_ustarel_pri_nazhatii_v_teme_novyj_pokaz_v_temu(botg):
+    """Правка по приёмке a15: после «Показ устарел» новый показ уходит туда же, где нажали (группа + тема), а не в личку."""
+    vypushen(botg)
+    sajt_zelenyj(botg)
+    v_teme(botg, "Выкладка")
+    nazhat_v_teme(botg, "vy:seychas")
+    n1 = nonce_posledn(botg)
+    sajt_zelenyj(botg, sha=SHA_4, dig=DIG_4, at="2026-12-23T11:00:00Z")           # тест обновился после показа
+    botg.gh.zadat(SHA_PREV, SHA_4, kommity=("Z1-n1 а", "Z2-n1 б"))
+    nazhat_v_teme(botg, "da:" + n1)
+    assert "Показ устарел" in itog(botg) and resheniya(botg, "sajt") == []
+    p = botg.api.tolko("sendMessage")[-1]
+    assert (p["chat_id"], p["message_thread_id"]) == (GRUPPA, TEMA) and f"версия {SHA_4[:12]}" in p["text"]
+    assert not [x for x in botg.api.tolko("sendMessage") if x["chat_id"] == botg.vladelec]       # в личку ничего не ушло
+    pr = json.loads((botg.S / "predlozheniya" / f"{nonce_posledn(botg)}.json").read_text())
+    assert pr["chat"] == GRUPPA                                                    # «Да» нового показа привязано к группе
