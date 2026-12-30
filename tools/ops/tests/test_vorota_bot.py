@@ -776,3 +776,124 @@ def test_konfig_i_token_zakryty(bot, tmp_path, monkeypatch):
 
 def test_konfig_po_umolchaniyu():
     assert B.KONFIG == "/etc/remlab-vorota/bot.json" and B.SROK_KNOPKI == 1800
+
+
+# ── Z101-knopka: кнопка «Выкладка» в теме группы (владелец TG 1255): показ в группу, нажимает только он ──
+
+GRUPPA, TEMA = -1005835219050, 8
+
+
+@pytest.fixture
+def botg(bot):
+    bot.gruppa, bot.tema = GRUPPA, TEMA
+    return bot
+
+
+def v_teme(bot, tekst, frm=VLADELEC, chat=GRUPPA, tema=TEMA, tip="supergroup"):
+    m = {"from": {"id": frm}, "chat": {"id": chat, "type": tip}, "text": tekst}
+    if tema is not None:
+        m["message_thread_id"] = tema
+    bot.obnovlenie({"update_id": 1, "message": m})
+
+
+def nazhat_v_teme(bot, data, frm=VLADELEC, mid=None, chat=GRUPPA, tema=TEMA, tip="supergroup", tekst="x"):
+    m = {"message_id": mid or bot.api.mid, "chat": {"id": chat, "type": tip}, "text": tekst}
+    if tema is not None:
+        m["message_thread_id"] = tema
+    bot.obnovlenie({"update_id": 2, "callback_query": {"id": "cq", "from": {"id": frm}, "data": data, "message": m}})
+
+
+def nonce_posledn(bot):
+    return bot.api.tolko("sendMessage")[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"].split(":")[1]
+
+
+def test_knopka_vykladka_menyu_v_teme(botg):
+    v_teme(botg, "Выкладка")
+    p = botg.api.tolko("sendMessage")[-1]
+    assert (p["chat_id"], p["message_thread_id"]) == (GRUPPA, TEMA)
+    assert [b["callback_data"] for b in p["reply_markup"]["inline_keyboard"][0]] == ["vy:seychas", "vy:nochyu"]
+
+
+def test_knopka_pokaz_v_teme_i_da_tolko_ot_vladelca(botg):
+    sajt_zelenyj(botg)
+    v_teme(botg, "Выкладка")
+    nazhat_v_teme(botg, "vy:seychas")
+    p = botg.api.tolko("sendMessage")[-1]
+    assert (p["chat_id"], p["message_thread_id"]) == (GRUPPA, TEMA) and "На тесте" in p["text"]      # показ — в тему, не в личку
+    n = nonce_posledn(botg)
+    pr = json.loads((botg.S / "predlozheniya" / f"{n}.json").read_text())
+    assert pr["chat"] == GRUPPA
+    nazhat_v_teme(botg, "da:" + n, frm=CHUZHOJ)          # другой участник группы
+    assert botg.api.tolko("answerCallbackQuery")[-1:] == [{"callback_query_id": "cq", "text": "Смотрю, что можно выложить"}]
+    assert (botg.S / "predlozheniya" / f"{n}.json").exists() and resheniya(botg, "sajt") == []
+    assert "чужое нажатие: from 777" in (botg.S / "zhurnal.log").read_text()
+    nazhat_v_teme(botg, "da:" + n)
+    assert len(resheniya(botg, "sajt")) == 1
+    assert botg.api.tolko("editMessageText")[-1]["chat_id"] == GRUPPA
+
+
+@pytest.mark.parametrize("kak", ["druguyu_temu", "bez_temy", "druguyu_gruppu", "chuzhoj", "tema_ne_zadana"])
+def test_v_gruppe_ne_ot_vladelca_ili_ne_ta_tema_ignor(botg, kak):
+    sajt_zelenyj(botg)
+    if kak == "tema_ne_zadana":
+        botg.gruppa = botg.tema = None
+    kw = {"druguyu_temu": {"tema": 9}, "bez_temy": {"tema": None}, "druguyu_gruppu": {"chat": -100777}, "chuzhoj": {"frm": CHUZHOJ},
+          "tema_ne_zadana": {}}[kak]
+    v_teme(botg, "/vylozhit_seychas", **kw)
+    assert botg.api.tolko("sendMessage") == []
+    nazhat_v_teme(botg, "vy:seychas", **kw)
+    assert botg.api.tolko("sendMessage") == [] and botg.api.tolko("answerCallbackQuery") == []
+    assert "чужое" in (botg.S / "zhurnal.log").read_text()
+
+
+def test_komanda_v_teme_s_imenem_bota(botg):
+    sajt_zelenyj(botg)
+    v_teme(botg, "/vylozhit_nochyu@remlabpush_bot")
+    p = botg.api.tolko("sendMessage")[-1]
+    assert p["message_thread_id"] == TEMA and "Выложить ночью" in p["reply_markup"]["inline_keyboard"][0][0]["text"]
+
+
+def test_lichka_rabotaet_kak_ran_she_i_otvet_v_lichku(botg):
+    sajt_zelenyj(botg)
+    soobshchenie(botg, "/vylozhit_seychas")
+    p = botg.api.tolko("sendMessage")[-1]
+    assert p["chat_id"] == VLADELEC and "message_thread_id" not in p
+    nazhat(botg)
+    assert len(resheniya(botg, "sajt")) == 1
+
+
+def test_da_ne_ot_togo_chata_ne_prinimaetsya(botg):
+    """показ ушёл в личку; кнопку с тем же nonce и номером сообщения «нажали» в теме группы — не принято, ничего не подписано"""
+    sajt_zelenyj(botg)
+    soobshchenie(botg, "/vylozhit_seychas")
+    n = nonce_posledn(botg)
+    nazhat_v_teme(botg, "da:" + n, mid=botg.api.mid)
+    assert resheniya(botg, "sajt") == []
+    assert "не от этого сообщения" in itog(botg)
+
+
+def test_uvedomleniya_v_temu_esli_zadana(botg):
+    u = botg.S / "uvedomleniya"
+    u.mkdir()
+    (u / "1.json").write_text(json.dumps({"tekst": "выкладка 2222: готово"}))
+    botg.uvedomit()
+    p = botg.api.tolko("sendMessage")[-1]
+    assert (p["chat_id"], p["message_thread_id"]) == (GRUPPA, TEMA)
+
+
+@pytest.mark.parametrize("chto,plokho", [({"gruppa_chat_id": GRUPPA, "gruppa_tema": TEMA}, None), ({"gruppa_chat_id": GRUPPA}, "только вместе"),
+                                         ({"gruppa_tema": TEMA}, "только вместе"), ({"gruppa_chat_id": 5, "gruppa_tema": TEMA}, "только вместе"),
+                                         ({"gruppa_chat_id": GRUPPA, "gruppa_tema": 0}, "только вместе"),
+                                         ({"gruppa_chat_id": "-100", "gruppa_tema": TEMA}, "только вместе")])
+def test_konfig_gruppa(bot, tmp_path, chto, plokho):
+    k = dict(bot.k, **chto)
+    p = tmp_path / "bot.json"
+    for x in ("token_fajl", "klyuch", "stend_allowed_signers", "sostoyanie"):
+        k[x] = "/abs/" + x
+    p.write_text(json.dumps(k))
+    p.chmod(0o644)
+    if plokho:
+        with pytest.raises(B.Sboj, match=plokho):
+            B.konfig_chitat(str(p))
+    else:
+        assert B.konfig_chitat(str(p))["gruppa_tema"] == TEMA

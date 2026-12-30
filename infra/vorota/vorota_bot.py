@@ -173,6 +173,9 @@ def konfig_chitat(put: str) -> dict:
         raise Sboj("github — «владелец/репо»")
     if "zadachi" in k and not (isinstance(k["zadachi"], str) and (k["zadachi"] == "" or os.path.isabs(k["zadachi"]))):
         raise Sboj("zadachi — абсолютный путь к реестру задач (или пусто)")
+    g, t = k.get("gruppa_chat_id"), k.get("gruppa_tema")
+    if (g is None) != (t is None) or (g is not None and not (type(g) is int and g < 0 and type(t) is int and t > 0)):
+        raise Sboj("gruppa_chat_id (число меньше 0) и gruppa_tema (число больше 0) — только вместе")
     if "test_url" in k and not (isinstance(k["test_url"], str) and (k["test_url"] == "" or re.fullmatch(r"https?://\S+", k["test_url"]))):
         raise Sboj("test_url — адрес теста https://… (или пусто)")
     return k
@@ -208,6 +211,7 @@ class Bot:
         self._sravn = {}                                  # (прод, кандидат) → ответ compare: пара коммитов не меняется, кэш вечный
         self.S = Path(k["sostoyanie"])
         self.vladelec = k["chat_id"]
+        self.gruppa, self.tema = k.get("gruppa_chat_id"), k.get("gruppa_tema")      # тема «Выкладка» группы; нет — только личный чат владельца
 
     # --- служебное ---
     def zhurnal(self, tekst: str):
@@ -412,28 +416,48 @@ class Bot:
     def vladelec_lichno(self, frm: dict, chat: dict) -> bool:
         return frm.get("id") == self.vladelec and chat.get("id") == self.vladelec and chat.get("type") == "private"
 
+    def mesto(self, frm: dict, m: dict) -> dict | None:
+        """Куда отвечать, если это сам владелец: личный чат или его тема «Выкладка» в группе (Z101-knopka, TG 1255). Чужой человек, чужая
+        группа или другая тема — None. Для группы нужны оба: id группы и номер темы из конфига."""
+        chat = m.get("chat") or {}
+        if self.vladelec_lichno(frm, chat):
+            return {"chat_id": self.vladelec}
+        if (frm.get("id") == self.vladelec and self.gruppa is not None and chat.get("id") == self.gruppa
+                and chat.get("type") in ("group", "supergroup") and m.get("message_thread_id") == self.tema):
+            return {"chat_id": self.gruppa, "message_thread_id": self.tema}
+        return None
+
+    def kuda_obshchee(self) -> dict:
+        """уведомления без запроса владельца (итог выкладки, тревога): в тему «Выкладка», если она задана"""
+        return {"chat_id": self.gruppa, "message_thread_id": self.tema} if self.gruppa is not None else {"chat_id": self.vladelec}
+
     def soobshchenie(self, m: dict):
-        if not self.vladelec_lichno(m.get("from") or {}, m.get("chat") or {}):
+        kuda = self.mesto(m.get("from") or {}, m)
+        if not kuda:
             self.zhurnal(f"чужое сообщение: from {(m.get('from') or {}).get('id')} chat {(m.get('chat') or {}).get('id')} — игнор")
             return
         t = (m.get("text") or "").strip()
-        mm = re.fullmatch(r"/start (seychas|nochyu)|/vylozhit_(seychas|nochyu)", t)
+        mm = re.fullmatch(r"/start (seychas|nochyu)|/vylozhit_(seychas|nochyu)(?:@\w+)?", t)
         if not mm:
-            self.api("sendMessage", chat_id=self.vladelec,
-                     text="Бот выкладки. Выложить: /vylozhit_seychas — сейчас, /vylozhit_nochyu — ночью в 02:00 МСК.")
+            if "message_thread_id" in kuda:      # в группе — кнопка «Выкладка»: две кнопки, нажатие показывает, что уйдёт (потом «Да»)
+                self.api("sendMessage", text="Выкладка. Что выложить?", **kuda, reply_markup={"inline_keyboard": [[
+                    {"text": "Выложить сейчас", "callback_data": "vy:seychas"}, {"text": "Выложить ночью (02:00 МСК)", "callback_data": "vy:nochyu"}]]})
+                return
+            self.api("sendMessage", **kuda, text="Бот выкладки. Выложить: /vylozhit_seychas — сейчас, /vylozhit_nochyu — ночью в 02:00 МСК.")
             return
-        self.predlozhit(mm.group(1) or mm.group(2))
+        self.predlozhit(mm.group(1) or mm.group(2), kuda)
 
-    def predlozhit(self, rezhim: str):
+    def predlozhit(self, rezhim: str, kuda: dict | None = None):
+        kuda = kuda or {"chat_id": self.vladelec}
         try:
             sajt, tr = self.kandidat_sajt(), self.kandidat_try()
         except Sboj as e:
             self.zhurnal(f"предложение не собрано: {e}")
-            self.api("sendMessage", chat_id=self.vladelec,
+            self.api("sendMessage", **kuda,
                      text="Не смог проверить, что на тесте новее основного сайта (GitHub не ответил). Ничего не выложено — попробуйте позже.")
             return
         if not sajt and not tr:
-            self.api("sendMessage", chat_id=self.vladelec,
+            self.api("sendMessage", **kuda,
                      text="Выкладывать нечего: нового нет — на тесте нет версии новее основного сайта с зелёным тестом (ни сайта, ни /try).")
             return
         nonce = secrets.token_hex(16)
@@ -442,14 +466,14 @@ class Bot:
         tekst = self.tekst_predlozheniya(rezhim, sajt, tr)
         url = self.k.get("test_url")
         try:
-            r = self.api("sendMessage", chat_id=self.vladelec, text=tekst,
+            r = self.api("sendMessage", **kuda, text=tekst,
                          reply_markup={"inline_keyboard": ryad + ([[{"text": "Открыть тест", "url": url}]] if url else [])})
         except Sboj:
             if not url:
                 raise
             self.zhurnal("Telegram не принял кнопку «Открыть тест» — шлю без неё")      # адрес стенда может быть закрытым — кнопки это не отменяет
-            r = self.api("sendMessage", chat_id=self.vladelec, text=tekst + f"\nТест: {url}", reply_markup={"inline_keyboard": ryad})
-        pr = {"nonce": nonce, "message_id": r["message_id"], "rezhim": rezhim, "srok": int(self.now()) + SROK_KNOPKI,
+            r = self.api("sendMessage", **kuda, text=tekst + f"\nТест: {url}", reply_markup={"inline_keyboard": ryad})
+        pr = {"nonce": nonce, "message_id": r["message_id"], "chat": kuda["chat_id"], "rezhim": rezhim, "srok": int(self.now()) + SROK_KNOPKI,
               "prev": self.dejstvuyushchij().get("sha"),
               "sajt": sajt and {"zapis": sajt[0], "sha256": sha256(sajt[1])}, "try": tr and {"zapis": tr[0], "sha256": sha256(tr[1])}}
         self.zapisat(self.S / "predlozheniya" / f"{nonce}.json", kanon(pr))
@@ -457,9 +481,14 @@ class Bot:
 
     def knopka(self, cq: dict):
         m = cq.get("message") or {}
-        if not self.vladelec_lichno(cq.get("from") or {}, m.get("chat") or {}):
+        kuda = self.mesto(cq.get("from") or {}, m)
+        if not kuda:
             self.zhurnal(f"чужое нажатие: from {(cq.get('from') or {}).get('id')} — игнор")
             return
+        vy = re.fullmatch(r"vy:(seychas|nochyu)", str(cq.get("data")))
+        if vy:      # кнопка «Выкладка» в теме: ничего не подписывает — показывает, что уйдёт, с кнопками «Да»/«Отмена»
+            self.api("answerCallbackQuery", callback_query_id=cq["id"], text="Смотрю, что можно выложить")
+            return self.predlozhit(vy.group(1), kuda)
         mm = re.fullmatch(r"(da|net):([0-9a-f]{32})", str(cq.get("data")))
         if not mm:
             self.zhurnal("нажатие без нашего nonce — игнор")
@@ -477,10 +506,10 @@ class Bot:
 
         def otvet(itog: str, kratko: str):
             self.api("answerCallbackQuery", callback_query_id=cq["id"], text=kratko)
-            self.api("editMessageText", chat_id=self.vladelec, message_id=m.get("message_id"), text=(m.get("text") or "") + "\n\n" + itog)
+            self.api("editMessageText", chat_id=kuda["chat_id"], message_id=m.get("message_id"), text=(m.get("text") or "") + "\n\n" + itog)
             self.zhurnal(f"нажатие {nonce}: {kratko}")
 
-        if pr["message_id"] != m.get("message_id"):
+        if pr["message_id"] != m.get("message_id") or pr.get("chat", self.vladelec) != kuda["chat_id"]:
             return otvet("❗ Кнопка не от этого сообщения — не принято.", "не принято: не то сообщение")
         if self.now() > pr["srok"]:
             return otvet("⌛ Срок кнопки истёк — нажмите /vylozhit_seychas или /vylozhit_nochyu снова.", "срок истёк")
@@ -579,7 +608,7 @@ class Bot:
                 tekst = str(json.loads(p.read_text(encoding="utf-8"))["tekst"])[:3500]
             except (ValueError, KeyError, OSError):
                 tekst = f"❗ уведомление {p.name} не читается"
-            self.api("sendMessage", chat_id=self.vladelec, text=tekst)
+            self.api("sendMessage", **self.kuda_obshchee(), text=tekst)
             with open(spisok, "a", encoding="utf-8") as f:
                 f.write(p.name + "\n")
 

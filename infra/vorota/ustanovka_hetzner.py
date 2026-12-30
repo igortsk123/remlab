@@ -57,7 +57,8 @@ PUB_RE = re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{44,}={0,2}(
 TOKEN_DLINA = range(40, 60)                         # «123456789:AA…» — 9–10 цифр, двоеточие, 35 знаков (+ перевод строки)
 
 BOT_JSON = {"token_fajl": f"{ETC}/bot-token", "klyuch": f"{ETC}/vorota_ed25519", "stend_allowed_signers": f"{ETC}/stend_allowed_signers",
-            "sostoyanie": V, "github": "igortsk123/remlab", "chat_id": 95903801}
+            "sostoyanie": V, "github": "igortsk123/remlab", "chat_id": 95903801,
+            "gruppa_chat_id": -1005835219050, "gruppa_tema": 8}      # тема «Выкладка» группы владельца (TG 1255): показ и кнопки — туда; нажимает только chat_id
 EXEC_JSON = {"resheniya": f"{V}/resheniya/sajt", "vhod_zelenyj": f"{V}/vhod/zelenyj", "svoe": VX, "vypusk_dlya_bota": f"{V}/vypuski/sajt.json",
              "uvedomleniya": f"{V}/uvedomleniya", "vorota_allowed_signers": f"{ETC}/vorota_allowed_signers",
              "stend_allowed_signers": f"{ETC}/stend_allowed_signers", "db_init": NA_PRODE[0], "deploy": NA_PRODE[1], "zamok": NA_PRODE[2],
