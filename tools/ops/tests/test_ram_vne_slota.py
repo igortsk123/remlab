@@ -33,6 +33,16 @@ def test_derzhateli_iz_papki_zamkov(tmp_path):
     assert R.derzhateli(str(tmp_path)) == {20, 30}
 
 
+def test_derzhateli_papka_s_tmp_v_puti(tmp_path):
+    """Имя папки с «.tmp-» (TMPDIR cpu1) не прячет держателей: отбрасываются только временные ФАЙЛЫ holderN.tmp-…"""
+    papka = tmp_path / 'x.tmp-1' / 'zamki'
+    papka.mkdir(parents=True)
+    (papka / 'holder').write_text('pid=20\n', encoding='utf-8')
+    (papka / 'holder3').write_text('pid=30\n', encoding='utf-8')
+    (papka / 'holder2.tmp-1-2').write_text('pid=99\n', encoding='utf-8')
+    assert R.derzhateli(str(papka)) == {20, 30}
+
+
 def test_zapusk_na_zhivoj_sisteme(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv('HEAVY_SLOT_DIR', str(tmp_path))
     assert R.main(['--gb', '100000']) == 0 and '✓' in capsys.readouterr().out

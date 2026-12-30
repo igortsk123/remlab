@@ -29,7 +29,7 @@ def derzhateli(papka: str) -> set:
     """pid всех держателей очереди."""
     out = set()
     for f in glob.glob(os.path.join(papka, 'holder*')):
-        kv = HS._read_kv(f) or {} if '.tmp-' not in f else {}
+        kv = HS._read_kv(f) or {} if '.tmp-' not in os.path.basename(f) else {}
         if str(kv.get('pid', '')).isdigit():
             out.add(int(kv['pid']))
     return out
