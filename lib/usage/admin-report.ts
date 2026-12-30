@@ -165,6 +165,8 @@ export type LinkCard = {
   ok: true; id: string; partner: { id: string | null; name: string | null }; agent: string; channel: string; status: string; test: boolean; createdAt: string; expiresAt: string | null;
   published: boolean; publishedAt: string | null; revokedAt: string | null; copiedAt: string[]; copiedMore: number;
   visits: CardVisit[]; visitsMore: number; truncated: boolean; caption: string;
+  /** Всего визитов и копирований — числа видны всем сотрудникам Админа; сама история (`visits`, `copiedAt`) — только владельцу, остальным пусто и `visitsHidden: true`. */
+  visitsTotal: number; copiedTotal: number; visitsHidden?: boolean;
 };
 type EvRow = { at: Date | string; event: string; sid: string | null; room_key: string | null; item_id: string | null; device: string | null; meta: Record<string, unknown> | null };
 const KIND: Record<string, CardEvent["kind"]> = {
@@ -220,5 +222,11 @@ export async function buildLinkCard(id: string): Promise<LinkCard | null> {
     createdAt: new Date(j.created_at).toISOString(), expiresAt: isoOf(j.result_expires_at),
     published: j.live && !!publishedAt && (!revokedAt || t(revokedAt) < t(publishedAt)), publishedAt, revokedAt,
     copiedAt: copied.slice(0, 20), copiedMore: Math.max(0, copied.length - 20), visits: visits.slice(0, CARD_VISITS_MAX), visitsMore: Math.max(0, visits.length - CARD_VISITS_MAX), truncated, caption: CAPTION,
+    visitsTotal: visits.length, copiedTotal: copied.length,
   };
+}
+
+/** Карточка для сотрудника Админа, не владельца (Z149-s5, ответ Astra 30.12 п.3): свойства и числа — да; подробная история визитов и действий (что смотрел, что менял, когда копировали) — нет, вырезается на сервере. */
+export function forStaff(card: LinkCard): LinkCard {
+  return { ...card, visits: [], visitsMore: 0, copiedAt: [], copiedMore: 0, truncated: false, visitsHidden: true };
 }

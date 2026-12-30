@@ -3,7 +3,7 @@
 
 import type { ComponentType, SVGProps } from "react";
 import type { Perm } from "@/lib/access/roles";
-import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Cube01, Eye, File05, Key01, List, Repeat01, Scissors01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
+import { BookOpen01, Building07, ClockRewind, CodeSnippet02, Cube01, Eye, File05, Key01, Link01, List, Repeat01, Scissors01, ShoppingBag01, Speedometer02, Table, UserPlus01, Users01 } from "@untitledui/icons";
 
 export type MenuIcon = ComponentType<SVGProps<SVGSVGElement>>;
 export type MenuItem = {
@@ -39,6 +39,7 @@ export const ADMIN_ITEMS: MenuItem[] = [
   { href: "/admin/podpiski", label: "Подписки", icon: Repeat01 },
   { href: "/admin/uploads", label: "Все загрузки", icon: Table },
   { href: "/admin/journal", label: "Журнал просмотров", icon: Eye },
+  { href: "/admin/ssylki-pokupatelej", label: "Ссылки покупателей", icon: Link01 },
   { href: "/admin/magaziny", label: "Магазины", icon: ShoppingBag01 },
   { href: "/admin/dokumentaciya", label: "Инструкция для программиста", icon: BookOpen01 },
   { href: "/admin/kak-zavesti-partnera", label: "Как завести партнёра", icon: UserPlus01 },
