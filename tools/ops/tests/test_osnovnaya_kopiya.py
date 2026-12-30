@@ -182,6 +182,7 @@ def test_proverka_ne_pishet_i_ne_beret_zamkov(repo):
     """Только чтение: после проверки ни индекс, ни файлы не изменились; команда с --no-optional-locks, без rm/checkout/reset/stash."""
     k = OK.komanda(str(repo))
     assert '--no-optional-locks' in k
+    k = k.replace(str(repo), 'REPO')  # путь временной папки может содержать «push» (prepush: ~/.tmp-prepush) — запреты проверяем по самой команде
     for zapret in ('printf', 'send-keys', ' rm ', 'checkout', 'reset', 'stash', 'clean', ' add ', 'commit', 'push', 'fetch', '>>', ' > '):
         assert zapret not in k
     f = repo / 'plan.md'
