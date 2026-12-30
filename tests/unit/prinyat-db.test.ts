@@ -130,7 +130,7 @@ describe.skipIf(!URL)("общий приём заданий: API, кабинет
     expect(await balance(w.id)).toBe(7);
     const k = await kinds(w.id);
     expect(k.filter((x) => x.kind === "reserve").map((x) => x.job_id).sort()).toEqual(js.map((j) => j.id as string).sort());
-    await pg`update trial_jobs set status = 'done', finished_at = now() where partner_id = ${w.id}`;
+    await pg`update trial_jobs set status = 'done', error_code = 'furniture', finished_at = now() where partner_id = ${w.id}`;
     await L.limit.settleAll();
     const after = await kinds(w.id);
     expect(after.filter((x) => x.kind === "charge")).toHaveLength(3);
@@ -293,7 +293,7 @@ describe.skipIf(!URL)("общий приём заданий: API, кабинет
       expect(await run("1", "0")).toEqual([201, "ok", 404]);                    // вход на /try есть, ручек v1 нет
       expect(await run("1", "1")).toEqual([201, "ok", 201]);
       process.env.PARTNER_API = "0";                                            // при одном TRY_LOGIN расчёт в точке смены статуса (воркер) всё равно работает: резерв не повисает
-      await pg`update trial_jobs set status = 'done', finished_at = now() where partner_id = ${w.id}`;
+      await pg`update trial_jobs set status = 'done', error_code = 'furniture', finished_at = now() where partner_id = ${w.id}`;
       const { sql } = await import("drizzle-orm");
       const { db } = await import("@/lib/db");
       const { settleIfOn } = await import("@/lib/partner-api/settle");

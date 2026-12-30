@@ -372,7 +372,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
       const ok = await post(key, "hang-ok");
       const bad = await post(key, "hang-bad");
       // статус сменился, а расчёта нет — как если бы расчёт упал после смены статуса или задание кончилось при выключенном API
-      await pg`update trial_jobs set status = 'done', finished_at = now() where id = ${ok}`;
+      await pg`update trial_jobs set status = 'done', error_code = 'furniture', finished_at = now() where id = ${ok}`;   // мебель есть — списание (Z152-n1)
       await pg`update trial_jobs set status = 'failed', error_code = 'pipeline_error', finished_at = now() where id = ${bad}`;
       const led = async (id: string) => (await pg`select kind from partner_limit_ledger where job_id = ${id} order by id`).map((r) => r.kind);
       expect([await led(ok), await led(bad)]).toEqual([["reserve"], ["reserve"]]);
@@ -402,7 +402,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     try {
       const ja = await take(a);
       const jb = await take(b);
-      const accepted = L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64));
+      const accepted = L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64));
       await wait();
       expect(await look(a)).toEqual(["running", ["reserve"]]);                               // «готово» без списания снаружи не видно
       expect(await accepted).toBe("ok");
@@ -434,7 +434,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     const settled = async () => (await pg`select count(*)::int as n from partner_limit_ledger where kind in ('charge', 'refund')`)[0]!.n;
     try {
       const ja = await take(a);
-      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
       const jb = await take(b);
       await pg`update trial_jobs set lease_until = now() - interval '1 second', max_attempts = attempt where id = ${jb.id}`;
       const jc = await take(c);                                                              // claim начинается с exhaustExpired — не падает
@@ -476,7 +476,7 @@ describe.skipIf(!URL)("вебхук партнёрам (real postgres)", () => {
     const planMsgs = async () => (await outbox()).filter((r) => r.job_id === a || r.job_id === c).map((r) => r.type).sort();
     try {
       const ja = await take(a);
-      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      expect(await L.repo.acceptResult({ id: ja.id, attempt: ja.attempt, leaseToken: ja.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
       const jc = await take(c);
       expect(await L.repo.failJob({ id: jc.id, attempt: jc.attempt, leaseToken: jc.leaseToken, code: "not_plan", retryable: false })).toBe("failed");
       expect([await st(a), await st(c)]).toEqual(["done", "failed"]);                       // смена статуса не упала

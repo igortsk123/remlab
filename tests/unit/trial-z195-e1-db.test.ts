@@ -259,7 +259,7 @@ describe.skipIf(!URL)("Z195-Э1: сервер (real postgres)", () => {
     await pg`update trial_jobs set created_at = now() - interval '24 hours 10 minutes' where id = ${id}`;
     expect(await take("papi-w", "partner")).toBeNull();
     expect(await row(id)).toMatchObject({ status: "running" });
-    const r = await L.repo.acceptResult({ id, attempt: j!.attempt, leaseToken: j!.leaseToken }, JSON.stringify({ ok: true }), "h".repeat(64));
+    const r = await L.repo.acceptResult({ id, attempt: j!.attempt, leaseToken: j!.leaseToken, furniture: true }, JSON.stringify({ ok: true }), "h".repeat(64));
     expect(r).toBe("ok");
     expect(await row(id)).toMatchObject({ status: "done" });
     expect(await ledger(id)).toEqual(["reserve", "charge"]);

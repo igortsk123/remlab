@@ -358,7 +358,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       }
     };
     const a = await take(okId);
-    expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken }, JSON.stringify({ version: 1 }), "f".repeat(64))).toBe("ok");
+    expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "f".repeat(64))).toBe("ok");
     expect(await ledger(okId)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
     await pg`update trial_jobs set next_run_at = now() where id = ${npId}`;
     const n = await take(npId);
@@ -408,7 +408,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     await pg`delete from partner_webhook_outbox where job_id = ${a.id}`;
     expect(await L.limit.settleAll()).toBe(1);
     expect(await ledger(a.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
-    // мебель вышла (furniture:true) или воркер /try (поля нет) — списание как раньше
+    // мебель вышла (furniture:true) — единственный случай списания (Z152-n1)
     const b = await mk("withfurn");
     expect(await L.repo.acceptResult({ id: b.id, attempt: b.attempt, leaseToken: b.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "b".repeat(64))).toBe("ok");
     expect(await ledger(b.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
@@ -416,10 +416,15 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
     expect((await pg`select error_code from trial_jobs where id = ${b.id}`)[0]!.error_code).toBe("furniture");   // отметка «мебель есть» (Z152-n2); расчёт её не читает
     expect(((await (await get(key, b.id)).json()) as { furniture: unknown }).furniture).toBe(true);
     expect((await pg`select payload from partner_webhook_outbox where job_id = ${b.id}`)[0]!.payload).toEqual({ planId: b.id, externalRef: "withfurn", status: "ready", furniture: true });
-    // воркер без отметки (старый или /try): мебель не угадываем — null, расчёт прежний (charge)
+    // воркер без отметки (мебель партнёру выключена, старый воркер): мебель не подтверждена — null в ответе и ВОЗВРАТ (Z152-n1, было charge)
     const c = await mk("nomark");
     expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "c".repeat(64))).toBe("ok");
-    expect(await ledger(c.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }]);
+    expect(await ledger(c.id)).toEqual([{ kind: "reserve", qty: -1 }, { kind: "refund", qty: 1 }]);
+    expect((await limit(key)).remaining).toBe(4);                                                         // остаток после b, nomark не списан
+    expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "c".repeat(64))).toBe("again");
+    expect(await L.limit.settleAll()).toBe(0);                                                            // повтор и догоняющий расчёт баланс не меняют
+    expect((await limit(key)).remaining).toBe(4);
+    expect((await ledger(c.id)).length).toBe(2);
     expect(((await (await get(key, c.id)).json()) as { furniture: unknown }).furniture).toBeNull();
     expect((await pg`select payload from partner_webhook_outbox where job_id = ${c.id}`)[0]!.payload).toEqual({ planId: c.id, externalRef: "nomark", status: "ready", furniture: null });
     // не готово — null
@@ -623,7 +628,7 @@ describe.skipIf(!URL)("API партнёров v1 (real postgres)", () => {
       };
       const a = await take(done);
       expect("partner" in a).toBe(false);                                                    // claim — как на origin/main, поля партнёра нет
-      expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+      expect(await L.repo.acceptResult({ id: a.id, attempt: a.attempt, leaseToken: a.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
       await pg`update trial_jobs set next_run_at = now() where id = ${np}`;
       const n = await take(np);
       expect(await L.repo.failJob({ id: n.id, attempt: n.attempt, leaseToken: n.leaseToken, code: "not_plan", retryable: false })).toBe("failed");

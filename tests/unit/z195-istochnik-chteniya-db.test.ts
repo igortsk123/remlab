@@ -10,7 +10,7 @@ import { validPng as png } from "./_trial-helpers";
 // — настоящее чтение; `record` (повтор записи стенда) | `cache` (тот же лист из кэша) — НЕ чтение: резерв возвращается тем же refund, в журнале причина,
 // задание «Готово (из записи)». Замер a6 на стенде: 10 → 5 после 5 «готовых» из записи — этого быть не должно.
 // Воркер кладёт `readSource` рядом с `spentUsd` в тело `POST /api/trial/worker/result`; сервер пишет в `trial_jobs.read_source` (миграция 101) и считает по ней.
-// Нет поля (старый воркер, воркер /try) — как раньше (charge). Деньги: журнал не терять и не удваивать.
+// Нет поля (старый воркер, воркер /try) — чтение настоящее; списание решает отметка мебели (Z152-n1: тут воркер сдаёт furniture:true). Деньги: журнал не терять и не удваивать.
 // Гоняется только при TEST_DATABASE_URL.
 
 const URL = process.env.TEST_DATABASE_URL;
@@ -62,7 +62,7 @@ async function take(ref: string, key: string) {
 const R = JSON.stringify({ version: 1 });
 type Lease = { id: string; attempt: number; leaseToken: string };
 const accept = (l: Lease, readSource?: string, hash = "a".repeat(64)) =>
-  L.repo.acceptResult({ ...l, ...(readSource ? { readSource } : {}) } as Parameters<typeof L.repo.acceptResult>[0], R, hash);
+  L.repo.acceptResult({ ...l, furniture: true, ...(readSource ? { readSource } : {}) } as Parameters<typeof L.repo.acceptResult>[0], R, hash);
 
 describe.skipIf(!URL)("Z195-Э2 · пакет партнёра списывается только за настоящее чтение (TG 611)", () => {
   beforeAll(async () => {
@@ -161,7 +161,7 @@ describe.skipIf(!URL)("Z195-Э2 · пакет партнёра списывае�
     expect((await limit(key)).remaining).toBe(5);
   });
 
-  it("нет поля источника (старый воркер, воркер /try) — списание как раньше (charge): прод не меняется до выкладки воркера", async () => {
+  it("нет поля источника (старый воркер, воркер /try) — чтение считается настоящим: при мебели списание (charge)", async () => {
     const key = await partner("p-old", 5);
     const j = await take("old", key);
     expect(await accept(j)).toBe("ok");
