@@ -1,10 +1,11 @@
 [Unit]
-Description=Досинхронизация стенда: страховка раз в 15 минут (основной запуск — по запросу publish_rt.sh / mesh_publish.py)
+Description=Досинхронизация стенда: страховка раз в 15 минут БЕЗ прода (с продом — только по запросу publish_rt.sh / mesh_publish.py)
 
 [Timer]
 OnCalendar=*:0/15
 Persistent=true
 RandomizedDelaySec=60
+Unit=remlab-stend-dosinhr-lokalno.service
 
 [Install]
 WantedBy=timers.target

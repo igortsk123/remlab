@@ -1,0 +1,21 @@
+[Unit]
+Description=Досинхронизация стенда БЕЗ прода — для таймера (pakardev → стенд, 0 запросов в сеть; Z183-sinhr)
+Documentation=file:///home/pakar/igor/remlab/tools/assets/stend_dosinhr.py
+
+[Service]
+Type=oneshot
+# то же, что remlab-stend-dosinhr.service, но --bez-proda: список sid — из галереи и flat3d-rt на pakardev, к проду не ходит вообще
+User=root
+Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
+Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+ExecStart=/usr/bin/python3 -B /opt/remlab-stend-dosinhr/stend_dosinhr.py --bez-proda --max-gb 3 --zhurnal /var/log/remlab-stend-dosinhr.log
+Nice=10
+IOSchedulingClass=idle
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/mnt/test-sreda/stend /var/log
+PrivateTmp=yes
+NoNewPrivileges=yes
+# в песочнице нет сети вообще — прод недостижим по построению
+PrivateNetwork=yes
+SuccessExitStatus=3 4

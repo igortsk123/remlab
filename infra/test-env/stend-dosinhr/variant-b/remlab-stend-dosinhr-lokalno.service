@@ -1,0 +1,19 @@
+[Unit]
+Description=Досинхронизация стенда БЕЗ прода для таймера, ВАРИАНТ Б: от remlab-test (0 запросов в сеть; Z183-sinhr)
+
+[Service]
+Type=oneshot
+User=remlab-test
+Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
+Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+StateDirectory=remlab-stend-dosinhr
+ExecStart=/usr/bin/python3 -B /opt/remlab-stend-dosinhr/stend_dosinhr.py --bez-proda --max-gb 3 --zhurnal /var/lib/remlab-stend-dosinhr/zhurnal.log
+Nice=10
+IOSchedulingClass=idle
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/mnt/test-sreda/stend
+PrivateTmp=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+SuccessExitStatus=3 4

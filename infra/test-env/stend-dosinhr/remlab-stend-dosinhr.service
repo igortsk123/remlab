@@ -1,12 +1,18 @@
 [Unit]
-Description=Досинхронизация «прод → тестовый стенд» файлов моделей (только добавление; Z183-sinhr)
+Description=Досинхронизация «прод → тестовый стенд» файлов моделей: С ПРОДОМ, по запросу после выкладки (только добавление; Z183-sinhr)
 Documentation=file:///home/pakar/igor/remlab/tools/assets/stend_dosinhr.py
 
 [Service]
 Type=oneshot
-# root: читает галерею из /home/pakar (она 0750) и пишет на стенд, владельца новых файлов ставит как у корня стенда (remlab-test); больше ничего не трогает
+# root: читает галерею из /home/pakar (она 0750) и пишет на стенд, владельца новых файлов ставит как у корня стенда (remlab-test).
+# Скрипт — копия в /opt/remlab-stend-dosinhr/ (владелец root, 0755): код из пользовательской папки от root не исполняем; обновляет копию только директор.
 User=root
-ExecStart=/usr/bin/python3 -B /home/pakar/igor/remlab/tools/assets/stend_dosinhr.py --max-gb 3 --zhurnal /var/log/remlab-stend-dosinhr.log
+Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
+Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+# отрицательная память «на проде нет» — /var/lib/remlab-stend-dosinhr/net-nigde.json (создаёт systemd)
+StateDirectory=remlab-stend-dosinhr
+Environment=STEND_PAMYAT=/var/lib/remlab-stend-dosinhr/net-nigde.json
+ExecStart=/usr/bin/python3 -B /opt/remlab-stend-dosinhr/stend_dosinhr.py --max-gb 3 --zhurnal /var/log/remlab-stend-dosinhr.log
 Nice=10
 IOSchedulingClass=idle
 ProtectHome=read-only

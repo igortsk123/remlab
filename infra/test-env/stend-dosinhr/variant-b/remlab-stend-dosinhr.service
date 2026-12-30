@@ -1,0 +1,21 @@
+[Unit]
+Description=Досинхронизация «прод → тестовый стенд», ВАРИАНТ Б: не от root, от remlab-test (с продом, по запросу после выкладки; Z183-sinhr)
+
+[Service]
+Type=oneshot
+# Вариант Б: пользователь remlab-test (он и есть владелец стенда — chown не нужен). Читает галерею pakardev через ACL (setfacl, см. list-direktoru.md),
+# скрипт — копия в /opt/remlab-stend-dosinhr/ (читать может любой, писать — только root), чтобы не зависеть от прав на /home/pakar/igor.
+User=remlab-test
+Environment=RT_GALLERY=/home/pakar/scout-scenes/mesh-pilot-gallery
+Environment=RT_OUT=/home/pakar/scout-scenes/flat3d-rt
+StateDirectory=remlab-stend-dosinhr
+Environment=STEND_PAMYAT=/var/lib/remlab-stend-dosinhr/net-nigde.json
+ExecStart=/usr/bin/python3 -B /opt/remlab-stend-dosinhr/stend_dosinhr.py --max-gb 3 --zhurnal /var/lib/remlab-stend-dosinhr/zhurnal.log
+Nice=10
+IOSchedulingClass=idle
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/mnt/test-sreda/stend
+PrivateTmp=yes
+NoNewPrivileges=yes
+SuccessExitStatus=3 4
