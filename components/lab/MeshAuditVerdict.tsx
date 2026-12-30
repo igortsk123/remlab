@@ -17,9 +17,12 @@ interface Props {
   sentComment: string | null; // комментарий отправленного решения — виден, пока решение можно отменить
   onDecide: (verdict: Verdict, comment: string) => Promise<boolean>;
   onUndo: () => void;
+  /** Кнопки лежат поверх окна меша (Z177-n92к-3): крупнее, справа; поле «что не так» — на плашке, чтобы читалось на модели. */
+  floating?: boolean;
 }
 
-export function MeshAuditVerdict({ canRedo, canReplace, canCancel, busy, sentComment, onDecide, onUndo }: Props) {
+export function MeshAuditVerdict({ canRedo, canReplace, canCancel, busy, sentComment, onDecide, onUndo, floating = false }: Props) {
+  const size = floating ? "md" : "sm";
   const [draft, setDraft] = useState<Verdict | null>(null);
   const [comment, setComment] = useState("");
 
@@ -33,7 +36,7 @@ export function MeshAuditVerdict({ canRedo, canReplace, canCancel, busy, sentCom
 
   if (draft) {
     return (
-      <div className="flex flex-col gap-2">
+      <div className={floating ? "flex w-80 max-w-full flex-col gap-2 rounded-lg bg-primary p-3 shadow-lg ring-1 ring-secondary" : "flex flex-col gap-2"}>
         <TextArea
           rows={3}
           maxLength={COMMENT_MAX}
@@ -48,10 +51,10 @@ export function MeshAuditVerdict({ canRedo, canReplace, canCancel, busy, sentCom
           </span>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" color="primary" isDisabled={busy} isLoading={busy} onClick={() => void send()}>
+          <Button size={size} color="primary" isDisabled={busy} isLoading={busy} onClick={() => void send()}>
             {draft === "redo" ? "Отправить на переделку" : "Отправить: нужна замена"}
           </Button>
-          <Button size="sm" color="tertiary" isDisabled={busy} onClick={() => setDraft(null)}>
+          <Button size={size} color="tertiary" isDisabled={busy} onClick={() => setDraft(null)}>
             Назад
           </Button>
         </div>
@@ -60,21 +63,21 @@ export function MeshAuditVerdict({ canRedo, canReplace, canCancel, busy, sentCom
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      {canCancel && sentComment && <p className="text-xs text-secondary">Комментарий: {sentComment}</p>}
-      <div className="flex flex-wrap gap-2">
+    <div className={`flex flex-col gap-2 ${floating ? "items-end" : ""}`}>
+      {canCancel && sentComment && <p className={floating ? "max-w-xs rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-xs" : "text-xs text-secondary"}>Комментарий: {sentComment}</p>}
+      <div className={`flex flex-wrap gap-2 ${floating ? "justify-end" : ""}`}>
         {canRedo && (
-          <Button size="sm" color="primary" isDisabled={busy} onClick={() => setDraft("redo")}>
+          <Button size={size} color="primary" isDisabled={busy} onClick={() => setDraft("redo")}>
             Переделать
           </Button>
         )}
         {canReplace && (
-          <Button size="sm" color="secondary" isDisabled={busy} onClick={() => setDraft("replace_needed")}>
+          <Button size={size} color="secondary" isDisabled={busy} onClick={() => setDraft("replace_needed")}>
             Нужна замена товара/фото
           </Button>
         )}
         {canCancel && (
-          <Button size="sm" color="tertiary" isDisabled={busy} isLoading={busy} onClick={onUndo}>
+          <Button size={size} color={floating ? "secondary" : "tertiary"} isDisabled={busy} isLoading={busy} onClick={onUndo}>
             Отменить (нажал случайно)
           </Button>
         )}

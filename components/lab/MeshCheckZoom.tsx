@@ -10,6 +10,7 @@ import type { ZoomWhich } from "./MeshCheckCard";
 import { MeshCheckPresses } from "./MeshCheckPresses";
 import { useReviewer } from "./MeshCheckReviewer";
 import { useMeshPress } from "./useMeshPress";
+import { ZoomWheel as Wheel } from "./ZoomWheel"; // общее с PhotoLightbox (/lab/mesh-audit), Z177-n92к-4
 
 interface Props {
   item: AuditItemView;
@@ -19,27 +20,6 @@ interface Props {
   onClose: () => void;
   onNav: (step: -1 | 1) => void;
   onChange: (it: AuditItemView) => void;
-}
-
-function Wheel({ src, alt }: { src: string | null; alt: string }) {
-  const [z, setZ] = useState({ s: 1, x: 50, y: 50 });
-  useEffect(() => setZ({ s: 1, x: 50, y: 50 }), [src]);
-  if (!src) return <span className="flex h-full items-center justify-center text-sm text-tertiary">снимка ещё нет</span>;
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      className="h-full w-full object-contain transition-transform duration-100"
-      style={{ transform: `scale(${z.s})`, transformOrigin: `${z.x}% ${z.y}%` }}
-      onWheel={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        const s = Math.min(4, Math.max(1, z.s * (e.deltaY < 0 ? 1.25 : 0.8)));
-        setZ({ s, x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 });
-      }}
-      onDoubleClick={() => setZ({ s: 1, x: 50, y: 50 })}
-    />
-  );
 }
 
 export function MeshCheckZoom({ item, which, modelUrl, onWhich, onClose, onNav, onChange }: Props) {

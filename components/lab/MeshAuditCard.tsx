@@ -1,9 +1,10 @@
 "use client";
 
-// Карточка меша (Z177-n92к + n92к-2: СЛЕВА фото товара, СПРАВА меш; на 375 — фото сверху, меш ниже; владелец TG 1212: «1 меш в ряд, крупно, чтобы крутилось, и кнопка покрутить»): одна карточка в ряд на любой ширине,
-// большое окно 3D (ПК ~70 vh, телефон — квадрат во всю ширину). Модель есть — она сама вращается сразу; GLB грузится лениво (`loading="lazy"`: когда карточка
-// подходит к экрану, а не 20 моделей по 7,6 МБ разом). Кнопка «Покрутить» под окном: управление мышью/пальцем и пауза вращения, повторное нажатие — вернуть вращение.
-// Моделей нет — постер крупной картинкой без пустых мест. Кнопки решения с комментарием — MeshAuditVerdict; бейдж состояния.
+// Карточка меша (Z177-n92к-3/-4, образец владельца TG 1216: «в таком виде примерно»): сверху название «#N · имя»; слева колонка с ФОТО товара (~1/3), справа ШИРОКОЕ окно меша (~2/3)
+// на всю высоту; кнопки — «Переделать» и «Покрутить» — внизу справа ПОВЕРХ окна меша (на 375: фото сверху, меш ниже, кнопки под ними). Без лишних рамок.
+// Фото по клику/тапу — на весь экран (PhotoLightbox: колесо 1–4×, щипок, ×/Esc/тап вне). Модель есть — сама вращается сразу; GLB грузится лениво (`loading="lazy"`:
+// когда карточка подходит к экрану, а не 20 моделей по 7,6 МБ разом). «Покрутить»: управление мышью/пальцем и пауза вращения, повторное нажатие — вернуть вращение.
+// Моделей нет — постер крупно. Кнопки решения с комментарием — MeshAuditVerdict (floating); бейдж состояния.
 // Сеть — lib/mesh-audit/client.ts; правила — lib/mesh-audit/rules.ts.
 
 import { useState } from "react";
@@ -13,6 +14,7 @@ import { cancelDecision, sendDecision } from "@/lib/mesh-audit/client";
 import { MAX_MANUAL_REDO, PENDING_STATUSES, type Verdict } from "@/lib/mesh-audit/rules";
 import type { AuditItemView } from "@/lib/mesh-audit/types";
 import { MeshAuditVerdict } from "./MeshAuditVerdict";
+import { PhotoLightbox } from "./PhotoLightbox";
 
 interface Props {
   item: AuditItemView;
@@ -31,12 +33,13 @@ function stateBadge(item: AuditItemView) {
   return null;
 }
 
-// обе половины («Фото» слева, «Модель» справа) одной высоты: квадрат на телефоне, ~70 vh на ПК
+// обе колонки одной высоты: квадрат на телефоне, ~70 vh на ПК
 const BOX = "aspect-square sm:aspect-auto sm:h-[70vh] sm:min-h-[420px]";
 
 export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
   const [item, setItem] = useState(initial);
   const [manual, setManual] = useState(false); // false — модель сама вращается; true — крутит рукой (мышь/палец), вращение на паузе
+  const [zoom, setZoom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentComment, setSentComment] = useState<string | null>(null);
@@ -68,26 +71,31 @@ export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
     if (await act(() => cancelDecision(item))) setSentComment(null);
   }
 
+  const title = item.name || item.sku;
+  const decision = (
+    <MeshAuditVerdict floating canRedo={canRedo} canReplace={canReplace} canCancel={canCancel} busy={busy} sentComment={sentComment} onDecide={decide} onUndo={() => void undo()} />
+  );
   return (
-    <section className="flex w-full flex-col gap-3 rounded-xl border border-secondary p-3 sm:p-4" data-sku={item.sku}>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2" data-testid="mesh-audit-halves">
-        <div className="flex min-w-0 flex-col gap-2" data-half="photo">
-          <span className="text-sm font-semibold text-secondary">Фото</span>
-          <div className={`relative flex flex-1 items-center justify-center overflow-hidden rounded-lg bg-secondary ${BOX}`}>
+    <section className="flex w-full flex-col gap-3" data-sku={item.sku}>
+      <h2 className="text-base font-semibold text-primary sm:text-lg">
+        #{rank} · {title}
+      </h2>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" data-testid="mesh-audit-halves">
+        <div className="min-w-0" data-half="photo">
+          <div className={`relative flex items-center justify-center overflow-hidden rounded-lg bg-secondary ${BOX}`}>
             {item.imageUrl ? (
-              <a href={item.imageUrl} target="_blank" rel="noreferrer" className="flex h-full w-full items-center justify-center" title="Открыть фото товара в полный размер">
+              <button type="button" onClick={() => setZoom(true)} className="h-full w-full cursor-zoom-in" aria-label="Увеличить фото товара" title="Нажмите — фото на весь экран">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={item.imageUrl} alt="фото товара" className="h-full w-full object-contain" loading="lazy" />
-              </a>
+              </button>
             ) : (
               <span className="px-4 text-center text-sm text-tertiary">фото товара не загружено</span>
             )}
           </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-2" data-half="model">
-          <span className="text-sm font-semibold text-secondary">Модель</span>
-          {modelUrl ? (
-            <div className={`relative overflow-hidden rounded-lg bg-secondary ${BOX}`} data-3d="window">
+        <div className="relative flex min-w-0 flex-col gap-2 sm:block sm:gap-0" data-half="model">
+          <div className={`relative overflow-hidden rounded-lg bg-secondary ${BOX}`} data-3d={modelUrl ? "window" : "poster"}>
+            {modelUrl ? (
               <model-viewer
                 src={modelUrl}
                 poster={item.posterUrl ?? undefined}
@@ -99,32 +107,32 @@ export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
                 {...(manual ? { "camera-controls": "" } : { "auto-rotate": "", "rotation-per-second": "30deg" })}
                 style={{ width: "100%", height: "100%" }}
               />
-            </div>
-          ) : (
-            <div className={`relative flex items-center justify-center overflow-hidden rounded-lg bg-secondary ${BOX}`} data-3d="poster">
-              {item.posterUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={item.posterUrl} alt={item.name ?? item.sku} className="h-full w-full object-contain" loading="lazy" />
-              ) : (
-                <span className="text-sm text-tertiary">постера ещё нет</span>
-              )}
-              <span className="absolute bottom-2 left-2 rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-xs ring-1 ring-primary ring-inset">3D — в другой партии</span>
-            </div>
-          )}
-          {modelUrl && (
-            <div className="flex flex-wrap items-center gap-3">
-              <Button className="min-h-12 w-full px-6 text-base font-semibold sm:w-auto" size="xl" color={manual ? "secondary" : "primary"} aria-pressed={manual} onPress={() => setManual((m) => !m)}>
-                {manual ? "Вернуть вращение" : "Покрутить"}
-              </Button>
-              <span className="text-sm text-tertiary">{manual ? "Крутите мышью или пальцем; вращение на паузе" : "Нажмите, чтобы крутить самому"}</span>
-            </div>
-          )}
+            ) : (
+              <div className="flex h-full w-full items-center justify-center">
+                {item.posterUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.posterUrl} alt={title} className="h-full w-full object-contain" loading="lazy" />
+                ) : (
+                  <span className="text-sm text-tertiary">постера ещё нет</span>
+                )}
+                <span className="absolute top-2 left-2 rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-xs ring-1 ring-primary ring-inset">3D — в другой партии</span>
+              </div>
+            )}
+          </div>
+          {/* ПК: кнопки внизу справа поверх окна меша (сам ряд не ловит касания — модель крутится под ним); телефон — отдельной строкой под окном */}
+          <div className="flex flex-wrap items-end gap-2 sm:pointer-events-none sm:absolute sm:inset-x-3 sm:bottom-3 sm:z-10 sm:flex-row-reverse" data-controls="">
+            <div className="pointer-events-auto flex flex-wrap items-end gap-2">{decision}</div>
+            {modelUrl && (
+              <div className="pointer-events-auto">
+                <Button className="min-h-11" size="md" color="secondary" aria-pressed={manual} onPress={() => setManual((m) => !m)}>
+                  {manual ? "Вернуть вращение" : "Покрутить 3D"}
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <div className="flex flex-col gap-0.5 text-xs text-tertiary">
-        <span className="text-sm font-medium text-primary">
-          #{rank} · {item.name || item.sku}
-        </span>
         <span>
           {item.role ?? "?"} · {item.sku} · {date} · попытка {item.attempt ?? "?"} (seed {item.seed ?? "?"})
         </span>
@@ -133,22 +141,14 @@ export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
       </div>
       {badge && (
         <span>
-          {/* длинный текст состояния переносится, а не уходит на соседнюю карточку (узкая колонка на компьютере) */}
+          {/* длинный текст состояния переносится, а не уходит на соседнюю карточку */}
           <Badge type="pill-color" color={badge.color} size="sm" className="size-auto max-w-full whitespace-normal">
             {badge.text}
           </Badge>
         </span>
       )}
-      <MeshAuditVerdict
-        canRedo={canRedo}
-        canReplace={canReplace}
-        canCancel={canCancel}
-        busy={busy}
-        sentComment={sentComment}
-        onDecide={decide}
-        onUndo={() => void undo()}
-      />
       {error && <p className="text-xs text-error-primary">{error}</p>}
+      {zoom && item.imageUrl && <PhotoLightbox src={item.imageUrl} alt={title} onClose={() => setZoom(false)} />}
     </section>
   );
 }
