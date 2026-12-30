@@ -65,3 +65,6 @@ M="${RT_MANIFEST:-$HOME/scout-scenes/flat3d-rt/runtime-meshes.json}"
 T="${RT_TABLE_OUT:-$HOME/scout-scenes/flat215-demo/rt-meshes.json}"
 cp "$M" "$T"
 echo "таблица копий → $T"
+# Z183-sinhr: после выкладки на прод — запрос досинхронизации тестового стенда (только добавление; писать на стенд может не это окно, а служба
+# remlab-stend-dosinhr, её ловит .path по файлу-запросу). Один общий вызов с mesh_publish.py; сбой запроса выкладку не роняет.
+"$PY" "$(dirname "$0")/stend_dosinhr.py" --zapros || echo "WARN:stend_dosinhr: запрос досинхронизации стенда не записан — стенд догонит таймер"

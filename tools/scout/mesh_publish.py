@@ -344,6 +344,9 @@ def main() -> int:
     if n >= 0 and n < len(skus):
         print(f'WARN:mesh_publish: в индексе {n}, а показать можем {len(skus)} — слияние не доехало',
               flush=True)
+    # Z183-sinhr: галерея пополнилась и доехала на прод — просим досинхронизацию стенда (только добавление; тот же общий вызов, что в publish_rt.sh)
+    code, out = sh(f'python3 {os.path.join(HERE, "..", "assets", "stend_dosinhr.py")} --zapros', 60)
+    print(f'[публикация] запрос досинхронизации стенда: код {code}; {out[:120]}', flush=True)
     return 0
 
 
