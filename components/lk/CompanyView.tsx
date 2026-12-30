@@ -1,7 +1,7 @@
 "use client";
 
 // «Компания» партнёра (Z139, макет z139/maket-1): реквизиты для счёта и УПД и сотрудники. ПК — карточки и таблица, 375×667 — карточки друг под другом.
-// Сотрудник = телефон + имя + роль («Администратор» — всё; «Бухгалтер» — только счета и история). Не удаляем, а останавливаем вход; себя и последнего администратора остановить нельзя.
+// Сотрудник = телефон + имя + роль («Администратор» — всё; «Бухгалтер» — деньги и просмотр заданий, права — `lib/access/roles.ts`). Не удаляем, а останавливаем вход; себя и последнего администратора остановить нельзя.
 // Бухгалтеру раздела нет (меню его скрывает; страница на прямой адрес — «только администратор»).
 
 import { useCallback, useEffect, useState } from "react";
@@ -18,6 +18,7 @@ import { NewKeyDialog, ShownDialog, call, type KeyOwner, type Shown } from "@/co
 import type { CompanyData, StaffItem } from "@/lib/lk/company";
 import { fmtStamp } from "@/lib/lk/plans-view";
 import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
+import { rlCode } from "@/lib/subscription/naznachenie";
 
 type Data = CompanyData & { meId: number | null };
 
@@ -89,7 +90,7 @@ export function CompanyView() {
   const header = (
     <div>
       <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">Компания</div>
-      <p className="mt-1 text-sm text-tertiary">Реквизиты для счетов и УПД и те, кто входит в кабинет</p>
+      <p className="mt-1 text-sm text-tertiary">Реквизиты для счетов и закрывающих документов (УПД) и те, кто входит в кабинет</p>
     </div>
   );
 
@@ -145,7 +146,7 @@ export function CompanyView() {
         </div>
         <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm md:grid-cols-2">
           <Fact k="Название" v={c.name} />
-          <Fact k="Код партнёра" v={data.code} mono hint="Назовите его, когда пишете нам, и укажите в платёжке" />
+          <Fact k="Код партнёра" v={rlCode(data.code)} mono hint="Назовите его, когда пишете нам, и укажите в платёжке" />
           <Fact k="ИНН / КПП" v={c.inn ? `${c.inn}${c.kpp ? ` / ${c.kpp}` : ""}` : ""} />
           <Fact k="ОГРН" v={c.ogrn} />
           <div className="md:col-span-2"><Fact k="Юридический адрес" v={c.address} /></div>
@@ -168,7 +169,7 @@ export function CompanyView() {
           ))}
         </ul>
         <p className="text-sm text-tertiary">
-          <b className="font-semibold text-secondary">Администратор</b> — всё, включая ключи и сотрудников. <b className="font-semibold text-secondary">Бухгалтер</b> — только счета и историю. <b className="font-semibold text-secondary">Агент</b> — загружает планировки и видит только свои задания; денег и ключей компании не видит.
+          <b className="font-semibold text-secondary">Администратор</b> — всё, включая ключи и сотрудников. <b className="font-semibold text-secondary">Бухгалтер</b> — деньги: лимит, история, отчёт, счета и подписка; задания только смотрит, ключей и сотрудников не видит. <b className="font-semibold text-secondary">Агент</b> — загружает планировки и видит только свои задания; денег и ключей компании не видит.
         </p>
       </section>
 
