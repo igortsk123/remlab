@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS snimki (t INTEGER NOT NULL, mashina TEXT NOT NULL, ok
 CREATE INDEX IF NOT EXISTS i_snimki_t ON snimki (t);
 CREATE INDEX IF NOT EXISTS i_sobytiya_t ON sobytiya (t);
 '''
+# Z180-f3-naznachenie (f3c, Astra «закрепление задача↔окно одной операцией SQLite»): у окна не больше одной ВЗЯТОЙ задачи без «жду» — на уровне схемы. Ставится при открытии;
+# если в живой базе уже есть окно с двумя такими (старые данные), индекса нет, а прежняя проверка в vzyat остаётся (indeks_est → False, показывает vydacha-pula).
+INDEKS_OKNO = "CREATE UNIQUE INDEX IF NOT EXISTS u_okno_aktivnaya ON zadachi (ispolnitel) WHERE sost='vzyata' AND COALESCE(zhdet_prichina,'')=''"
 
 
 def kto_norm(kto):
@@ -74,7 +77,15 @@ def otkryt(put=None):
         except sqlite3.OperationalError as e:
             if 'duplicate column' not in str(e):      # второй процесс успел раньше — это нормально
                 raise
+    try:
+        c.execute(INDEKS_OKNO)
+    except sqlite3.DatabaseError:      # в базе уже есть окно с двумя активными — индекс не ставим, работает прежняя проверка
+        pass
     return c
+
+
+def indeks_est(c):
+    return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='u_okno_aktivnaya'").fetchone())
 
 
 class _Tx:
@@ -144,8 +155,36 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
         r = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id LIMIT 1", (int(napr),)).fetchone()
         if not r:
             return None
-        n = c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=?, shag_t=?, shag='взята', zhdet_prichina=NULL WHERE id=? AND sost IN ('gotova','vozvrashchena')", (kto, t, r['id'])).rowcount
+        n = _vzyat_stroku(c, kto, r['id'], t)
         if n != 1:
+            return None
+        _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
+    return dict(_zadacha(c, r['z']))
+
+
+def _vzyat_stroku(c, kto, id_, t):
+    """Один UPDATE: задача → «взята» окном kto, только если ещё готова/возвращена; уникальный индекс не даёт второй активной у окна (→ UzheVzyataError)."""
+    try:
+        return c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=?, shag_t=?, shag='взята', zhdet_prichina=NULL WHERE id=? AND sost IN ('gotova','vozvrashchena')", (kto, t, id_)).rowcount
+    except sqlite3.IntegrityError:
+        raise UzheVzyataError(f'{kto}: уже взята другая задача — сначала сдай её (sdat) или пометь ожидание (zhdet)') from None
+
+
+def vzyat_z(c, kto, z, teper=None, metka=''):
+    """Закрепить КОНКРЕТНУЮ готовую задачу за окном одной транзакцией (общий пул окон: решает расчёт, а не «первая в направлении»). → задача | None (её уже взяли или она не готова).
+    Окно с взятой без «жду» — UzheVzyataError; двойной выдачи быть не может: UPDATE срабатывает только из gotova/vozvrashchena, у окна — уникальный индекс."""
+    t = int(teper if teper is not None else time.time())
+    kto = kto_norm(kto)
+    if not kto:
+        raise OcheredError('укажи --kto (своё окно, например a8)')
+    with _Tx(c):
+        svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
+        if svoi:
+            raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
+        r = _zadacha(c, z)
+        if r['sost'] not in ('gotova', 'vozvrashchena'):
+            return None
+        if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
     return dict(_zadacha(c, r['z']))
@@ -178,7 +217,10 @@ def zhdet(c, z, kto, prichina, teper=None):
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         r = _svoya(c, z, kto, 'vzyata')
-        c.execute('UPDATE zadachi SET zhdet_prichina=?, shag_t=? WHERE id=?', (prichina or None, t, r['id']))
+        try:
+            c.execute('UPDATE zadachi SET zhdet_prichina=?, shag_t=? WHERE id=?', (prichina or None, t, r['id']))
+        except sqlite3.IntegrityError:      # снимаем «жду», а у окна уже взята другая активная
+            raise OcheredError(f'{kto_norm(kto)}: у окна уже взята другая задача без «жду» — ожидание {z} не снято; сначала сдай ту') from None
         _log(c, t, z, r['napr'], kto, 'zhdet', prichina)
 
 
@@ -196,10 +238,9 @@ def sdat(c, z, kto, rezultat, teper=None):
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         r0 = _zadacha(c, z)
-        if r0['sost'] == 'gotova' and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto):
-            c.execute("UPDATE zadachi SET sost='vzyata', ispolnitel=? WHERE id=?", (kto_norm(kto), r0['id']))
-        r = _svoya(c, z, kto, 'vzyata')
-        c.execute("UPDATE zadachi SET sost='na_priemke', rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL, vozvrat=NULL WHERE id=?", (rezultat, t, r['id']))
+        vosstanov = r0['sost'] == 'gotova' and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto)      # освободили, но он всё же доделал: без промежуточной «взята» (индекс окна не помешает)
+        r = r0 if vosstanov else _svoya(c, z, kto, 'vzyata')
+        c.execute("UPDATE zadachi SET sost='na_priemke', ispolnitel=COALESCE(?, ispolnitel), rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL, vozvrat=NULL WHERE id=?", (kto_norm(kto) if vosstanov else None, rezultat, t, r['id']))
         _log(c, t, z, r['napr'], kto, 'sdana', rezultat)
 
 

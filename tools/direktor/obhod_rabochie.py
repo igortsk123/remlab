@@ -1241,12 +1241,19 @@ def git_config_strazh(zapusk_vyvod):
             + ' — git во всех копиях может читать и писать чужую папку; не коммитить и не пушить, снять: git config --unset <ключ> (правило директора 30.12: общий config не менять никогда)')
 
 
-def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False):
+def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, zapusk_vyvod=None):
     """Обёртка выдачи для main: очередь рабочих есть только на router (Q.dostupna()); любой сбой — в строку «ОШИБКА», обход идёт дальше. → (строки, ошибка|None)."""
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
+        if zapusk_vyvod is not None:      # Z180-f3-naznachenie: общий пул окон — только при vydacha-pul.txt = on и разобранном конфиге пула; иначе (None) — прежняя выдача
+            import vydacha_pula as VP
+            rows_p, osh_p = VP.vydacha_pula_obhoda(stroki, ved, hod, hod_tekst, zapusk, zapusk_vyvod, sost, teper, propusk=propusk, suho=suho)
+            if osh_p:
+                print(f'выдача: {osh_p} — выдаю по-старому')
+            if rows_p is not None:
+                return rows_p, None
         return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=Q.otkryt()), None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]
@@ -1766,7 +1773,7 @@ def main(argv=None):
     if '--vydacha-suho' in argv:      # проба фазы 2б на живом журнале (директор: «проба --suho, без выдачи»): ни окнам, ни в очередь, ни в состояние, ни в ХОД; память ведущих только читаем
         sost = sostoyanie_pinkov()
         kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=False)
-        vr, osh = vydacha_obhoda(stroki, ved, hod, hod_tekst, None, {}, teper, propuskaemye_mashiny(), suho=True)
+        vr, osh = vydacha_obhoda(stroki, ved, hod, hod_tekst, None, {}, teper, propuskaemye_mashiny(), suho=True, zapusk_vyvod=zapusk_vyvod)
         print(f'выдача (сухо): окон к выдаче {len(vr)}' + (f' — ОШИБКА {osh}' if osh else '') + ('' if vr or osh else ' (нет окон ≥ 10 мин без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин или очередь недоступна на этой машине)'))
         for r in vr:
             print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
@@ -1814,7 +1821,7 @@ def main(argv=None):
         print(f'автосдача: {r["okno"]} {r["z"]} — {r["itog"]}')
     if sd_oshibka:
         print(f'автосдача: ОШИБКА {sd_oshibka} — обход продолжается')
-    vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk)
+    vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)
     for r in vyd_rows:
         print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
         if r.get('hod'):

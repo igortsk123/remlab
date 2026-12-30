@@ -106,6 +106,7 @@ def test_oshibka_odnoj_sdachi_ne_ronyaet_ostalnye(tmp_path, monkeypatch):
 
 def test_dve_z_v_odnoj_stroke_i_registr_z(tmp_path):
     c = baza(tmp_path, ('Z430', 'a12'))
+    c.execute('DROP INDEX IF EXISTS u_okno_aktivnaya')      # «старая очередь»: в живой базе с двумя активными индекса окна нет (otkryt его не ставит)
     c.execute("INSERT INTO zadachi (z, napr, prioritet, ispolnitel, sost, sozd_t) VALUES ('Z431', 1, 5, 'a12', 'vzyata', 1)")      # две взятых одним окном (старая очередь)
     rows = sd(c, '[12:01] a12 z430 и Z431 СДАНЫ\n')
     assert [r['z'] for r in rows] == ['Z430', 'Z431'] and sost(c, 'Z431')['sost'] == 'na_priemke'
