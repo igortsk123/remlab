@@ -357,9 +357,38 @@ def test_sdacha_ushla_v_zadachu_priemku_s3_v_ocheredi_proverok_ne_ostayotsya(c):
     sdana(c, 'Z901', t=T0 + 5)
     assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z900', 'Z901']
     Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='[приёмка] Z900', teper=T0 + 900)      # s3 создала задачу-приёмку на эту сдачу
-    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z901']
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z901']      # по умолчанию — один канал: сдача ушла в s3-приёмку
+    x = Q.vzyat_priemku(c, 'b1', teper=T0 + 1000)
+    assert x['z'] == 'Z900'      # (s11) ГОТОВАЯ s3-приёмка сдачу не скрывает: проверку берёт s5, а s3-приёмка снимается — один путь на версию
+    assert {r['z']: r['sost'] for r in Q.spisok(c, sost='snyata')}.get('Z900-priemka') == 'snyata'
+    assert Q.vzyat_priemku(c, 'b2', teper=T0 + 1000)['z'] == 'Z901' and Q.vzyat_priemku(c, 'b3', teper=T0 + 1000) is None
+    assert Q.priemka_sostoyanie(c)['hvost'] == 2
+
+
+def test_staraya_gotovaya_s3_priemka_proshloj_sdachi_ne_snimaetsya_novoj_proverkoj(c):
+    sdana(c, 'Z900', kto='a5', t=T0)
+    Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='[приёмка] Z900', teper=T0 + 900)
+    Q.vernut(c, 'Z900', 'r13', 'доработать', teper=T0 + 1000)
+    Q.vzyat_z(c, 'a5', 'Z900', teper=T0 + 1100)
+    Q.sdat(c, 'Z900', 'a5', 'снова', teper=T0 + 1200)
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 1300)['z'] == 'Z900'      # новая версия сдачи — проверка s5
+    assert {r['z']: r['sost'] for r in Q.spisok(c)}.get('Z900-priemka') == 'gotova'      # приёмка про ПРЕЖНЮЮ сдачу — не наша: её снимет автоснятие s3, не s5
+
+
+def test_id_sdachi_s5_v_pule_ne_pereseyaetsya_s_id_zadach_ocheredi(c):
+    import vydacha_pula as VP
+    sdana(c, 'Z900', t=T0)
+    rows = VP.otkrytye(c, pvkl={'all'})
+    s5 = [r for r in rows if r.get('s5')]
+    assert len(s5) == 1 and s5[0]['z'] == 'Z900-priemka' and s5[0]['id'] >= 10 ** 9 and all(r['id'] < 10 ** 9 for r in rows if not r.get('s5'))
+
+
+def test_vzyataya_oknom_s3_priemka_skryvaet_sdachu_ot_vzyat_priemku(c):
+    sdana(c, 'Z900', t=T0)
+    sdana(c, 'Z901', t=T0 + 5)
+    Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='[приёмка] Z900', teper=T0 + 900)
+    Q.vzyat_z(c, 'a6', 'Z900-priemka', teper=T0 + 950)      # окно уже проверяет по s3 — вторая проверка той же версии не нужна
     assert Q.vzyat_priemku(c, 'b1', teper=T0 + 1000)['z'] == 'Z901' and Q.vzyat_priemku(c, 'b2', teper=T0 + 1000) is None
-    assert Q.priemka_sostoyanie(c)['hvost'] == 1
 
 
 def test_posle_vozvrata_i_novoj_sdachi_zadacha_priemka_s3_prezhnyaya_i_sdacha_snova_v_ocheredi(c):

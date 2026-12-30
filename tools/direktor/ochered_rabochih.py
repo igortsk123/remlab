@@ -602,7 +602,7 @@ def _est_priemka_s3_novee(c, z, ver, tolko_zanyatye=False):
     (пока включён s3-путь; пул переключит s11). Сдали заново после возврата — событие сдачи новее приёмки, сдача снова наша."""
     pref = z + '-priemka'
     for r in c.execute("SELECT z, sost FROM zadachi WHERE substr(z, 1, ?)=?", (len(pref), pref)).fetchall():
-        if tolko_zanyatye and r['sost'] not in ('vzyata', 'na_priemke'):
+        if r['sost'] == 'snyata' or (tolko_zanyatye and r['sost'] not in ('vzyata', 'na_priemke')):      # снятая s3-приёмка — не канал (иначе сдачу, которую уже проверяет s5, не видно в хвосте)
             continue      # s11: готовая никем не взятая s3-приёмка сдачу НЕ скрывает — пул забирает её в очередь s5 (vzyat_priemku снимает такую приёмку)
         if not re.fullmatch(re.escape(z) + r'-priemka\d*', r['z']) or not eto_priemka(c, r['z']):
             continue
@@ -649,7 +649,7 @@ def priemka_vybrat(c, kto, napr=None, z=None):
     est = _tablica_est(c)
     if est and c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
         raise UzheVzyataError(f'{kto}: уже проверяет сдачу — сначала вердикт (priemka-verdikt)')
-    spisok = priemka_ochered(c)                       # хвост считается по всем направлениям: проверяющие — общий пул окон
+    spisok = priemka_ochered(c, tolko_zanyatye=True)                       # (s11) готовая s3-приёмка сдачу не скрывает — её снимет vzyat_priemku; хвост считается по всем направлениям: проверяющие — общий пул окон
     aktivno = sum(1 for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='aktivna'")) if est else 0
     if aktivno >= priemka_limit(len(spisok)):
         return None
