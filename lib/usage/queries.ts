@@ -4,10 +4,12 @@
 
 import { sql } from "drizzle-orm";
 import { rows } from "@/lib/trial/sql";
-import { scopeWhere, type Scope, type Win } from "@/lib/usage/scope";
+import { scopeWhere, testWhere, type Scope, type Win } from "@/lib/usage/scope";
 
 export const MIN_DATA = 30;
-const FROM = sql`from usage_jobs_v v left join partners p on p.id = v.partner_id`;
+export const FROM = sql`from usage_jobs_v v left join partners p on p.id = v.partner_id`;
+/** Потолок строк в одном запросе визитов (отчёт владельца за 92 дня по всем компаниям не должен читать без границы). */
+export const VISITS_CAP = 20_000;
 
 export type JobFact = {
   id: string; partnerId: string | null; staffId: number | null; channel: string | null; status: string; createdAt: string; expiresAt: string | null;
@@ -39,10 +41,10 @@ export async function jobFacts(s: Scope, w: Win, limit = 5000): Promise<JobFact[
 
 export type VisitFact = { jobId: string; n: number; activeSec: number | null };
 /** Визиты покупателей по заданиям окна: порядковый номер визита по заданию (2 и дальше — повторное открытие) и активное время (максимум по пульсам). */
-export async function visitFacts(s: Scope, w: Win): Promise<VisitFact[]> {
+export async function visitFacts(s: Scope, w: Win, cap = VISITS_CAP): Promise<VisitFact[]> {
   const r = await rows<{ job_id: string; n: number; sec: number | null }>(sql`select o.job_id, row_number() over (partition by o.job_id order by o.at, o.id)::int as n,
       (select max((pu.meta->>'activeSec')::int) from usage_events pu where pu.job_id = o.job_id and pu.sid = o.sid and pu.event = 'buyer.pulse') as sec
-    from usage_events o where o.event = 'buyer.open' and o.job_id in (select v.job_id ${FROM} where ${scopeWhere(s, w)})`);
+    from usage_events o where o.event = 'buyer.open' and o.job_id in (select v.job_id ${FROM} where ${scopeWhere(s, w)}) order by o.at, o.id limit ${cap}`);
   return r.map((x) => ({ jobId: x.job_id, n: x.n, activeSec: x.sec }));
 }
 
@@ -76,8 +78,9 @@ export async function dayFacts(s: Scope, now: Date, tz: string): Promise<DayFact
     ${FROM} where ${scopeWhere(s, w)} group by 1`);
   const own = s.partnerId === undefined ? sql`true` : s.partnerId === null ? sql`d.partner_id = ''` : sql`d.partner_id = ${s.partnerId}`;
   const staff = s.staffId === undefined || s.staffId === null ? sql`true` : sql`d.staff_id = ${s.staffId}`;
-  const tst = s.test === "all" ? sql`true` : sql`d.is_test = ${s.test === "test"}`;
+  const tst = testWhere(s, sql`d.is_test`, sql`pm.mode`) ?? sql`true`;
   const visits = await rows<{ day: string; n: number }>(sql`select to_char(d.day, 'YYYY-MM-DD') as day, sum(d.n)::int as n from usage_daily d
+    left join partners pm on pm.id = d.partner_id
     where d.event = 'buyer.open' and d.day >= ${from.toISOString().slice(0, 10)}::date and ${own} and ${staff} and ${tst} group by 1`);
   const c = new Map(created.map((x) => [x.day, x.n])), v = new Map(visits.map((x) => [x.day, x.n]));
   const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });

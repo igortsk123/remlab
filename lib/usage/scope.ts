@@ -38,15 +38,21 @@ export function windowOf(fromIso: string | null | undefined, toIso: string | nul
   return from.getTime() < to.getTime() ? { from, to } : { from: new Date(to.getTime() - 86_400_000), to };
 }
 
+/** ОБЩИЙ фильтр «тестовых» для всех запросов отчётов (задания, события, дневная сводка): `isTest` — признак записи, `partnerMode` — режим компании записи
+ *  (учитывается только у владельца: `partnerModeIsTest`). null — условия нет (считаем всё). Один источник правды: отчёты не пишут своё условие. */
+export function testWhere(s: Scope, isTest: SQL, partnerMode: SQL): SQL | null {
+  if (s.test === "all") return null;
+  const t = s.partnerModeIsTest ? sql`(${isTest} or coalesce(${partnerMode} = 'test', false))` : isTest;
+  return s.test === "test" ? t : sql`not ${t}`;
+}
+
 /** Строка условия по заданиям `jb` (представление `usage_jobs_v`, алиас `v`; `p` — партнёры): компания, сотрудник, тест, окно по `created_at`. */
 export function scopeWhere(s: Scope, w: Win): SQL {
   const parts: SQL[] = [sql`v.created_at >= ${w.from.toISOString()}::timestamptz and v.created_at < ${w.to.toISOString()}::timestamptz`];
   if (s.partnerId === null) parts.push(sql`v.partner_id is null`);
   else if (s.partnerId !== undefined) parts.push(sql`v.partner_id = ${s.partnerId}`);
   if (s.staffId !== undefined && s.staffId !== null) parts.push(sql`v.staff_id = ${s.staffId}`);
-  if (s.test !== "all") {
-    const isTest = s.partnerModeIsTest ? sql`(v.is_test or coalesce(p.mode = 'test', false))` : sql`v.is_test`;
-    parts.push(s.test === "test" ? isTest : sql`not ${isTest}`);
-  }
+  const tw = testWhere(s, sql`v.is_test`, sql`p.mode`);
+  if (tw) parts.push(tw);
   return sql.join(parts, sql` and `);
 }
