@@ -338,6 +338,54 @@ def _yach(c, kol, pole):
     return re.sub(r'[`*]', '', c[i]).strip() if i is not None and i < len(c) else ''
 
 
+def shagi_tablicy(tekst):
+    """Строки таблицы «| № | Шаг | …» плана → (ячейки, {поле: индекс столбца}, сама строка). Один разбор для наполнителя и для `--proverit`."""
+    v_tabl, kol = False, {}
+    for ln in tekst.splitlines():
+        if re.match(r'\|\s*№\s*\|\s*Шаг', ln):
+            v_tabl, kol = True, _kolonki(ln)
+            continue
+        if v_tabl and ln.startswith('|---'):
+            continue
+        if v_tabl and ln.startswith('|'):
+            c = [x.strip() for x in ln.strip().strip('|').split('|')]
+            if len(c) >= 2 and re.fullmatch(r'\d+[а-яa-z]?', c[0]):
+                yield c, kol, ln
+        elif v_tabl:
+            v_tabl = False
+
+
+def proverit_plan(put):
+    """`--proverit <путь>`: по каждому шагу плана — чего не хватает, чтобы наполнитель взял его как «Готов: да» (тот же разбор, что `plan_stroki`). Ничего не пишет.
+    → (строки отчёта, код): 0 — годен, 1 — есть недостающее, 2 — файла нет или в нём нет таблицы «| № | Шаг |»."""
+    p = put if os.path.isabs(put) or os.path.exists(put) else os.path.join(LOGS, put)
+    try:
+        tekst = open(os.path.expanduser(p), encoding='utf-8').read()
+    except OSError as e:
+        return [f'❗ план не прочитан: {e.strerror or e} ({put})'], 2
+    shagi = list(shagi_tablicy(tekst))
+    if not shagi:
+        return ['❗ в файле нет таблицы шагов «| № | Шаг | …» (первая строка шапки — «| № | Шаг |»)'], 2
+    utv = plan_utverzhden(tekst)
+    nomera = {c[0] for c, _, _ in shagi}
+    out, plohih = [], 0
+    out.append('план: ' + ('утверждён' if utv else '❗ НЕ утверждён — нет пометки директора («принят директором», «код разрешён») и статус в шапке draft/пустой'))
+    for c, kol, ln in shagi:
+        sut = re.sub(r'[`*]', '', c[1])
+        yach_g = _yach(c, kol, 'gotov')
+        netu = []
+        if not (pomechen_yach(yach_g) or pomechen_txt(ln)):
+            netu.append('отметка «Готов: да»' + ('' if 'gotov' in kol else ' (столбца «Готов» нет)'))
+        pole = _gotov_pole('Z0', c, kol, ln, yach_g, utv, re.sub(r'[`*]', '', c[2]) if len(c) > 2 else '')
+        netu += pole['netu']
+        netu += [f'зависимость s{d.rsplit("-s", 1)[1]}: такого шага в плане нет' for d in pole['zavisit'] if d.startswith('Z0-s') and d.rsplit('-s', 1)[1] not in nomera]
+        plohih += bool(netu)
+        out.append(f'шаг {c[0]} · {sut[:60]} · ' + ('годен' if not netu else 'не хватает: ' + '; '.join(netu)))
+    ok = plohih == 0 and utv
+    out.append(f'ИТОГО: {"годен" if ok else "НЕ ГОДЕН"} · шагов {len(shagi)}, с недостающим {plohih}' + ('' if utv else ', план не утверждён'))
+    return out, 0 if ok else 1
+
+
 def kand_plan(z0, put, napr, prinyat_reestr=False):
     """Кандидаты плана Z0 (см. `plan_stroki`)."""
     return plan_stroki(z0, put, napr, prinyat_reestr)[0]
@@ -360,36 +408,25 @@ def plan_stroki(z0, put, napr, prinyat_reestr=False):
         return res, st
     vorota = '' if (prinyat_reestr or RE_PRINYAT.search(tekst)) else VOROTA_PLAN
     utv = plan_utverzhden(tekst, prinyat_reestr)
-    v_tabl, kol, k = False, {}, 0
-    for ln in tekst.splitlines():
-        if re.match(r'\|\s*№\s*\|\s*Шаг', ln):
-            v_tabl, kol = True, _kolonki(ln)
+    k = 0
+    for c, kol, ln in shagi_tablicy(tekst):
+        st['vsego'] += 1
+        sut = re.sub(r'[`*]', '', c[1])
+        prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
+        yach_g = _yach(c, kol, 'gotov')
+        pomech = pomechen_yach(yach_g) or pomechen_txt(ln)
+        kand = {'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
+                'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
+                # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
+                'tekst_otbora': sut + (' макет владельцу' if re.search(r'(?i)макет\w*\s+согласован', prov) else '')}
+        k += 1
+        if 'gotov' in kol and not pomech:
+            st['nepomecheno'] += 1
             continue
-        if v_tabl and ln.startswith('|---'):
-            continue
-        if v_tabl and ln.startswith('|'):
-            c = [x.strip() for x in ln.strip().strip('|').split('|')]
-            if not (len(c) >= 2 and re.fullmatch(r'\d+[а-яa-z]?', c[0])):
-                continue
-            st['vsego'] += 1
-            sut = re.sub(r'[`*]', '', c[1])
-            prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
-            yach_g = _yach(c, kol, 'gotov')
-            pomech = pomechen_yach(yach_g) or pomechen_txt(ln)
-            kand = {'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
-                    'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
-                    # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
-                    'tekst_otbora': sut + (' макет владельцу' if re.search(r'(?i)макет\w*\s+согласован', prov) else '')}
-            k += 1
-            if 'gotov' in kol and not pomech:
-                st['nepomecheno'] += 1
-                continue
-            if pomech:
-                st['pomecheno'] += 1
-                kand.update(_gotov_pole(z0, c, kol, ln, yach_g, utv, prov))
-            res.append(kand)
-        elif v_tabl:
-            v_tabl = False
+        if pomech:
+            st['pomecheno'] += 1
+            kand.update(_gotov_pole(z0, c, kol, ln, yach_g, utv, prov))
+        res.append(kand)
     return res, st
 
 
@@ -720,8 +757,17 @@ def tablica(pol, ots, bez_z=()):
 def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if '-h' in a or '--help' in a:
-        print('napolnit_ochered [--napr N] [--po N] [--kto c7] [--zapisat] [--json]  (по умолчанию — СУХО: печатает, что положил бы)')
+        print('napolnit_ochered [--napr N] [--po N] [--kto c7] [--zapisat] [--json]  (по умолчанию — СУХО: печатает, что положил бы)\n'
+              'napolnit_ochered --proverit <план.md>  — проверка плана до сдачи: по шагам, чего не хватает для «Готов: да»; ничего не читает из очереди и не пишет (код 0 годен, 1 нет, 2 план не прочитан)')
         return 0
+    if '--proverit' in a:                              # только план: ни очереди, ни ХОД, ни ssh
+        put = Q._arg(a, '--proverit')
+        if not put or put.startswith('--'):
+            print('--proverit <путь к плану>')
+            return 2
+        stroki_, rc_ = proverit_plan(put)
+        print('\n'.join(stroki_))
+        return rc_
     napr = Q._arg(a, '--napr')
     kto = Q._arg(a, '--kto', 'c7')
     try:

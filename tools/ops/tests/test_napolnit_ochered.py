@@ -454,3 +454,76 @@ def test_main_snyatye_ne_prochitalis_kak_ochered_nedostupna(vremennoe, monkeypat
     podmena(monkeypatch, vremennoe, [kand('Z901', brief_raw=b)])
     monkeypatch.setattr(N, 'snyatye_z', lambda ssh_run=None: None)
     assert N.main(['--zapisat']) == 6 and Q.spisok(Q.otkryt(), snyatye=True) == []
+
+
+
+# ───────────── Z180-ochered-s4: --proverit (проверка формата плана до сдачи) ─────────────
+PLAN_POLNYJ = ('---\nstatus: active\n---\n# план\n\n| № | Шаг | Проверка | Оценка | Готов | Результат | Зависит | Файлы |\n|---|---|---|---|---|---|---|---|\n'
+               '| 1 | Замер | числа за два дня | 1 ч | готов п2 | отчёт zamer.md | — | tools/a.py |\n'
+               '| 2 | Журнал | таблица без дублей | 1 ч | готов п3 | отчёт pul.md | s1 | tools/b.py |\n')
+PLAN_PUSTOJ = ('# план\n\n| № | Шаг | Проверка | Оценка | Готов | Результат | Зависит | Файлы |\n|---|---|---|---|---|---|---|---|\n'
+               '| 1 | Замер | — | 1 ч | | | | |\n| 2 | Журнал | таблица | 1 ч | готов | отчёт | s9 | tools/b.py |\n| 3 | Третий | ок | 1 ч | не готов | отчёт | — | x |\n')
+
+
+def plan_fajl(tmp, tekst, imya='plan-t.md'):
+    p = tmp / 'logs' / imya
+    p.write_text(tekst, encoding='utf-8')
+    return str(p)
+
+
+def test_proverit_polnyj_plan_godeh(vremennoe, capsys):
+    assert N.main(['--proverit', plan_fajl(vremennoe, PLAN_POLNYJ)]) == 0
+    vyvod = capsys.readouterr().out
+    assert 'ИТОГО: годен' in vyvod and 'план: утверждён' in vyvod and vyvod.count('· годен') == 2
+
+
+def test_proverit_pustye_polya_postrochno(vremennoe, capsys):
+    assert N.main(['--proverit', plan_fajl(vremennoe, PLAN_PUSTOJ)]) == 1
+    s = {x.split(' · ')[0]: x for x in capsys.readouterr().out.splitlines()}
+    # шаг 1: пусто всё; шаг 2: помечен, но зависит от несуществующего s9; шаг 3: «не готов» — отметки нет; план без status/пометки — не утверждён
+    assert any(x.startswith('план: ❗ НЕ утверждён') for x in s)
+    for polye in ('отметка «Готов: да»', 'результат', 'критерий приёмки', 'зависимости', 'область правок (файлы)'):
+        assert polye in s['шаг 1']
+    assert 's9: такого шага в плане нет' in s['шаг 2'] and 'отметка' not in s['шаг 2']
+    assert 'отметка «Готов: да»' in s['шаг 3'] and 'результат' not in s['шаг 3']
+    assert 'НЕ ГОДЕН' in s['ИТОГО: НЕ ГОДЕН'] and 'план не утверждён' in s['ИТОГО: НЕ ГОДЕН'] and 'с недостающим 3' in s['ИТОГО: НЕ ГОДЕН']
+
+
+def test_proverit_plan_ne_utverzhden_pri_status_draft(vremennoe, capsys):
+    assert N.main(['--proverit', plan_fajl(vremennoe, PLAN_POLNYJ.replace('status: active', 'status: draft'))]) == 1
+    vyvod = capsys.readouterr().out
+    assert 'НЕ утверждён' in vyvod and vyvod.count('· годен') == 2 and 'ИТОГО: НЕ ГОДЕН' in vyvod
+
+
+def test_proverit_bez_stolbca_gotov(vremennoe, capsys):
+    assert N.main(['--proverit', plan_fajl(vremennoe, '# план\nстатус: active\n\n| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 1 | Что-то | тест | 1 ч |\n')]) == 1
+    assert 'столбца «Готов» нет' in capsys.readouterr().out
+
+
+def test_proverit_otnositelnyj_put_ot_logs_i_oshibki(vremennoe, capsys):
+    plan_fajl(vremennoe, PLAN_POLNYJ, 'plan-otn.md')
+    assert N.main(['--proverit', 'plan-otn.md']) == 0
+    capsys.readouterr()
+    assert N.main(['--proverit', 'net-takogo.md']) == 2 and 'не прочитан' in capsys.readouterr().out
+    assert N.main(['--proverit', plan_fajl(vremennoe, '# просто текст без таблицы\n')]) == 2 and 'нет таблицы шагов' in capsys.readouterr().out
+    assert N.main(['--proverit']) == 2
+
+
+def test_proverit_ni_ocheredi_ni_hod_ni_ssh(vremennoe, monkeypatch, capsys):
+    """Режим только читает план: очередь, ХОД, панели и ssh не вызываются, база очереди не создаётся."""
+    def nelzya(*a, **k):
+        raise AssertionError('--proverit не должен ходить за очередью/ХОД/ssh')
+    for imya in ('vse_kandidaty', 'zhivye_z', 'stroki_ocheredi', 'chitat_paneli', 'ssh', 'zapisat', 'pisat_sostoyanie'):
+        monkeypatch.setattr(N, imya, nelzya)
+    assert N.main(['--proverit', plan_fajl(vremennoe, PLAN_POLNYJ), '--zapisat']) == 0
+    assert not (vremennoe / 'o.sqlite').exists() and not (vremennoe / 'sost').exists()
+
+
+def test_proverit_sovpadaet_s_plan_stroki(vremennoe, capsys):
+    """Тот же разбор, что у наполнителя: шаг, который `--proverit` назвал годным, `plan_stroki` отдаёт без `netu`; негодный — с `netu`."""
+    p = plan_fajl(vremennoe, PLAN_POLNYJ + '| 3 | Пустой | — | 1 ч | готов | | | |\n')
+    kand, st = N.plan_stroki('Z0', p, '1')
+    assert [bool(k.get('netu')) for k in kand] == [False, False, True]
+    N.main(['--proverit', p])
+    vyvod = capsys.readouterr().out.splitlines()
+    assert [('не хватает' in x) for x in vyvod if x.startswith('шаг ')] == [False, False, True]
