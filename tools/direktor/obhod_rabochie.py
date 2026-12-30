@@ -1230,6 +1230,70 @@ def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(),
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+Z_DVAZHDY_MIN = 60              # Z180-f2-nomera: строки ХОД «ВЗЯЛ/ВЫДАЧА окно Z…» за последний час
+Z_DVAZHDY_RAZ_MIN = 24 * 60     # одна и та же пара окно+Z — не чаще раза в сутки («один раз»)
+RE_Z_VYDACHA = re.compile(r'ВЫДАЧА\s+([\w-]+)\W{0,3}(Z\d[\w-]*)')
+RE_Z_POMOSHCH = re.compile(r'(?i)глаз|приёмк|приемк|помо[гщ]|ревью|второй взгляд')      # «ВЗЯЛ Z421 чужой глаз», приёмка, помощь — вторая пара рук на ту же Z законна, это не дубль номера
+RE_Z_VZYAL = re.compile(r'\bВЗЯЛА?\s+(Z\d[\w-]*)')
+
+
+def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
+    """Z180-f2-nomera (Z419: a5 выдала a5w1 мимо очереди, а в очереди Z419 — у a4 №5): строка ХОД за час «ВЫДАЧА <окно> Z…» или «<окно> … ВЗЯЛ Z…» (автор — не окно ведущего), а эта Z в очереди
+    у ДРУГОГО окна (взята/на приёмке) либо лежит готовой в очереди другого направления (направление окна — hod). → [(ключ, строка для ХОД)]: ведущим обоих направлений, один раз.
+    В тексте нет слов ВЫДАЧА/ВЗЯЛ и имени окна рядом с ними: иначе hod_pro_okno примет строку за выдачу (урок Z421)."""
+    seichas = minuta_londona(teper)
+    vedushchie_okna = {korotkoe(ok) for _m, ok in ved.values()}
+    nazv = {str(k): korotkoe(ok) for k, (_m, ok) in ved.items()}
+    itog, videli = [], set()
+    for ln in (hod_tekst or '').splitlines():
+        ln = ln.strip()
+        m = HOD_VREMYA.match(ln)
+        if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
+            continue
+        tek = ln[m.end():]
+        if RE_Z_POMOSHCH.search(tek):
+            continue
+        pary = [(mm.group(1), mm.group(2), 'выдана') for mm in RE_Z_VYDACHA.finditer(tek)]
+        av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        mz = RE_Z_VZYAL.search(tek)
+        if av and mz and av.group(1) not in vedushchie_okna and mz.start() - av.end() <= 60:
+            pary.append((av.group(1), mz.group(1), 'взята'))
+        for okno, z, kak in pary:
+            if (okno, z) in videli:
+                continue
+            videli.add((okno, z))
+            r = c.execute('SELECT * FROM zadachi WHERE z=?', (z,)).fetchone()
+            if not r:
+                continue
+            okno_n = Q.kto_norm(okno)
+            ispoln = Q.kto_norm(r['ispolnitel'])
+            nr = str(hod.get(okno_n) or hod.get(okno) or '')
+            if r['sost'] in ('vzyata', 'na_priemke') and ispoln and ispoln != okno_n:
+                pochemu = f'в очереди она {"на приёмке" if r["sost"] == "na_priemke" else "взята"} окном {ispoln} (направление {r["napr"]})'
+            elif r['sost'] in ('gotova', 'vozvrashchena') and nr.isdigit() and int(nr) != int(r['napr']):
+                pochemu = f'в очереди она лежит готовой у направления {r["napr"]}, а окно {okno_n} — направления {nr}'
+            else:
+                continue
+            ved_a = nazv.get(str(r['napr']), '?')
+            ved_b = nazv.get(nr, '?') if nr else '?'
+            kogo = f'ведущему №{r["napr"]} ({ved_a})' if str(r['napr']) == nr or not nr.isdigit() else f'ведущим №{r["napr"]} ({ved_a}) и №{nr} ({ved_b})'
+            tx = (f'❗ ДУБЛЬ НОМЕРА {z}: в ХОД [{m.group(1)}:{m.group(2)}] строка «{kak}» про окно {okno_n}, но {pochemu}; {kogo}: одна Z у двух — '
+                  f'сверьте, кто работает, и свободный номер даст «ochered-rabochih novyj-nomer»')
+            itog.append((f'z-dvazhdy {okno_n} {z}', tx))
+    return itog
+
+
+def z_dvazhdy_obhoda(hod_tekst, ved, hod, teper):
+    """Обёртка для main: очередь — только на router; любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return z_dvazhdy(hod_tekst, ved, hod or {}, teper, Q, Q.otkryt()), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     """❗ директору — строкой в ХОД (pakardev); одну и ту же — не чаще раза в raz_min мин. → [(строка, итог)]."""
     itogi = []
@@ -1494,6 +1558,12 @@ def main(argv=None):
             dir_itogi += pisat_direktoru([(f'vyd-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
     if vyd_oshibka:
         print(f'выдача: ОШИБКА {vyd_oshibka} — обход продолжается без выдачи')
+    zd_rows, zd_oshibka = z_dvazhdy_obhoda(hod_tekst, ved, hod, teper)
+    for kl, tx in zd_rows:
+        print(f'номер Z: {tx}')
+        dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=Z_DVAZHDY_RAZ_MIN)
+    if zd_oshibka:
+        print(f'номер Z: ОШИБКА {zd_oshibka} — обход продолжается')
     gc = git_config_strazh(zapusk_vyvod)
     if gc:
         dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)

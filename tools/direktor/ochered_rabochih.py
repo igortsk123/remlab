@@ -331,6 +331,70 @@ def metriki_stroki(c, chas=1, teper=None):
     return out
 
 
+# ───────────── следующий свободный номер Z (Z180-f2-nomera: «Z419 дважды») ─────────────
+REESTR_PUTI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab/zadachi.tsv')
+HOD_KOM = 'tail -n 3000 ~/remlab-logs/T-20261225-proverka/hod.txt'
+HOD_SSH = 'pakar@192.168.0.44'
+RE_NOMER = re.compile(r'(?<![\w-])Z(\d{2,4})(?!\d)')      # Z419, Z419-s1, Z180-f2 → 419, 419, 180
+NOMER_MAX = 5000      # опечатка «Z99999» в ХОД не должна утащить счёт
+
+
+def nomera_v_tekste(tekst):
+    return {int(m.group(1)) for m in RE_NOMER.finditer(tekst or '') if int(m.group(1)) <= NOMER_MAX}
+
+
+def zanyatye_nomera(c, reestr='', hod=''):
+    """{номер: {источник…}}: «очередь» (все Z в zadachi и в событиях, в т.ч. снятые и принятые), «реестр» (zadachi.tsv), «ХОД» (любое упоминание Zn…)."""
+    ist = {}
+    for zz, in c.execute('SELECT z FROM zadachi UNION SELECT z FROM sobytiya'):
+        for n in nomera_v_tekste(zz):
+            ist.setdefault(n, set()).add('очередь')
+    for istochnik, tekst in (('реестр', reestr), ('ХОД', hod)):
+        for n in nomera_v_tekste(tekst):
+            ist.setdefault(n, set()).add(istochnik)
+    return ist
+
+
+def novyj_nomer(c, reestr='', hod=''):
+    """Следующий свободный номер: на единицу больше самого большого, замеченного в очереди, реестре и ХОД (подномера Z419-s1 считаются за 419). Номер не резервируется — задачу класть сразу (dobavit).
+    → dict(z, posledniy, po_istochnikam={источник: наибольший номер там})."""
+    ist = zanyatye_nomera(c, reestr, hod)
+    if not ist:
+        raise OcheredError('нет ни одного номера Z в очереди, реестре и ХОД — считать не от чего')
+    mx = max(ist)
+    po = {}
+    for n, srcs in ist.items():
+        for sr in srcs:
+            po[sr] = max(po.get(sr, 0), n)
+    return dict(z=f'Z{mx + 1}', posledniy=f'Z{mx}', po_istochnikam={k: f'Z{v}' for k, v in sorted(po.items())})
+
+
+def _chitat_reestr(put=None):
+    for p_ in ([put] if put else list(REESTR_PUTI)):
+        try:
+            with open(os.path.expanduser(p_), encoding='utf-8') as f:
+                return f.read()
+        except OSError:
+            continue
+    return ''
+
+
+def _chitat_hod(fajl=None):
+    """ХОД: файл (--hod-fajl, тесты) или ssh на pakardev. → (текст, прочитан ли)."""
+    if fajl:
+        try:
+            with open(os.path.expanduser(fajl), encoding='utf-8') as f:
+                return f.read(), True
+        except OSError:
+            return '', False
+    try:
+        import subprocess
+        r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', HOD_SSH, HOD_KOM], capture_output=True, text=True, timeout=25)
+        return (r.stdout, True) if r.returncode == 0 else ('', False)
+    except Exception:  # noqa: BLE001 — ХОД недоступен: номер считаем по очереди и реестру и говорим об этом
+        return '', False
+
+
 # ───────────── командная строка ─────────────
 def _arg(a, imya, po_umolchaniyu=None):
     if imya in a:
@@ -346,7 +410,7 @@ def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
         print('ochered-rabochih dobavit Z napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
-              'sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
+              'novyj-nomer [--bez-hod] | sdat Z --kto K РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
         print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
@@ -377,6 +441,13 @@ def main(argv=None):
             else:
                 for r in sp:
                     print(f'{r["z"]}\tнапр {r["napr"]}\tприор {r["prioritet"]}\t{r["sost"]}\t{r["ispolnitel"] or "—"}\t{r["shag"] or ""}' + (f'\tждёт: {r["zhdet_prichina"]}' if r['zhdet_prichina'] else ''))
+        elif kom == 'novyj-nomer':
+            hod_tekst, hod_ok = ('', False) if '--bez-hod' in a else _chitat_hod(_arg(a, '--hod-fajl'))
+            r = novyj_nomer(c, _chitat_reestr(_arg(a, '--reestr')), hod_tekst)
+            print(f'{r["z"]}\tпоследний занятый {r["posledniy"]} (' + ', '.join(f'{k} {v}' for k, v in r['po_istochnikam'].items()) + ')')
+            if not hod_ok:
+                print('❗ ХОД не прочитан — номер по очереди и реестру; перед записью найди Z в ХОД: ssh pakar@192.168.0.44 "grep -c Z' + r['z'][1:] + ' ~/remlab-logs/T-20261225-proverka/hod.txt"')
+            print('номер не резервируется: сразу клади задачу — ochered-rabochih dobavit ' + r['z'] + ' N …')
         elif kom == 'zapas':
             for n, d in zapas(c).items():
                 print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (не повод придумывать работу)' if d['nizhe_celi'] else ''))
