@@ -68,8 +68,8 @@ def test_povtor_v_istochnikah_odin_raz(vremennoe):
 
 def test_vzyato_oknom_v_hod_za_6_chasov(vremennoe):
     teper = datetime.datetime(2026, 12, 30, 9, 0)
-    hod = ('Wed 30.12 03:10 a1 → ВЗЯЛ Z900 · срок 04:00\n'                      # 5 ч 50 мин назад — в окне… нет: 05:50 → да, в окне
-           '[02:00] a2 → ВЗЯЛ Z910 · давно\n'                                 # 7 ч назад — вне окна
+    hod = ('[02:00] a2 → ВЗЯЛ Z910 · давно\n'                                 # 7 ч назад — вне окна
+           'Wed 30.12 03:10 a1 → ВЗЯЛ Z900 · срок 04:00\n'                      # 5 ч 50 мин назад — в окне (дата точная)
            '07:55 a3 ВЗЯЛ Z920-n2 · срок 08:40\n'
            '08:10 a4 → СДАЛ Z930 · готово\n')
     vz, zk = N.hod_z(hod, teper)
@@ -139,7 +139,7 @@ def test_napravlenie_iz_reestra_po_roditelskoj_z(vremennoe):
 def test_chitalka_plana_shagi_tablicy(vremennoe):
     papka = vremennoe / 'logs' / 'T-1-z777'
     papka.mkdir()
-    (papka / 'plan.md').write_text('# план\n\n## 3. Шаги\n\n| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 0 | Разведка env | цифры | 0,5 ч |\n'
+    (papka / 'plan.md').write_text('# план (принят директором 30.12)\n\n## 3. Шаги\n\n| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 0 | Разведка env | цифры | 0,5 ч |\n'
                                    '| 2а | **Воркер** на стенде к 15:30 | зелёное | 1 ч |\n| 7 | Приёмка | PASS | — |\n\n## 4. Дальше\n| 9 | не из таблицы шагов | — | — |\n', encoding='utf-8')
     ks = N.kand_plan('Z777', 'T-1-z777/plan.md', '3')
     assert [k['z'] for k in ks] == ['Z777-s0', 'Z777-s2а', 'Z777-s7']
@@ -150,7 +150,7 @@ def test_chitalka_plana_shagi_tablicy(vremennoe):
 def test_shag_s_maketom_vladeltsa_i_so_slovom_vladeltsa_ne_kandidat(vremennoe):
     papka = vremennoe / 'logs' / 'T-3-z778'
     papka.mkdir()
-    (papka / 'plan.md').write_text('| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 1 | Ручка отчёта | тесты | 2 ч |\n| 2 | Экран ссылок | макет согласован; ширины 1600 | 5 ч |\n'
+    (papka / 'plan.md').write_text('код разрешён директором\n\n| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 1 | Ручка отчёта | тесты | 2 ч |\n| 2 | Экран ссылок | макет согласован; ширины 1600 | 5 ч |\n'
                                    '| 3 | События мебели (если владелец скажет «нужны») | тест | 1 ч |\n| 4 | Включение на проде — только по кнопке владельца | живая проверка | 1 ч |\n', encoding='utf-8')
     pol, ots = N.otobrat(N.kand_plan('Z778', 'T-3-z778/plan.md', '3'))
     assert [k['z'] for k in pol] == ['Z778-s1'] and set(prichiny(ots)) == {'Z778-s2', 'Z778-s3', 'Z778-s4'}
@@ -179,6 +179,7 @@ def test_chitalka_dorog_bez_svoej_z_otsechena(vremennoe):
 def podmena(monkeypatch, vremennoe, kands, hod=''):
     (vremennoe / 'hod.txt').write_text(hod, encoding='utf-8')
     monkeypatch.setattr(N, 'vse_kandidaty', lambda reestr=None: (kands, {}, []))
+    monkeypatch.setattr(N, 'chitat_paneli', lambda teper=None, ssh_run=None: (set(), ''))     # тесты не ходят по ssh на router
 
 
 def test_suho_ne_pishet_v_ochered(vremennoe, monkeypatch, capsys):
@@ -214,7 +215,7 @@ def test_povtornyj_zapusk_ne_dubliruet(vremennoe, monkeypatch):
 
 def test_zapisat_ne_beret_vzyatoe_oknom(vremennoe, monkeypatch):
     b = brief(vremennoe)
-    sejchas = datetime.datetime.now().strftime('%H:%M')
+    sejchas = N.london_seychas().strftime('%H:%M')
     podmena(monkeypatch, vremennoe, [kand('Z901', brief_raw=b), kand('Z902', brief_raw=b)], hod=f'[{sejchas}] a1 → ВЗЯЛ Z901 · срок 23:59\n')
     assert N.main(['--zapisat']) == 0
     assert [r['z'] for r in Q.spisok(Q.otkryt())] == ['Z902']
@@ -262,3 +263,147 @@ def test_oshibka_ocheredi_daet_kod_4(vremennoe, monkeypatch, capsys):
 def test_parametry(vremennoe, capsys):
     assert N.main(['--napr', '9']) == 2 and N.main(['--po', 'x']) == 2
     assert N.main(['--help']) == 0
+
+
+# ───────── чужой глаз r14 (30.12): ворота плана, ХОД с датами, триггеры, панели, обрезка ─────────
+SEJCHAS = datetime.datetime(2026, 12, 30, 9, 0)            # наивное время в тестах = Лондон
+
+
+def test_hod_mnogodnevnyj_vcherashnee_ne_beretsya():
+    """ХОД на несколько дней с похожим временем суток: вчерашние строки (в т.ч. «вчера в то же время») не считаются «за 6 ч»."""
+    # порядок файла: старое сверху; сегодняшние строки — в конце (возрастают по времени): 07:30, 08:10
+    hod = ('[09:00] a1 → ВЗЯЛ Z910 · позавчера\n[12:00] a2 → ВЗЯЛ Z911 · вчера\n[23:50] a3 → СДАЛ Z912\n[08:50] a9 → ВЗЯЛ Z916 · вчера, то же время суток\n'
+           '[00:20] a4 → ВЗЯЛ Z913\n[07:30] a5 → ВЗЯЛ Z914\n[08:10] a6 → ВЗЯЛ Z915\n')
+    vz, zk = N.hod_z(hod, SEJCHAS)
+    assert vz == {'Z914', 'Z915'} and zk == set()
+    assert len(N.hod_zapisi(hod, SEJCHAS)) == 2
+
+
+def test_hod_s_datoj_tochnyj_vozrast_i_perehod_cherez_polnoch():
+    hod = 'Tue 29.12 08:30 a1 → ВЗЯЛ Z930 · сутки назад\nWed 30.12 05:00 a2 → ВЗЯЛ Z931 · 4 ч назад\n'
+    vz, _ = N.hod_z(hod, SEJCHAS)
+    assert vz == {'Z931'}
+    polnoch = '[23:50] a1 → ВЗЯЛ Z920\n[00:10] a2 → ВЗЯЛ Z921\n'
+    vz2, _ = N.hod_z(polnoch, datetime.datetime(2026, 12, 30, 0, 30))
+    assert vz2 == {'Z920', 'Z921'}
+
+
+def test_hod_zapis_ne_po_poryadku_v_predelah_20_minut():
+    hod = '[08:30] a1 → ВЗЯЛ Z940\n[08:40] a2 → ВЗЯЛ Z941\n[08:35] a3 → ВЗЯЛ Z942\n'
+    assert N.hod_z(hod, SEJCHAS)[0] == {'Z940', 'Z941', 'Z942'}
+
+
+def test_hod_po_londonu_a_ne_po_chasam_mashiny(monkeypatch):
+    assert N._nach(datetime.datetime(2026, 7, 1, 9, 0)).utcoffset() == datetime.timedelta(hours=1)        # лето: BST
+    assert N._nach(datetime.datetime(2026, 12, 30, 9, 0)).utcoffset() == datetime.timedelta(0)
+    monkeypatch.setattr(N, 'london_seychas', lambda: datetime.datetime(2026, 12, 30, 9, 0, tzinfo=N.LONDON))
+    assert N.hod_z('[02:00] a2 → ВЗЯЛ Z951\n[08:30] a1 → ВЗЯЛ Z950\n')[0] == {'Z950'}
+
+
+def test_trigger_tolko_posle_slova_v_toj_zhe_klauze_i_pervaya_z():
+    hod = ('[08:32] c7 → СДАНО SHA 7757566be (c7/z180f2-napolnitel, 2 файла) · в очередь: №3 — Z149-s1/s2/s4\n'                  # СДАНО без Z → ничего
+           '[08:33] a5 №7 → директору · приёмка: СДАНО Z501 · итоги: Z502, Z503, Z504\n'                                      # закрыта только Z501
+           '[08:34] a7 → ВЗЯЛ Z601 · Z602 ждёт слова, Z603 тоже\n'
+           '[08:35] ХОД a10 → c2 · ВЗЯЛ Z701\n[08:35] [a5w1] ВЗЯЛ Z702\n'
+           '[08:36] №5 r12 → директору · ВЗЯЛ дежурство №5 до 08:00: a5w2 взяла Z703\n'
+           '[08:37] a3 №7 для a5 ВЗЯЛ Z705 · срок 09:05\n')
+    vz, zk = N.hod_z(hod, SEJCHAS)
+    assert zk == {'Z501'}
+    assert vz == {'Z601', 'Z701', 'Z702', 'Z703', 'Z705'}
+    assert 'Z149-s1' not in zk and 'Z602' not in vz and 'Z503' not in zk
+
+
+def test_trigger_trebuet_imya_okna_v_nachale_stroki():
+    hod = '[08:30] отчёт без окна: ВЗЯЛ Z800\n[08:31] 12 из 29 — ВЗЯЛ Z801\n[08:32] a1 → ВЗЯЛ Z802\n'
+    assert N.hod_z(hod, SEJCHAS)[0] == {'Z802'}
+
+
+def test_hod_dorogi_vydacha_po_id_dorogi_a_ne_vsya_z290():
+    hod = '[08:30] a5 №7 → директору · ВЫДАЧА по дорогам Z290 (до 08:05): ВЫДАЧА a4 D06 (кадр зеркала) · ВЫДАЧА a12 D08/K03 (мост)\n'
+    vz, _ = N.hod_z(hod, SEJCHAS)
+    assert {'Z290-D06', 'Z290-D08', 'Z290-K03'} <= vz and 'Z290-D05' not in vz
+    assert N.vo_mnozhestve('Z290-D06', vz) and not N.vo_mnozhestve('Z290-D05', vz)         # «Z290» целиком не гасит все дороги
+
+
+def test_roditel_i_rebenok_z():
+    assert N.vo_mnozhestve('Z180', {'Z180-n36'}) and N.vo_mnozhestve('Z152-s2', {'Z152'}) and not N.vo_mnozhestve('Z152-n3', {'Z152'}) and not N.vo_mnozhestve('Z290-D05', {'Z290'})
+
+
+def test_paneli_poslednij_blok_i_dyry():
+    log = ('❗ common common:remlab-c9 — занят — ● Z111 старый блок\n[08:30] обход\nвыдача: …\n=== ЛЕСТНИЦА ===\n❗ common common:remlab-c5 (Z177) → 15 мин → окну\n'
+           '=== ВСЕ окна remlab ===\n  algor work:remlab-a2 — занят — ● Z163-x\n  router рабочие:r12 — занят — ● Z183-zamer принят\n[08:35] обход\n')           # последний блок ещё не дописан
+    zs, dyra = N.paneli_z(log, datetime.datetime(2026, 12, 30, 8, 36))
+    assert zs == {'Z177', 'Z163-x', 'Z183-zamer'} and dyra == ''               # взят предыдущий блок со строками окон; чужой Z111 из старого блока не попал
+    zs, dyra = N.paneli_z(log, datetime.datetime(2026, 12, 30, 9, 30))
+    assert zs == set() and 'мин назад' in dyra                                  # блок старше 20 мин — пусто и дыра, не молчим
+    assert N.paneli_z('просто текст\n', SEJCHAS) == (set(), 'в obhod-rabochie.log нет блока «[ЧЧ:ММ] обход»')
+
+
+def test_zadacha_na_paneli_otsekaetsya(vremennoe):
+    b = brief(vremennoe)
+    pol, ots = N.otobrat([kand('Z163', brief_raw=b), kand('Z164', brief_raw=b), kand('Z183-s2', brief_raw=b)], paneli={'Z163', 'Z183'})
+    assert [x['z'] for x in pol] == ['Z164'] and 'панели' in prichiny(ots)['Z163'] and 'панели' in prichiny(ots)['Z183-s2']
+
+
+def test_main_pishet_dyru_paneli_i_ne_molchit(vremennoe, monkeypatch, capsys):
+    b = brief(vremennoe)
+    podmena(monkeypatch, vremennoe, [kand('Z901', brief_raw=b)])
+    monkeypatch.setattr(N, 'chitat_paneli', lambda teper=None, ssh_run=None: (set(), 'не прочитался (ssh на router)'))
+    assert N.main([]) == 0
+    assert 'панели окон не учтены' in capsys.readouterr().out
+
+
+def test_vorota_plana_bez_pometki_nikogo_ne_kladem(vremennoe):
+    papka = vremennoe / 'logs' / 'T-4-z779'
+    papka.mkdir()
+    tab = '| № | Шаг | Проверка | Оценка |\n|---|---|---|---|\n| 1 | Ручка отчёта | тесты | 2 ч |\n'
+    (papka / 'plan.md').write_text('# план v2, только чтение, кода нет\n\n' + tab, encoding='utf-8')
+    ks = N.kand_plan('Z779', 'T-4-z779/plan.md', '3')
+    pol, ots = N.otobrat(ks)
+    assert pol == [] and 'не принят директором' in prichiny(ots)['Z779-s1']
+    pol, _ = N.otobrat(N.kand_plan('Z779', 'T-4-z779/plan.md', '3', prinyat_reestr=True))        # пометка в реестре
+    assert [x['z'] for x in pol] == ['Z779-s1']
+    (papka / 'plan.md').write_text('# план v2\nСтатус: принят директором 30.12\n\n' + tab, encoding='utf-8')                  # пометка в плане
+    assert [x['z'] for x in N.otobrat(N.kand_plan('Z779', 'T-4-z779/plan.md', '3'))[0]] == ['Z779-s1']
+    (papka / 'plan.md').write_text('# план v2\nне принят; ждём слова директора\n\n' + tab, encoding='utf-8')
+    assert N.otobrat(N.kand_plan('Z779', 'T-4-z779/plan.md', '3'))[0] == []
+
+
+def test_vorota_dorog_bez_pometki(vremennoe):
+    papka = vremennoe / 'logs' / 'T-5-z290'
+    papka.mkdir()
+    (papka / 'dorogi.tsv').write_text('id\tdoroga\tchego_net\tstatus_05_30\tizmenilos_s_21_40\nD05\tручная\t\tне доказана\tZ402 ворота\n', encoding='utf-8')
+    (papka / 'itog.md').write_text('итог по дорогам', encoding='utf-8')
+    ks, _ = N.kand_dorogi(('Z290', 'T-5-z290/dorogi.tsv', 'T-5-z290/itog.md', '7'))
+    pol, ots = N.otobrat(ks)
+    assert pol == [] and 'не принят директором' in prichiny(ots)['Z290-D05']
+    (papka / 'itog.md').write_text('итог по дорогам; принят директором', encoding='utf-8')
+    ks, _ = N.kand_dorogi(('Z290', 'T-5-z290/dorogi.tsv', 'T-5-z290/itog.md', '7'))
+    assert [x['z'] for x in N.otobrat(ks)[0]] == ['Z290-D05']
+
+
+def test_sut_odno_predlozhenie_i_po_granice_slova(vremennoe):
+    b = brief(vremennoe)
+    dva = 'Разметка тура: вызовы room и photo на ссылках магазина. Плюс событие «скопировал ссылку»: вызвать tour.link_copied из кнопок кабинета.'
+    t = N.stroka(kand('Z900', sut=dva), b)
+    assert 'Плюс' not in t and 'link_copied' not in t and t.startswith('Z900 · Разметка тура') and '…' not in t       # второй пункт не склеен
+    slova = [f'слово{i:02d}' for i in range(80)]
+    t2 = N.stroka(kand('Z900', sut=' '.join(slova)), b)
+    sut = t2[len('Z900 · '):t2.index(' · бриф: ')]
+    assert sut.endswith('…') and sut[:-1].split(' ')[-1] in slova and len(t2) <= 300          # обрезано по границе слова, не «слово3…»
+    skobka = N.stroka(kand('Z900', sut='Встроить маяк в injectTour (lib/trial/tour-page.ts:110-142 и ещё очень длинное описание ' + 'слово ' * 60), b)
+    s3 = skobka[len('Z900 · '):skobka.index(' · бриф: ')]
+    assert s3.count('(') == s3.count(')') and len(skobka) <= 300                               # не оборвано посреди скобки
+
+
+def test_spisok_z_posle_triggera_beretsya_tolko_pervaya():
+    assert N.hod_z('[08:30] a5 → СДАНО Z510, Z511, Z512\n', SEJCHAS)[1] == {'Z510'}
+    assert N.hod_z('[08:30] a5 → ВЗЯЛ Z520 Z521\n', SEJCHAS)[0] == {'Z520'}
+
+
+def test_london_seychas_s_poyasom_london():
+    assert N.london_seychas().tzinfo is N.LONDON
+
+
+def test_hod_data_otsekaet_vcherashnyuyu_stroku_s_pohozhim_vremenem():
+    assert N.hod_z('Tue 29.12 08:30 a1 → ВЗЯЛ Z960 · вчера\n[08:50] a2 → ВЗЯЛ Z961\n', SEJCHAS)[0] == {'Z961'}

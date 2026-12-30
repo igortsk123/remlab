@@ -23,6 +23,7 @@ import re
 import shlex
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 _Д = os.path.dirname(os.path.abspath(__file__))
 if _Д not in sys.path:
@@ -46,46 +47,148 @@ RE_Z = re.compile(r'Z\d+[\w-]*')
 RE_ZAKRYTA = re.compile(r'(?i)принят|закрыт|PASS\b|сдан|снят[аоы]?\b|отмен|выполнен|готов[аоы]?\b|сделан')
 # требует владельца / платного / выкладки на прод / секретов — такое в очередь рабочим автоматом не кладём
 RE_NELZYA = re.compile(r'(?i)(?:ответ|слов|решени|согласован)\w*\s+(?:владельц|директор)|если\s+владел|владелец\s+(?:скаж|решит|подтверд|согласу|одобр|назначит)|по\s+ответу|кнопк\w*\s+владельц|'
-                       r'только\s+(?:по\s+слов|словом|по\s+ответу)|❓|\bTG ?\d|платн|долл\.?|\$|деплой|выкладк|на\s+прод|на\s+проде|прод[ау]\b|рубильник|sudo|миграц|секрет|токен|api-?ключ|ждёт владельца|вопрос\w* владельц|макет\w*\s+владельц')
+                       r'только\s+(?:по\s+слов|словом|по\s+ответу)|❓|\bTG ?\d|платн|долл\.?|\$|деплой|выкладк|на\s+прод|на\s+проде|прод[ау]\b|рубильник|sudo|миграц|секрет|токен|api-?ключ|ждёт владельца|закрывает\s+владелец|вопрос\w* владельц|макет\w*\s+владельц')
 RE_SROK = re.compile(r'(?:\bк|\bдо)\s*(\d{1,2}:\d{2})')
 
 
-def teper_dt(teper=None):
-    return teper or datetime.datetime.now()
+LONDON = ZoneInfo('Europe/London')
+RE_ZAG = re.compile(r'\s*\[?(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(\d{1,2})\.(\d{1,2})\s+)?(\d{1,2}):(\d{2})\]?\s*(.*)')
+# автор строки — имя окна (a5, c7, r13, a5w1, d1n56), можно «ХОД a10», «№5 r12», «[a5w1]»; директор — тоже автор
+RE_AVTOR = re.compile(r'(?:ХОД\s+)?(?:№\d\s+)?(?:\[?[a-z]\d{1,2}[a-z\d]*\]?|(?:ИИ-)?директор)(?=[\s→:,\]·]|$)')
+RE_TRIG_VZYAL = re.compile(r'(?i)ВЗЯЛ[АИ]?|ВЫДАЧА')
+RE_TRIG_ZAKR = re.compile(r'(?i)СДАЛ[АИ]?|СДАНО|ЗАКРЫТ[АО]?|\bPASS\b|ПРИНЯТ[АО]?')
+_FILL = r'[^\sZ·;—,()]\S{0,24}'
+RE_POSLE = re.compile(r'(?:[\s:]+' + _FILL + r'){0,3}?[\s:]+(Z\d+[\w-]*)')
+RE_DOROGA_ID = re.compile(r'\b([DK]\d{2})\b')
 
 
-# ───────── ХОД: что уже взято / закрыто за 6 ч ─────────
-def hod_stroki(tekst, teper=None, chasov=HOD_CHASOV):
-    """Строки ХОД за последние `chasov` ч: время ЧЧ:ММ (в начале строки, с «[ЧЧ:ММ]» или «Wed 30.12 ЧЧ:ММ») — возраст по кругу суток; без времени — продолжение предыдущей."""
-    now = teper_dt(teper)
+def london_seychas():
+    """Сейчас по Лондону (не по часам машины: router в UTC, ХОД пишут по Лондону; летом разница час)."""
+    return datetime.datetime.now(LONDON)
+
+
+def _nach(teper):
+    if teper is None:
+        return london_seychas()
+    return teper if teper.tzinfo else teper.replace(tzinfo=LONDON)   # наивное время в тестах = Лондон
+
+
+# ───────── ХОД: что уже взято / закрыто за 6 ч (с датами) ─────────
+def hod_zapisi(tekst, teper=None, chasov=HOD_CHASOV):
+    """Записи ХОД (заголовок со временем + строки-продолжения), попавшие в последние `chasov` ч. Читаем С КОНЦА файла.
+    Строка с датой («Wed 30.12 ЧЧ:ММ») — возраст точный. Без даты («[ЧЧ:ММ]», «ЧЧ:ММ») — пока время идёт назад, возраст копится; первый скачок вперёд >20 мин
+    = вчера (стоп); скачок вперёд >12 ч = переход через полночь (возраст копится); скачок вперёд ≤20 мин — запись не по порядку, возраст не меняем.
+    Хвост без даты берётся по кругу суток от «сейчас» (дата у него неизвестна — возраст >6 ч отсекает стоп)."""
+    now = _nach(teper)
     nm = now.hour * 60 + now.minute
-    res, ok = [], False
+    zapisi = []
     for ln in (tekst or '').splitlines():
-        m = re.match(r'\s*(?:\[?(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+\d{1,2}\.\d{1,2}\s+|\[?)(\d{1,2}):(\d{2})', ln)
+        m = RE_ZAG.match(ln)
         if m:
-            ok = (nm - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 <= chasov * 60
-        if ok:
-            res.append(ln)
+            zapisi.append({'data': (int(m.group(1)), int(m.group(2))) if m.group(1) else None, 'min': int(m.group(3)) * 60 + int(m.group(4)), 'tekst': m.group(5)})
+        elif zapisi:
+            zapisi[-1]['tekst'] += '\n' + ln
+    res, vozr, prev = [], None, None
+    lim = chasov * 60
+    for z in reversed(zapisi):
+        t = z['min']
+        if z['data']:
+            d, mo = z['data']
+            try:
+                god = now.year if (mo, d) <= (now.month, now.day) else now.year - 1
+                vozr = max(0, int((now - datetime.datetime(god, mo, d, t // 60, t % 60, tzinfo=LONDON)).total_seconds() // 60))
+            except ValueError:
+                break
+        elif vozr is None:
+            vozr = (nm - t) % 1440
+        else:
+            d = prev - t
+            if d >= 0:
+                vozr += d
+            elif -d <= 20:
+                pass
+            elif -d > 720:
+                vozr += d + 1440
+            else:
+                break
+        if vozr > lim:
+            break
+        prev = t if (prev is None or z['data'] or t <= prev) else prev
+        res.append(z['tekst'])
     return res
 
 
+def hod_stroki(tekst, teper=None, chasov=HOD_CHASOV):
+    return hod_zapisi(tekst, teper, chasov)
+
+
 def hod_z(tekst, teper=None):
-    """(vzyatye, zakrytye): множества Z из строк ХОД за 6 ч. Взято — строка с «ВЗЯЛ/ВЗЯЛА/ВЫДАЧА»; закрыто — «СДАЛ/СДАНО/ЗАКРЫТ/PASS/ПРИНЯТ» (в строке Z — целиком)."""
+    """(vzyatye, zakrytye): Z из записей ХОД за 6 ч. Только если запись начинается с имени окна и Z стоит ПОСЛЕ слова-триггера в той же клаузе
+    (клауза — кусок между « · » / «;» / переводом строки), не дальше трёх слов от него, и берётся ПЕРВАЯ Z: «СДАНО … Z1, Z2, Z3» закрывает только Z1.
+    ВЗЯЛ/ВЫДАЧА — взято; СДАЛ/СДАНО/ЗАКРЫТ/PASS/ПРИНЯТ — закрыто. «ВЫДАЧА … D06» при Z290 в записи = взята дорога `Z290-D06`."""
     vz, zk = set(), set()
-    for ln in hod_stroki(tekst, teper):
-        zs = set(RE_Z.findall(ln))
-        if not zs:
+    for rec in hod_zapisi(tekst, teper):
+        if not RE_AVTOR.match(rec.strip()):
             continue
-        if re.search(r'(?i)ВЗЯЛ|ВЫДАЧА', ln):
-            vz |= zs
-        if re.search(r'(?i)СДАЛ|СДАНО|ЗАКРЫТ|\bPASS\b|ПРИНЯТ', ln):
-            zk |= zs
+        for kl in re.split(r'\s[·;]\s|;\s|\n', rec):
+            for rx, mn in ((RE_TRIG_VZYAL, vz), (RE_TRIG_ZAKR, zk)):
+                for t in rx.finditer(kl):
+                    m = RE_POSLE.match(kl[t.end():])
+                    if m:
+                        mn.add(m.group(1))
+                    elif mn is vz and DOROGI[0] in rec:
+                        mn.update(f'{DOROGI[0]}-{x}' for x in RE_DOROGA_ID.findall(kl[t.end():]))
     return vz, zk
 
 
 def vo_mnozhestve(z, mn):
-    """Z совпала или её «родитель» в множестве: взято `Z152` — взяты и шаги `Z152-s2`."""
-    return z in mn or any(z.startswith(m + '-') for m in mn)
+    """Z совпала или её «родитель» в множестве: взято `Z152` — взяты и шаги плана `Z152-s2` (но не `Z152-n3`, не дороги `Z290-D05`);
+    и обратно: идёт `Z180-n36` — задача `Z180` уже в работе."""
+    return z in mn or any(z.startswith(m + '-s') for m in mn) or any(m.startswith(z + '-') for m in mn)   # третье: ведут часть задачи (Z180 ← Z180-n36)
+
+
+# ───────── панели окон: второй источник «кто сейчас ведёт» ─────────
+PANELI_LOG = '~/.local/state/remlab/obhod-rabochie.log'
+PANELI_STAROST = 20     # минут: блок «[ЧЧ:ММ] обход» старше — панели не считаем свежими
+RE_OBHOD = re.compile(r'^\[(\d{1,2}):(\d{2})\] обход')
+
+
+def paneli_z(tekst, teper=None):
+    """→ (множество Z с шапок окон из ПОСЛЕДНЕГО блока obhod-rabochie.log, пометка-дыра или ''). Берём строки окон раздела «ВСЕ окна remlab» и «ЛЕСТНИЦА» («… (Z177) → …»).
+    Блок старше PANELI_STAROST мин или не найден — пусто и пометка (открытая дыра, не молчим)."""
+    now = _nach(teper)
+    ln = (tekst or '').splitlines()
+    idx = [i for i, s in enumerate(ln) if RE_OBHOD.match(s)]
+    if not idx:
+        return set(), 'в obhod-rabochie.log нет блока «[ЧЧ:ММ] обход»'
+    koncy = idx[1:] + [len(ln)]
+    for i, kon in zip(reversed(idx), reversed(koncy)):     # блок = «[ЧЧ:ММ] обход» + таблицы до следующего «обход»; последний мог быть ещё не дописан (строк окон нет) — тогда предыдущий
+        stroki = [s for s in ln[i:kon] if re.search(r'remlab-|рабочие:', s)]
+        if not stroki:
+            continue
+        m = RE_OBHOD.match(ln[i])
+        vozr = ((now.hour * 60 + now.minute) - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440
+        if vozr > PANELI_STAROST:
+            return set(), f'последний обход панелей {vozr} мин назад (> {PANELI_STAROST})'
+        return {z for s in stroki for z in RE_Z.findall(s)}, ''
+    return set(), 'в obhod-rabochie.log нет блока со строками окон'
+
+
+def chitat_paneli(teper=None, ssh_run=None):
+    """Хвост obhod-rabochie.log: локально (router), иначе ssh на router. → (Z, пометка-дыра)."""
+    p = os.path.expanduser(PANELI_LOG)
+    try:
+        if os.path.exists(p):
+            with open(p, encoding='utf-8', errors='replace') as f:
+                tekst = ''.join(f.readlines()[-400:])
+        else:
+            r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', ROUTER, 'tail -n 400 ' + PANELI_LOG], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                return set(), 'не прочитался (ssh на router)'
+            tekst = r.stdout
+    except Exception as e:  # noqa: BLE001
+        return set(), f'не прочитался: {e}'
+    return paneli_z(tekst, teper)
 
 
 # ───────── брифы ─────────
@@ -161,6 +264,11 @@ def kand_dorogi(spec=None):
             rows = list(csv.DictReader(f, delimiter='\t'))
     except OSError:
         return res, bez_z
+    try:
+        with open(os.path.join(LOGS, itog), encoding='utf-8') as f:
+            vorota = '' if RE_PRINYAT.search(f.read()) else VOROTA_PLAN.replace('план', 'свод дорог', 1)
+    except OSError:
+        vorota = VOROTA_PLAN.replace('план', 'свод дорог', 1)
     for r in rows:
         st = (r.get('status_05_30') or '').strip()
         if not st or st.lower().startswith('зелён') or 'N/A' in st or 'НЕ удалять' in st:
@@ -170,18 +278,24 @@ def kand_dorogi(spec=None):
         if not zs:
             bez_z.append((f'{z0}-{r.get("id")}', 'дорога не зелёная, но своей Z в таблице нет'))
             continue
-        res.append({'z': f'{z0}-{r.get("id")}', 'napr': napr, 'sut': sut, 'brief_raw': os.path.join(LOGS, itog), 'prior': 4, 'srok': '', 'istochnik': 'dorogi-0530', 'zakryta': False, 'tekst_otbora': sut})
+        res.append({'z': f'{z0}-{r.get("id")}', 'napr': napr, 'sut': sut, 'brief_raw': os.path.join(LOGS, itog), 'prior': 4, 'srok': '', 'istochnik': 'dorogi-0530', 'zakryta': False, 'vorota': vorota, 'tekst_otbora': sut})
     return res, bez_z
 
 
-def kand_plan(z0, put, napr):
-    """План Z0 (`plan.md`): строки таблицы «| № | Шаг | Проверка | Оценка |» → `Z0-s<№>`; приоритет первых двух шагов выше."""
+RE_PRINYAT = re.compile(r'(?i)принят\w*\s+директор\w*|директор\w*\s+принял\w*|код\s+разрешён|код\s+разрешен|разрешён\w*\s+(?:на\s+)?код|разрешен\w*\s+(?:на\s+)?код')
+VOROTA_PLAN = 'план не принят директором (нет пометки «принят директором»/«код разрешён» в плане или реестре)'
+
+
+def kand_plan(z0, put, napr, prinyat_reestr=False):
+    """План Z0 (`plan.md`): строки таблицы «| № | Шаг | Проверка | Оценка |» → `Z0-s<№>`; приоритет первых двух шагов выше.
+    ВОРОТА (правило владельца «план или код», r14 ❗1): шаг чужого плана берётся, только если в плане или в строке реестра есть пометка «принят директором»/«код разрешён»."""
     res = []
     p = os.path.join(LOGS, put)
     try:
         tekst = open(p, encoding='utf-8').read()
     except OSError:
         return res
+    vorota = '' if (prinyat_reestr or RE_PRINYAT.search(tekst)) else VOROTA_PLAN
     v_tabl = False
     k = 0
     for ln in tekst.splitlines():
@@ -196,7 +310,7 @@ def kand_plan(z0, put, napr):
                 sut = re.sub(r'[`*]', '', c[1])
                 prov = re.sub(r'[`*]', '', c[2]) if len(c) > 2 else ''
                 res.append({'z': f'{z0}-s{c[0]}', 'napr': napr, 'sut': sut, 'brief_raw': p, 'prior': 3 if k < 2 else 5, 'srok': (RE_SROK.search(sut) or [None, ''])[1],
-                            'istochnik': f'plan {z0}', 'zakryta': False,
+                            'istochnik': f'plan {z0}', 'zakryta': False, 'vorota': vorota,
                             # проверка шага («показать владельцу…») не повод отсекать, но «макет согласован» — ворота владельца
                             'tekst_otbora': sut + (' макет владельцу' if re.search(r'(?i)макет\w*\s+согласован', prov) else '')})
                 k += 1
@@ -232,16 +346,21 @@ def stroka(k, brief):
     mesto = MAKS - len(nach) - len(konec)
     if mesto < 20:
         return None
+    sut = re.split(r'(?<=[.!?])\s+(?=[А-ЯЁA-Z«(])', sut, maxsplit=1)[0]      # одно предложение: второй пункт/«Плюс …» не склеиваем
     if len(sut) > mesto:
-        sut = sut[:mesto - 1].rstrip() + '…'
+        obr = sut[:mesto - 1]
+        gr = max(obr.rfind(' '), obr.rfind(', '), obr.rfind('; '))              # по границе слова, не посреди слова и не посреди скобки
+        sut = obr[:gr if gr >= 20 else len(obr)].rstrip(' ,;:—-(') + '…'
+        if sut.count('(') > sut.count(')'):
+            sut = sut[:sut.rfind('(')].rstrip(' ,;:—-') + '…'
     return nach + sut + konec
 
 
 STAROST_SUT = 3     # реестр zadachi.tsv давно не обновлялся: задача, чей бриф не менялся дольше этого, считается неподтверждённой
 
 
-def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None):
-    """→ (polozhit [kand + 'tekst'], otsecheno [(z, источник, причина)]). Порядок причин: закрыта → взята окном → закрыта в ХОД → направление → нет брифа → устарел бриф → требует владельца → длина → дубль → лимит."""
+def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_reestr=None, napr_filtr=None, po=5, teper_ts=None, paneli=frozenset()):
+    """→ (polozhit [kand + 'tekst'], otsecheno [(z, источник, причина)]). Порядок причин: закрыта → взята окном (ХОД) → у окна на панели → закрыта в ХОД → направление → ворота плана → нет брифа → устарел бриф → требует владельца → длина → дубль → лимит."""
     pol, ots, schet = [], [], {}
     import time
     teper_ts = time.time() if teper_ts is None else teper_ts
@@ -257,12 +376,16 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
             ots.append((z, ist, 'уже закрыта/принята/снята'))
         elif vo_mnozhestve(z, vzyatye):
             ots.append((z, ist, 'уже ВЗЯТА окном (ХОД за 6 ч)'))
+        elif vo_mnozhestve(z, paneli):
+            ots.append((z, ist, 'у окна на панели (obhod-rabochie.log)'))
         elif vo_mnozhestve(z, zakrytye):
             ots.append((z, ist, 'в ХОД за 6 ч сдана/закрыта'))
         elif not nap or not nap.isdigit() or int(nap) not in Q.NAPR:
             ots.append((z, ist, 'направление неизвестно'))
         elif napr_filtr and str(napr_filtr) != nap:
             continue
+        elif k.get('vorota'):
+            ots.append((z, ist, k['vorota']))
         else:
             brief = najti_brief(k['brief_raw'])
             if not brief:
@@ -293,7 +416,8 @@ def vse_kandidaty(reestr=None):
     dor, bez_z = kand_dorogi()
     kand += dor
     for z0, put in PLANY:
-        kand += kand_plan(z0, put, nr.get(z0, ''))
+        pr = any(p[0] == z0 and RE_PRINYAT.search(' '.join(p[2:5])) for p in reestr if len(p) > 4)
+        kand += kand_plan(z0, put, nr.get(z0, ''), prinyat_reestr=pr)
     kand += kand_plan_zadach()
     return kand, nr, bez_z
 
@@ -372,13 +496,16 @@ def main(argv=None):
     except OSError:
         hod = ''
     vz, zk = hod_z(hod)
+    pan, dyra = chitat_paneli()
     zhiv = zhivye_z()
-    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po)
+    pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan)
     if '--json' in a:
-        print(json.dumps({'polozhit': pol, 'otsecheno': ots}, ensure_ascii=False))
+        print(json.dumps({'polozhit': pol, 'otsecheno': ots, 'paneli_dyra': dyra}, ensure_ascii=False))
     else:
         if zhiv is None:
             print('❗ очередь недоступна — дубли НЕ проверены')
+        if dyra:
+            print(f'❗ панели окон не учтены ({dyra}) — «кто сейчас ведёт» только по ХОД за 6 ч')
         print(tablica(pol, ots, bez_z))
     if '--zapisat' in a:
         if zhiv is None:
