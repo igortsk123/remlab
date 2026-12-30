@@ -953,7 +953,7 @@ def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
     return False
 
 
-ZHDU_SROK = re.compile(r'(?:до|срок)\s+(?:\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})|·\s*(\d{1,2}):(\d{2})\s*$', re.I)
+ZHDU_SROK = re.compile(r'\bдо\s+(?:\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})[\s.;)]*$', re.I)      # только «до ЧЧ:ММ» В КОНЦЕ строки (не «срок», не из середины текста: «срок 09:00» чужой приёмки — не ожидание)
 ZHDU_POTOLOK_MIN = 180      # ждём не дольше 3 ч от самой строки: забытая «ЖДУ … до 23:00» выдачу на сутки не глушит
 
 
@@ -972,7 +972,7 @@ def zhdu_do(hod_tekst, imya, teper, potolok=ZHDU_POTOLOK_MIN):
             continue
         t = int(m.group(1)) * 60 + int(m.group(2))
         if re.search(r'\bЖДУ\b', tek, re.I):
-            sroki = [o for o in ((int(a or c) * 60 + int(b or d) - t) % 1440 for a, b, c, d in ZHDU_SROK.findall(tek)) if 0 < o <= 720]
+            sroki = [o for o in ((int(a) * 60 + int(b) - t) % 1440 for a, b in ZHDU_SROK.findall(tek)) if 0 < o <= 720]
             z = re.search(r'\bЖДУ\b.*?\b(Z\d+[\w-]*)', tek, re.I)
             zhd = (min(max(sroki), potolok) - (seichas - t) % 1440 > 0, z.group(1) if z else '') if sroki else None
         elif zhd and re.search(r'СДАЛ|СДАН|ГОТОВО|ЗАКРЫТ|ОТКАЗ|ОСВОБОДИЛ', tek) and (not zhd[1] or zhd[1] in tek):
@@ -1302,7 +1302,8 @@ def main(argv=None):
     for m in MASHINY:      # между замерами — прошлое значение (раз в 15 мин меряем, а печатаем каждый обход)
         if m not in du and isinstance(sost_du.get(f'du-mb {m}'), list) and len(sost_du[f'du-mb {m}']) == 2:
             du[m] = tuple(sost_du[f'du-mb {m}'])
-    zapisat_zhdet(zhdet_proverok(stroki, chitat_zhdet(), teper))
+    if '--vydacha-suho' not in argv:      # проба ничего не пишет
+        zapisat_zhdet(zhdet_proverok(stroki, chitat_zhdet(), teper))
     if '--json' in argv:        # для obhod-sobytie (кроме него вызова нет): окна как есть, без пинков; who — «машина имя-окна», как у старого скрипта
         print(json.dumps(dict(rows=[dict(who=f'{s["mashina"]} {s["okno"].split(":", 1)[-1]}', st=(f'простаивает {s["minuty"]} мин — НЕТ МЕСТА (Disk quota exceeded)' if s['vid'] == 'mesto' and s['minuty'] is not None else (f'простаивает {s["mins_done"]} мин' if s['vid'] == 'fon' and s.get('mins_done') is not None else podpis(s))) if s['vid'] != 'zhdet' else 'ждёт ввода', last=s['last'],
                                         wait=s.get('wait'), fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))

@@ -89,10 +89,20 @@ def test_posledniaya_stroka_zhdu_reshaet():
     assert zh(h, 'a1', 8, 30)
 
 
-def test_forma_tochka_vremya_v_konce_bez_slova_do():
-    h = '[08:00] a1 ЖДУ слот 3 · 08:30\n'
-    assert zh(h, 'a1', 8, 10) and not zh(h, 'a1', 8, 31)
-    assert not zh('[08:00] a1 ЖДУ слот 3 · 08:30 и ещё слова\n', 'a1', 8, 10)      # время не в конце строки и без «до» — не срок
+def test_srok_tolko_do_chch_mm_v_konce_stroki():
+    assert zh('[08:00] a1 ЖДУ слот 3 · до 08:30\n', 'a1', 8, 10) and not zh('[08:00] a1 ЖДУ слот 3 · до 08:30\n', 'a1', 8, 31)
+    assert zh('[08:00] a1 ЖДУ слот 3 до 08:30.\n', 'a1', 8, 10) and zh('[08:00] a1 ЖДУ слот 3 (до 08:30)\n', 'a1', 8, 10)      # точка/скобка в конце — ок
+    assert zh('[08:00] a1 ЖДУ слот 3 до 30.12 08:30\n', 'a1', 8, 10)      # с датой
+    assert not zh('[08:00] a1 ЖДУ слот 3 · 08:30\n', 'a1', 8, 10)      # без слова «до» — не срок
+    assert not zh('[08:00] a1 ЖДУ слот 3 · срок 08:30\n', 'a1', 8, 10)      # «срок» — не форма ЖДУ
+    assert not zh('[08:00] a1 ЖДУ слот 3 · до 08:30 и ещё слова\n', 'a1', 8, 10)      # не в конце строки
+
+
+def test_zhivaya_stroka_a5w2_0830_ne_derzhit():
+    h = ('08:30 a5w2 → r12, a5 · ЖДУ: очереди у меня нет, в plan-zadach.md пунктов №7 без ведущего нет (grep пуст). Сданы и ждут приёмки: Z183-sinhr цикл 2 (feb02af2f, a1), '
+         'Z183-zamer (bfe5dcabb, a4 смотрит, срок 09:00). v-main на origin/main b519e39cb — смотри выше строку ИТОГО. Следующий пункт не придумываю; дай задачу или слово по ❓ '
+         '(шапка svod-14-dyry: 12 вручную или чинить сверку; Z289 --apply; удаление z225/out и a5w2-z362).\n')
+    assert not zh(h, 'a5w2', 8, 40) and not zh(h, 'a5w2', 8, 31)
 
 
 def test_dva_sroka_v_stroke_beryotsya_naibolshij():
@@ -190,3 +200,21 @@ def test_bez_vydachi_posle_sroka_zhdu_okno_snova_v_spiske():
     assert k == 'dir bez-vydachi' and 'a1 60 мин' in tx
     k, tx = bv([('a1', 22)], '[07:05] c2 → директору: готово\n[07:20] a1 ЖДУ слот\n')      # без срока — не ждёт
     assert 'a1 22 мин' in tx
+
+
+# ---- --vydacha-suho ничего не пишет: zhdet-proverok.json не трогаем; обычный круг — пишет ----
+
+def test_suho_ne_pishet_zhdet_a_obychnyj_krug_pishet(tmp_path, monkeypatch, capsys):
+    import types
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    monkeypatch.setattr(O, 'opros', lambda zv, nuzhno, du: ([], []))
+    monkeypatch.setattr(O, 'git_config_strazh', lambda zv: None)
+    zapisi = []
+    monkeypatch.setattr(O, 'zapisat_zhdet', lambda sl: zapisi.append(sl))
+    monkeypatch.setitem(sys.modules, 'napr', types.SimpleNamespace(zapusk=lambda *a, **k: (0, '', '')))
+    assert O.main(['--vydacha-suho']) == 0 and zapisi == []
+    assert O.main(['--json']) == 0 and len(zapisi) == 1
