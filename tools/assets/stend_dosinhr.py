@@ -7,7 +7,7 @@
 Правила: файл на стенде уже есть — НЕ трогаем (сверка размера, с `--polnaya-sverka` и sha256: совпало — «есть», разошлось — строка РАСХОЖДЕНИЕ в журнал, правки нет); ничего не удаляем
   и не переписываем; новое пишется во временный файл рядом и переименовывается (на стенде не бывает половинного файла), права 0644, владелец — как у корня стенда
   (под root — chown на него; под remlab-test он и есть); нет источника ни на pakardev, ни на проде — строка НЕТ-НИГДЕ в журнал (не ошибка; `--tur-spisok` — те из них,
-  что нужны туру, помечаются ТУР и дают код 4). Sid проверяется шаблоном `^\\d+_\\d+$` (список пришёл из сети), файл ≤ `--max-mb` (5 МБ — правило сайта P-040), GET с прода — не чаще 1/с.
+  что нужны туру, помечаются ТУР и дают код 4). Sid проверяется шаблоном `^\\d+_\\d+$` (список пришёл из сети), файл ≤ `--max-mb` (10 МБ: прод держит и модели чуть больше 5 МБ — зеркалим как есть; больше — отказ), GET с прода — не чаще 1/с.
 Потолок: добавляемое сверх `--max-gb` (по умолчанию 3 ГБ) — отказ ДО записи (код 3): сперва `--proba`, потом поднять потолок словом директора.
 Режимы: `--proba` — ничего не пишет, печатает план и итог; `--zapros` — только кладёт файл-запрос (его ловит systemd .path, запускает досинхронизацию от имени с правом на стенд;
   зовут `publish_rt.sh` (хвост) и `mesh_publish.py` (пополнение галереи) — один общий вызов, код не копируется).
@@ -73,7 +73,7 @@ def sha(data: bytes) -> str:
 
 class Sync:
     def __init__(self, stend, gallery=GALLERY, rt_dir=RT_DIR, prod=PROD, get=http_get, proba=False, iz_prod=True,
-                 rt_polnye=False, max_mb=5.0, max_gb=3.0, tur=None, pause=1.0, log=print, sleep=time.sleep, polnaya=False, head=http_head):
+                 rt_polnye=False, max_mb=10.0, max_gb=3.0, tur=None, pause=1.0, log=print, sleep=time.sleep, polnaya=False, head=http_head):
         self.stend, self.gallery, self.rt_dir, self.prod, self.get, self.polnaya, self.head = stend, gallery, rt_dir, prod, get, polnaya, head
         self.proba, self.iz_prod, self.rt_polnye = proba, iz_prod, rt_polnye
         self.max_b, self.max_gb, self.tur, self.pause, self.log, self.sleep = int(max_mb * 1024 * 1024), max_gb, set(tur or ()), pause, log, sleep
@@ -245,7 +245,7 @@ def main(argv=None) -> int:
     ap.add_argument('--bez-proda', action='store_true', help='не ходить на прод за недостающим источником')
     ap.add_argument('--rt-polnye', action='store_true')
     ap.add_argument('--polnaya-sverka', action='store_true', help='у существующих файлов сверять sha256, а не только размер (читает гигабайты)')
-    ap.add_argument('--max-mb', type=float, default=5.0)
+    ap.add_argument('--max-mb', type=float, default=10.0)
     ap.add_argument('--max-gb', type=float, default=3.0)
     ap.add_argument('--proba', action='store_true')
     ap.add_argument('--zapros', action='store_true')

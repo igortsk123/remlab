@@ -76,7 +76,7 @@ put(os.path.join(stend, 'mesh-pilot10', '11_3', 'model.glb'), glb(b'C', 100))   
 PROD_FILES['http://prod/test/mesh-pilot10/11_4/model.glb'] = glb(b'D')
 PROD_FILES['http://prod/rt/11_4-lite.glb'] = glb(b'd')
 put(os.path.join(gal, '11_6', 'model.glb'), b'not a glb ' * 300)
-put(os.path.join(gal, '11_7', 'model.glb'), glb(b'G', 6 * 1024 * 1024))              # 6 МБ > 5 МБ
+put(os.path.join(gal, '11_7', 'model.glb'), glb(b'G', 12 * 1024 * 1024))             # 12 МБ > 10 МБ
 put(os.path.join(stend, 'mesh-pilot10', 'чужой', 'model.glb'), glb(b'Z'))             # чужое на стенде: не удаляем
 ids = ['11_1', '11_2', '11_3', '11_4', '11_5', '11_6', '11_7', '../etc', '11_1']
 
@@ -102,7 +102,7 @@ ok('11_2 при равном размере в журнал не пишется 
 ok('11_3: другой размер → РАСХОЖДЕНИЕ в журнале, файл прежний', 'РАСХОЖДЕНИЕ' in txt and open(os.path.join(stend, 'mesh-pilot10', '11_3', 'model.glb'), 'rb').read() == glb(b'C', 100))
 ok('11_4: с «прода», когда на pakardev нет', open(os.path.join(stend, 'mesh-pilot10', '11_4', 'model.glb'), 'rb').read() == glb(b'D') and os.path.isfile(os.path.join(stend, 'rt', '11_4-lite.glb')))
 ok('11_5: НЕТ-НИГДЕ с пометкой ТУР', 'НЕТ-НИГДЕ' in txt and 'ТУР' in txt and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_5')))
-ok('11_6 (не GLB) и 11_7 (больше 5 МБ) — отказ, на стенде нет', not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_6')) and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_7')) and txt.count('ОТКАЗ ') >= 2, txt)
+ok('11_6 (не GLB) и 11_7 (больше 10 МБ) — отказ, на стенде нет', not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_6')) and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_7')) and txt.count('ОТКАЗ ') >= 2, txt)
 ok('плохой sid отвергнут шаблоном', 'ОТКАЗ-ID' in txt and not os.path.exists(os.path.join(root, 'etc')))
 ok('код 1 при отказах (остальное сделано)', rc == 1, str(rc))
 ok('чужой файл на стенде цел, удалений нет', os.path.isfile(os.path.join(stend, 'mesh-pilot10', 'чужой', 'model.glb')))
@@ -134,7 +134,7 @@ ok('--bez-proda: на «прод» не ходим, 11_8 → НЕТ-НИГДЕ',
 # потолок: ничего не записано, код 3
 put(os.path.join(gal, '22_1', 'model.glb'), glb(b'P', 200000))
 put(os.path.join(gal, '22_2', 'model.glb'), glb(b'Q', 200000))
-s = sync(max_gb=0.0003, max_mb=5)     # ~0,3 МБ при двух по 0,2 МБ
+s = sync(max_gb=0.0003)     # ~0,3 МБ при двух по 0,2 МБ
 rc3 = s.run(['22_1', '22_2'])
 ok('потолок ГБ: код 3, ничего не записано', rc3 == 3 and not os.path.exists(os.path.join(stend, 'mesh-pilot10', '22_1')) and 'ПОТОЛОК' in '\n'.join(logs), '\n'.join(logs))
 
