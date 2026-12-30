@@ -992,6 +992,7 @@ def tekst_vydachi(s, z):
 
 
 VYDACHA_ISTORIYA_CHAS = 24        # Z421: собственная работа окна в очереди за сутки — признак направления
+VYDACHA_HOD_CHAS = 4              # Z421 (r14 п.2): «последняя ВЫДАЧА окну в ХОД» старше 4 ч адресом не служит
 VYDACHA_SPOR_MIN = 30             # Z421: «спор направления» в ХОД про одно окно — не чаще раза в 30 мин
 
 
@@ -1006,15 +1007,31 @@ def istoriya_napr(c, kto, teper, Q, chasov=VYDACHA_ISTORIYA_CHAS):
     return str(r[0]) if r and r[0] is not None else None
 
 
-def vydacha_v_hod(hod_tekst, kto):
-    """Z421: направление ПОСЛЕДНЕЙ строки ХОД «ВЫДАЧА <окно>: Z… (из очереди направления N …)» про это окно (имя целым словом). Нет — None."""
-    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])[^\n]*?(?:направления\s+|№)([1-7])')
+def vydacha_v_hod(hod_tekst, kto, ved, teper, chasov=VYDACHA_HOD_CHAS):
+    """Z421 (r14 п.2): направление ПОСЛЕДНЕЙ строки ХОД «ВЫДАЧА <окно>…» (имя целым словом, не старше chasov ч): «из очереди направления N» (строка обхода) или — у ручной
+    строки ведущего «[ЧЧ:ММ] c2 → …: ВЫДАЧА a11 …» — направление её автора-ведущего. №K из середины текста не берём; последняя строка решает: старую не ищем. Нет — None."""
+    seichas = minuta_londona(teper)
+    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])')
     last = None
     for ln in (hod_tekst or '').splitlines():
-        m = rx.search(ln)
-        if m:
-            last = m.group(1)
-    return last
+        ln = ln.strip()
+        m = HOD_VREMYA.match(ln)
+        if not m:
+            continue
+        tek = ln[m.end():]
+        if rx.search(tek):
+            last = ((seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440, tek)
+    if last is None or last[0] > chasov * 60:
+        return None
+    mm = re.search(r'направления\s+([1-7])\b', last[1])
+    if mm:
+        return mm.group(1)
+    av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', last[1])
+    if av:
+        for n, (_, ok) in ved.items():
+            if korotkoe(ok) == av.group(1).lower():
+                return str(n)
+    return None
 
 
 def svoya_stroka_hod(hod_tekst, kto, ved):
@@ -1048,12 +1065,9 @@ def napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q):
     n = istoriya_napr(c, kto, teper, Q)
     if n:
         svoi['очередь'] = n
-    n = vydacha_v_hod(hod_tekst, kto)
+    n = vydacha_v_hod(hod_tekst, kto, v, teper)
     if n:
-        svoi['ХОД-выдача'] = n
-    n = svoya_stroka_hod(hod_tekst, kto, v)
-    if n:
-        svoi['ХОД-своя строка'] = n
+        svoi['строка ХОД'] = n
     kn = str(s.get('kesh') or '')
     if kn in v and s.get('kesh_src') == 'sil':
         svoi['шапка-память'] = kn
@@ -1066,8 +1080,9 @@ def napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q):
     hn = str((hod or {}).get(kto) or '')
     if hn in v:
         sl['ХОД'] = hn
-    if kn in v:
-        sl['память'] = kn
+    sv = svoya_stroka_hod(hod_tekst, kto, v)
+    if sv:
+        sl['своя строка'] = sv
     rn = str(s.get('napravlenie') or '')
     if rn in v:
         sl['реестр'] = rn
@@ -1107,7 +1122,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             ks = f'vsp {s["mashina"]} {s["okno"]}'
             if not suho and teper - float(sost.get(ks, 0) or 0) >= VYDACHA_SPOR_MIN * 60:
                 sost[ks] = teper
-                row['hod'] = f'ВЫДАЧА НЕ ДАНА {kto}: направление окна спорное ({pochemu}); ведущим: поставьте окну в первой строке шапку «[рабочий {kto} … №K от aM]» — тогда выдача кодом пойдёт'
+                row['hod'] = f'АДРЕС ОКНА {kto} СПОРНЫЙ ({pochemu}); ведущим: поставьте окну в первой строке шапку «[рабочий {kto} … №K от aM]» — тогда задачи из очереди пойдут кодом'
             continue
         if src == 'slabyj':      # один слабый признак (ХОД/память/реестр) — чужая очередь хуже простоя (r14 п.1)
             row['napr'] = napr

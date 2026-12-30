@@ -128,12 +128,12 @@ def test_slabye_sporyat_ne_vydaem_i_odna_stroka_vedushchim_raz_v_30_min(tmp_path
     sost = {}
     s = okno_s('algor', 'work:remlab-a15', napr_reestr='4')
     rows, calls = krug(c, s, hod={'a15': '3'}, sost=sost)
-    assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and rows[0]['hod'].startswith('ВЫДАЧА НЕ ДАНА a15') and not calls
+    assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and rows[0]['hod'].startswith('АДРЕС ОКНА a15 СПОРНЫЙ') and not calls
     assert {r['sost'] for r in Q.spisok(c)} == {'gotova'}
     rows2, _ = krug(c, s, hod={'a15': '3'}, sost=sost, teper=_t(10, 40))      # +20 мин: строку не повторяем
     assert rows2[0]['hod'] is None and rows2[0]['itog'].startswith('не выдаю')
     rows3, _ = krug(c, s, hod={'a15': '3'}, sost=sost, teper=_t(11, 0))       # +40 мин: можно снова
-    assert rows3[0]['hod'] and rows3[0]['hod'].startswith('ВЫДАЧА НЕ ДАНА a15')
+    assert rows3[0]['hod'] and rows3[0]['hod'].startswith('АДРЕС ОКНА a15 СПОРНЫЙ')
 
 
 def test_svoi_priznaki_sporyat_istoriya_7_i_vydacha_v_hod_3_ne_vydaem(tmp_path):
@@ -143,7 +143,7 @@ def test_svoi_priznaki_sporyat_istoriya_7_i_vydacha_v_hod_3_ne_vydaem(tmp_path):
     Q.dobavit(c, 'Z501', 7, kto='a5', teper=_t(10, 0))
     hod_tekst = '[08:00] ВЫДАЧА a11: Z149-s1 (из очереди направления 3, обход) — что-то\n'
     rows, calls = krug(c, okno_s('algor', 'work:remlab-a11'), hod_tekst=hod_tekst)
-    assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and 'очередь №7' in rows[0]['itog'] and 'ХОД-выдача №3' in rows[0]['itog'] and not calls
+    assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and 'очередь №7' in rows[0]['itog'] and 'строка ХОД №3' in rows[0]['itog'] and not calls
 
 
 def test_vydacha_v_hod_edinstvennyj_svoj_priznak_vydaet_iz_ego_napravleniya(tmp_path):
@@ -155,8 +155,46 @@ def test_vydacha_v_hod_edinstvennyj_svoj_priznak_vydaet_iz_ego_napravleniya(tmp_
 
 
 def test_vydacha_v_hod_imya_celym_slovom_a1_ne_putaetsya_s_a11(tmp_path):
+    ved = {k: v for k, v in VED7.items()}
     hod_tekst = '[08:00] ВЫДАЧА a11: Z1 (из очереди направления 7, обход) — x\n[08:10] ВЫДАЧА a1: Z2 (из очереди направления 4, обход) — y\n'
-    assert O.vydacha_v_hod(hod_tekst, 'a1') == '4' and O.vydacha_v_hod(hod_tekst, 'a11') == '7' and O.vydacha_v_hod(hod_tekst, 'a2') is None
+    t = _t(9, 0)
+    assert O.vydacha_v_hod(hod_tekst, 'a1', ved, t) == '4' and O.vydacha_v_hod(hod_tekst, 'a11', ved, t) == '7' and O.vydacha_v_hod(hod_tekst, 'a2', ved, t) is None
+
+
+def test_vydacha_v_hod_nomer_iz_serediny_stroki_ne_beretsya_novaya_stroka_c2_reshaet(tmp_path):
+    """r14 п.2: «…c1 №4» из середины текста — не адрес; новая «ВЫДАЧА a11» от c2 (без №K) вытесняет старую a5 №7 — адрес по ведущему-автору (c2 → №3)."""
+    ved = {k: v for k, v in VED7.items()}
+    t = _t(10, 20)
+    seredina = '[10:00] ВЫДАЧА a11: Z1 — см. c1 №4 про слияние\n'
+    assert O.vydacha_v_hod(seredina, 'a11', ved, t) is None
+    starye_i_novye = '[07:56] a5 №7 → a11 · ВЫДАЧА a11: Z414\n[10:10] c2 → a11 · ВЫДАЧА a11: Z149-s1 приёмка\n'
+    assert O.vydacha_v_hod(starye_i_novye, 'a11', ved, t) == '3'
+    avtor_ne_vedushchij = '[07:56] a5 №7 → a11 · ВЫДАЧА a11: Z414\n[10:10] a14 → a11 · ВЫДАЧА a11: Z1\n'
+    assert O.vydacha_v_hod(avtor_ne_vedushchij, 'a11', ved, t) is None      # последняя строка решает: старую не ищем
+
+
+def test_vydacha_v_hod_starshe_4_chasov_ne_priznak(tmp_path):
+    ved = {k: v for k, v in VED7.items()}
+    hod_tekst = '[07:56] ВЫДАЧА a11: Z414 (из очереди направления 7, обход) — x\n'
+    assert O.vydacha_v_hod(hod_tekst, 'a11', ved, _t(11, 50)) == '7' and O.vydacha_v_hod(hod_tekst, 'a11', ved, _t(12, 10)) is None
+
+
+def test_kesh_iz_hod_ne_vtoroj_slabyj_priznak_a10_odin_hod_dvazhdy(tmp_path):
+    """r14 п.1: kesh_src=hod — это тот же ХОД; «ХОД + память» не согласие. Выдачи нет, а «слабый» остаётся слабым."""
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z149-s4', 3, kto='c2', teper=_t(10, 0))
+    rows, calls = krug(c, okno_s('algor', 'work:remlab-a10', kesh='3', kesh_src='hod'), hod={'a10': '3'})
+    assert rows[0]['itog'].startswith('не выдаю: направление окна определено слабым признаком') and not calls
+
+
+def test_stroka_adres_spornyj_ne_blokiruet_okno_hod_pro_okno_i_bez_vydachi(tmp_path):
+    """r14 п.3: строка про спор не содержит ВЫДАЧА/ВЗЯЛ — hod_pro_okno её не видит и окно остаётся в «без ВЫДАЧИ»."""
+    c = _q(tmp_path)
+    s = okno_s('algor', 'work:remlab-a15', napr_reestr='4')
+    rows, _ = krug(c, s, hod={'a15': '3'})
+    stroka_hod = '[10:20] ' + rows[0]['hod'] + '\n'
+    assert not O.hod_pro_okno(stroka_hod, 'a15', _t(10, 21))
+    assert 'ВЗЯЛ' not in stroka_hod.upper() and 'ВЫДАЧА' not in stroka_hod.upper()
 
 
 # ───────────── собственная строка окна в ХОД: «a1 → c1 №4, …» ─────────────
@@ -165,12 +203,19 @@ HOD_A1 = ('[09:50] a1 → a11, c1, c2 · ВЗЯЛ приёмку Z177-n83п\n'
           '[10:09] c2 → a14, a15 · другое про №3\n')
 
 
-def test_a1_svoya_stroka_hod_c1_n4_i_hod_ukazyvaet_3_vydana_iz_4(tmp_path):
-    """Живой случай 10:14: слабый ХОД+реестр дали a1 №3, а окно само пишет «→ c1 №4» — свой признак выигрывает."""
+def test_a1_svoya_stroka_c1_n4_slabyj_priznak_a_hod_i_reestr_3_spor_ne_vydaem(tmp_path):
+    """Живой случай 10:14: все окна пишут «→ c1 №4» (c1 держит слияние) — это слабый признак; он спорит со слабыми ХОД+реестр №3 → спор, ничего не выдаём."""
     c = _q(tmp_path)
     Q.dobavit(c, 'Z420', 4, kto='c1', prioritet=1, teper=_t(10, 0))
     Q.dobavit(c, 'Z149-s4', 3, kto='c2', teper=_t(10, 0))
-    rows, _ = krug(c, okno_s('algor', 'work:remlab-a1', napr_reestr='3'), hod={'a1': '3'}, hod_tekst=HOD_A1)
+    rows, calls = krug(c, okno_s('algor', 'work:remlab-a1', napr_reestr='3'), hod={'a1': '3'}, hod_tekst=HOD_A1)
+    assert rows[0]['itog'].startswith('не выдаю: направление окна спорное') and 'своя строка №4' in rows[0]['itog'] and not calls
+
+
+def test_a1_svoya_stroka_i_reestr_soglasny_4_vydana(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z420', 4, kto='c1', prioritet=1, teper=_t(10, 0))
+    rows, _ = krug(c, okno_s('algor', 'work:remlab-a1', napr_reestr='4'), hod_tekst=HOD_A1)
     assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z420' and rows[0]['napr'] == '4'
 
 
