@@ -347,11 +347,12 @@ VKL = '~/.local/state/remlab/vydacha-pul.txt'      # включает реаль
 
 
 def pul_vkluchen(put=None):
-    """True только если файл есть и в нём слово «on»; нет файла / «off» / что угодно другое — прежняя выдача (fail-closed). Сейчас код нигде не вызывается."""
+    """True только если СОДЕРЖИМОЕ файла целиком (без пробелов и переводов строки по краям, регистр не важен) — «on». Нет файла / не читается / «off» / «on off» / «on мусор» / «yes» / пусто / что угодно
+    другое — прежняя выдача (fail-closed): ошибочная строка не должна включать выдачу кодом по числу окон."""
     try:
         with open(os.path.expanduser(put or VKL), encoding='utf-8') as f:
-            return f.read().split()[:1] == ['on']
-    except OSError:
+            return f.read().strip().lower() == 'on'
+    except (OSError, ValueError):
         return False
 
 

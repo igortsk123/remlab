@@ -79,6 +79,8 @@ def test_pul_vyklyuchen_net_konfiga_net_resursov_vydacha_po_staromu(mir):
     (mir / 'pul.txt').write_text('off\n', encoding='utf-8')
     assert krug(c, st) is None
     (mir / 'pul.txt').write_text('on extra\n', encoding='utf-8')
+    assert krug(c, st) is None      # «on» с чем-то ещё — не «on»: выключено (fail-closed, решение r13 30.12)
+    (mir / 'pul.txt').write_text('ON\n', encoding='utf-8')
     assert krug(c, st) is not None
     os.remove(mir / 'pul.txt')
     assert krug(c, st) is None      # нет файла — прежняя выдача

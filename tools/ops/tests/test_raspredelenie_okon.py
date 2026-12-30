@@ -356,6 +356,13 @@ def test_pul_vkluchen_tolko_po_on(tmp_path):
     assert R.pul_vkluchen(str(p)) is False
     p.write_text('')
     assert R.pul_vkluchen(str(p)) is False
+    for plokho in ('on off', 'on x', 'yes', '1', 'off on'):
+        p.write_text(plokho)
+        assert R.pul_vkluchen(str(p)) is False, plokho
+    p.write_bytes(b'\xff\xfe\x00on')      # не читается как текст — тоже выключено, а не исключение
+    assert R.pul_vkluchen(str(p)) is False
+    p.write_text('ON\n')
+    assert R.pul_vkluchen(str(p)) is True
 
 
 def test_limity_razbor_i_stroka_napravleniya():

@@ -488,7 +488,7 @@ def test_uslovie_1_odnu_i_tu_zhe_zadachu_vtoroe_okno_ne_beryot(mir):
     assert c.execute("SELECT COUNT(*) FROM sobytiya WHERE z='Z500' AND dejstvie='vzyata'").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize('soderzhimoe', ['yes', '1', 'ON', 'On', 'true', 'onn', 'xon', 'off on', '', '   \n', '\n\non\n'.replace('on', '')])
+@pytest.mark.parametrize('soderzhimoe', ['yes', '1', 'true', 'onn', 'xon', 'off on', 'on off', 'on x', 'on # включено директором\n', 'on\non', '', '   \n', '\n\n'])
 def test_uslovie_6_musor_v_flage_pula_prezhnyaya_vydacha(mir, soderzhimoe):
     (mir / 'pul.txt').write_text(soderzhimoe, encoding='utf-8')
     assert R.pul_vkluchen() is False
@@ -497,7 +497,7 @@ def test_uslovie_6_musor_v_flage_pula_prezhnyaya_vydacha(mir, soderzhimoe):
     assert krug(c, [okno_s(A(1))], vkl=('3',)) is None and _inv(c)[1] == {'Z500': 'gotova'}
 
 
-@pytest.mark.parametrize('soderzhimoe', ['on', 'on\n', 'on # включено директором\n', '  on  \n'])
+@pytest.mark.parametrize('soderzhimoe', ['on', 'on\n', 'ON', 'On\n', '  on  \n'])
 def test_uslovie_6_flag_on_vklyuchaet_pul(mir, soderzhimoe):
     (mir / 'pul.txt').write_text(soderzhimoe, encoding='utf-8')
     assert R.pul_vkluchen() is True
