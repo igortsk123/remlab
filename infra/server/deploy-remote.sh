@@ -54,8 +54,11 @@ done
 docker compose exec -T db pg_isready -U remlab -d remlab >/dev/null 2>&1 || {
   echo 'FATAL: БД не поднялась за минуту'; exit 1; }
 
+# lock_timeout 10 с (Z101 ❗4, пакет v6.14): прогонщик на каждой выкладке заново берёт замки таблиц (alter … if not exists);
+# встал за длинной транзакцией — очередь /try зависла бы. Теперь шаг падает через 10 с (ON_ERROR_STOP), приложение ещё
+# не переключено — выкладку можно повторить в другую минуту. Сторож — tools/ops/tests/test_deploy_remote_lock_timeout.py.
 DB_INIT_DIR=/opt/remlab/db/init \
-PSQL_CMD='docker compose exec -T db psql -U remlab -d remlab -q -v ON_ERROR_STOP=1' \
+PSQL_CMD='docker compose exec -T -e PGOPTIONS="-c lock_timeout=10s" db psql -U remlab -d remlab -q -v ON_ERROR_STOP=1' \
   /opt/remlab/scripts/apply-db-init.sh
 
 # 3б. Конфиг входа (Caddyfile) — из репозитория, с проверкой и откатом (план b2b-01). До
