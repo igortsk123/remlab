@@ -32,6 +32,7 @@ import subprocess
 import sys
 
 PROD = "root@89.167.127.0"
+PROD_PORT = "22222"                # ssh прода слушает 22222 (deployment.md; mesh_audit_publish.py, publish_rt.sh) — не полагаемся на ~/.ssh/config учётки
 PROD_ROOT = "/opt/remlab/test/mesh-audit/releases"
 PROD_DB = "remlab-db"
 STEND_USER = "remlab-test"
@@ -213,7 +214,7 @@ class Sreda:
     def _ssh(self, cmd: str) -> list[str]:
         if not prod_cmd_ok(cmd):
             raise ValueError(f"ОТКАЗ: команда на прод вне белого списка: {cmd[:80]}")
-        a = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", PROD, cmd]
+        a = ["ssh", "-p", PROD_PORT, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", PROD, cmd]
         return (["sudo", "-n", "-u", self.kto] + a) if self.kto else a
 
     def prod(self, cmd: str, timeout: int = 300) -> str:

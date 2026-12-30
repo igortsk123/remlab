@@ -201,3 +201,16 @@ def test_fayl_bez_sekretov_i_bez_zapisi_na_prod():
     t = P.read_text(encoding="utf-8")
     assert not re.search(r"(?i)(password|secret|BEGIN PRIVATE)", t)
     assert "stend.env" not in t and "'.env'" not in t and '".env"' not in t, "ключи и env стенда не читаются"
+
+
+def test_ssh_na_prod_idet_na_port_22222_ot_uchetki_i_bez_vvoda(monkeypatch):
+    monkeypatch.setattr(M.os, "geteuid", lambda: 1000)
+    s = M.Sreda()
+    a = s._ssh("du -sb " + M.prod_dir(TOK))
+    assert a[0] == "ssh" and a[a.index("-p") + 1] == "22222" and "BatchMode=yes" in a and M.PROD in a and a[-1].startswith("du -sb ")
+    monkeypatch.setattr(M.os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_USER", "direktor")
+    a = M.Sreda()._ssh("du -sb " + M.prod_dir(TOK))
+    assert a[:4] == ["sudo", "-n", "-u", "direktor"] and a[4] == "ssh" and a[a.index("-p") + 1] == "22222", "от root — ssh от вызвавшей учётки, порт тот же"
+    with pytest.raises(ValueError, match="вне белого списка"):
+        s._ssh("rm -rf /")
