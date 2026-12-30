@@ -759,6 +759,9 @@ def paket(monkeypatch):
     monkeypatch.setattr(E, 'quality', lambda r0, m: 0.9)
     monkeypatch.setattr(E, 'save', lambda got, model, vision, **k: ctx.save.append([it['eid'] for it, _, _ in got]))
     monkeypatch.setattr(E.AZ, 'enabled', lambda model='': False)
+    ctx.snyato = []
+    monkeypatch.setattr(E._PC, 'partiya_key', lambda *a, **k: 'enrich:ключ-пачки')      # ключ партии (main, Z475): журнал отправок не трогаем
+    monkeypatch.setattr(E._PC, 'forget', lambda key, path=None: ctx.snyato.append(key))
     ctx.argv = lambda *a: monkeypatch.setattr(sys, 'argv', ['enrich.py', *a])
     return ctx
 
@@ -797,6 +800,40 @@ def test_run_sync_sboj_kanala_posredine_sohranyaet_uzhe_poluchennoe(monkeypatch,
     with pytest.raises(AZ.AzureFatal):
         E.run_sync(_tovary('a', 'b', 'z'))
     assert [sorted(k) for k in paket.save if k] == [['a', 'b']]      # 2 ответа не потеряны, хотя до порога 50 не дошли
+
+
+@pytest.mark.parametrize('flagi', [[], ['--save-every', '2']])
+def test_run_sync_nikto_ne_otvetil_klyuch_partii_snyat(monkeypatch, paket, flagi):
+    """Перебазирование на main (Z475): ни одного ответа — ключ партии снимается, повтор того же входа сегодня проходит; и с --save-every, и без."""
+    paket.argv('--pool', '--vision', *flagi)
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: None)
+    E.run_sync(_tovary('a', 'b'))
+    assert paket.snyato == ['enrich:ключ-пачки']
+
+
+@pytest.mark.parametrize('flagi', [[], ['--save-every', '2']])
+def test_run_sync_oblyv_do_pervogo_otveta_klyuch_snyat_a_s_otvetom_net(monkeypatch, paket, flagi):
+    paket.argv('--pool', '--vision', *flagi)
+
+    def ask(it, key, model, vision):
+        raise AZ.AzureFatal('канал не настроен')
+    monkeypatch.setattr(E, 'ask', ask)
+    with pytest.raises(AZ.AzureFatal):
+        E.run_sync(_tovary('a'))
+    assert paket.snyato == ['enrich:ключ-пачки']      # до первого ответа — ключ снят
+    paket.snyato.clear()
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: {'role': 'диван'})
+    E.run_sync(_tovary('a', 'b'))
+    assert paket.snyato == []      # были ответы — ключ остаётся (партия состоялась)
+
+
+def test_run_sync_klyuch_partii_idyot_v_byudzhet(monkeypatch, paket):
+    paket.argv('--pool', '--vision', '--save-every', '2')
+    uvideno = []
+    monkeypatch.setattr(E, '_budget_allow', lambda *a, **k: uvideno.append(k) or True)
+    monkeypatch.setattr(E, 'ask', lambda it, key, model, vision: {'role': 'диван'})
+    E.run_sync(_tovary('a'))
+    assert uvideno and uvideno[0].get('key') == 'enrich:ключ-пачки'      # тот же вход второй раз сегодня не пройдёт (Z475)
 
 
 def test_bez_propuskov_fajl_flag_i_otsutstvie(monkeypatch, tmp_path, capsys):
