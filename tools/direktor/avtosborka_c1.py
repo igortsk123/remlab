@@ -8,7 +8,9 @@
 (и, по желанию, ветка `--vetka`), дальше прежний путь c1: CI → `push-direktora.sh`.
 
 КОГДА ЗАПУСКАТЬ (пороги — из `signal_sbornoj`, один источник): ≥SB_N1 (4) ждущих ИЛИ старшая ≥SB_MIN1 (15) мин ИЛИ среди ждущих «срочная» (слово «срочн» в описании) — тогда сразу, срочные идут первыми.
-В сборную — не больше MAKS_V_SBORNOJ (6); ждущие = статус `zhdet` БЕЗ номера (без приёмки/исправления/уже в main — не берём). `zhdet-379` — c1 уже расписал пачку на сборную 379 вручную (в живом файле
+В сборную — не больше MAKS_V_SBORNOJ (6); ждущие = статус `zhdet` БЕЗ номера (без приёмки/исправления/уже в main — не берём; пачка со строкой `v-main` в файле — тоже не ждущая).
+УЖЕ В БАЗЕ (правка по приёмке a16, пример b34b6f55f): пачка, чей коммит — предок базы, чей патч уже в базе под другим SHA (`git cherry` — все «-»; c1 меняет SHA при ребейзе) или все коммиты которой по ТЕМЕ уже в базе,
+не считается ждущей (не идёт в порог запуска), не сливается и не бывает «конфликтом» с самой собой; `zapisat` ставит ей `v-main` (по SHA или по патчу; «по теме» — признак слабее — только показывает). `zhdet-379` — c1 уже расписал пачку на сборную 379 вручную (в живом файле
 такие есть): автосборка их не перехватывает, а `--po-nomeru 379` собирает ровно их (порог не проверяется — решение c1). Строка без SHA («ожидается …») — не пачка; одна пачка в двух строках — одна.
 
 КАК СОБИРАЕТ. База — `--baza` (по умолчанию origin/main). По порядку: пачка уже в накопленном (предок) — «уже»; зависит от конфликтной (конфликтная — её предок) — «зависит» (откладываем, статус не меняем);
@@ -41,6 +43,8 @@ MAKS_V_SBORNOJ = 6
 SROCHNO = re.compile(r'(?i)срочн')
 RE_SHA = re.compile(r'^[0-9a-f]{7,40}$', re.I)
 STATUS_SBORKA, STATUS_KONFLIKT, STATUS_CI = 'v-sborke', 'konflikt', 'ci-krasnyj'
+STATUS_VMAIN = 'v-main'      # Z180-f3-avtosborka-c1 (правка по приёмке a16): пачка, чей патч уже в базе, помечается влитой
+TEMA_GLUBINA = 20000      # сколько последних коммитов базы смотрим при поиске «та же тема» (патч после ребейза c1 с разбором конфликта не совпадает по patch-id)
 MENYAT_MOZHNO = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj')      # из этих статусов можно перейти в другой; v_main и «ждёт приёмки/исправления» — нельзя
 IDENT = {'GIT_AUTHOR_NAME': 'avtosborka-c1', 'GIT_AUTHOR_EMAIL': 'avtosborka-c1@remlab.invalid', 'GIT_COMMITTER_NAME': 'avtosborka-c1', 'GIT_COMMITTER_EMAIL': 'avtosborka-c1@remlab.invalid'}
 PROEKT = os.environ.get('OBHOD_PROEKT') or '/home/pakar/igor/remlab'
@@ -84,10 +88,11 @@ def vozrast(seichas_min, r):
 def gotovye(rows, seichas_min, po_nomeru=''):
     """Ждущие пачки по порядку сборки: срочные первыми, потом старшие; без возраста (время не разобрано) — в конец.
     По умолчанию — только `zhdet` БЕЗ номера: `zhdet-379` c1 уже расписал на сборную 379 вручную, автосборка их не перехватывает.
-    po_nomeru='379' — наоборот, ровно те, что c1 расписал на эту сборную (`zhdet-379`). Одна пачка (SHA) — один раз, даже если строк в файле несколько."""
+    po_nomeru='379' — наоборот, ровно те, что c1 расписал на эту сборную (`zhdet-379`). Одна пачка (SHA) — один раз, даже если строк в файле несколько; пачка, у которой есть строка `v-main` (по первым 9 знакам SHA), — не ждущая."""
     zhd, vidnye = [], set()
+    vmain = {r['sha'][:9] for r in rows if r['baza'] == 'v_main'}      # в файле c1 пачка бывает двумя строками (zhdet и v-main, пример b34b6f55f) — раз есть v-main, она влита и не ждёт
     for r in rows:
-        if r['baza'] != 'zhdet' or r['nomer'] != po_nomeru or r['sha'][:9] in vidnye:
+        if r['baza'] != 'zhdet' or r['nomer'] != po_nomeru or r['sha'][:9] in vidnye or r['sha'][:9] in vmain:
             continue
         vidnye.add(r['sha'][:9])
         zhd.append(r)
@@ -110,13 +115,32 @@ def reshit_zapusk(zhd, seichas_min, n_min=SS.SB_N1, t_min=SS.SB_MIN1):
     return dict(zapusk=True, prichina=prichina, n=len(zhd), starshaya=st)
 
 
+def vlita(repo, baza, polnyj):
+    """Пачка уже в базе? → '' (нет) | 'predok' (коммит — предок базы) | 'patch' (те же патчи уже в базе под другими SHA: `git cherry baza пачка` — все «-»; c1 меняет SHA при ребейзе, урок 1226/1247) |
+    'tema' (все коммиты пачки, которых нет в базе по SHA, имеют ту же ТЕМУ, что коммит в базе, — патч не совпал, например c1 разобрал конфликт; признак слабее, в файле c1 не пишем — только не берём и показываем)."""
+    if git(repo, 'merge-base', '--is-ancestor', polnyj, baza)[0] == 0:
+        return 'predok'
+    rc, out, _ = git(repo, 'cherry', baza, polnyj)
+    znaki = [ln[:1] for ln in out.split('\n') if ln.strip()] if rc == 0 else []
+    if znaki and all(z == '-' for z in znaki):
+        return 'patch'
+    rc, out, _ = git(repo, 'log', '--no-merges', '--format=%s', f'{baza}..{polnyj}')
+    temy = [ln for ln in out.split('\n') if ln.strip()] if rc == 0 else []
+    if temy:
+        rc, out, _ = git(repo, 'log', '--no-merges', '--format=%s', f'-n{TEMA_GLUBINA}', baza)
+        v_baze = set(out.split('\n')) if rc == 0 else set()
+        if all(t in v_baze for t in temy):
+            return 'tema'
+    return ''
+
+
 def sobrat(repo, baza, rows):
     """Последовательная сборка без рабочей папки. → dict(baza, itog (SHA коммита сборной), vklyucheno [r], uzhe [r], konflikty [(r, [файлы])], zavisyat [(r, от sha)], oshibki [(r, текст)])."""
     rc, out, err = git(repo, 'rev-parse', '--verify', baza + '^{commit}')
     if rc != 0:
         raise RuntimeError(f'база {baza} не найдена: {err.strip()[:200]}')
     acc = out.strip()
-    res = dict(baza=acc, itog=acc, vklyucheno=[], uzhe=[], konflikty=[], zavisyat=[], oshibki=[])
+    res = dict(baza=acc, itog=acc, vklyucheno=[], uzhe=[], konflikty=[], zavisyat=[], oshibki=[])      # uzhe — строки с ключом vlita: predok | patch | tema
     konfl = []      # полные SHA конфликтных пачек
     for r in rows:
         rc, out, err = git(repo, 'rev-parse', '--verify', r['sha'] + '^{commit}')
@@ -128,8 +152,9 @@ def sobrat(repo, baza, rows):
         if ot:
             res['zavisyat'].append((r, ot[:9]))
             continue
-        if git(repo, 'merge-base', '--is-ancestor', polnyj, acc)[0] == 0:
-            res['uzhe'].append(r)
+        kak = vlita(repo, acc, polnyj)      # уже в накопленном: предок, тот же патч под другим SHA или та же тема — не берём и не считаем конфликтом
+        if kak:
+            res['uzhe'].append(dict(r, vlita=kak))
             continue
         rc, out, err = git(repo, 'merge-tree', '--write-tree', '--name-only', '--no-messages', acc, polnyj)
         strok = out.split('\n')
@@ -216,7 +241,8 @@ def itog_tekstom(plan):
     for r in plan['vklyucheno']:
         s.append(f'  ✔ в сборную: {r["sha"][:9]} {r["kto"]} — {r["zadacha"][:70]}')
     for r in plan['uzhe']:
-        s.append(f'  = уже в базе: {r["sha"][:9]} {r["kto"]}')
+        kak = {'patch': ' (патч уже в базе под другим SHA)', 'tema': ' (та же тема коммита в базе — проверь, статус не пишу)'}.get(r.get('vlita'), '')
+        s.append(f'  = уже в {"базе" if r.get("v_baze") else "базе или в сборной"}: {r["sha"][:9]} {r["kto"]}{kak}')
     for r, f in plan['konflikty']:
         s.append(f'  ✖ КОНФЛИКТ → ведущему автора {r["kto"]}: {r["sha"][:9]} — файлы: {", ".join(f[:6]) or "?"}')
     for r, ot in plan['zavisyat']:
@@ -233,15 +259,29 @@ def plan_sborki(tekst, repo, baza, seichas_min, maks=MAKS_V_SBORNOJ, vse=False, 
     po_nomeru — собрать то, что c1 сам расписал на сборную N (`zhdet-N`): решение о запуске уже принято c1, порог не проверяем."""
     rows = razobrat(tekst)
     zhd = gotovye(rows, seichas_min, po_nomeru)
+    uzhe0 = []      # уже в базе — не ждущие: не считаются в пороге запуска и не попадают в сборку (ложный «конфликт» с самой собой — пример b34b6f55f)
+    rc, out, err = git(repo, 'rev-parse', '--verify', baza + '^{commit}')
+    if rc != 0:
+        raise RuntimeError(f'база {baza} не найдена: {err.strip()[:200]}')
+    baza_sha = out.strip()
+    ostalis = []
+    for r in zhd:
+        rc, out, _ = git(repo, 'rev-parse', '--verify', r['sha'] + '^{commit}')
+        kak = vlita(repo, baza_sha, out.strip()) if rc == 0 else ''
+        if kak:
+            uzhe0.append(dict(r, vlita=kak, v_baze=True))      # v_baze: проверено именно против БАЗЫ (а не накопленного в сборной) — только таким пишем v-main
+        else:
+            ostalis.append(r)
+    zhd = ostalis
     resh = reshit_zapusk(zhd, seichas_min)
     if po_nomeru and zhd:
         resh = dict(resh, zapusk=True, prichina=f'по плану c1: пачек на сборную {po_nomeru} — {len(zhd)}')
     elif vse and not resh['zapusk']:
         resh = dict(resh, zapusk=True, prichina=resh['prichina'] + ' — собираю принудительно (--vse)')
     if not resh['zapusk']:
-        return dict(reshenie=resh, baza='', itog='', vklyucheno=[], uzhe=[], konflikty=[], zavisyat=[], oshibki=[], otlozheny=[])
+        return dict(reshenie=resh, baza='', itog='', vklyucheno=[], uzhe=uzhe0, konflikty=[], zavisyat=[], oshibki=[], otlozheny=[])
     p = sobrat(repo, baza, zhd[:maks])
-    p.update(reshenie=resh, otlozheny=zhd[maks:])
+    p.update(reshenie=resh, otlozheny=zhd[maks:], uzhe=uzhe0 + p['uzhe'])
     return p
 
 
@@ -293,13 +333,19 @@ def main(argv=None):
                               oshibki=[(r['sha'][:9], t) for r, t in plan['oshibki']], otlozheny=slim(plan['otlozheny'])), ensure_ascii=False))
     elif not plan['reshenie']['zapusk']:
         print(f'сборную не запускаю: {plan["reshenie"]["prichina"]}')
+        for r in plan['uzhe']:
+            print(f'  = уже в базе: {r["sha"][:9]} {r["kto"]} ({r.get("vlita")})')
     else:
         print(itog_tekstom(plan))
-    if a.komanda == 'plan' or not plan['reshenie']['zapusk']:
+    vm = {r['sha']: STATUS_VMAIN for r in plan['uzhe'] if r.get('v_baze') and r.get('vlita') in ('predok', 'patch')}      # влита в БАЗУ по SHA или по патчу — помечаем; «по теме» — признак слабее — только показываем;
+    # то, что «уже» лишь в накопленной сборной (дубль другой пачки), в main не лежит — не помечаем
+    if a.komanda == 'plan' or (not plan['reshenie']['zapusk'] and not vm):
         return 0
     nom = ' ' + str(a.nomer or a.po_nomeru) if (a.nomer or a.po_nomeru) else ''
-    st = {r['sha']: STATUS_SBORKA + nom for r in plan['vklyucheno']}
-    st.update({r['sha']: STATUS_KONFLIKT for r, _ in plan['konflikty']})
+    st = dict(vm)
+    if plan['reshenie']['zapusk']:
+        st.update({r['sha']: STATUS_SBORKA + nom for r in plan['vklyucheno']})
+        st.update({r['sha']: STATUS_KONFLIKT for r, _ in plan['konflikty']})
     izm, prop = obnovit_tsv(put, st)
     print(f'записано в {put}: {len(izm)} строк' + (f'; пропущено {len(prop)}: ' + '; '.join(f'{s[:9]} {t}' for s, t in prop) if prop else ''))
     if a.vetka and plan['vklyucheno']:

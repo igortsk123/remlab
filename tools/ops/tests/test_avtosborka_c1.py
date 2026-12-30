@@ -251,3 +251,108 @@ def test_net_pachek_k_sborke_rano_ne_zapisyvaet(repo, tmp_path):
     f.write_text(tx, encoding='utf-8')
     assert A.main(['zapisat', '--tsv', str(f), '--repo', str(repo), '--baza', 'main', '--seichas', f'{NOW // 60:02d}:{NOW % 60:02d}']) == 0
     assert f.read_text(encoding='utf-8') == tx
+
+
+# ---------- правка по приёмке a16: пачка, чей патч УЖЕ в main, не ждёт и не «конфликтует сама с собой» (живой пример b34b6f55f) ----------
+
+def vlit_cherry_pickom(repo, vetka_, sha, potom=None):
+    """Патч пачки (последний коммит ветки) ложится в main cherry-pick'ом под НОВЫМ SHA (как ребейз c1); potom=(файл, текст) — ещё один коммит поверх, чтобы наивный merge дал конфликт."""
+    g(repo, 'checkout', '-q', 'main')
+    zapisat(repo, 'prosloyka.txt', f'{sha}\n', 'прослойка main')      # у cherry-pick другой родитель → другой SHA (иначе git воспроизвёл бы тот же коммит)
+    g(repo, 'cherry-pick', sha)
+    if potom:
+        zapisat(repo, potom[0], potom[1], 'после')
+
+
+def test_zhdet_i_v_main_odnoj_sha_ne_pachka_b34b6f55f():
+    """В файле c1 пачка двумя строками: zhdet и v-main (стр. 56/57) — gotovye брал первую и не смотрел на вторую."""
+    rows = A.razobrat(tsv(stroka('b' * 12, z='Z1', status='zhdet'), stroka('b' * 12, z='Z1', status='v-main'), stroka('c' * 12, z='Z2', status='zhdet')))
+    assert [r['zadacha'][:2] for r in A.gotovye(rows, NOW)] == ['Z2']
+    assert [r['zadacha'][:2] for r in A.gotovye(A.razobrat(tsv(stroka('c' * 12, z='Z2', status='zhdet'), stroka('b' * 12, z='Z1', status='v-main'))), NOW)] == ['Z2']      # порядок строк не важен
+    assert [r['zadacha'][:2] for r in A.gotovye(A.razobrat(tsv(stroka('b' * 12, z='Z1', status='zhdet'), stroka('b' * 12, z='Z1', status='v-main 385'))), NOW)] == []
+
+
+def test_patch_uzhe_v_main_pod_drugim_sha_ne_konflikt(repo):
+    s1 = vetka(repo, 'p1', 'obshchij.txt', 'a\nB1\nc\n')
+    vlit_cherry_pickom(repo, 'p1', s1, potom=('obshchij.txt', 'a\nB1-potom\nc\n'))      # в main тот же патч (другой SHA) и ещё правка поверх
+    assert A.git(str(repo), 'merge-tree', '--write-tree', 'main', s1)[0] == 1      # наивный merge — настоящий git-конфликт: ровно ложный конфликт b34b6f55f
+    s2 = vetka(repo, 'p2', 'p2.txt', 'two\n')
+    p = A.sobrat(str(repo), 'main', A.razobrat(tsv(stroka(s1, z='Z1'), stroka(s2, z='Z2'))))
+    assert [(r['zadacha'][:2], r['vlita']) for r in p['uzhe']] == [('Z1', 'patch')]
+    assert p['konflikty'] == [] and [r['zadacha'][:2] for r in p['vklyucheno']] == ['Z2']
+
+
+def test_chast_patchej_v_main_ne_uzhe(repo):
+    """Пачка из двух коммитов: один уже в main (cherry-pick), второй нет — это НЕ «уже», берём в сборную."""
+    g(repo, 'checkout', '-q', '-b', 'p1', 'main')
+    c1 = zapisat(repo, 'p1.txt', 'one\n', 'первый коммит пачки')
+    c2 = zapisat(repo, 'p2.txt', 'two\n', 'второй коммит пачки')
+    vlit_cherry_pickom(repo, 'p1', c1)
+    assert A.vlita(str(repo), 'main', c2) == ''
+    p = A.sobrat(str(repo), 'main', A.razobrat(tsv(stroka(c2))))
+    assert p['uzhe'] == [] and len(p['vklyucheno']) == 1
+
+
+def test_vlita_predok_patch_tema_i_net(repo):
+    s1 = vetka(repo, 'p1', 'p1.txt', 'one\n')
+    g(repo, 'merge', '-q', '--ff-only', 'p1')
+    s2 = vetka(repo, 'p2', 'p2.txt', 'two\n')
+    s3 = vetka(repo, 'p3', 'p3.txt', 'three\n')
+    vlit_cherry_pickom(repo, 'p3', s3)
+    g(repo, 'checkout', '-q', '-b', 'p4', 'main~1')
+    s4 = zapisat(repo, 'p4.txt', 'drugoj patch\n', 'p3')      # тема как у влитого коммита (p3), патч другой — «по теме»
+    g(repo, 'checkout', '-q', 'main')
+    r = str(repo)
+    assert [A.vlita(r, 'main', s) for s in (s1, s2, s3, s4)] == ['predok', '', 'patch', 'tema']
+
+
+def test_vlitye_ne_schitayutsya_v_pogore_zapuska(repo):
+    """3 новые + 1 уже влитая: по строкам файла ждущих 4 (порог), на деле 3 и все свежие → рано; раньше сборка запускалась бы из-за влитой."""
+    sv = [vetka(repo, f'p{i}', f'f{i}.txt', f'{i}\n') for i in range(1, 4)]
+    vlit = vetka(repo, 'pv', 'v.txt', 'v\n')
+    g(repo, 'merge', '-q', '--ff-only', 'pv')
+    tx = tsv(*[stroka(s, z=f'Z{i}', minut_nazad=3) for i, s in enumerate(sv, 1)], stroka(vlit, z='Z9', minut_nazad=3))
+    assert A.reshit_zapusk(A.gotovye(A.razobrat(tx), NOW), NOW)['zapusk'] is True      # без правки считалось бы 4 — пора
+    p = A.plan_sborki(tx, str(repo), 'main', NOW)
+    assert p['reshenie']['zapusk'] is False and [(r['zadacha'][:2], r['vlita']) for r in p['uzhe']] == [('Z9', 'predok')]
+
+
+def test_zapisat_pomechaet_vlitye_v_main_a_po_teme_i_dubl_sborki_net(repo, tmp_path):
+    s1 = vetka(repo, 'p1', 'obshchij.txt', 'a\nB1\nc\n')
+    vlit_cherry_pickom(repo, 'p1', s1, potom=('obshchij.txt', 'a\nB1-potom\nc\n'))
+    s2 = vetka(repo, 'p2', 'p2.txt', 'two\n')
+    g(repo, 'checkout', '-q', '-b', 'p4', 'main~1')
+    s4 = zapisat(repo, 'p4.txt', 'drugoj patch\n', 'p1')      # тема совпала с влитым p1, патч другой
+    g(repo, 'checkout', '-q', 'main')
+    s5 = vetka(repo, 'p5', 'p5.txt', 'five\n')
+    f = tmp_path / 'ochered-zhdut-c1.tsv'
+    tx = tsv(stroka(s1, z='Z1'), stroka(s2, z='Z2', minut_nazad=30), stroka(s4, z='Z4'), stroka(s5, z='Z5'))
+    f.write_text(tx, encoding='utf-8')
+    obshchie = ['--tsv', str(f), '--repo', str(repo), '--baza', 'main', '--seichas', f'{NOW // 60:02d}:{NOW % 60:02d}']
+    assert A.main(['plan', *obshchie]) == 0 and f.read_text(encoding='utf-8') == tx      # plan ничего не пишет
+    assert A.main(['zapisat', *obshchie, '--nomer', '360']) == 0
+    st = {ln.split('\t')[2][:2]: ln.split('\t')[4] for ln in f.read_text(encoding='utf-8').split('\n')[1:5]}
+    assert st == {'Z1': 'v-main', 'Z2': 'v-sborke 360', 'Z4': 'zhdet', 'Z5': 'v-sborke 360'}      # Z4 «по теме» — не пишем, но и в сборную не берём
+
+
+def test_vmain_pishetsya_dazhe_kogda_sborku_zapuskat_rano(repo, tmp_path):
+    s1 = vetka(repo, 'p1', 'p1.txt', 'one\n')
+    g(repo, 'merge', '-q', '--ff-only', 'p1')
+    s2 = vetka(repo, 'p2', 'p2.txt', 'two\n')
+    f = tmp_path / 'q.tsv'
+    f.write_text(tsv(stroka(s1, z='Z1', minut_nazad=3), stroka(s2, z='Z2', minut_nazad=3)), encoding='utf-8')
+    assert A.main(['zapisat', '--tsv', str(f), '--repo', str(repo), '--baza', 'main', '--seichas', f'{NOW // 60:02d}:{NOW % 60:02d}', '--vetka', 'sb']) == 0
+    assert [ln.split('\t')[4] for ln in f.read_text(encoding='utf-8').split('\n')[1:3]] == ['v-main', 'zhdet']      # рано: сборной нет, ветку не ставим, влитую всё равно помечаем
+    assert A.git(str(repo), 'show-ref', '--verify', '--quiet', 'refs/heads/sb')[0] != 0
+
+
+def test_dubl_odnogo_patcha_v_sborke_ne_pomechaetsya_v_main(repo, tmp_path):
+    """Два SHA с одним патчем в очереди, в main его нет: вторая — «уже в сборной», но v-main ей НЕ ставим (в main она не лежит)."""
+    s1 = vetka(repo, 'p1', 'p1.txt', 'one\n')
+    g(repo, 'checkout', '-q', '-b', 'p1b', 'main')
+    s1b = zapisat(repo, 'p1.txt', 'one\n', 'другое сообщение')
+    g(repo, 'checkout', '-q', 'main')
+    f = tmp_path / 'q.tsv'
+    f.write_text(tsv(stroka(s1, z='Z1', minut_nazad=30), stroka(s1b, z='Z1b', minut_nazad=20)), encoding='utf-8')
+    assert A.main(['zapisat', '--tsv', str(f), '--repo', str(repo), '--baza', 'main', '--seichas', f'{NOW // 60:02d}:{NOW % 60:02d}', '--nomer', '361']) == 0
+    assert [ln.split('\t')[4] for ln in f.read_text(encoding='utf-8').split('\n')[1:3]] == ['v-sborke 361', 'zhdet']
