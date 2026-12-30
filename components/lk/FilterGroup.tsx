@@ -6,7 +6,7 @@
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
 
 const ITEM =
-  "min-h-11 min-w-11 flex-1 justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:min-w-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]";
+  "min-h-11 min-w-11 shrink-0 grow basis-auto justify-center px-2 tracking-tight not-last:pr-2 md:min-h-0 md:min-w-0 md:flex-none md:px-4 md:tracking-normal md:not-last:pr-[calc(calc(var(--spacing)*4)+1px)]";
 
 export function FilterGroup<T extends string>({ label, items, value, onChange, className }: { label: string; items: readonly { id: T; label: string }[]; value: T; onChange: (v: T) => void; className?: string }) {
   return (

@@ -8,4 +8,9 @@ describe("FilterGroup: цели на телефоне ≥44 px", () => {
     expect(src).toMatch(/min-h-11 min-w-11 /);
     expect(src).toMatch(/md:min-h-0 md:min-w-0 /);
   });
+  // Z177-n83п: min-w-11 перебил min-width:auto — при flex-1 подпись «Ждут оплаты · 1» вылезала за кнопку (375, Счета). Кнопка не сжимается ниже подписи.
+  it("кнопка не сжимается меньше своей подписи (shrink-0, ширина по содержимому), а не flex-1", () => {
+    expect(src).toMatch(/min-w-11 shrink-0 grow basis-auto /);
+    expect(src).not.toMatch(/min-w-11 flex-1/);
+  });
 });
