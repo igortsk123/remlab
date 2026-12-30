@@ -94,12 +94,13 @@ def host_zamka():
 
 class ZamokSsh:
     """Замок заливки на ДРУГОЙ машине (router → pakardev, ❓50): `ssh host flock -n -E 75 <замок> sh -c 'echo OK; exec cat'` — замок держит удалённый `cat`, пока открыт stdin
-    ssh-сеанса: вышли из `with` / умер наш процесс / оборвалась сеть → stdin закрыт, `cat` и flock отпущены сами (замок не залипает). Тот же файл берёт `zalivka-zamok` у c1 на pakardev.
+    ssh-сеанса, но не дольше `derzhat` (900 с) — `timeout 900 cat`: вышли из `with` / умер наш процесс / оборвалась сеть → stdin закрыт, `cat` и flock отпущены сами (замок не залипает). Тот же файл берёт `zalivka-zamok` у c1 на pakardev.
     Не удалось (ssh не ответил, код не 75 и не 0, плохой адрес) — vzyat=False и `prichina`: круг выдачи пропускается строкой (fail-closed), второй замок не заводим."""
     vzyat = False
 
-    def __init__(self, host, ssh=None, tmo=20, udal=None):
+    def __init__(self, host, ssh=None, tmo=20, udal=None, derzhat=900):
         self.host = host
+        self.derzhat = int(derzhat)      # предел жизни удалённого cat, с: тихий обрыв сети (stdin не закрылся) не держит замок дольше (приёмка a12, r13)
         self.ssh = list(ssh) if ssh else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8']
         self.tmo = tmo
         self.udal = udal or os.environ.get('ZALIVKA_ZAMOK_UDAL') or ZAMOK_UDAL
@@ -111,7 +112,7 @@ class ZamokSsh:
         if not re.fullmatch(r'[A-Za-z0-9_.@-]+', self.host or '') or not re.fullmatch(r'[A-Za-z0-9_./$-]+', self.udal):
             self.prichina = f'адрес замка не разобран ({self.host!r}) — файл zalivka-host.txt'
             return self
-        cmd = f'mkdir -p "$(dirname {self.udal})" && exec flock -n -E 75 {self.udal} sh -c "echo OK; exec cat"'
+        cmd = f'mkdir -p "$(dirname {self.udal})" && exec flock -n -E 75 {self.udal} sh -c "echo OK; exec timeout {self.derzhat} cat"'
         try:
             self.p = subprocess.Popen([*self.ssh, self.host, cmd], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         except OSError as e:

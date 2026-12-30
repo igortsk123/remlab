@@ -107,6 +107,25 @@ def test_umer_nash_process_zamok_otpuskaetsya_sam(tmp_path, udal):
     assert zapusk('true').returncode == 0
 
 
+def test_tihij_obryv_seti_zamok_otpuskaetsya_po_taj_mautu_cat(tmp_path, udal):
+    """ssh-сеанс жив, но stdin не закрывается (тихий обрыв сети) — удалённый cat уходит сам через derzhat секунд, замок не залипает."""
+    with VP.ZamokSsh('pakar@pakardev', ssh=skript(tmp_path, FAKE_SSH), derzhat=1) as z:
+        assert z.vzyat and zapusk('true').returncode == 75
+        for _ in range(40):
+            if zapusk('true').returncode == 0:
+                break
+            time.sleep(0.2)
+        assert zapusk('true').returncode == 0      # сеанс всё ещё «открыт», замка уже нет
+
+
+def test_derzhat_po_umolchaniyu_900_i_idyot_v_komandu(tmp_path, udal):
+    zapisano = tmp_path / 'komanda'
+    ssh = skript(tmp_path, f'#!/bin/sh\nfor a; do c="$a"; done\nprintf %s "$c" > {zapisano}\nexec sh -c "$c"\n')
+    with VP.ZamokSsh('pakar@pakardev', ssh=ssh) as z:
+        assert z.vzyat and z.derzhat == 900
+    assert 'exec timeout 900 cat' in zapisano.read_text(encoding='utf-8')
+
+
 def test_host_zamka_iz_env_iz_fajla_i_pusto(tmp_path, monkeypatch):
     monkeypatch.delenv('ZALIVKA_ZAMOK_SSH', raising=False)
     f = tmp_path / 'host.txt'
