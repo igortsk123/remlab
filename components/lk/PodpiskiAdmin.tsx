@@ -10,6 +10,7 @@ import { Input } from "@/components/base/input/input";
 import { NativeSelect } from "@/components/base/select/select-native";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { num, parseSize } from "@/lib/admin/partners-view";
+import { chegoNeHvataetAdmin } from "@/lib/admin/podpiski-form";
 import { moscowToday, ruDate } from "@/lib/subscription/calendar";
 import { SUB_ERRORS, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
 import type { AdminOverview, AdminSub } from "@/lib/subscription/admin";
@@ -32,6 +33,7 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
   const day = /^\d{1,2}$/.test(f.day.trim()) ? Number(f.day) : 0;
   const months = day ? firstMonthOptions(moscowToday(), day) : [];
   const first = months.some((m) => m.value === f.first) ? f.first : months[0]?.value ?? "";
+  const nehvataet = chegoNeHvataetAdmin({ partner: !!f.partnerId, qtyOk: qty !== null, dayOk: !!day, firstOk: !!first });
   async function send() {
     setSaving(true);
     const r = await post({ action: "create", partnerId: f.partnerId, qty, day, firstMonth: first, invoiceEmail: f.email.trim(), edoOperator: f.edoOperator, edoId: f.edoId, name: f.name, inn: f.inn, kpp: f.kpp, contractNo: f.contractNo, contractDate: f.contractDate });
@@ -50,9 +52,9 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
       <Input inputClassName="min-h-11 md:min-h-0" label="Почта для счетов" type="email" value={f.email} onChange={set("email")} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Input inputClassName="min-h-11 md:min-h-0" label="ЭДО: оператор" value={f.edoOperator} onChange={set("edoOperator")} hint="Не обязательно" />
-        <Input inputClassName="min-h-11 md:min-h-0" label="ЭДО: идентификатор" value={f.edoId} onChange={set("edoId")} hint="Не обязательно" />
+        <Input inputClassName="min-h-11 md:min-h-0" label="ЭДО: номер участника у оператора" value={f.edoId} onChange={set("edoId")} hint="Не обязательно" />
         <Input inputClassName="min-h-11 md:min-h-0" label="Договор №" value={f.contractNo} onChange={set("contractNo")} hint="Идёт в счёт строкой «Основание»" />
-        <Input inputClassName="min-h-11 md:min-h-0" label="Договор от (ГГГГ-ММ-ДД)" value={f.contractDate} onChange={set("contractDate")} />
+        <Input inputClassName="min-h-11 md:min-h-0" label="Договор от" value={f.contractDate} onChange={set("contractDate")} hint="Год-месяц-день, например 2026-12-30" />
       </div>
       <div className="text-sm text-tertiary">Данные покупателя — только если у партнёра их ещё нет:</div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -61,7 +63,8 @@ function CreateForm({ d, onDone }: { d: AdminOverview; onDone: (m: string) => vo
         <Input inputClassName="min-h-11 md:min-h-0" label="КПП" inputMode="numeric" value={f.kpp} onChange={set("kpp")} />
       </div>
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
-      <div><Button type="submit" size="md" color="primary" className="min-h-11 md:min-h-0" isLoading={saving} isDisabled={!f.partnerId || qty === null || !day || !first}>Оформить и отправить подтверждение</Button></div>
+      <div><Button type="submit" size="md" color="primary" className="min-h-11 md:min-h-0" isLoading={saving} isDisabled={nehvataet !== null}>Оформить и отправить подтверждение</Button></div>
+      {nehvataet && !saving && <p className="text-sm text-tertiary" data-testid="chego-ne-hvataet-admin">{nehvataet}</p>}
     </form>
   );
 }
