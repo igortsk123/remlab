@@ -16,7 +16,9 @@ import enrich_azure_proba as PR  # noqa: E402
 import openai_budget as OB  # noqa: E402
 
 PRAVILA = {'vklyucheno': True, 'account': 'remlab-openai-sc', 'deployment': 'gpt-5.6-luna', 'model_version': '2026-07-09', 'api_version': '2025-04-01-preview',
-           'daily_cap_usd': 0, 'prices': {'input_per_1m': None, 'output_per_1m': None}, 'fallback_per_request_usd': 0.02}
+           'daily_cap_usd': 0, 'prices': {'input_per_1m': None, 'output_per_1m': None}, 'fallback_per_request_usd': 0.02,
+           'typical_request': {'prompt_tokens': 11300, 'output_tokens': 500}}
+TIPOVOJ_ZAPROS = (11300 * 0.2 + 500 * 1.2) / 1e6      # типовой запрос по журналу × тариф luna из openai_prices (допущение, пока тариф Azure не внесён) = 0.00286
 KLYUCH = 'sekretnyj-klyuch-123'
 ADRES = 'https://remlab-openai-sc.openai.azure.com'
 OTVET = {'model': 'gpt-5.6-luna-2026-07-09', 'usage': {'prompt_tokens': 4000, 'completion_tokens': 1000},
@@ -72,7 +74,12 @@ MSG = [{'role': 'user', 'content': 'x'}]
 def test_pravila_v_repo_vyklyucheny_i_modeli_te_zhe():
     r = json.loads((SCOUT / 'rules' / 'enrich-azure.json').read_text(encoding='utf-8'))
     assert r['vklyucheno'] is False and r['deployment'] == 'gpt-5.6-luna' and r['model_version'] == '2026-07-09'
-    assert r['account'] == 'remlab-openai-sc' and r['daily_cap_usd'] == 0 and r['prices']['input_per_1m'] is None
+    assert r['account'] == 'remlab-openai-sc'
+    assert r['daily_cap_usd'] == 0.5      # потолок дня на пробу 10 товаров — слово директора 30.12 21:22; на боевой прогон поднимает директор отдельным решением
+    assert r['prices']['input_per_1m'] == 0.20 and r['prices']['output_per_1m'] == 1.20      # тариф Azure (prices.azure.com, розничный, swedencentral, Std Gl)
+    assert r['prices']['cached_input_per_1m'] == 0.02 and r['prices']['cache_write_per_1m'] == 0.25
+    assert all(w in r['prices']['source'] for w in ('prices.azure.com', 'retail', 'swedencentral', 'Std Gl', 'короткий контекст', '30.12'))      # пометка источника
+    assert r['typical_request']['prompt_tokens'] == 11300 and r['typical_request']['output_tokens'] == 500      # типовой вызов по журналу, не 4000/1200
     assert AZ.enabled() is False and AZ.payload_meta() is None      # в боевом дереве канал выключен
 
 
@@ -197,8 +204,9 @@ def ask_env(az, monkeypatch):
     monkeypatch.setattr(llm_gateway, 'chat', gw_chat)
     monkeypatch.setattr(E, '_log_spend', lambda *a, **k: ctx.spend.append((a, k)))
     # настоящий промпт читает style_questions.json — он в .gitignore и в чистой копии/CI его нет; тут проверяется канал, не текст промпта
-    monkeypatch.setattr(E, 'body_for', lambda it, model, vision=False: {'model': model, 'messages': [{'role': 'user', 'content': it.get('name', '')}],
-                                                                        'response_format': {'type': 'json_object'}, 'reasoning_effort': 'low'})
+    monkeypatch.setattr(E, 'body_for', lambda it, model, vision=False: {'model': model, 'reasoning_effort': 'low', 'response_format': {'type': 'json_object'},
+                                                                        'messages': [{'role': 'user', 'content': ([{'type': 'text', 'text': it.get('name', '')}, {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,AA'}}]
+                                                                                                                    if vision else it.get('name', ''))}]})
     ctx.it = {'mid': 1, 'eid': 'a1', 'name': 'Диван', 'cat': 'Диваны', 'price': 1000, 'w': 200, 'd': 90, 'h': 80, 'dia': 0, 'params': {}, 'desc': '', 'img': '', 'role_feed': ''}
     return ctx
 
@@ -318,7 +326,7 @@ def test_uchet_azure_po_tarifu_azure_a_ne_openai(uchet):
 def test_uchet_azure_bez_tarifa_konservativnaya_otsenka_a_ne_vydumannaya_cena(uchet):
     OB.log_spend('gpt-5.6-luna', {'prompt_tokens': 4000, 'completion_tokens': 1000}, 3, 'ask', channel='azure')
     r, = uchet.zhurnal()
-    assert r['cost_usd'] is None and r['est_usd'] == pytest.approx(0.06)      # 3 запроса × 0.02 из правил канала
+    assert r['cost_usd'] is None and r['est_usd'] == pytest.approx(3 * TIPOVOJ_ZAPROS, abs=1e-6)      # 3 запроса × типовой запрос по журналу (11,3k/0,5k), а не 0.02 на запрос
 
 
 def test_schyot_azure_otdelno_ot_5_dollarov_openai(uchet):
@@ -338,8 +346,8 @@ def test_allow_azure_potolok_nol_otpravka_zapreshchena(uchet, capsys):
 
 def test_allow_azure_s_potolkom_propuskaet_i_rezhet(uchet):
     uchet.pravila(daily_cap_usd=1.0)
-    assert OB.allow('gpt-5.6-luna', 10, note='enrich sync', channel='azure') is True        # 10 × 0.02 = 0.20 ≤ 1.00
-    assert OB.allow('gpt-5.6-luna', 100, note='enrich sync', channel='azure') is False      # 100 × 0.02 = 2.00 > 1.00
+    assert OB.allow('gpt-5.6-luna', 10, note='enrich sync', channel='azure') is True        # 10 × 0.00286 = 0.029 ≤ 1.00
+    assert OB.allow('gpt-5.6-luna', 400, note='enrich sync', channel='azure') is False      # 400 × 0.00286 = 1.14 > 1.00
     assert uchet.zhurnal()[-1]['blocked'] is True
 
 
@@ -354,9 +362,19 @@ STARYJ = {'role': 'диван', 'functional_subtype': 'прямой', 'visual_ma
 def test_sravnit_polya_i_stil():
     s = PR.sravnit(STARYJ, dict(STARYJ))
     assert all(s[f][2] for f in ('role', 'functional_subtype', 'visual_mass', 'style')) and s['style_raznyh'] == 0
-    s = PR.sravnit(STARYJ, dict(STARYJ, role='кресло', visual_mass='лёгкая', styles={'сканди': 'средняя', 'лофт': 'низкая'}))
-    assert s['role'][:3] == ('диван', 'кресло', False) and s['visual_mass'][2] is False and s['functional_subtype'][2] is True
-    assert s['style'][2] is False and s['style_raznyh'] == 1
+    s = PR.sravnit(STARYJ, dict(STARYJ, role='кресло', visual_mass='лёгкая', styles={'сканди': 'низкая', 'лофт': 'высокая'}))
+    assert s['role'][:3] == ('диван', 'кресло', False) and s['visual_mass'][2] is False and s['functional_subtype'][2] is True      # тяжёлая ↔ лёгкая — через ступень
+    assert s['style'][2] is False and s['style_raznyh'] == 2      # набор высшей пригодности {сканди} ≠ {лофт}
+
+
+def test_sravnit_massa_sosednyaya_stupen_i_nabor_stilej():
+    assert PR.sravnit(STARYJ, dict(STARYJ, visual_mass='средняя'))['visual_mass'][2] is True      # соседняя ступень — допуск
+    assert PR.sravnit(STARYJ, dict(STARYJ, visual_mass=None))['visual_mass'][2] is False
+    a = dict(STARYJ, styles={'сканди': 'высокая', 'лофт': 'высокая', 'классика': 'низкая'})
+    assert PR.sravnit(a, dict(a, styles={'сканди': 'высокая', 'лофт': 'низкая', 'классика': 'низкая'}))['style'][2] is True      # общих 1 из большего набора 2 — половина, годится
+    assert PR.sravnit(a, dict(a, styles={'сканди': 'низкая', 'лофт': 'низкая', 'классика': 'высокая'}))['style'][2] is False
+    s = PR.sravnit(STARYJ, dict(STARYJ, style_strength='характерный'))
+    assert s['style'][2] is True and s['style_strength'] is False      # характер — отдельный столбец, не в стиле
 
 
 def test_proba_pishet_tablicu_i_itog_i_ne_trogaet_bazu(monkeypatch, tmp_path, ask_env):
@@ -367,8 +385,8 @@ def test_proba_pishet_tablicu_i_itog_i_ne_trogaet_bazu(monkeypatch, tmp_path, as
     rows = PR.proba([ask_env.it, it2], starye, lambda m, **k: OTVET, lambda u: 0.002, str(out))
     tx = out.read_text(encoding='utf-8').splitlines()
     assert tx[0].startswith('key\tname\trole_bylo') and len(tx[0].split('\t')) == len(tx[1].split('\t')) == len(tx[2].split('\t'))
-    assert '\t' not in tx[2].split('\t')[1] and '# товаров: 2' in tx and '# совпало role: 1 из 2' in tx
-    assert any(x.startswith('# токены: вход 8000, выход 2000; расход по тарифу Azure: $0.0040') for x in tx)
+    assert '\t' not in tx[2].split('\t')[1] and '# товаров обработано: 2, вызовов: 4, пропущено: 0' in tx and '# совпало role: 1 из 2' in tx
+    assert any(x.startswith('# токены: вход 16000, выход 4000; расход по тарифу Azure: $0.0080') for x in tx)      # 2 товара × 2 вызова
     assert [r['key'] for r in rows] == ['1:a1', '1:a2']
 
 
@@ -387,11 +405,179 @@ def test_proba_sboj_vyzova_ostanavlivaet_probu(tmp_path, ask_env):
     assert not (tmp_path / 'p.tsv').exists()
 
 
+# ── Z1661: боевой путь — два вызова на товар и слияние как при записи ────────────────────────────────────────────────────────────────────
+def otvet_tekst(**kw):
+    return {'usage': {'prompt_tokens': 11300, 'completion_tokens': 500}, 'choices': [{'message': {'content': json.dumps(kw, ensure_ascii=False)}}]}
+
+
+def test_proba_dva_vyzova_na_tovar_tekst_potom_foto(tmp_path, ask_env):
+    zov = []
+
+    def chat(messages, **extra):
+        zov.append((messages, extra))
+        return OTVET
+    PR.proba([ask_env.it], {'1:a1': STARYJ}, chat, lambda u: 0.001, str(tmp_path / 'p.tsv'))
+    assert len(zov) == 2
+    assert isinstance(zov[0][0][-1]['content'], str) and isinstance(zov[1][0][-1]['content'], list)      # 1-й — только текст, 2-й — с картинкой
+    assert all('model' not in e and 'messages' not in e and e['reasoning_effort'] == 'low' for _, e in zov)
+
+
+def test_proba_sliyanie_kak_boevoe_tekst_dayot_rol_foto_dayot_stil_i_massu(tmp_path, ask_env):
+    otvety = [otvet_tekst(role='диван', functional_subtype='прямой', visual_mass='тяжёлая', styles={'сканди': 'низкая', 'лофт': 'низкая'}),
+              otvet_tekst(role='кресло', functional_subtype='угловой', visual_mass='лёгкая', styles={'сканди': 'высокая', 'лофт': 'низкая'}, style_strength='умеренный')]
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: otvety.pop(0), lambda u: 0.001, str(tmp_path / 'p.tsv'))
+    s = rows[0]['s']
+    assert s['role'][1] == 'диван' and s['functional_subtype'][1] == 'прямой'      # роль и функция — из ТЕКСТА (VISION_FIELDS их не содержат)
+    assert s['visual_mass'][1] == 'лёгкая' and s['style'][1] == 'сканди|умеренный'      # масса и стили — из ФОТО поверх текста
+    assert rows[0]['usage'] == {'prompt_tokens': 22600, 'completion_tokens': 1000} and rows[0]['cena'] == pytest.approx(0.002)
+
+
+def test_slit_odno_mesto_dlya_save_i_proby(monkeypatch, tmp_path, ask_env):
+    base = {'role': 'диван', 'visual_mass': 'тяжёлая', 'color_x': 1}
+    assert E.slit(base, {'visual_mass': 'лёгкая', 'role': 'кресло', 'zzz': 2}) == {'role': 'диван', 'visual_mass': 'лёгкая', 'color_x': 1}
+    assert base['visual_mass'] == 'тяжёлая'      # исходный ответ не портится
+    metka = {'role': 'ИЗ-slit'}
+    monkeypatch.setattr(E, 'slit', lambda b, m: metka)      # проба берёт слияние из enrich, а не своё
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: OTVET, lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    assert rows[0]['s']['role'][1] == 'ИЗ-slit'
+    import inspect
+    assert inspect.getsource(E.save).count('slit(') == 2      # обе ветки записи — тоже через неё
+
+
+def test_proba_mertvoe_foto_propusk_bez_vyzova_i_rashoda(tmp_path, ask_env):
+    zov = []
+    it2 = dict(ask_env.it, eid='a2', img='https://mertvoe/x.jpg')
+    starye = {'1:a1': STARYJ, '1:a2': STARYJ}
+
+    def chat(m, **k):
+        zov.append(m)
+        return OTVET
+    out = tmp_path / 'p.tsv'
+    rows = PR.proba([it2, ask_env.it], starye, chat, lambda u: 0.001, str(out), zhivoe=lambda url: (False, 'фото не открывается: HTTP 404') if 'mertvoe' in (url or '') else (True, ''))
+    assert len(zov) == 2 and rows[0]['propusk'] == 'фото не открывается: HTTP 404' and 's' not in rows[0]      # вызовов на мёртвое нет — только 2 на живое
+    tx = out.read_text(encoding='utf-8').splitlines()
+    assert tx[1].startswith('1:a2\t') and 'ПРОПУСК: фото не открывается: HTTP 404' in tx[1]
+    assert '# товаров обработано: 1, вызовов: 2, пропущено: 1' in tx and '# пропуск 1:a2: фото не открывается: HTTP 404' in tx
+
+
+def test_proba_foto_ne_leglo_v_zapros_propusk(tmp_path, ask_env, monkeypatch):
+    monkeypatch.setattr(E, 'body_for', lambda it, model, vision=False: {'model': model, 'messages': [{'role': 'user', 'content': 'только текст'}]})
+    zov = []
+    rows = PR.proba([ask_env.it], {'1:a1': STARYJ}, lambda m, **k: zov.append(m), lambda u: 0.0, str(tmp_path / 'p.tsv'))
+    assert zov == [] and 'не легло в запрос' in rows[0]['propusk']
+
+
+class Foto:
+    def __init__(self, kod=200, tip='image/jpeg', telo=b'x' * 1024):
+        self.status, self.headers, self.telo = kod, {'Content-Type': tip}, telo
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.telo[:n]
+
+
+def test_foto_zhivoe_proverka_1024_bajt():
+    zapr = []
+
+    def ok(req, timeout=0):
+        zapr.append(req)
+        return Foto()
+    assert PR.foto_zhivoe('https://x/a.jpg', ok) == (True, '')
+    assert zapr[0].get_header('Range') == 'bytes=0-1023'
+    assert PR.foto_zhivoe('', ok)[0] is False
+    assert PR.foto_zhivoe('https://x', lambda r, timeout=0: Foto(tip='text/html'))[1].startswith('по адресу не картинка')
+    assert PR.foto_zhivoe('https://x', lambda r, timeout=0: Foto(telo=b''))[1] == 'пустое тело фото'
+    assert PR.foto_zhivoe('https://x', lambda r, timeout=0: Foto(kod=403))[1] == 'фото не открывается: HTTP 403'
+
+    def e404(req, timeout=0):
+        raise oshibka(404)
+    assert PR.foto_zhivoe('https://x', e404) == (False, 'фото не открывается: HTTP 404')
+
+    def net(req, timeout=0):
+        raise OSError('нет сети')
+    assert PR.foto_zhivoe('https://x', net) == (False, 'фото не открывается: OSError')
+
+
+# ── Z1661: --keys вместо выбора по хэшу ──────────────────────────────────────────────────────────────────────────────────────────────
+def test_chitat_klyuchi_komentarii_dubli_i_plohoj_klyuch(tmp_path):
+    f = tmp_path / 'k.txt'
+    f.write_text('# список\n114667:8882192897724056303\n\n900001:80604918  # люстра\n114667:8882192897724056303\n', encoding='utf-8')
+    assert PR.chitat_klyuchi(str(f)) == ['114667:8882192897724056303', '900001:80604918']
+    f.write_text("1:a'; drop table products; --\n", encoding='utf-8')
+    with pytest.raises(ValueError):
+        PR.chitat_klyuchi(str(f))      # в запрос к базе идут только проверенные ключи
+
+
+def test_vybrat_po_klyucham_zapros_bez_md5_i_propuski(monkeypatch):
+    zaprosy = []
+    monkeypatch.setattr(E, 'sql', lambda q, inp=None: zaprosy.append(q) or '1\x1fa1\x1f' + json.dumps(STARYJ) + '\n')
+    import rules0
+    monkeypatch.setattr(rules0, 'pool', lambda limit=0: [dict(mid=1, eid='a1', name='Диван', img='')])
+    starye, items, propuski = PR.vybrat(10, ['1:a1', '2:b2'])
+    assert "(shop_mid, external_id) in ((1,'a1'),(2,'b2'))" in zaprosy[0] and 'md5' not in zaprosy[0] and 'limit' not in zaprosy[0]
+    assert [it['eid'] for it in items] == ['a1'] and propuski == [('2:b2', 'нет прежнего ответа luna (current) в базе')]
+    with pytest.raises(ValueError):
+        PR.vybrat(10, ["1:a1'); delete from products; --"])
+    PR.vybrat(7)
+    assert 'md5(' in zaprosy[-1] and 'limit 7' in zaprosy[-1]      # без --keys — прежний выбор по хэшу
+
+
 def test_proba_bez_run_nichego_ne_delaet(monkeypatch, capsys):
-    monkeypatch.setattr(PR, 'vybrat', lambda n: (_ for _ in ()).throw(AssertionError('база прочитана без --run')))
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: (_ for _ in ()).throw(AssertionError('база прочитана без --run')))
     assert PR.main([]) == 2 and 'НЕ ЗАПУСКАТЬ' in capsys.readouterr().out
 
 
-def test_proba_main_potolok_nol_otkaz_do_bazy(monkeypatch, uchet):
-    monkeypatch.setattr(PR, 'vybrat', lambda n: (_ for _ in ()).throw(AssertionError('база прочитана при отказе бюджета')))
-    assert PR.main(['--run']) == 3
+def test_proba_main_potolok_nol_otkaz_do_bazy(monkeypatch, uchet, tmp_path):
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: (_ for _ in ()).throw(AssertionError('база прочитана при отказе бюджета')))
+    monkeypatch.setattr(PR, 'foto_zhivoe', lambda u: (_ for _ in ()).throw(AssertionError('сеть при отказе бюджета')))
+    k = tmp_path / 'k.txt'
+    k.write_text('1:a1\n', encoding='utf-8')
+    assert PR.main(['--run']) == 3 and PR.main(['--run', '--keys', str(k)]) == 3      # потолок daily_cap_usd 0 → отказ ДО базы и ДО вызовов
+    assert uchet.zaprosy == []
+
+
+def test_proba_main_keys_dva_zaprosa_na_tovar_v_byudzhet_i_v_zhurnal(monkeypatch, uchet, ask_env, tmp_path):
+    uchet.pravila(daily_cap_usd=0.5, prices={'input_per_1m': 0.2, 'output_per_1m': 1.2})
+    k = tmp_path / 'k.txt'
+    k.write_text('1:a1\n', encoding='utf-8')
+    vyzovy = []
+    nastoyashchij = OB.allow
+    monkeypatch.setattr(OB, 'allow', lambda model, n_req, *a, **kw: vyzovy.append(n_req) or nastoyashchij(model, n_req, *a, **kw))
+    monkeypatch.setattr(PR, 'vybrat', lambda n, keys=None: ({'1:a1': STARYJ}, [ask_env.it], []) if keys == ['1:a1'] else (_ for _ in ()).throw(AssertionError('не по ключам')))
+    monkeypatch.setattr(PR, 'foto_zhivoe', lambda u: (True, ''))
+    out = tmp_path / 'p.tsv'
+    assert PR.main(['--run', '--keys', str(k), '--out', str(out)]) == 0
+    assert vyzovy == [2] and len(uchet.zaprosy) == 2      # n=1 товар → 2 запроса в бюджет и 2 вызова Azure
+    zh = [r for r in uchet.zhurnal() if not r.get('blocked')]
+    assert len(zh) == 2 and all(r['channel'] == 'azure' for r in zh)
+    assert out.exists()
+
+
+def test_ocenka_tovara_po_tarifu_i_tipovomu_zaprosu(uchet):
+    """Слово директора 21:22: тариф 0,20/1,20; товар = 2 вызова × (11,3к вход + 0,5к выход) ≈ 0,0057 долл.; 11 740 товаров ≈ 67 долл. (а не 470 по 0,02 на запрос)."""
+    uchet.pravila(prices={'input_per_1m': 0.2, 'output_per_1m': 1.2})
+    zapros = OB.estimate_request('gpt-5.6-luna', channel='azure')
+    assert zapros == pytest.approx((11300 * 0.2 + 500 * 1.2) / 1e6, abs=1e-9) == pytest.approx(0.00286)
+    assert 2 * zapros == pytest.approx(0.00572) and 67.0 < 2 * zapros * 11740 < 67.3
+    uchet.pravila(prices={'input_per_1m': None, 'output_per_1m': None}, typical_request=None)
+    assert OB.estimate_request('gpt-5.6-luna', channel='azure') == pytest.approx(0.02)      # нет ни тарифа, ни типового запроса — прежняя запасная оценка на запрос
+    uchet.pravila(prices={'input_per_1m': None, 'output_per_1m': None})
+    assert OB.estimate_request('gpt-5.6-luna', channel='azure') == pytest.approx(zapros)      # нет тарифа Azure — по тарифу той же модели в openai_prices (допущение), а не 0.02
+    assert OB.estimate_request('gpt-5.6-luna') == pytest.approx((4000 * 0.2 + 1200 * 1.2) / 1e6)      # OpenAI-канал не тронут
+
+
+def test_itog_porog_8_iz_10_po_kazhdomu_polyu():
+    def stroki(sovpalo_role, n=10):
+        rows = []
+        for i in range(n):
+            new = dict(STARYJ, role='диван' if i < sovpalo_role else 'кресло')
+            rows.append(dict(key=f'1:{i}', name='x', s=PR.sravnit(STARYJ, new), usage={'prompt_tokens': 1, 'completion_tokens': 1}, cena=0.0))
+        return rows
+    assert any('ВЫПОЛНЕН' in x and 'не меньше 8 из 10' in x for x in PR.itog(stroki(8)))
+    assert any('НЕ выполнен' in x for x in PR.itog(stroki(7)))      # 7 из 10 — мало; порог по каждому полю, не по среднему
+    assert any('меньше 10 — вывод слабый' in x for x in PR.itog(stroki(5, 5)))

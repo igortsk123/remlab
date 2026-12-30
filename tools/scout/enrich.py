@@ -262,6 +262,15 @@ VISION_FIELDS = ('styles', 'style_strength', 'materials', 'primary_color', 'shap
 import role_guard as RG  # noqa: E402  (Z1730)
 
 
+def slit(base: dict, mv: dict) -> dict:
+    """Боевое слияние двух вызовов на товар (Z1661: одно место для `save` и пробы Azure): ответ ТЕКСТА (роль, функция и всё прочее) + поля из ответа по ФОТО (`VISION_FIELDS`) поверх."""
+    merged = dict(base)
+    for fld in VISION_FIELDS:
+        if fld in mv:
+            merged[fld] = mv[fld]
+    return merged
+
+
 def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool = False, meta: dict | None = None) -> None:
     """Запись обогащения одной пачкой: payload + качество + версии. meta (Z1646) — метка канала в `payload.meta` (Azure: канал, развёртывание, версия модели); None — как раньше, поля нет.
     `model_name` остаётся именем модели; `enrichment_version` не меняется (иначе todo() погнал бы весь каталог заново).
@@ -293,20 +302,14 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             # зависит от того, был ли товар обогащён текстом когда-то раньше
             it, r0, base, mv = row
             base = RG.guard(r0, base, name=it.get('name'))   # Z1730/Z1760: роль каталога против ответа модели; название — для условия «систем» (rules/role-feed-guard.json)
-            merged = dict(base)
-            for fld in VISION_FIELDS:
-                if fld in mv:
-                    merged[fld] = mv[fld]
+            merged = slit(base, mv)
             payload = _dump({'rules': r0, 'model': merged, 'model_text': base,
                              'model_vision': mv, 'flags': flags(r0)})
             m = merged
         elif vision:
             it, r0, m = row
             base = RG.guard(r0, dict(old.get(f'{it["mid"]}:{it["eid"]}') or m), name=it.get('name'))
-            merged = dict(base)
-            for fld in VISION_FIELDS:
-                if fld in m:
-                    merged[fld] = m[fld]
+            merged = slit(base, m)
             payload = _dump({'rules': r0, 'model': merged, 'model_text': base,
                              'model_vision': m, 'flags': flags(r0)})
             m = merged

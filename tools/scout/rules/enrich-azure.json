@@ -6,12 +6,20 @@
   "deployment": "gpt-5.6-luna",
   "model_version": "2026-07-09",
   "api_version": "2025-04-01-preview",
-  "daily_cap_usd": 0,
+  "daily_cap_usd": 0.5,
   "prices": {
-    "input_per_1m": null,
-    "output_per_1m": null,
-    "_why": "тариф Azure на эту модель вносит директор по прайсу Azure (за 1M токенов, как в openai_prices.json); пока null — расход пишется в журнал без цены и оценивается консервативно, а платный запуск через openai_budget.allow не пройдёт (потолок 0)"
+    "input_per_1m": 0.2,
+    "output_per_1m": 1.2,
+    "cached_input_per_1m": 0.02,
+    "cache_write_per_1m": 0.25,
+    "source": "prices.azure.com, retail (розничный), swedencentral, GlobalStandard «Std Gl», короткий контекст, 30.12.2026; слово директора 21:22 (Z1661). Считаются только input_per_1m и output_per_1m; cached_input_per_1m и cache_write_per_1m — справочно (кэш входа в расход пока не вводим: оценка консервативная, без скидки)",
+    "_why": "тариф Azure на эту модель, за 1M токенов (как в openai_prices.json); внесён директором 30.12.2026 по официальному прайсу; расход канала считается по нему, цена в журнал пишется"
+  },
+  "typical_request": {
+    "prompt_tokens": 11300,
+    "output_tokens": 500,
+    "_why": "типовой ОДИН вызов (товар = 2 вызова: текст и фото) по журналу расхода openai-spend.jsonl: 11 197 вызовов «ask+vision», вход ≈11,3 тыс. токенов, выход ≈0,5 тыс. (Z1660). Оценка и потолок пробы считаются по нему; пока тариф Azure не внесён — по тарифу OpenAI той же модели как допущение"
   },
   "fallback_per_request_usd": 0.02,
-  "_why_cap": "daily_cap_usd — потолок дня на канал Azure отдельно от $5 OpenAI (rules/openai_prices.json); 0 = платный запуск через канал запрещён (ВЫКЛ), поднимает директор"
+  "_why_cap": "daily_cap_usd — потолок дня на канал Azure отдельно от $5 OpenAI (rules/openai_prices.json); 0 = платный запуск через канал запрещён. 0,5 долл. — на пробу 10 товаров (≈0,06 долл., 20 вызовов) по слову директора 30.12.2026 21:22; на боевой прогон потолок поднимает директор отдельным решением; рубильник vklyucheno остаётся false"
 }

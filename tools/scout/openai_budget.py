@@ -66,6 +66,17 @@ def estimate_request(model: str, batch: bool = False, channel: str | None = None
     иначе fallback_per_request_usd (консервативно). Канал azure — тот же типовой размер запроса, тариф и запасная оценка из `rules/enrich-azure.json`."""
     c = _cfg(); m = (c.get('models') or {}).get(model) or {}
     pt, ct = m.get('typical_prompt_tokens'), m.get('typical_output_tokens')
+    if channel == 'azure':
+        # Z1661: типовой запрос канала — по журналу расхода (≈11,3k входа, ≈0,5k выхода на ОДИН вызов; прежние 4k/1,2k занижали вход втрое), в правилах канала. Цена: тариф Azure, а пока он не внесён —
+        # тариф той же модели в openai_prices.json как ДОПУЩЕНИЕ для оценки (в журнал расход всё равно идёт без цены); нет и его — запасная оценка на запрос.
+        t = _az().get('typical_request') or {}
+        if t.get('prompt_tokens') and t.get('output_tokens'):
+            tp, tc = int(t['prompt_tokens']), int(t['output_tokens'])
+            p = price_of(model, tp, tc, batch, 'azure')
+            if p is None:
+                p = price_of(model, tp, tc, batch, None)
+            if p is not None:
+                return p
     if pt and ct:
         p = price_of(model, int(pt), int(ct), batch, channel)
         if p is not None:
