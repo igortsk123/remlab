@@ -23,7 +23,7 @@
 
 Ночная порция (`--pool --limit N`, refresh_daily) берёт сначала товары банков комплектов без обогащения — живого
 `sets3.json`, кандидатов `sets3.next*.json` рядом и путей из `ENRICH_BANKS`, — остаток лимита поровну по категориям
-(`daily_pick`, T-20261021-09/5).
+(`daily_pick`, T-20261021-09/5). За рубильником `rules/enrich-order.json` (ВЫКЛ) после банков — «ближе к готовой модели» (`pick_ahead`, Z490).
 """
 import concurrent.futures as cf
 import json
@@ -220,6 +220,37 @@ def daily_pick(items: list[dict], n: int, first: set[str]) -> tuple[list[dict], 
             step = max(len(lst) // per, 1)
             picked += lst[::step][:per]
     return head + picked[:left], len(head), len(by), per
+
+
+ORDER = os.path.join(HERE, 'rules', 'enrich-order.json')
+
+
+def ahead_tiers() -> list[set[str]]:
+    """Z490: ступени «ближе к готовой модели» после банков: [ждут только обогащения И есть хеш фото с вырезкой ok, ждут только обогащения]. Рубильник ВЫКЛ — [] и БД не читается.
+    Только чтение, платного нет. `awaiting_enrichment` — мешевые роли, фото живое, габариты есть (каталожная часть предиката `mesh_required`)."""
+    try:
+        if not json.load(open(ORDER, encoding='utf-8')).get('enabled'):
+            return []
+    except (OSError, ValueError):
+        return []
+    import mesh_bind as MB
+    aw = set(MB.awaiting_enrichment())
+    cut = {k.strip() for k in sql("select c.sku from product_photo_current c join photo_assessment a on a.source_sha = c.source_sha and a.verdict = 'ok'").split('\n')}
+    return [aw & cut, aw]
+
+
+def pick_ahead(items: list[dict], n: int, first: set[str], tiers: list[set[str]]) -> list[dict]:
+    """Порция: банки `first`, затем каждая ступень по очереди (внутри — поровну по категориям, как `daily_pick`), остаток — как раньше. Лимит n общий."""
+    out = [it for it in items if f"{it['mid']}:{it['eid']}" in first][:n]
+    seen = {id(it) for it in out}
+    for tier in (*tiers, None):
+        if len(out) >= n:
+            break
+        rest = [it for it in items if id(it) not in seen and (tier is None or f"{it['mid']}:{it['eid']}" in tier)]
+        got = daily_pick(rest, n - len(out), set())[0]
+        out += got
+        seen |= {id(it) for it in got}
+    return out[:n]
 
 
 VISION_FIELDS = ('styles', 'style_strength', 'materials', 'primary_color', 'shape',
@@ -641,9 +672,14 @@ def main() -> None:
             print(f'imgcache: сброшено {_busted} картинок переобогащаемых')
         if '--limit' in a:
             n = int(a[a.index('--limit') + 1])
-            items, nb, ncat, per = daily_pick(items, n, bank_unenriched())
-            print(f'пилот: {len(items)} товаров — необогащённых из банков комплектов {nb}, '
-                  f'остальные из {ncat} категорий, примерно по {per}')
+            tiers = ahead_tiers()   # Z490, рубильник ВЫКЛ → []
+            if tiers:
+                items = pick_ahead(items, n, bank_unenriched(), tiers)
+                print(f'порция {len(items)}: банки, затем ближе к готовой модели (хеш+вырезка {len(tiers[0])}, ждут обогащения {len(tiers[1])})')
+            else:
+                items, nb, ncat, per = daily_pick(items, n, bank_unenriched())
+                print(f'пилот: {len(items)} товаров — необогащённых из банков комплектов {nb}, '
+                      f'остальные из {ncat} категорий, примерно по {per}')
         if '--sets-roles' in a:
             # Роли, которые сборщик комплектов реально использует. Шкафы-купе и «другое» в
             # гостиную не идут — платить за их фотографии незачем (6 423 товара, 4.4 $).
