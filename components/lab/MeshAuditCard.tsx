@@ -40,6 +40,7 @@ export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
   const [item, setItem] = useState(initial);
   const [manual, setManual] = useState(false); // false — модель сама вращается; true — крутит рукой (мышь/палец), вращение на паузе
   const [zoom, setZoom] = useState(false);
+  const [fotoBroken, setFotoBroken] = useState(false); // фото не скачалось на стенд (404/504): вместо битой картинки с чужим адресом — «не загружено»
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentComment, setSentComment] = useState<string | null>(null);
@@ -83,10 +84,20 @@ export function MeshAuditCard({ item: initial, rank, modelUrl }: Props) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" data-testid="mesh-audit-halves">
         <div className="min-w-0" data-half="photo">
           <div className={`relative flex items-center justify-center overflow-hidden rounded-lg bg-secondary ${BOX}`}>
-            {item.imageUrl ? (
+            {item.imageUrl && !fotoBroken ? (
               <button type="button" onClick={() => setZoom(true)} className="h-full w-full cursor-zoom-in" aria-label="Увеличить фото товара" title="Нажмите — фото на весь экран">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={item.imageUrl} alt="фото товара" className="h-full w-full object-contain" loading="lazy" />
+                <img
+                  src={item.imageUrl}
+                  alt="фото товара"
+                  className="h-full w-full object-contain"
+                  loading="lazy"
+                  data-testid="foto-img"
+                  onError={() => setFotoBroken(true)}
+                  ref={(el) => {
+                    if (el && el.complete && el.naturalWidth === 0) setFotoBroken(true); // ошибка могла случиться до гидрации
+                  }}
+                />
               </button>
             ) : (
               <span className="px-4 text-center text-sm text-tertiary">фото товара не загружено</span>

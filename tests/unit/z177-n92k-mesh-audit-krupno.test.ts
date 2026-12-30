@@ -96,3 +96,18 @@ describe("Z177-n92к: /lab/mesh-audit — один меш в ряд, крупн�
     expect(h.slice(h.indexOf('data-half="model"'))).toContain('src="/p.webp"');
   });
 });
+
+describe("Z177-n92к (приёмка a10): фото не скачалось — не битая картинка", () => {
+  it("карточка следит за ошибкой фото и в таком случае показывает «не загружено» (источник)", () => {
+    const src = readFileSync("components/lab/MeshAuditCard.tsx", "utf8");
+    expect(src).toContain("onError={() => setFotoBroken(true)}");
+    expect(src).toContain("naturalWidth === 0");
+    expect(src).toContain("item.imageUrl && !fotoBroken");
+  });
+  it("фото есть и не битое: картинка с адресом; адреса нет: «фото товара не загружено»", () => {
+    expect(html("/m/model.glb")).toContain('data-testid="foto-img"');
+    const h = html("/m/model.glb", { imageUrl: null });
+    expect(h).not.toContain('data-testid="foto-img"');
+    expect(h).toContain("фото товара не загружено");
+  });
+});
