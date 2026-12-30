@@ -28,6 +28,16 @@ export const SUB_ERRORS: Record<string, string> = {
 };
 
 /** Расчёт на экране — тот же, что на сервере: цена по ступени объёма пакета, сумма счёта. */
+/** Z173 п.3: почему «Оформить подписку» / «Сохранить изменения» не нажимается — те же три условия, что отключают кнопку. null — всё заполнено. */
+export function chegoNeHvataet(v: { qtyOk: boolean; dayOk: boolean; firstOk: boolean; mode: "new" | "edit" }): string | null {
+  const net = [
+    !v.qtyOk && "сколько планировок в месяц",
+    !v.dayOk && "число месяца для счёта",
+    v.mode === "new" && !v.firstOk && "месяц первого счёта",
+  ].filter((x): x is string => !!x);
+  return net.length ? `Чтобы ${v.mode === "new" ? "оформить" : "сохранить"}, заполните: ${net.join(", ")}.` : null;
+}
+
 export const subQuote = (qty: number): { unit: number; sum: number } => {
   const unit = unitPrice(qty);
   return { unit, sum: qty * unit };

@@ -14,7 +14,7 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { num, parseSize } from "@/lib/admin/partners-view";
 import { checkBuyer } from "@/lib/lk/buyer";
 import { moscowToday, ruDate } from "@/lib/subscription/calendar";
-import { SUB_ERRORS, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
+import { SUB_ERRORS, chegoNeHvataet, firstMonthOptions, shiftNote, subQuote } from "@/lib/subscription/view";
 import { SUB_TERMS } from "@/lib/subscription/terms";
 import type { SubView } from "@/lib/subscription/repo";
 import { DLG_ACTIONS } from "@/components/lk/dialog-actions";
@@ -42,6 +42,7 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
   const needBuyer = mode === "new" && !(d.buyer.name && d.buyer.inn);
   const buyer = needBuyer ? checkBuyer({ name: f.name, inn: f.inn, kpp: f.kpp }) : null;
   const first = months.some((m) => m.value === f.first) ? f.first : months[0]?.value ?? "";
+  const nehvataet = chegoNeHvataet({ qtyOk: qty !== null, dayOk, firstOk: !!first, mode });
 
   async function send() {
     if (qty === null) return setError(SUB_ERRORS.bad_qty!);
@@ -69,8 +70,8 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
   }
 
   return (
-    <form noValidate className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <Input label="Сколько планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint="Цена за планировку — по ступени этого объёма" />
+    <form noValidate className="flex flex-col gap-4 md:max-w-2xl" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <Input label="Сколько планировок в месяц" inputMode="numeric" value={f.qty} onChange={set("qty")} hint="Чем больше планировок в месяц, тем дешевле каждая" />
       {q && (
         <p className="rounded-lg bg-secondary px-4 py-3 text-md font-semibold text-primary" aria-live="polite">
           {num(qty!)} × {q.unit}&nbsp;₽ = {rub(q.sum)} в месяц
@@ -98,9 +99,10 @@ function Form({ d, mode, onDone, onCancel }: { d: SubView; mode: "new" | "edit";
         </div>
       )}
       {error && <p role="alert" className="text-sm font-medium text-error-primary">{error}</p>}
+      {nehvataet && !saving && <p className="text-sm text-tertiary" data-testid="chego-ne-hvataet">{nehvataet}</p>}
       <div className={DLG_ACTIONS}>
         {onCancel && <Button type="button" size="md" color="secondary" onPress={onCancel} isDisabled={saving} className="w-full sm:w-auto">Отмена</Button>}
-        <Button type="submit" size="md" color="primary" isLoading={saving} isDisabled={qty === null || !dayOk || (mode === "new" && !first)} className="w-full sm:w-auto">
+        <Button type="submit" size="md" color="primary" isLoading={saving} isDisabled={nehvataet !== null} className="w-full sm:w-auto">
           {mode === "new" ? "Оформить подписку" : "Сохранить изменения"}
         </Button>
       </div>
@@ -245,7 +247,7 @@ export function PodpiskaView({ readOnly = false }: { readOnly?: boolean } = {}) 
           isDisabled={busy}
           onChange={(on) => void patch({ lowMail: on }, () => (on ? "Уведомления об остатке включены." : "Уведомления об остатке выключены."))}
           label="Письма, когда пакет кончается"
-          hint={<>Письмо, когда при вашем среднем расходе за {SUB_TERMS.paceWindowDays} дней остатка хватит менее чем на {SUB_TERMS.lowDays} дней и менее чем на {SUB_TERMS.criticalDays} дня, и когда остаток исчерпан. Не больше {SUB_TERMS.mailsPerMonth} в месяц.</>}
+          hint={<span className="text-sm">Письмо, когда при вашем среднем расходе за {SUB_TERMS.paceWindowDays} дней остатка хватит менее чем на {SUB_TERMS.lowDays} дней, потом — менее чем на {SUB_TERMS.criticalDays} дня, и когда остаток исчерпан. Не больше {SUB_TERMS.mailsPerMonth} в месяц.</span>}
         />
       </section>
     </div>
