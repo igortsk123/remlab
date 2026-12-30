@@ -57,12 +57,12 @@ POV = [{'mid': 5, 'acc': 0, 'prev': 1000, 'dolya': 0.0, 'rezhim': 'povrezhdennyj
 
 # ---------------------------------------------------------------------------------------------------------------- рубильники
 real = K.load_rules()
-check('файл правил репозитория: все три рубильника выключены', real['vklyucheno'] is False and real['chastichnyj_fajl']['vklyucheno'] is False
+check('файл правил репозитория: два рубильника включены (общий и частичный файл), третий выключен', real['vklyucheno'] is True and real['chastichnyj_fajl']['vklyucheno'] is True
       and real['ne_snimat_po_otsutstviyu']['vklyucheno'] is False and not real.get('_oshibka'), str(real.get('_oshibka')))
 raw = json.load(open(os.path.join(SCOUT, 'rules', 'karantin-pravila.json'), encoding='utf-8'))
-check('в самом файле правил три булевых false', raw.get('vklyucheno') is False and raw['chastichnyj_fajl']['vklyucheno'] is False and raw['ne_snimat_po_otsutstviyu']['vklyucheno'] is False)
+check('в самом файле правил: общий и частичный true, ne_snimat_po_otsutstviyu false', raw.get('vklyucheno') is True and raw['chastichnyj_fajl']['vklyucheno'] is True and raw['ne_snimat_po_otsutstviyu']['vklyucheno'] is False)
 check('значения по умолчанию в коде = значения в файле (пороги не разъехались)',
-      all(raw['chastichnyj_fajl'][k] == K.DEFAULTS['chastichnyj_fajl'][k] for k in K.DEFAULTS['chastichnyj_fajl']) and raw['cepochka'] == K.DEFAULTS['cepochka']
+      all(raw['chastichnyj_fajl'][k] == K.DEFAULTS['chastichnyj_fajl'][k] for k in K.DEFAULTS['chastichnyj_fajl'] if k != 'vklyucheno') and raw['cepochka'] == K.DEFAULTS['cepochka']
       and raw['kategorii'] == K.DEFAULTS['kategorii'] and raw['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej'] == K.DEFAULTS['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej'])
 bad = K.load_rules(os.path.join(TMP, 'net.json'))
 check('нет файла правил → всё выключено, причина названа', not (K.vklyucheno(bad) or K.chastichnyj_vklyuchen(bad) or K.ne_snimat_vklyucheno(bad)) and bad.get('_oshibka'))
@@ -262,7 +262,7 @@ check('Z324: «частичный файл» включён → не ниже 0,
 check('Z324: свой порог комнаты выше карантинного — остаётся свой (0,95); ниже — поднимается до 0,9', K.porog_propuska(0.95, CH) == 0.95 and K.porog_propuska(0.5, CH) == 0.9)
 check('Z324: правил нет / битые → свой порог, не падает', K.porog_propuska(0.7, K.load_rules(os.path.join(TMP, 'net.json'))) == 0.7
       and K.porog_propuska(0.7, {'chastichnyj_fajl': {'vklyucheno': True, 'shrink_ratio': 'x'}}) == 0.7)
-check('Z324: файл правил репозитория сегодня — порог комнат 0,7 (рубильники выключены)', K.porog_propuska(0.7) == 0.7)
+check('Z324: файл правил репозитория сегодня — два рубильника включены, свой порог комнат 0,7 поднимается до 0,9', K.porog_propuska(0.7) == 0.9)
 rb = json.load(open(os.path.join(SCOUT, 'rules', 'bedroom-roles.json'), encoding='utf-8'))
 rh = json.load(open(os.path.join(SCOUT, 'rules', 'hall-roles.json'), encoding='utf-8'))
 check('Z324: свои пороги комнат в bedroom-/hall-roles.json не тронуты (0,7)', rb['shrink_ratio'] == 0.7 and rh['shrink_ratio'] == 0.7)

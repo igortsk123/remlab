@@ -1,6 +1,6 @@
 {
  "_about": "Z231 (владелец TG 870/872, Astra 29.12): неполный фид не останавливает каталог и цепочку. Читает tools/scout/karantin.py. ВСЕ рубильники ВЫКЛЮЧЕНЫ по умолчанию: load3/refresh_daily как раньше (любой WARN → стоп), load3 только пишет load3-itog.json. Включает директор. Кнопки «принять всё равно» нет и не будет (Z218/FORCE_SHRINK не развиваем).",
- "vklyucheno": false,
+ "vklyucheno": true,
  "cepochka": {
   "dopustimye_warn": ["shrink", "unknown_category"],
   "max_magazinov_v_karantine": 2,
@@ -13,7 +13,7 @@
  },
  "chastichnyj_fajl": {
   "_about": "Читаемое берём и парсим; не вошедшее в файл не снимаем и не обнуляем. Повреждённый файл — магазин пропускаем. Пороги из журнала catalog_import_runs (1097 ok-прогонов, 10 магазинов): p95 отклонения доли читаемых 0,0086; цена/артикулы/категории — предварительные, откалибровать по первым дням.",
-  "vklyucheno": false,
+  "vklyucheno": true,
   "shrink_ratio": 0.9,
   "max_otklonenie_dolya_otseva": 0.05,
   "min_dolya_ot_osnovy": 0.2,
