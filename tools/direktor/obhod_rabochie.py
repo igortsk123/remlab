@@ -58,6 +58,7 @@ PINOK_MIN = 15          # пинок окну — не чаще раза в 15 �
 KOPII_PORIG = 10        # копий git в ~/remlab-wt за час (диск pakardev, директор 29.12 21:05)
 KOPII_CMD = 'find ~/remlab-wt -maxdepth 2 -name .git -type f -mmin -60 2>/dev/null | wc -l'
 HOD_FAJL = '~/remlab-logs/T-20261225-proverka/hod.txt'
+HOD_ZAPIS = '/home/pakar/igor/remlab/tools/direktor/hod_vremya.py'      # Z180-n34: метку [ЧЧ:ММ] по Лондону ставит инструмент записи (текст — со stdin), не наш date
 DIR_RAZ_MIN = 60        # одну и ту же ❗ директору в ХОД — не чаще раза в час
 DU_RAZ_MIN = 15
 DU_STROKA = 'echo "@@@DU $(du -sm /tmp/claude-$(id -u) 2>/dev/null | cut -f1 | head -1) /tmp/claude-$(id -u)"'
@@ -788,7 +789,7 @@ def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
         if teper - float(sost.get(kl, 0) or 0) < raz_min * 60:
             itogi.append((tx, 'недавно писали'))
             continue
-        kom = f'printf "[%s] ИИ-директор %s\\n" "$(date -u +%H:%M)" {shlex.quote(tx.replace(chr(10), chr(32)).replace(chr(13), chr(32)))} >> {HOD_FAJL}'      # одна запись — одна строка (r14 Д13)
+        kom = f'printf %s {shlex.quote("ИИ-директор " + tx)} | python3 {HOD_ZAPIS} zapis'      # метка по Лондону и «одна запись — одна строка» (перенос → « ⏎ ») — в инструменте (n34)
         rc = zapusk('pakardev', kom, '')
         if rc == 0:
             sost[kl] = teper

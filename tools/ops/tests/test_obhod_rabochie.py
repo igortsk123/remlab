@@ -2,6 +2,7 @@
 выбор окон remlab, адресат строки (ведущий направления рабочего), рассылка не чаще раза в 20 мин, машина без ответа — строка ❗, а не молчаливый ноль. tmux и ssh — подставные."""
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -709,7 +710,7 @@ def test_kopii_git_chislo_i_otkazy_i_zapis_direktoru_v_hod():
     zapusk = lambda m, k, v: vyz.append((m, k)) or 0
     st = [('dir kopii', '❗ много копий (50%) git')]
     assert O.pisat_direktoru(st, zapusk, sost, 1e6) == [(st[0][1], 'записано в ХОД')]
-    assert vyz[0][0] == 'pakardev' and 'ИИ-директор' in vyz[0][1] and O.HOD_FAJL in vyz[0][1] and '>>' in vyz[0][1]
+    assert vyz[0][0] == 'pakardev' and 'ИИ-директор' in vyz[0][1] and vyz[0][1].endswith('hod_vremya.py zapis') and 'date -u' not in vyz[0][1]
     assert O.pisat_direktoru(st, zapusk, sost, 1e6 + 59 * 60)[0][1] == 'недавно писали' and O.pisat_direktoru(st, zapusk, sost, 1e6 + 61 * 60)[0][1] == 'записано в ХОД'
     assert O.pisat_direktoru(st, lambda m, k, v: 255, {}, 1e6)[0][1] == 'не записано (код 255)'
 
@@ -1478,14 +1479,17 @@ def test_d10_d11_d14_tekst_s_defisom_tochkoj_s_zapyatoj_i_proverkoj_enter():
     assert 'Enter || exit 1; sleep 2;' in kom and kom.count('tmux send-keys -t "$p" Enter') == 2      # Enter, через 2 с проверка: текст остался и хода нет — ещё раз
 
 
-def test_d13_perenos_stroki_v_tekste_dlya_khod_stanovitsya_probelom():
-    zapuski = []
+def test_d13_zapis_v_khod_cherez_hod_vremya_metka_po_londonu_perenos_v_odnu_stroku(tmp_path, monkeypatch):
+    monkeypatch.setattr(O, 'HOD_ZAPIS', os.path.join(os.path.dirname(O.__file__), 'hod_vremya.py'))
+    fajl = tmp_path / 'hod.txt'
+    tekst = 'первая\nвторая "кавычки" 100% $(date) \'апостроф\''
 
     def zapusk(m, k, v='', taimaut=0):
-        zapuski.append(k)
-        return 0
-    O.pisat_direktoru([('k', 'первая\nвторая\r\nтретья  двойной\xa0пробел')], zapusk, {}, 1e6)
-    assert '\n' not in zapuski[0] and 'первая вторая  третья  двойной\xa0пробел' in zapuski[0]
+        return subprocess.run(['bash', '-c', k], env=dict(os.environ, HOD_FAJL=str(fajl)), capture_output=True, text=True).returncode
+    assert O.pisat_direktoru([('k', tekst)], zapusk, {}, 1e6) == [(tekst, 'записано в ХОД')]
+    stroki = fajl.read_text(encoding='utf-8').splitlines()
+    assert len(stroki) == 1 and re.match(r'^\[\d\d:\d\d\] ИИ-директор первая', stroki[0])
+    assert '"кавычки" 100% $(date) \'апостроф\'' in stroki[0]
 
 
 def test_d1_d5_dobavka_prosa_bez_vvoda_nizhe_i_podpis_vvoda_iz_prompt_e():
