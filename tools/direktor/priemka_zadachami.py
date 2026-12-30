@@ -189,15 +189,59 @@ def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna
     return rows
 
 
-def priemka_obhoda(teper, suho=False, okna=None):
-    """Обёртка для main: очередь только на router; любой сбой — строка ошибки, обход идёт дальше. okna — {напр: число окон}. → (строки, ошибка|None)."""
+PRIZNAK_TISHINA_MIN = 5      # окно простаивает меньше стольких минут — только что работало, это ещё признак
+
+
+def hod_posle(hod_tekst, kto, teper, minut):
+    """Время (по часам teper) последней строки ХОД, которую написало окно kto, не старше minut мин; нет — None. Автор — первое слово после метки времени (как у hod_pro_okno)."""
+    seichas = O.minuta_londona(teper)
+    luchshij = None
+    for ln in (hod_tekst or '').splitlines():
+        m = O.HOD_VREMYA.match(ln.strip())
+        if not m:
+            continue
+        vozrast = (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440
+        if vozrast > minut:
+            continue
+        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', ln.strip()[m.end():])
+        if avtor and avtor.group(1).lower() == kto.lower() and (luchshij is None or vozrast < luchshij):
+            luchshij = vozrast
+    return None if luchshij is None else teper - luchshij * 60
+
+
+def priemka_priznaki(c, Q, stroki, hod_tekst, teper, suho=False):
+    """Д1 глаза c6: проверяющий без команды priemka-priznak не должен терять проверку ровно через 15 мин. Признак работы — след окна проверяющего: живая панель (окно не «простой», либо
+    простаивает < PRIZNAK_TISHINA_MIN мин) или его строка в ХОД не старше срока переназначения. suho — ничего не пишет. → {окно: время признака}."""
+    nashli = {}
+    for p in Q.priemka_aktivnye(c):
+        kto = p['kto']
+        t = None
+        for s in stroki or []:
+            if O.korotkoe(s.get('okno')).lower() == kto.lower() and (s.get('vid') != 'prostoj' or (s.get('minuty') is not None and s['minuty'] < PRIZNAK_TISHINA_MIN)):
+                t = teper
+                break
+        th = hod_posle(hod_tekst, kto, teper, Q.PRIEMKA_BEZ_PRIZNAKOV_MIN)
+        if th is not None and (t is None or th > t):
+            t = th
+        if t is None or t <= p['priznak_t']:
+            continue
+        nashli[kto] = t
+        if not suho:
+            Q.priemka_priznak(c, kto, t)
+    return nashli
+
+
+def priemka_obhoda(teper, suho=False, okna=None, stroki=None, hod_tekst=''):
+    """Обёртка для main: очередь только на router; любой сбой — строка ошибки, обход идёт дальше. okna — {напр: число окон}; stroki/hod_tekst — окна и ХОД обхода (признак работы
+    проверяющих, Z180-ochered-s5 Д1). → (строки, ошибка|None)."""
     try:
         import ochered_rabochih as Q
         if not Q.dostupna():
             return [], None
         c = Q.otkryt_chtenie() if suho else Q.otkryt()
         rows = priemka_zadachami(c, Q, teper, suho=suho, okna=okna)
-        for p in Q.priemka_perenaznachit(c, teper, suho=suho):      # Z180-ochered-s5: проверяющий без признаков работы 15 мин — сдача свободна для другого окна
+        priznaki = priemka_priznaki(c, Q, stroki, hod_tekst, teper, suho=suho)
+        for p in Q.priemka_perenaznachit(c, teper, suho=suho, priznaki=priznaki):      # Z180-ochered-s5: проверяющий без признаков работы 15 мин — сдача свободна для другого окна
             rows.append(dict(z=p['z'], imya=p['z'], napr='', kto=p['kto'], itog=('сухо: переназначил бы проверку ' if suho else 'проверка переназначена ') + f'{p["z"]} (было у {p["kto"]}: {p["prichina"]})'))
         return rows, None
     except Exception as e:      # noqa: BLE001

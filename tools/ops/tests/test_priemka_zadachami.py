@@ -306,7 +306,7 @@ def test_suho_obertka_otkryvaet_ochered_tolko_na_chtenie(c, monkeypatch):
 def test_obhod_vyzyvaet_modul_priemki():
     import inspect
     src = inspect.getsource(O)
-    assert 'priemka_obhoda(teper, okna=okna_priemki(stroki, ved))' in src and 'priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved))' in src
+    assert 'priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)' in src and 'priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)' in src
     assert O.modul_priemki() is PZ
 
 

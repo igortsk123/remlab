@@ -562,17 +562,36 @@ def _priemka_uborka(c, teper, suho=False):
     return n
 
 
+def _tablica_est(c):
+    """Таблица проверок есть? Нет — старая схема (база открыта только для чтения до первой записи схемы): тогда проверок нет, читать нечего (Д3 глаза c6)."""
+    return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='priemka_proverka'").fetchone() is not None
+
+
+def _est_priemka_s3_novee(c, z, ver):
+    """Д2 глаза c6: есть «<Z>-priemka[N]» от обхода (канал s3), добавленная ПОСЛЕ последней сдачи Z, — эта сдача уже ушла в задачу-приёмку, второй независимой проверки не нужно
+    (пока включён s3-путь; пул переключит s11). Сдали заново после возврата — событие сдачи новее приёмки, сдача снова наша."""
+    pref = z + '-priemka'
+    for r in c.execute("SELECT z FROM zadachi WHERE substr(z, 1, ?)=?", (len(pref), pref)).fetchall():
+        if not re.fullmatch(re.escape(z) + r'-priemka\d*', r['z']) or not eto_priemka(c, r['z']):
+            continue
+        if c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND id>?", (r['z'], ver)).fetchone():
+            return True
+    return False
+
+
 def priemka_ochered(c, napr=None):
-    """Сданные задачи, ждущие проверки: [dict(z, napr, versiya, sdana_t, ozhidayut, proveryayushchij, ispolniteli)] в порядке выдачи (сперва те, на кого ждут, затем старые). Только чтение."""
+    """Сданные задачи, ждущие проверки: [dict(z, napr, versiya, sdana_t, ozhidayut, proveryayushchij, ispolniteli)] в порядке выдачи (сперва те, на кого ждут, затем старые). Только чтение.
+    Не входят: задачи-приёмки s3, версии с вердиктом, сдачи, уже ушедшие в «<Z>-priemka» s3 (одна сдача — один канал). Таблицы проверок нет (старая схема, база только для чтения) — проверок нет."""
     ozh = _ozhidaemye(c)
-    aktivnye = {(p['z'], p['versiya']): p['proveryayushchij'] for p in c.execute("SELECT z, versiya, proveryayushchij FROM priemka_proverka WHERE status='aktivna'")}
-    zakryty = {(p['z'], p['versiya']) for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='zakryta'")}      # вердикт дан — версия ждёт решения ведущего (prinyat/vernut), не хвост проверки
+    est = _tablica_est(c)
+    aktivnye = {(p['z'], p['versiya']): p['proveryayushchij'] for p in c.execute("SELECT z, versiya, proveryayushchij FROM priemka_proverka WHERE status='aktivna'")} if est else {}
+    zakryty = {(p['z'], p['versiya']) for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='zakryta'")} if est else set()      # вердикт дан — версия ждёт решения ведущего (prinyat/vernut), не хвост проверки
     out = []
     for r in c.execute("SELECT * FROM zadachi WHERE sost='na_priemke' ORDER BY id").fetchall():
         if eto_priemka(c, r['z']) or (napr is not None and str(r['napr']) != str(napr)):
             continue
         ver, t = _versiya_sdachi(c, r['z'])
-        if ver is None or (r['z'], ver) in zakryty:
+        if ver is None or (r['z'], ver) in zakryty or _est_priemka_s3_novee(c, r['z'], ver):
             continue
         zhdut = any(re.search(re.escape(r['z']) + r'(?![\w-])', p) for p in ozh)
         out.append(dict(z=r['z'], napr=r['napr'], versiya=ver, sdana_t=t, ozhidayut=zhdut, proveryayushchij=aktivnye.get((r['z'], ver)), ispolniteli=_ispolniteli(c, r['z'], r['ispolnitel'])))
@@ -585,10 +604,11 @@ def priemka_vybrat(c, kto, napr=None):
     kto = kto_norm(kto)
     if not kto:
         raise OcheredError('укажи --kto (своё окно, например a8)')
-    if c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
+    est = _tablica_est(c)
+    if est and c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
         raise UzheVzyataError(f'{kto}: уже проверяет сдачу — сначала вердикт (priemka-verdikt)')
     spisok = priemka_ochered(c)                       # хвост считается по всем направлениям: проверяющие — общий пул окон
-    aktivno = sum(1 for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='aktivna'"))
+    aktivno = sum(1 for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='aktivna'")) if est else 0
     if aktivno >= priemka_limit(len(spisok)):
         return None
     for x in spisok:
@@ -612,15 +632,24 @@ def vzyat_priemku(c, kto, napr=None, teper=None):
 
 
 def priemka_priznak(c, kto, teper=None):
-    """Признак работы проверяющего (обход видит его в ХОД/панели или он сам отметился): сдвигает отсчёт 15 мин. → True, если у окна есть активная проверка."""
+    """Признак работы проверяющего (обход видит его в ХОД/панели — priemka_zadachami.priemka_priznaki — или он сам отметился): сдвигает отсчёт 15 мин, назад не двигает.
+    teper — время самого признака (строка в ХОД 10 мин назад — это teper−10 мин). → True, если у окна есть активная проверка."""
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
-        n = c.execute("UPDATE priemka_proverka SET priznak_t=? WHERE status='aktivna' AND proveryayushchij=?", (t, kto_norm(kto))).rowcount
+        n = c.execute("UPDATE priemka_proverka SET priznak_t=MAX(priznak_t, ?) WHERE status='aktivna' AND proveryayushchij=?", (t, kto_norm(kto))).rowcount
     return bool(n)
 
 
-def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=False):
-    """Проверки без признаков работы ≥ minut мин (и устаревшие) закрываются — версия снова свободна для другого окна. → [dict(z, kto, minut, prichina)]. suho — только список, ничего не пишет."""
+def priemka_aktivnye(c):
+    """Активные проверки: [dict(z, kto, priznak_t)]. Таблицы нет — пусто. Только чтение."""
+    if not _tablica_est(c):
+        return []
+    return [dict(z=p['z'], kto=p['proveryayushchij'], priznak_t=p['priznak_t']) for p in c.execute("SELECT z, proveryayushchij, priznak_t FROM priemka_proverka WHERE status='aktivna' ORDER BY id")]
+
+
+def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=False, priznaki=None):
+    """Проверки без признаков работы ≥ minut мин (и устаревшие) закрываются — версия снова свободна для другого окна. → [dict(z, kto, minut, prichina)]. suho — только список, ничего не пишет.
+    priznaki — {окно: время признака, найденного обходом, но ещё не записанного} (в сухом прогоне обход ничего не пишет, но и «переназначил бы» не должно врать)."""
     t = int(teper if teper is not None else time.time())
     out = []
     try:
@@ -630,7 +659,7 @@ def priemka_perenaznachit(c, teper=None, minut=PRIEMKA_BEZ_PRIZNAKOV_MIN, suho=F
     for p in aktivnye:
         z = c.execute('SELECT sost FROM zadachi WHERE z=?', (p['z'],)).fetchone()
         ustarela = not (z and z['sost'] == 'na_priemke' and _versiya_sdachi(c, p['z'])[0] == p['versiya'])
-        m = int((t - p['priznak_t']) // 60)
+        m = int((t - max(p['priznak_t'], int((priznaki or {}).get(p['proveryayushchij'], 0)))) // 60)
         if not ustarela and m < minut:
             continue
         out.append(dict(z=p['z'], kto=p['proveryayushchij'], minut=m, prichina='задача уже не на приёмке или сдана заново' if ustarela else f'{m} мин без признаков работы'))
@@ -691,6 +720,8 @@ def priemka_sostoyanie(c):
 
 
 def main(argv=None):
+    """CLI. Замечание: любая команда открывает базу обычным otkryt() — он дописывает схему (CREATE TABLE/INDEX IF NOT EXISTS, данные не меняются), поэтому и `vzyat-priemku --suho`, и
+    `priemka-spisok` «на запись» открываются; сами эти команды в таблицы ничего не пишут. Сухие пробы ОБХОДА открывают базу только для чтения (otkryt_chtenie) и таблицу проверок читают через _tablica_est."""
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
         print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '

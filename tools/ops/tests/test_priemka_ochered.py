@@ -263,3 +263,131 @@ def test_suho_na_baze_bez_tablicy_ne_padaet(mir):
     k.close()
     ro = Q.otkryt_chtenie(str(p))
     assert Q.priemka_perenaznachit(ro, T0, suho=True) == []
+
+
+# --- Д1 глаза c6: признак работы ставит сам обход (след окна в ХОД и на панели) ---------------------------------------------------------------------
+
+def hod(kto, t, tekst='работаю над проверкой'):
+    """Строка ХОД «[ЧЧ:ММ] kto: …» по Лондону на момент t."""
+    import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.fromtimestamp(t, ZoneInfo('Europe/London')).strftime('[%H:%M] ') + f'{kto}: {tekst}'
+
+
+def status(c):
+    return [r['status'] for r in c.execute('SELECT status FROM priemka_proverka ORDER BY id')]
+
+
+def test_pisal_v_hod_cherez_10_min_ne_perenaznachaetsya_a_molchit_16_perenaznachaetsya(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    ht = hod('b1', T0 + 10 * MIN)
+    rows, osh = PZ.priemka_obhoda(T0 + 16 * MIN, hod_tekst=ht)
+    assert osh is None and not [r for r in rows if 'переназнач' in r['itog']] and status(c) == ['aktivna']
+    assert c.execute('SELECT priznak_t FROM priemka_proverka').fetchone()[0] == T0 + 10 * MIN      # время ЕГО строки, не «сейчас»
+    PZ.priemka_obhoda(T0 + 24 * MIN, hod_tekst=ht)      # с его строки прошло 14 мин — ещё держим
+    assert status(c) == ['aktivna']
+    rows, osh = PZ.priemka_obhoda(T0 + 26 * MIN, hod_tekst=ht)      # 16 мин молчания
+    assert any(r['itog'].startswith('проверка переназначена Z900') for r in rows) and status(c) == ['perenaznachena']
+
+
+def test_molchit_16_min_perenaznachaetsya_bez_hod(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    rows, _ = PZ.priemka_obhoda(T0 + 16 * MIN, hod_tekst='')
+    assert any('переназначена' in r['itog'] for r in rows) and status(c) == ['perenaznachena']
+
+
+def test_chuzhaya_stroka_hod_ili_upominanie_okna_ne_priznak(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    ht = '\n'.join([hod('b2', T0 + 10 * MIN, 'работаю'), hod('b3', T0 + 10 * MIN, 'b1 проверяет Z900'), hod('b1x', T0 + 10 * MIN, 'нет')])
+    PZ.priemka_obhoda(T0 + 16 * MIN, hod_tekst=ht)
+    assert status(c) == ['perenaznachena']
+
+
+def test_staraya_stroka_hod_starshe_15_min_ne_priznak(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0 + 40 * MIN)
+    PZ.priemka_obhoda(T0 + 56 * MIN, hod_tekst=hod('b1', T0 + 20 * MIN))      # строка за 36 мин до обхода
+    assert status(c) == ['perenaznachena']
+
+
+def test_zhivaya_panel_okna_priznak_a_prostoj_net(c):
+    sdana(c, 'Z900')
+    sdana(c, 'Z901')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    Q.vzyat_priemku(c, 'b2', teper=T0)
+    stroki = [dict(okno='work:remlab-b1', vid='rabotaet', minuty=None), dict(okno='work:remlab-b2', vid='prostoj', minuty=40)]
+    PZ.priemka_obhoda(T0 + 20 * MIN, stroki=stroki)
+    assert dict(c.execute('SELECT proveryayushchij, status FROM priemka_proverka').fetchall()) == {'b1': 'aktivna', 'b2': 'perenaznachena'}
+    assert c.execute("SELECT priznak_t FROM priemka_proverka WHERE proveryayushchij='b1'").fetchone()[0] == T0 + 20 * MIN
+
+
+def test_okno_tolko_chto_zakonchilo_prostoj_menshe_5_min_priznak(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    PZ.priemka_obhoda(T0 + 20 * MIN, stroki=[dict(okno='work:remlab-b1', vid='prostoj', minuty=3)])
+    assert status(c) == ['aktivna']
+
+
+def test_suho_priznak_nichego_ne_pishet_i_ne_vryot_pro_perenaznachenie(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    do = [tuple(r) for r in c.execute('SELECT * FROM priemka_proverka')], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]
+    rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True, hod_tekst=hod('b1', T0 + 12 * MIN))
+    assert osh is None and not [r for r in rows if 'переназнач' in r['itog']]      # признак есть — «переназначил бы» не врёт
+    assert ([tuple(r) for r in c.execute('SELECT * FROM priemka_proverka')], c.execute('SELECT COUNT(*) FROM sobytiya').fetchone()[0]) == do      # и ничего не записано
+    rows, _ = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True, hod_tekst='')
+    assert [r for r in rows if 'переназнач' in r['itog']]
+
+
+def test_priznak_nazad_ne_dvigaetsya(c):
+    sdana(c, 'Z900')
+    Q.vzyat_priemku(c, 'b1', teper=T0)
+    Q.priemka_priznak(c, 'b1', teper=T0 + 12 * MIN)
+    Q.priemka_priznak(c, 'b1', teper=T0 + 5 * MIN)
+    assert c.execute('SELECT priznak_t FROM priemka_proverka').fetchone()[0] == T0 + 12 * MIN
+
+
+# --- Д2 глаза c6: одна сдача — один канал (s3 «Z-priemka» ИЛИ очередь проверок) --------------------------------------------------------------------
+
+def test_sdacha_ushla_v_zadachu_priemku_s3_v_ocheredi_proverok_ne_ostayotsya(c):
+    sdana(c, 'Z900', t=T0)
+    sdana(c, 'Z901', t=T0 + 5)
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z900', 'Z901']
+    Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='[приёмка] Z900', teper=T0 + 900)      # s3 создала задачу-приёмку на эту сдачу
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z901']
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 1000)['z'] == 'Z901' and Q.vzyat_priemku(c, 'b2', teper=T0 + 1000) is None
+    assert Q.priemka_sostoyanie(c)['hvost'] == 1
+
+
+def test_posle_vozvrata_i_novoj_sdachi_zadacha_priemka_s3_prezhnyaya_i_sdacha_snova_v_ocheredi(c):
+    sdana(c, 'Z900', kto='a5')
+    Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='[приёмка] Z900', teper=T0 + 900)
+    assert Q.priemka_ochered(c) == []
+    Q.vernut(c, 'Z900', 'r13', 'доработать', teper=T0 + 1000)
+    Q.vzyat_z(c, 'a5', 'Z900', teper=T0 + 1100)
+    Q.sdat(c, 'Z900', 'a5', 'снова', teper=T0 + 1200)
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z900']      # приёмка s3 — про прежнюю сдачу; новая сдача ждёт проверки
+
+
+def test_priemka_ot_cheloveka_ili_chuzhogo_imeni_sdachu_ne_skryvaet(c):
+    sdana(c, 'Z90', t=T0)
+    Q.dobavit(c, 'Z90-priemka', 3, kto='dir', prioritet=3, tekst='ручная', teper=T0 + 900)      # без метки обхода — не канал s3
+    Q.dobavit(c, 'Z900-priemka', 3, kto=PZ.KTO, prioritet=3, tekst='другая Z', teper=T0 + 901)      # Z900 ≠ Z90
+    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z90']
+
+
+# --- Д3 глаза c6: база только для чтения со старой схемой ---------------------------------------------------------------------------------------
+
+def test_baza_tolko_dlya_chteniya_so_staroj_shemoj_ochered_vybor_sostoyanie_ne_padayut(c, mir):
+    sdana(c, 'Z900')
+    c.execute('DROP TABLE priemka_proverka')      # живая база до первой записи схемы s5
+    ro = Q.otkryt_chtenie()
+    assert [x['z'] for x in Q.priemka_ochered(ro)] == ['Z900']
+    assert Q.priemka_vybrat(ro, 'b1')['z'] == 'Z900'
+    assert Q.priemka_sostoyanie(ro) == dict(hvost=1, limit=3, aktivno=0, zhdut=['Z900'], proveryayut={})
+    assert Q.priemka_aktivnye(ro) == [] and Q.priemka_perenaznachit(ro, T0, suho=True) == []
+    rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True, hod_tekst=hod('b1', T0))
+    assert osh is None
