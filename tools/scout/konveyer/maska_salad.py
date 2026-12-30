@@ -26,7 +26,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCOUT = os.path.dirname(HERE)
 REPO = os.path.abspath(os.path.join(SCOUT, '..', '..'))
-for _p in (SCOUT, os.path.join(SCOUT, 'salad'), HERE):
+for _p in (REPO, SCOUT, os.path.join(SCOUT, 'salad'), HERE):   # REPO — для `tools.scout.…` в na_uzle: на узле запуск файлом из чужой папки (Z1649)
     if _p not in sys.path:
         sys.path.append(_p)
 
