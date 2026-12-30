@@ -11,7 +11,7 @@ const vse: { gde: string; ru: string; en: string }[] = [
   { gde: "VREMYA.base", ru: VREMYA_ITOGA.ru.base, en: VREMYA_ITOGA.en.base },
   { gde: "VREMYA.deducted", ru: VREMYA_ITOGA.ru.deducted, en: VREMYA_ITOGA.en.deducted },
 ];
-const znacheniya = (s: string) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
+const znacheniya = (s: string) => [...new Set(s.match(/\{[\w:]+\}/g) ?? [])].sort();
 
 describe("тексты консоли «Проверка API»", () => {
   it("набор не пуст: ключи, 9 шагов, 3 вида итога, 24 подсказки", () => {
@@ -48,6 +48,8 @@ describe("тексты консоли «Проверка API»", () => {
   it("podstavit подставляет известные значения и оставляет неизвестные на виду", () => {
     expect(podstavit("Подождите {n} с — {x}", { n: 20 })).toBe("Подождите 20 с — {x}");
     expect(podstavit("без подстановок")).toBe("без подстановок");
+    expect(tekst("stage.waiting", "ru", { "mm:ss": "01:05" })).toBe("Ждём 01:05");   // ключ с двоеточием (a8, nit q14)
+    expect(tekst("stage.waiting", "en", { "mm:ss": "00:09" })).toBe("Waiting 00:09");
     expect(tekst("title", "en")).toBe("API check");
     expect(tekst("title", "ru")).toBe("Проверка API");
     expect(tekst("all.step.skipped.dep", "ru", { n: 3 })).toBe("Пропущено: сначала нужно исправить шаг 3");

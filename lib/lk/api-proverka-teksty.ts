@@ -221,7 +221,7 @@ export type KodPodskazki = keyof typeof PODSKAZKI;
 
 /** Подставляет {имя} значениями; нет значения — оставляет {имя} как есть (видно при проверке). */
 export function podstavit(s: string, vals?: Vals): string {
-  return vals ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vals ? String(vals[k]) : m)) : s;
+  return vals ? s.replace(/\{([\w:]+)\}/g, (m, k: string) => (k in vals ? String(vals[k]) : m)) : s;
 }
 
 export const tekst = (key: KlyuchTeksta, lang: Yazyk, vals?: Vals): string => podstavit(TEKSTY[key][lang], vals);
