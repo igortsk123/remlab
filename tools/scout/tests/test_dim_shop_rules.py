@@ -96,6 +96,28 @@ def main():
     check(whd(99999, razn[3], razn[4], 'стул', 'all')[0] == whd(99999, razn[3], razn[4], 'стул')[0], 'другой магазин: «разобранный» не затронут')
     check(whd(TD, 'Стул TC Breeze 53х44х87 см', {'Ширина': '53', 'Длина': '44', 'Высота': '87'}, 'стул', 'all')[0] == (53.0, 44.0, 87.0), 'обычный стул tvoydom (без «разобранный»): тройка названия по-прежнему авторитет')
     check(DSR.load('/нет/файла') == {}, 'нет файла правил — правил нет, разбор прежний')
+    # Z388: ось, отвергнутая паспортом (Z326, fail-closed), правилом магазина не возвращается
+    import copy
+    prm = {'Длина': '36', 'Ширина': '47', 'Высота': '103'}        # разбор без правил даёт w=47 из «Ширина»; правило магазина ставит w=36 из «Длина»
+    DR._PARSER_RULES = None
+    allr = copy.deepcopy(DR.parser_rules(enabled_only=False))
+    allr['stul_shirina_gabaritnaya'].update(vklyucheno=True, magaziny=[MM], klyuch='Ширина', est_klyuch=['Длина'], net_klyucha=[])   # правило парсера (копия в памяти) судит w из «Ширина»
+    try:
+        DR._PARSER_RULES = allr
+        d0, e0, _ = DR.resolve(MM, 'Стул АСТИ', prm, 'стул', passport={'w': 40.0})              # правила магазинов выключены: 47 против 40 → отказ паспорта
+        check(d0['w'] is None and e0['w']['source'] == 'rule-rejected-passport', 'контроль: паспорт 40 отверг ширину 47 из правила парсера (магазины выкл, w=47 против 40)')
+        d1, e1, s1 = DR.resolve(MM, 'Стул АСТИ', prm, 'стул', passport={'w': 40.0}, shop_rules='all')
+        check(d1['w'] is None and e1['w']['source'] == 'rule-rejected-passport' and e1['w'].get('shop_rule') is None,
+              f'ось отвергнута паспортом — правило магазина её не возвращает (w={d1["w"]}, {e1["w"].get("source")})')
+        check(d1['d'] == 47.0 and d1['h'] == 103.0 and e1['d'].get('shop_rule') and e1['h'].get('shop_rule'), 'остальные оси правило магазина по-прежнему ставит (d=47, h=103)')
+        check('shop-rule' in (s1 or ''), 'счётчик shop-rule считает применённые оси (две из трёх)')
+        d2, e2, _ = DR.resolve(MM, 'Стул АСТИ', prm, 'стул', passport={'w': 47.0}, shop_rules='all')       # паспорт принял — отказа нет, правило магазина работает как раньше
+        check(d2['w'] == 36.0 and e2['w'].get('shop_rule'), 'паспорт принял ось — правило магазина работает как прежде (w=36 из «Длины»)')
+        allr['stul_shirina_gabaritnaya']['vklyucheno'] = False
+        d3, _, _ = DR.resolve(MM, 'Стул АСТИ', prm, 'стул', passport={'w': 40.0}, shop_rules='all')
+        check(d3['w'] == 36.0, 'нет отказа паспорта (правило парсера выкл) — правило магазина ставит w=36: тест чувствителен к проверке locked')
+    finally:
+        DR._PARSER_RULES = None
     print('FAIL: %d' % fails if fails else 'все проверки зелёные')
     sys.exit(1 if fails else 0)
 

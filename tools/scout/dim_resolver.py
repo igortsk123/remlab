@@ -845,10 +845,13 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         counts['shape-sphere'] = counts.get('shape-sphere', 0) + 1
     sr = shop_rule_dims(mid, role, name, params, shop_rules)
     if sr:
-        for ax, (v, ev) in sr[0].items():
+        # fail-closed (Z326/Z388): ось, которую отверг паспорт (`locked`), правило магазина не возвращает — отказ окончателен для любого источника
+        put = {ax: (v, ev) for ax, (v, ev) in sr[0].items() if ax not in locked}
+        for ax, (v, ev) in put.items():
             dims[ax] = v
             evidence[ax] = ev
-        counts['shop-rule'] = counts.get('shop-rule', 0) + 1
+        if put:
+            counts['shop-rule'] = counts.get('shop-rule', 0) + 1
     summary = ' '.join(f'{k}:{v}' for k, v in sorted(counts.items())) or None
     return dims, evidence, summary
 
