@@ -42,6 +42,16 @@ def http_get(url: str, timeout: int = 120) -> bytes:
         return r.read()
 
 
+def http_head(url: str, timeout: int = 60):
+    """Размер файла на проде по HEAD (для --proba: тело не качаем); None — нет файла/сети."""
+    req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'remlab-stend-dosinhr'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+            return int(r.headers.get('Content-Length') or 0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def sids_from_index(url_or_file: str, get=http_get) -> list:
     raw = open(url_or_file, 'rb').read() if os.path.isfile(url_or_file) else get(url_or_file, 120)
     d = json.loads(raw.decode('utf-8'))
@@ -63,8 +73,8 @@ def sha(data: bytes) -> str:
 
 class Sync:
     def __init__(self, stend, gallery=GALLERY, rt_dir=RT_DIR, prod=PROD, get=http_get, proba=False, iz_prod=True,
-                 rt_polnye=False, max_mb=5.0, max_gb=3.0, tur=None, pause=1.0, log=print, sleep=time.sleep, polnaya=False):
-        self.stend, self.gallery, self.rt_dir, self.prod, self.get, self.polnaya = stend, gallery, rt_dir, prod, get, polnaya
+                 rt_polnye=False, max_mb=5.0, max_gb=3.0, tur=None, pause=1.0, log=print, sleep=time.sleep, polnaya=False, head=http_head):
+        self.stend, self.gallery, self.rt_dir, self.prod, self.get, self.polnaya, self.head = stend, gallery, rt_dir, prod, get, polnaya, head
         self.proba, self.iz_prod, self.rt_polnye = proba, iz_prod, rt_polnye
         self.max_b, self.max_gb, self.tur, self.pause, self.log, self.sleep = int(max_mb * 1024 * 1024), max_gb, set(tur or ()), pause, log, sleep
         self.last_get = 0.0
@@ -84,6 +94,13 @@ class Sync:
         self.last_get = time.time()
         return self.get(url, 120)
 
+    def _prod_head(self, url):
+        wait = self.pause - (time.time() - self.last_get)
+        if wait > 0:
+            self.sleep(wait)
+        self.last_get = time.time()
+        return self.head(url, 60)
+
     def _source(self, local, url):
         """Байты источника: файл на pakardev, иначе (если можно) прод. None — нигде нет."""
         if os.path.isfile(local) and os.path.getsize(local) > MIN_GLB:
@@ -97,6 +114,13 @@ class Sync:
 
     def _valid(self, data):
         return len(data) > MIN_GLB and data[:4] == b'glTF' and len(data) <= self.max_b
+
+    def _net_nigde(self, sid, dest):
+        self.c['net_nigde'] += 1
+        tur = sid in self.tur
+        if tur:
+            self.c['net_nigde_tur'] += 1
+        self._line('НЕТ-НИГДЕ', dest, ('ТУР ' if tur else '') + 'нет ни на pakardev, ни на проде')
 
     def one(self, sid, dest, local, url, plan):
         """Один файл. plan — список (dest, байты) для режима --proba и потолка; запись — только если не proba."""
@@ -120,15 +144,15 @@ class Sync:
                 head = f.read(4)
             ok_glb = head == b'glTF' and n <= self.max_b
             loader, frm = (lambda p=local: open(p, 'rb').read()), local
+        elif self.proba and self.iz_prod:                      # проба: на проде только HEAD (размер), тело не качаем
+            n = self._prod_head(url)
+            if n is None:
+                return self._net_nigde(sid, dest)
+            ok_glb, loader, frm = MIN_GLB < n <= self.max_b, (lambda: b''), url
         else:
             data, frm = self._source(local, url)
             if data is None:
-                self.c['net_nigde'] += 1
-                tur = sid in self.tur
-                if tur:
-                    self.c['net_nigde_tur'] += 1
-                self._line('НЕТ-НИГДЕ', dest, ('ТУР ' if tur else '') + 'нет ни на pakardev, ни на проде')
-                return
+                return self._net_nigde(sid, dest)
             n, ok_glb, loader = len(data), self._valid(data), (lambda d=data: d)
         if not ok_glb:
             self.c['otkaz'] += 1

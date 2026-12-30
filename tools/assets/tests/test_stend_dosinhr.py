@@ -50,10 +50,18 @@ def fake_get(url, timeout=120):
     raise OSError('404')
 
 
+def fake_head(url, timeout=60):
+    HEADS.append(url)
+    return len(PROD_FILES[url]) if url in PROD_FILES else None
+
+
+HEADS = []
+
+
 def sync(**kw):
     logs.clear()
     kw.setdefault('pause', 0)
-    s = S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', get=fake_get, log=logs.append, sleep=lambda x: None, **kw)
+    s = S.Sync(stend, gallery=gal, rt_dir=rt, prod='http://prod', get=fake_get, head=fake_head, log=logs.append, sleep=lambda x: None, **kw)
     return s
 
 
@@ -80,6 +88,7 @@ files_after_proba = sorted(os.path.relpath(os.path.join(d, f), stend) for d, _, 
 ok('proba: на стенд ничего не записано', not os.path.exists(os.path.join(stend, 'mesh-pilot10', '11_1')) and not os.path.exists(os.path.join(stend, 'rt')), str(files_after_proba))
 ok('proba: в журнале БУДЕТ-ДОБАВЛЕНО для 11_1 (model и lite) и 11_4', sum('БУДЕТ-ДОБАВЛЕНО' in x for x in logs) >= 4, '\n'.join(logs))
 ok('proba: нужный туру 11_5 нет нигде → код 4', rc == 4, str(rc))
+ok('proba: с прода только HEAD, тело не качали (GET 0)', not [u for u in PROD_FILES.get('_calls', []) if u.startswith('http://prod')] and HEADS, str(PROD_FILES.get('_calls')))
 
 # боевой запуск
 s = sync(tur=['11_5'])
