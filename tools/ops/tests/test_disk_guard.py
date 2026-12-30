@@ -163,10 +163,13 @@ def test_obhod_line_threshold_comes_from_rules(env, monkeypatch):
     assert dg.obhod_line(free_fn=lambda p: 25.0)[0] and not dg.obhod_line(free_fn=lambda p: 31.0)[0]
 
 
-def test_obhod_cli_prints_one_line_and_sends_nothing(env, monkeypatch):
+def test_obhod_cli_prints_disk_and_volumes_and_sends_nothing(env, monkeypatch):
     monkeypatch.setenv('DISK_GUARD_ALERT', '/bin/false')           # попытка слать в Telegram дала бы rc 1 в журнале — не должно быть вызова
+    monkeypatch.setenv('DISK_GUARD_DOCKER', str(env / 'net-dockera'))   # настоящий docker тест не зовёт
     r = subprocess.run([sys.executable, str(OPS / 'disk_guard.py'), '--obhod'], capture_output=True, text=True, env=os.environ.copy())
-    assert r.returncode in (0, 1) and len(r.stdout.strip().splitlines()) == 1 and 'диск /try' in r.stdout
+    lines = r.stdout.strip().splitlines()
+    assert r.returncode in (0, 1) and len(lines) == 2 and lines[0].startswith(('диск /try', '❗ диск /try'))
+    assert lines[1] == 'тома docker: docker на этой машине нет'
     assert not (env / 'disk-guard.log').exists() and not (env / 'state').exists()
 
 
@@ -175,3 +178,37 @@ def test_obhod_threshold_in_repo_rules_and_memo():
     assert r['obhod_alarm_free_gb'] > r['start_min_free_gb']
     memo = (ROOT / '.memory_bank' / 'guides' / 'pamyatka-obhoda.md').read_text(encoding='utf-8')
     assert 'disk_guard.py --obhod' in memo, 'строка диска должна стоять в памятке обхода'
+
+
+# ——— Z420 (30.12): висячие безымянные тома docker — вторая строка обхода
+
+ANON = ['%064x' % i for i in range(1, 61)]
+
+
+def test_volumes_line_quiet_counts_only_anonymous(env):
+    alarm, line = dg.volumes_line(ls_fn=lambda: (0, '\n'.join(ANON[:7] + ['remlab_pgdata', 'buildx_buildkit_x'])))
+    assert not alarm and line == 'тома docker: висячих безымянных 7 (тревога > 50)'
+
+
+def test_volumes_line_alarm_above_limit_and_boundary(env):
+    assert not dg.volumes_line(ls_fn=lambda: (0, '\n'.join(ANON[:50])))[0]
+    alarm, line = dg.volumes_line(ls_fn=lambda: (0, '\n'.join(ANON[:51])))
+    assert alarm and line.startswith('❗ тома docker') and '51 > 50' in line and 'по слову владельца' in line
+
+
+def test_volumes_line_threshold_from_rules_and_errors(env, monkeypatch):
+    (env / 'rules3.json').write_text(json.dumps({'obhod_anon_volumes_max': 5}))
+    monkeypatch.setenv('DISK_GUARD_RULES', str(env / 'rules3.json'))
+    assert dg.volumes_line(ls_fn=lambda: (0, '\n'.join(ANON[:6])))[0]
+    assert dg.volumes_line(ls_fn=lambda: (1, ''))[0]
+
+    def nety():
+        raise FileNotFoundError('docker')
+    assert dg.volumes_line(ls_fn=nety) == (False, 'тома docker: docker на этой машине нет')
+
+
+def test_volumes_rule_in_repo_and_same_pattern_as_disk_clean():
+    r = json.loads((ROOT / 'tools' / 'scout' / 'rules' / 'dev-disk.json').read_text(encoding='utf-8'))
+    assert r['obhod_anon_volumes_max'] == 50
+    import disk_clean
+    assert dg.ANON_VOLUME.pattern == disk_clean.ANON_VOLUME.pattern

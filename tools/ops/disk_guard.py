@@ -14,12 +14,15 @@ device»), часть результатов потеряна, а заплаче
 
   python3 tools/ops/disk_guard.py [--label МЕТКА] [--quiet]    # rc 0 — места хватает, 3 — отказ (с ❗)
   python3 tools/ops/disk_guard.py --status                       # свободно, порог, rc 0
-  python3 tools/ops/disk_guard.py --obhod                        # СТРОКА ДЛЯ ОБХОДА (Z87): «диск /try: свободно N ГБ» или ❗ при N < obhod_alarm_free_gb (20), rc 0/1; без Telegram и журнала
-Переопределения для проверки: DISK_GUARD_RULES (файл правил), DISK_GUARD_STATE (папка состояния), DISK_GUARD_LOG (файл журнала), DISK_GUARD_ALERT (скрипт оповещения)."""
+  python3 tools/ops/disk_guard.py --obhod                        # СТРОКИ ДЛЯ ОБХОДА: (Z87) «диск /try: свободно N ГБ» или ❗ при N < obhod_alarm_free_gb (20);
+                                                                 # (Z420) «тома docker: висячих безымянных K» или ❗ при K > obhod_anon_volumes_max (50); rc 0/1; без Telegram и журнала
+Переопределения для проверки: DISK_GUARD_RULES (файл правил), DISK_GUARD_STATE (папка состояния), DISK_GUARD_LOG (файл журнала), DISK_GUARD_ALERT (скрипт оповещения),
+DISK_GUARD_DOCKER (программа docker для строки томов)."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -137,6 +140,41 @@ def obhod_line(free_fn=None) -> tuple[bool, str]:
     return False, f'диск /try: свободно {free:.1f} ГБ на {path} (тревога < {alarm:g}, отказ < {stop:g})'
 
 
+ANON_VOLUME = re.compile(r'^[0-9a-f]{64}$')   # безымянный том docker (64 hex) — то же правило, что disk_clean.ANON_VOLUME (сверяет тест)
+
+
+def _rule(key: str, default: float) -> float:
+    try:
+        return float(json.load(open(os.environ.get('DISK_GUARD_RULES') or RULES_PATH, encoding='utf-8')).get(key, default))
+    except (OSError, ValueError, TypeError):
+        return default
+
+
+def volumes_line(ls_fn=None) -> tuple[bool, str]:
+    """Строка в обход (Z420, 30.12): висячие безымянные тома docker. Базы CI без `--tmpfs` оставляли по тому на прогон — 881 шт ≈ 53 ГБ за
+    6 дней (удалены по слову владельца TG 1014 «не надо чтоб так было больше»). Больше `obhod_anon_volumes_max` (50) → ❗: копятся снова.
+    Только счёт: ничего не удаляет и никуда не шлёт. Нет docker на машине — тихая строка без ❗."""
+    lim = int(_rule('obhod_anon_volumes_max', 50))
+
+    def _ls():
+        r = subprocess.run([os.environ.get('DISK_GUARD_DOCKER') or 'docker', 'volume', 'ls', '-q', '-f', 'dangling=true'],
+                           capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout
+    try:
+        rc, out = (ls_fn or _ls)()
+    except FileNotFoundError:
+        return False, 'тома docker: docker на этой машине нет'
+    except (OSError, subprocess.SubprocessError) as e:
+        return True, f'❗ тома docker: список не прочитан ({e})'
+    if rc != 0:
+        return True, f'❗ тома docker: docker volume ls вернул код {rc}'
+    n = sum(1 for x in out.split() if ANON_VOLUME.match(x))
+    if n > lim:
+        return True, (f'❗ тома docker ({os.uname().nodename}): висячих безымянных {n} > {lim} — копятся снова (база CI без --tmpfs? сторож '
+                      f'test_ci_postgres_tmpfs.py). Список: docker volume ls -qf dangling=true; удалять — только по слову владельца')
+    return False, f'тома docker: висячих безымянных {n} (тревога > {lim})'
+
+
 def require(label: str = '') -> None:
     ok, msg = check(label)
     if not ok:
@@ -151,7 +189,9 @@ def main(argv: list) -> int:
     if '--obhod' in argv:
         alarm, line = obhod_line()
         print(line)
-        return 1 if alarm else 0
+        valarm, vline = volumes_line()
+        print(vline)
+        return 1 if (alarm or valarm) else 0
     label = ''
     if '--label' in argv and argv.index('--label') + 1 < len(argv):
         label = argv[argv.index('--label') + 1]

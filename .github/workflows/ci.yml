@@ -44,6 +44,8 @@ jobs:
       contents: read
       actions: write
     # Postgres+pgvector сервис — готов для integration-тестов Stage 1 (пока не используется).
+    # База — в памяти (--tmpfs на каталог данных, Z420): образ объявляет VOLUME, без tmpfs каждый прогон оставлял безымянный том
+    # (pakardev 30.12: 881 том ≈ 53 ГБ за 6 дней). Сторож — tools/ops/tests/test_ci_postgres_tmpfs.py.
     services:
       postgres:
         image: mirror.gcr.io/pgvector/pgvector:pg17   # зеркало: Docker Hub отказывает раннерам GitHub (toomanyrequests, 16.12)
@@ -55,6 +57,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U remlab" --health-interval 10s
           --health-timeout 5s --health-retries 5
+          --tmpfs /var/lib/postgresql/data
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -204,6 +207,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U remlab" --health-interval 10s
           --health-timeout 5s --health-retries 5
+          --tmpfs /var/lib/postgresql/data
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -380,6 +384,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U remlab" --health-interval 10s
           --health-timeout 5s --health-retries 5
+          --tmpfs /var/lib/postgresql/data
     env:
       PGPASSWORD: test
       PSQL_CMD: psql -h localhost -U remlab -d remlab -q -v ON_ERROR_STOP=1

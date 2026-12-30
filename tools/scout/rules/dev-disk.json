@@ -10,6 +10,8 @@
  "start_guard_path": "/",
  "alert_every_min": 30,
  "obhod_alarm_free_gb": 20,
+ "obhod_anon_volumes_max": 50,
+ "_obhod_volumes_why": "Z420 (30.12, владелец TG 1014 «не надо чтоб так было больше»): базы postgres в CI без --tmpfs оставляли безымянный том на каждый прогон — 881 том ≈ 53 ГБ за 6 дней. disk_guard.py --obhod второй строкой считает висячие безымянные тома docker; больше этого числа → ❗ (только счёт, без удаления). Сторож причины — tools/ops/tests/test_ci_postgres_tmpfs.py",
  "_obhod_why": "Z87 (директор 28.12): /try падает на первом шаге при свободном < start_min_free_gb (26.12 — 5 заданий из 5, DiskLow на 9,9 ГБ). Строка в обходе: свободно < этого числа → ❗ заранее, с запасом 5 ГБ до отказа. disk_guard.py --obhod",
  "archive": {
   "src": "~/remlab-logs",
