@@ -991,6 +991,96 @@ def tekst_vydachi(s, z):
               f'sdat {z["z"]} --kto {kto} "что сделано"; шаг — shag; жду приёмки — не стой, возьми следующую (vzyat --kto {kto} --napr {z["napr"]}); строка в ХОД «ВЗЯЛ {kto} …».')
 
 
+VYDACHA_ISTORIYA_CHAS = 24        # Z421: собственная работа окна в очереди за сутки — признак направления
+VYDACHA_SPOR_MIN = 30             # Z421: «спор направления» в ХОД про одно окно — не чаще раза в 30 мин
+
+
+def istoriya_napr(c, kto, teper, Q, chasov=VYDACHA_ISTORIYA_CHAS):
+    """Z421: направление последней задачи очереди, которую это окно брало или сдавало за chasov ч (не освобождённой потом). Нет записей или очередь недоступна — None."""
+    try:
+        r = c.execute("SELECT e.napr FROM sobytiya e WHERE e.kto=? AND e.dejstvie IN ('vzyata','sdana') AND e.napr IS NOT NULL AND e.t>? "
+                      "AND NOT EXISTS (SELECT 1 FROM sobytiya o WHERE o.z=e.z AND o.dejstvie='osvobozhdena' AND o.id>e.id) ORDER BY e.t DESC, e.id DESC LIMIT 1",
+                      (Q.kto_norm(kto), int(teper) - int(chasov * 3600))).fetchone()
+    except Exception:      # noqa: BLE001
+        return None
+    return str(r[0]) if r and r[0] is not None else None
+
+
+def vydacha_v_hod(hod_tekst, kto):
+    """Z421: направление ПОСЛЕДНЕЙ строки ХОД «ВЫДАЧА <окно>: Z… (из очереди направления N …)» про это окно (имя целым словом). Нет — None."""
+    rx = re.compile(r'ВЫДАЧА\s+' + re.escape(kto) + r'(?![\w-])[^\n]*?(?:направления\s+|№)([1-7])')
+    last = None
+    for ln in (hod_tekst or '').splitlines():
+        m = rx.search(ln)
+        if m:
+            last = m.group(1)
+    return last
+
+
+def svoya_stroka_hod(hod_tekst, kto, ved):
+    """Z421: направление из ПОСЛЕДНЕЙ собственной строки окна в ХОД «[ЧЧ:ММ] <окно> → c1 №4, c5, директору …»: явная пара «<ведущий> №K», где окно ведущего номера K — это его же ведущий.
+    Если в строке пары называют разные направления или пар нет — None."""
+    rx = re.compile(r'^\[\d\d:\d\d\]\s+' + re.escape(kto) + r'(?:\s+№\s*[1-7])?\s*→\s*(.*)$')
+    last = None
+    for ln in (hod_tekst or '').splitlines():
+        m = rx.match(ln.strip())
+        if m:
+            last = m.group(1)
+    if last is None:
+        return None
+    nums = set()
+    for imya, n in re.findall(r'(?<![\w-])([a-z]+\d+)\s*№\s*([1-7])\b', last):
+        if n in ved and korotkoe(ved[n][1]) == imya:
+            nums.add(n)
+    return nums.pop() if len(nums) == 1 else None
+
+
+def napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q):
+    """Z421 (владелец ❓542, TG 1025): направление окна для ВЫДАЧИ задачи из очереди. Шапка в панели («[рабочий … №K от aM]», помощник aNwK) решает сразу; иначе:
+    СВОИ признаки — история очереди окна за сутки (vzyata/sdana, не освобождённая) и его последняя «ВЫДАЧА» в ХОД; решают, если не спорят друг с другом (по ним окно реально работало);
+    слабые — ХОД (hod), запомненное (kesh), реестр Z (sl): без своих признаков решают, если ≥2 согласны или запомнено из шапки; один слабый — не выдаём; спор — не выдаём.
+    → (N | None, источник, пояснение): N=None и источник 'spor' — спор (в ХОД ведущим), 'slabyj' — один слабый признак, 'net' — признаков нет."""
+    v = {str(k): x for k, x in ved.items()}
+    adr, src = adresat_src(s, ved, hod)
+    if adr and src == 'sil':
+        return str(adr[0]), 'sil', ''
+    svoi = {}
+    n = istoriya_napr(c, kto, teper, Q)
+    if n:
+        svoi['очередь'] = n
+    n = vydacha_v_hod(hod_tekst, kto)
+    if n:
+        svoi['ХОД-выдача'] = n
+    n = svoya_stroka_hod(hod_tekst, kto, v)
+    if n:
+        svoi['ХОД-своя строка'] = n
+    kn = str(s.get('kesh') or '')
+    if kn in v and s.get('kesh_src') == 'sil':
+        svoi['шапка-память'] = kn
+    if svoi:
+        raznye = sorted(set(svoi.values()))
+        if len(raznye) > 1:
+            return None, 'spor', 'свои признаки спорят: ' + ', '.join(f'{k} №{x}' for k, x in svoi.items())
+        return raznye[0], 'история', ', '.join(f'{k} №{x}' for k, x in svoi.items())
+    sl = {}
+    hn = str((hod or {}).get(kto) or '')
+    if hn in v:
+        sl['ХОД'] = hn
+    if kn in v:
+        sl['память'] = kn
+    rn = str(s.get('napravlenie') or '')
+    if rn in v:
+        sl['реестр'] = rn
+    if not sl:
+        return None, 'net', ''
+    raznye = sorted(set(sl.values()))
+    if len(raznye) > 1:
+        return None, 'spor', 'слабые признаки спорят: ' + ', '.join(f'{k} №{x}' for k, x in sl.items())
+    if len(sl) >= 2:
+        return raznye[0], 'слабые согласны', ', '.join(f'{k} №{x}' for k, x in sl.items())
+    return raznye[0], 'slabyj', ', '.join(f'{k} №{x}' for k, x in sl.items())
+
+
 def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None):
     """Z180-n36 фаза 2б: простаивающему ≥10 мин окну без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин — верхняя готовая задача очереди ЕГО направления (vzyat от имени окна → строка в окно;
     не дошло — задача сразу обратно в готовые). Не включено (нет файла vydacha-napr.txt для направления) или suho — только «выдал бы». Окна ведущих, чужие машины propusk,
@@ -1007,14 +1097,21 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
         k = f'vyd {s["mashina"]} {s["okno"]}'
         if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper) or zhdu_do(hod_tekst, kto, teper):
             continue
-        adr, src = adresat_src(s, ved, hod)
-        if not adr:
+        napr, src, pochemu = napravlenie_vydachi(s, ved, hod, hod_tekst, kto, c, teper, Q)
+        if napr is None and src == 'net':
             continue
-        napr = str(adr[0])
-        row = dict(okno=f'{s["mashina"]} {s["okno"]}', napr=napr, z=None, itog='', hod=None, pusta=False)
+        row = dict(okno=f'{s["mashina"]} {s["okno"]}', napr=napr or '?', z=None, itog='', hod=None, pusta=False)
         rows.append(row)
-        if src not in VYDACHA_SRC:      # r14 п.1: по слабому признаку (память/ХОД/реестр) a11 вышел бы №4 — чужая очередь; только шапка в панели
-            row['itog'] = f'не выдаю: направление окна определено слабым признаком ({src}), нужна шапка «[рабочий … №K от aM]»'
+        if napr is None and src == 'spor':      # Z421: спор — не выдаём; одна строка в ХОД ведущим (не чаще раза в 30 мин на окно)
+            row['itog'] = f'не выдаю: направление окна спорное ({pochemu}); нужна шапка «[рабочий … №K от aM]»'
+            ks = f'vsp {s["mashina"]} {s["okno"]}'
+            if not suho and teper - float(sost.get(ks, 0) or 0) >= VYDACHA_SPOR_MIN * 60:
+                sost[ks] = teper
+                row['hod'] = f'ВЫДАЧА НЕ ДАНА {kto}: направление окна спорное ({pochemu}); ведущим: поставьте окну в первой строке шапку «[рабочий {kto} … №K от aM]» — тогда выдача кодом пойдёт'
+            continue
+        if src == 'slabyj':      # один слабый признак (ХОД/память/реестр) — чужая очередь хуже простоя (r14 п.1)
+            row['napr'] = napr
+            row['itog'] = f'не выдаю: направление окна определено слабым признаком ({pochemu}), нужна шапка «[рабочий … №K от aM]»'
             continue
         vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
         if not vkl_n:
