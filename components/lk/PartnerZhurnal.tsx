@@ -12,10 +12,19 @@ import { RowCard, Table, TableCard } from "@/components/application/table/table"
 import { FilterGroup } from "@/components/lk/FilterGroup";
 import { num } from "@/lib/admin/partners-view";
 import { fmtDateTime } from "@/lib/admin/uploads-view";
+import { CELI44_H } from "@/components/base/celi44";
+import { cx } from "@/utils/cx";
 
 /** Ответ ручки — повтор контракта a14 (`lib/admin/zhurnal-partnera.ts`, ZhurnalOtvet); здесь только то, что рисуем. */
 export type ZhurnalVid = "vse" | "nastrojki" | "prosmotry";
-export type ZhurnalStroka = { id: string | number; kogda: string; kto: string | null; chto: string; vid: "prosmotry" | "nastrojki"; podrobno: string | null };
+export type ZhurnalStroka = { id: string | number; kogda: string; kto: string | null; chto: string; vid: "prosmotry" | "nastrojki"; podrobno: string | null; zadanie?: string | null };
+
+/** Карточка загрузки из строки «Просмотр» (номер задания целиком — `lib/admin/zhurnal-partnera.ts` `zadanie`). */
+export const kartochkaHref = (zadanie: string): string => `/admin/uploads/${encodeURIComponent(zadanie)}`;
+// Ссылка стоит отдельно (ячейка «Подробно», строка карточки на телефоне) → на телефоне цель ≥44 по общему правилу (celi44).
+const SSYLKA = cx("text-brand-secondary hover:underline max-sm:inline-flex max-sm:items-center", CELI44_H);
+const Podrobno = ({ s }: { s: ZhurnalStroka }) =>
+  s.zadanie && s.podrobno ? <a href={kartochkaHref(s.zadanie)} className={SSYLKA} aria-label={`Карточка загрузки ${s.podrobno}`}>{s.podrobno}</a> : <>{s.podrobno ?? "—"}</>;
 export type ZhurnalOtvet = { items: ZhurnalStroka[]; total: number; page: number; pages: number };
 
 export const ZHURNAL_ZACHEM = "Кто и что менял у этого партнёра — счета, пакет, коды, пределы — и кто открывал его загрузки: чтобы разобраться, откуда взялась цифра или кто выдал доступ.";
@@ -61,7 +70,7 @@ export function ZhurnalSpisok({ data, vid, onVid, onPage }: { data: ZhurnalOtvet
                       <Table.Cell className="whitespace-nowrap text-tertiary">{fmtDateTime(s.kogda)}</Table.Cell>
                       <Table.Cell className="whitespace-nowrap">{ktoOf(s)}</Table.Cell>
                       <Table.Cell>{s.chto}</Table.Cell>
-                      <Table.Cell className="text-secondary">{s.podrobno ?? "—"}</Table.Cell>
+                      <Table.Cell className="text-secondary"><Podrobno s={s} /></Table.Cell>
                     </Table.Row>
                   )}
                 </Table.Body>
@@ -72,7 +81,7 @@ export function ZhurnalSpisok({ data, vid, onVid, onPage }: { data: ZhurnalOtvet
           <div className="flex flex-col gap-3 md:hidden">
             {data.items.map((s) => (
               <RowCard key={String(s.id)} label={`${s.chto}, ${fmtDateTime(s.kogda)}`} className="gap-1">
-                <div className="text-sm font-semibold text-primary">{s.chto}{s.podrobno ? ` · ${s.podrobno}` : ""}</div>
+                <div className="text-sm font-semibold text-primary">{s.chto}{s.podrobno ? <> · <Podrobno s={s} /></> : null}</div>
                 <p className="text-xs text-tertiary">{fmtDateTime(s.kogda)} · {ktoOf(s)}</p>
               </RowCard>
             ))}

@@ -26,6 +26,9 @@ export type ZhurnalStroka = {
   vid: "prosmotry" | "nastrojki";
   /** Подробно, коротко: «5yTOqf», «1834 · 6», «0 → 20»; `null` — сказать нечего. */
   podrobno: string | null;
+  /** Номер задания ЦЕЛИКОМ у просмотра загрузки (`uploads.*`, кроме выгрузки) — для ссылки на её карточку `/admin/uploads/<номер>`;
+   *  `null` — строка не про одну загрузку. Пишет `logView` (lib/admin/card.ts, `detail.job`). */
+  zadanie: string | null;
 };
 export type ZhurnalOtvet = { partner_id: string; vid: ZhurnalVid; items: ZhurnalStroka[]; total: number; page: number; pages: number };
 
@@ -38,6 +41,12 @@ const CHTO: Record<string, string> = {
 
 const isView = (action: string): boolean => viewAction(action) !== null;
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
+
+/** Номер задания целиком для ссылки на карточку — только у просмотра одной загрузки (у выгрузки списка задания нет). */
+export function zadanieOf(action: string, d: Record<string, unknown>): string | null {
+  const va = viewAction(action);
+  return va && va !== "export" ? str(d.job) : null;
+}
 
 /** Короткая подробность из `detail` по действию; секретов и телефонов целиком в `detail` нет (правило журнала). */
 export function podrobnoOf(action: string, d: Record<string, unknown>): string | null {
@@ -102,11 +111,13 @@ export async function zhurnalPartnera(partnerId: string, vidIn: string | null, p
   const items = r.map((x): ZhurnalStroka => {
     const v = isView(x.action);
     const va = viewAction(x.action);
+    const d = detailOf(x.detail);
     return {
       id: Number(x.id), kogda: x.at, kto: x.actor, kod: x.action,
       chto: va ? (va === "export" ? "Выгрузка" : "Просмотр") : (CHTO[x.action] ?? x.action.replace(/^partner\./, "")),
       vid: v ? "prosmotry" : "nastrojki",
-      podrobno: podrobnoOf(x.action, detailOf(x.detail)),
+      podrobno: podrobnoOf(x.action, d),
+      zadanie: zadanieOf(x.action, d),
     };
   });
   return { partner_id: partnerId, vid, items, total: n, page, pages };
