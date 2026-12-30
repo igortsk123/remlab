@@ -951,6 +951,33 @@ def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
     return False
 
 
+ZHDU_SROK = re.compile(r'(?:до|срок)\s+(?:\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})|·\s*(\d{1,2}):(\d{2})\s*$', re.I)
+ZHDU_POTOLOK_MIN = 180      # ждём не дольше 3 ч от самой строки: забытая «ЖДУ … до 23:00» выдачу на сутки не глушит
+
+
+def zhdu_do(hod_tekst, imya, teper, potolok=ZHDU_POTOLOK_MIN):
+    """Z180-n33ф2: окно ждёт слот/кнопку/влив — выдавать не надо. Его ПОСЛЕДНЯЯ строка в ХОД «ЖДУ <что> · до ЧЧ:ММ» (окно — автор строки) ещё не истекла (не дольше potolok мин от строки).
+    Нет срока, срок в прошлом (дальше 12 ч вперёд — вчерашний), СДАЛ/СДАН/ГОТОВО/ЗАКРЫТ/ОТКАЗ/ОСВОБОДИЛ про ту же Z — не ждёт; полночь учтена. «ВЗЯЛ … срок» — не ожидание (его держит hod_pro_okно 15 мин)."""
+    seichas = minuta_londona(teper)
+    zhd = None      # (ждёт ли ещё, Z строки)
+    for ln in (hod_tekst or '').splitlines():
+        m = HOD_VREMYA.match(ln.strip())
+        if not m:
+            continue
+        tek = ln.strip()[m.end():]
+        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        if not (avtor and avtor.group(1).lower() == imya.lower()):
+            continue
+        t = int(m.group(1)) * 60 + int(m.group(2))
+        if re.search(r'\bЖДУ\b', tek, re.I):
+            sroki = [o for o in ((int(a or c) * 60 + int(b or d) - t) % 1440 for a, b, c, d in ZHDU_SROK.findall(tek)) if 0 < o <= 720]
+            z = re.search(r'\bЖДУ\b.*?\b(Z\d+[\w-]*)', tek, re.I)
+            zhd = (min(max(sroki), potolok) - (seichas - t) % 1440 > 0, z.group(1) if z else '') if sroki else None
+        elif zhd and re.search(r'СДАЛ|СДАН|ГОТОВО|ЗАКРЫТ|ОТКАЗ|ОСВОБОДИЛ', tek) and (not zhd[1] or zhd[1] in tek):
+            zhd = None
+    return bool(zhd and zhd[0])
+
+
 def tekst_vydachi(s, z):
     """Строка в окно: первая часть — как требует бриф рабочему («[рабочий W машина] Z… · …»), потом указатель задачи и как сдать. Одна строка (Enter один раз)."""
     kto = korotkoe(s['okno'])
@@ -975,7 +1002,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             continue
         kto = korotkoe(s['okno'])
         k = f'vyd {s["mashina"]} {s["okno"]}'
-        if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper):
+        if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper) or zhdu_do(hod_tekst, kto, teper):
             continue
         adr, src = adresat_src(s, ved, hod)
         if not adr:
