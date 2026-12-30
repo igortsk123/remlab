@@ -910,6 +910,8 @@ def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pusty
                 vydachi.append((int(m.group(1)) * 60 + int(m.group(2)), ln))
     bez = []
     for s in kand:
+        if zhdu_do(hod_tekst, korotkoe(s['okno']), teper):      # окно честно написало «ЖДУ … до ЧЧ:ММ» — не стоит «без выдачи», а ждёт
+            continue
         rx = re.compile(r'(?<![\w-])' + re.escape(korotkoe(s['okno'])) + r'(?![\w-])')
         if not any((seichas - t) % 1440 <= s['minuty'] + 2 and rx.search(ln) for t, ln in vydachi):
             bez.append(s)

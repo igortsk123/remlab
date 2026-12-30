@@ -167,3 +167,26 @@ def test_vzyal_so_srokom_starshe_15_min_ne_derzhit_vydachu_kak_i_ranshe(tmp_path
     Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая')
     rows, calls, _ = vyd(tmp_path, 'a1', '[07:00] a1 ВЗЯЛ Z400 · срок 08:40\n', t(7, 30), c)      # 30 мин назад — старое поведение n36 не менялось
     assert len(rows) == 1 and rows[0]['itog'] == 'выдана' and len(calls) == 1
+
+
+# ---- bez_vydachi: окно, которое ждёт, в «стоят без ВЫДАЧИ» не попадает ----
+
+def bv(okna, hod_tekst, teper=None):
+    stroki = [dict(stroka(o, mins=m), mashina='algor') for o, m in okna]
+    return O.bez_vydachi(stroki, hod_tekst, VED7, {'a1': '3', 'a10': '3'}, teper or t(7, 30))
+
+
+def test_bez_vydachi_ne_pishet_okno_kotoroe_zhdyot_a_ostalnyh_pishet():
+    h = '[07:05] c2 → директору: готово\n[07:20] a1 №3: ЖДУ слот 3 · до 08:00\n'
+    k, tx = bv([('a1', 22), ('a10', 17)], h)
+    assert k == 'dir bez-vydachi' and '1 окон' in tx and 'a10 17 мин' in tx and 'a1 22' not in tx      # a1 ждёт, a10 — нет (a1 ≠ a10)
+    assert bv([('a1', 22)], h) is None      # ждёт единственное — строки директору нет
+
+
+def test_bez_vydachi_posle_sroka_zhdu_okno_snova_v_spiske():
+    h = '[07:05] c2 → директору: готово\n[07:20] a1 №3: ЖДУ слот 3 · до 08:00\n'
+    assert bv([('a1', 60)], h, t(7, 59)) is None
+    k, tx = bv([('a1', 60)], h, t(8, 1))
+    assert k == 'dir bez-vydachi' and 'a1 60 мин' in tx
+    k, tx = bv([('a1', 22)], '[07:05] c2 → директору: готово\n[07:20] a1 ЖДУ слот\n')      # без срока — не ждёт
+    assert 'a1 22 мин' in tx
