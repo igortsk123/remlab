@@ -26,7 +26,7 @@ END { m[root]=1
 '''
 
 # Для проверки «команда ещё идёт на той машине, куда смотрит ssh» (обычно pakardev): `ps -eo pid=,etimes=,args=`.
-SNIPPET_UDALENNYE = "ps -eo pid=,etimes=,args= 2>/dev/null | cut -c1-900"
+SNIPPET_UDALENNYE = "ps -eo pid=,ppid=,etimes=,pcpu=,stat=,args= 2>/dev/null | cut -c1-900"
 
 _STROKA = re.compile(r'^(\d+)\|(\d+)\|(\d+)\|([\d.]+)\|(\S+)\|(.*)$')
 _OBERTKA = re.compile(r'shell-snapshots|\beval\b')
@@ -55,12 +55,12 @@ def razbor_derevo(tekst):
 
 
 def razbor_udalennye(tekst):
-    """Вывод SNIPPET_UDALENNYE → [{pid, vozrast, args, comm}]."""
+    """Вывод SNIPPET_UDALENNYE → [{pid, ppid, vozrast, cpu, stat, args, comm}]; строки не того вида (в т.ч. прежний формат без ppid/stat) пропускаются."""
     out = []
     for ln in (tekst or '').splitlines():
-        m = re.match(r'^\s*(\d+)\s+(\d+)\s+(.*)$', ln.rstrip('\r'))
+        m = re.match(r'^\s*(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+([A-Za-z][A-Za-z+<>]*)\s+(.*)$', ln.rstrip('\r'))
         if m:
-            out.append(dict(pid=int(m.group(1)), vozrast=int(m.group(2)), args=m.group(3).strip(), comm=_comm(m.group(3))))
+            out.append(dict(pid=int(m.group(1)), ppid=int(m.group(2)), vozrast=int(m.group(3)), cpu=float(m.group(4)), stat=m.group(5), args=m.group(6).strip(), comm=_comm(m.group(6))))
     return out
 
 
@@ -120,6 +120,14 @@ def _pgrep_sam_sebya(tekst):
 _MONITOR = re.compile(r'\btail\b[^|;&]*\s-\w*[fF]\b')
 _KONEC_CAT = re.compile(r'(?:^|;\s*|&&\s*)cat\s*(?:>>?\s*\S+)?\s*$')      # без «| cat»: в конце конвейера cat читает чужой вывод
 _SKRIPT = re.compile(r'[\w./~-]+\.(?:sh|py|cjs|mjs|js)\b')
+_FILTRY = {'head', 'cut', 'tail', 'wc', 'sort', 'uniq', 'tee', 'cat', 'tr'}
+
+
+def _filtr(p):
+    """Фильтр конвейера (head -5, cut -c1-700 …): читает вывод соседа; tail -f/-F — не фильтр, а слежение."""
+    return p['comm'] in _FILTRY and not re.search(r'\s-\w*[fF]\b', p['args'])
+
+
 _ZHIVYE = {'sleep', 'find', 'pytest', 'py.test', 'node', 'npm', 'pnpm', 'npx', 'vitest', 'tsc', 'git', 'ugrep', 'grep', 'rg', 'awk', 'sed', 'make', 'docker', 'curl', 'wget', 'rsync', 'scp'}
 
 
@@ -137,7 +145,31 @@ def _nachalo_komandy(args):
     return m.group(1) if m else ''
 
 
-def _udalennaya_zhiva(args, ud):
+def _sostoyanie_udalennoj(q, ud, porog_s, kak):
+    """Процесс q найден на удалённой машине → ('zhiv'|'mertv', причина). «Завис в диске»: у q и всех его потомков нет CPU (< CPU_ZHIV), а все листья в состоянии D
+    дольше порога — такая команда сама не кончится (a9: grep -r по логам в D 4,7 ч). Любой процесс поддерева с CPU или лист не в D — жива."""
+    deti = {}
+    for p in ud:
+        deti.setdefault(p['ppid'], []).append(p)
+    pod, st = [], [q]
+    while st:
+        x = st.pop()
+        pod.append(x)
+        st.extend(deti.get(x['pid'], []))
+    pod = pod[:200]
+    listy = [p for p in pod if p['pid'] not in deti] or [q]
+    ok = '%s (pid %d, %d мин)' % (kak, q['pid'], q['vozrast'] // 60)
+    if any(p['cpu'] >= CPU_ZHIV for p in pod):
+        return 'zhiv', ok
+    zavis = [p for p in listy if p['stat'].startswith('D')]
+    ostalnye = [p for p in listy if p not in zavis]
+    # остальные листья — только конвейерные фильтры (head, cut …) рядом с зависшим: они ждут его вывода и сами ничего не делают
+    if zavis and all(_filtr(p) and any(z['ppid'] == p['ppid'] for z in zavis) for p in ostalnye) and min(p['vozrast'] for p in zavis) > porog_s:
+        return 'mertv', 'завис в диске (D, CPU<1 %%) %d мин: %s' % (min(p['vozrast'] for p in zavis) // 60, ' '.join(sorted(set(p['comm'] for p in zavis))))
+    return 'zhiv', ok
+
+
+def _udalennaya_zhiva(args, ud, porog_s=PORIG_MIN * 60):
     """('zhiv'|'mertv'|None, причина): жива ли команда ssh на удалённой машине по её ps (ud = razbor_udalennye)."""
     kom = _nachalo_komandy(args)
     if not kom.strip():
@@ -154,12 +186,12 @@ def _udalennaya_zhiva(args, ud):
         for q in svoi:
             toks = q['args'].split()
             if len(toks) >= 2 and os.path.basename(toks[1]) == nm:
-                return 'zhiv', 'скрипт %s идёт на удалённой машине (pid %d, %d мин)' % (nm, q['pid'], q['vozrast'] // 60)
+                return _sostoyanie_udalennoj(q, ud, porog_s, 'скрипт %s идёт на удалённой машине' % nm)
     for q in ud:
         if q['comm'] in ('ssh',):
             continue
         if pref and len(pref) >= 20 and pref in _norm(q['args']):
-            return 'zhiv', 'команда ещё идёт на удалённой машине (pid %d, %d мин)' % (q['pid'], q['vozrast'] // 60)
+            return _sostoyanie_udalennoj(q, ud, porog_s, 'команда ещё идёт на удалённой машине')
     return 'mertv', 'такой команды на удалённой машине нет — ssh завис'
 
 
@@ -185,7 +217,7 @@ def _list(lst, cep, porog_s, ud):
         if star and _KONEC_CAT.search(_nachalo_komandy(a).strip()):
             return 'mertv', 'ssh: последняя команда — cat без источника ввода (%d мин)' % (v // 60)
         if star and ud is not None and re.search(r'@' + re.escape(UDALENNYJ_HOST) + r'\b', a):     # ps — только той машины, чей он
-            r, pr = _udalennaya_zhiva(a, ud)
+            r, pr = _udalennaya_zhiva(a, ud, porog_s)
             if r:
                 return r, pr
         return 'neizvestno', 'ssh: удалённую сторону не проверяли' if ud is None else 'ssh: не удалось решить'

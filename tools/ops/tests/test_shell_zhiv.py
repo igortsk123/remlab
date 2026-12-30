@@ -45,17 +45,28 @@ def test_okna_sverki_bez_ps(w, ozhid):
     assert okno(w)[0] == ozhid, okno(w)
 
 
-@pytest.mark.parametrize('w', ['remlab-a9', 'remlab-a10', 'remlab-a12'])
-def test_ssh_к_удалённой_команде_без_ps_неизвестно_с_ps_живой(w):
-    """ssh на pakardev: без списка процессов pakardev не решаем (как сейчас — фон), со списком — команда там реально идёт."""
+@pytest.mark.parametrize('w', ['remlab-a9', 'remlab-a10', 'remlab-a12', 'remlab-c4'])
+def test_ssh_к_удалённой_команде_без_ps_неизвестно(w):
+    """ssh на pakardev: без списка процессов pakardev не решаем (как сейчас — фон)."""
     assert okno(w)[0] == 'neizvestno'
+
+
+@pytest.mark.parametrize('w', ['remlab-a10', 'remlab-a12', 'remlab-c4'])
+def test_ssh_к_удалённой_команде_с_ps_живой(w):
     v, pr = okno(w, UD)
     assert v == 'zhiv' and 'удалённой' in pr
 
 
+def test_a9_grep_завис_в_диске_мёртв():
+    """Настоящее дерево pakardev: bash -lc → grep -rln в D (0,4 % CPU) + head -5 рядом; 284 мин."""
+    v, pr = okno('remlab-a9', UD)
+    assert v == 'mertv' and 'завис в диске' in pr and 'grep' in pr
+
+
 def test_окно_без_шеллов_и_непонятное_не_мертвы():
     assert okno('remlab-a11')[0] == 'neizvestno' and 'нет' in okno('remlab-a11')[1]
-    assert okno('remlab-c7', UD)[0] == 'neizvestno'
+    assert okno('remlab-c7', UD)[0] == 'zhiv'      # c7 на момент снимка: sleep 60
+    assert verd(('mystery thing', STAR, 0.0), ud=UD)[0] == 'neizvestno'
 
 
 def test_причины_называют_что_нашли():
@@ -85,8 +96,88 @@ def test_razbor_comm_берёт_имя_без_пути():
 
 
 def test_razbor_udalennye():
-    u = S.razbor_udalennye('  123   456 bash -lc ls\n  7 8 sleep 1\nпросто текст\n')
-    assert [x['pid'] for x in u] == [123, 7] and u[0]['vozrast'] == 456 and u[1]['comm'] == 'sleep'
+    u = S.razbor_udalennye('  123 1  456  0.4 D   bash -lc ls\n  7 123 8 12.5 Ss sleep 1\nпросто текст\n  9 8 77 bash -lc прежний формат\n')
+    assert [x['pid'] for x in u] == [123, 7]
+    assert (u[0]['ppid'], u[0]['vozrast'], u[0]['cpu'], u[0]['stat']) == (1, 456, 0.4, 'D') and u[1]['comm'] == 'sleep' and u[1]['cpu'] == 12.5
+
+
+def test_snippet_udalennye_поля():
+    assert 'ppid=' in S.SNIPPET_UDALENNYE and 'stat=' in S.SNIPPET_UDALENNYE and 'pcpu=' in S.SNIPPET_UDALENNYE
+
+
+# ── удалённая команда: «завис в диске» (синтетические ps pakardev) ──
+SSHK = "ssh pakar@192.168.0.44 bash -lc grep\\ -rln\\ ZZZ-unikalnoe-slovo\\ /big/archive/*/\\ |\\ head\\ -5"
+
+
+def ud_ps(*rows):
+    """rows: (pid, ppid, etimes, pcpu, stat, args)"""
+    return S.razbor_udalennye('\n'.join('%d %d %d %s %s %s' % r for r in rows) + '\n')
+
+
+KORN = (500, 1, 9000, 0.0, 'Ss', 'bash -lc grep -rln ZZZ-unikalnoe-slovo /big/archive/*/ | head -5')
+
+
+def test_завис_D_без_cpu_мёртв():
+    ud = ud_ps(KORN, (501, 500, 9000, 0.4, 'D', 'grep -rln ZZZ-unikalnoe-slovo /big/archive/a/'), (502, 500, 9000, 0.0, 'S', 'head -5'))
+    v, pr = verd((SSHK, STAR, 0.0), ud=ud)
+    assert v == 'mertv' and pr.startswith('завис в диске (D, CPU<1 %) 150 мин')
+
+
+def test_D_но_моложе_порога_не_завис():
+    ud = ud_ps((500, 1, 600, 0.0, 'Ss', KORN[5]), (501, 500, 600, 0.4, 'D', 'grep -rln ZZZ-unikalnoe-slovo /big/archive/a/'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_D_с_cpu_живой():
+    ud = ud_ps(KORN, (501, 500, 9000, 1.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+    ud = ud_ps(KORN, (501, 500, 9000, 0.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'), (502, 500, 9000, 3.0, 'R', 'grep ZZZ'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_лист_в_S_не_завис():
+    ud = ud_ps(KORN, (501, 500, 9000, 0.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'), (502, 500, 9000, 0.0, 'S', 'ssh remlab@cpu1 sleep 99'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+    ud = ud_ps(KORN, (501, 500, 9000, 0.0, 'S', 'grep -rln ZZZ-unikalnoe-slovo /x/'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_tail_f_рядом_не_фильтр():
+    ud = ud_ps(KORN, (501, 500, 9000, 0.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'), (502, 500, 9000, 0.0, 'S', 'tail -F /x/log'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_фильтр_в_другом_конвейере_не_считается():
+    ud = ud_ps(KORN, (501, 500, 9000, 0.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'), (510, 500, 9000, 0.0, 'Ss', 'bash x'), (502, 510, 9000, 0.0, 'S', 'head -5'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_cpu_у_промежуточного_процесса_живой():
+    ud = ud_ps(KORN, (510, 500, 9000, 7.0, 'S', 'bash x'), (501, 510, 9000, 0.0, 'D', 'grep -rln ZZZ-unikalnoe-slovo /x/'))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+
+
+def test_скрипт_на_удалённой_в_D_без_cpu_мёртв_с_cpu_жив():
+    a = "ssh pakar@192.168.0.44 cd\\ /x\\ &&\\ nohup\\ bash\\ nochnoj_zapusk_v9.sh\\ &"
+    rows = [(600, 1, 9000, 0.0, 'D', 'bash nochnoj_zapusk_v9.sh')]
+    assert verd((a, STAR, 0.0), ud=ud_ps(*rows))[0] == 'mertv'
+    rows = [(600, 1, 9000, 2.0, 'D', 'bash nochnoj_zapusk_v9.sh')]
+    assert verd((a, STAR, 0.0), ud=ud_ps(*rows))[0] == 'zhiv'
+
+
+def test_порог_для_удалённой_берётся_из_параметра():
+    ud = ud_ps((500, 1, 600, 0.0, 'D', KORN[5]))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'zhiv'
+    assert verd((SSHK, STAR, 0.0), ud=ud, porog_min=5)[0] == 'mertv'
+
+
+def test_snippet_udalennye_не_режет_список():
+    assert 'head' not in S.SNIPPET_UDALENNYE and 'grep' not in S.SNIPPET_UDALENNYE
+
+
+def test_без_потомков_корень_в_D():
+    ud = ud_ps((500, 1, 9000, 0.0, 'D', KORN[5]))
+    assert verd((SSHK, STAR, 0.0), ud=ud)[0] == 'mertv'
 
 
 def test_процессы_вне_обёртки_шеллом_не_считаются():
