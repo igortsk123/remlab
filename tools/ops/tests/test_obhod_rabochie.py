@@ -1967,3 +1967,372 @@ def test_n36_vydacha_u_samogo_nachala_prostoya_schitaetsya():
     a1 = stroka('algor', 'work:remlab-a1', mins=22)      # встала в 07:08, выдача 07:10 (20 мин назад) и 07:07 (23 мин — с запасом 2 мин)
     assert _bv([a1], '[07:10] c2 → a1: ВЫДАЧА\n') is None and _bv([a1], '[07:07] c2 → a1: ВЫДАЧА\n') is None
     assert _bv([a1], '[07:03] c2 → a1: ВЫДАЧА\n') is not None
+
+
+# ---- Z180-n36 фаза 2б: выдача задачи стоящему окну кодом (владелец TG 932) ----
+
+import ochered_rabochih as Q  # noqa: E402
+
+
+def _q(tmp_path):
+    return Q.otkryt(str(tmp_path / 'q.sqlite'))
+
+
+def _vyd(tmp_path, stroki, hod_tekst, c=None, vkl=None, rc=0, suho=False, sost=None, propusk=(), teper=None, calls=None, silno=True):
+    c = c or _q(tmp_path)
+    if silno:      # направление окна — по шапке в панели (источник sil), как у настоящих рабочих
+        stroki = [dict(s, vedN=s.get('napravlenie')) for s in stroki]
+    sost = {} if sost is None else sost
+    calls = [] if calls is None else calls
+
+    def zapusk(m, k, v=''):
+        calls.append((m, k))
+        if isinstance(rc, BaseException):
+            raise rc
+        return rc
+
+    rows = O.vydacha_kruga(stroki, VED7, {}, hod_tekst, zapusk, sost, teper or _t_london(7, 30), propusk=propusk, suho=suho, vkl=vkl, Q=Q, c=c)
+    return rows, calls, sost, c
+
+
+HOD_TIHIJ = '[07:05] c2 → директору: готово\n'
+
+
+def test_n36b_vydacha_suho_vydal_by_i_nichego_ne_beryot(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая')
+    rows, calls, sost, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl=None)
+    assert len(rows) == 1 and rows[0]['itog'] == 'сухо: выдал бы Z500' and not rows[0]['pusta'] and not rows[0].get('hod')
+    assert calls == [] and sost == {} and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+    rows2, calls2, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'}, suho=True)      # включено, но обход «сухой»
+    assert rows2[0]['itog'].startswith('сухо:') and calls2 == [] and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+
+
+def test_n36b_vydacha_vklyuchena_beryot_verkhnyuyu_i_shlyot_okno_i_pishet_v_hod(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z501', 3, kto='c2', prioritet=5, tekst='вторая')
+    Q.dobavit(c, 'Z500', 3, kto='c2', prioritet=1, tekst='первая по плану', srok='12:00')
+    Q.dobavit(c, 'Z777', 2, kto='a2', prioritet=1, tekst='чужое направление')
+    rows, calls, sost, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'})
+    assert rows[0]['itog'] == 'выдана' and rows[0]['z'] == 'Z500' and rows[0]['hod'].startswith('ВЫДАЧА a1: Z500')
+    assert len(calls) == 1 and calls[0][0] == 'algor'
+    k = calls[0][1]
+    assert 'Z500' in k and 'первая по плану' in k and 'срок 12:00' in k and 'ochered-rabochih' in k and '[рабочий a1 algor]' in k and 'Z777' not in k
+    z = {r['z']: r for r in Q.spisok(c)}
+    assert z['Z500']['sost'] == 'vzyata' and z['Z500']['ispolnitel'] == 'a1' and z['Z501']['sost'] == 'gotova' and z['Z777']['sost'] == 'gotova'
+    assert sost['vyd algor work:remlab-a1'] == _t_london(7, 30)
+
+
+def test_n36b_vydacha_pustaya_ochered_pomechaet_napravlenie_i_ne_shlyot(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z777', 2, kto='a2', tekst='чужое')
+    for vkl in (None, {'3'}):
+        rows, calls, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl=vkl)
+        assert rows[0]['pusta'] and 'пуста' in rows[0]['itog'] and calls == []
+    assert Q.spisok(c, napr=2)[0]['sost'] == 'gotova'      # чужую не взяли
+
+
+def test_n36b_vydacha_nuzhen_vzyal_ili_vydacha_za_15_min_porog_10_ne_okna_vedushchikh_ne_propusk(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    a1 = stroka('algor', 'work:remlab-a1', mins=12)
+    assert _vyd(tmp_path, [a1], '[07:20] a1 №3: ВЗЯЛ Z9 · 09:00\n', c=c, vkl={'3'})[0] == []             # 10 мин назад — взял сам
+    assert _vyd(tmp_path, [a1], '[07:25] c2 → a1 ВЫДАЧА Z9\n', c=c, vkl={'3'})[0] == []
+    assert len(_vyd(tmp_path, [a1], '[07:10] a1 №3: ВЗЯЛ Z9 · 09:00\n', c=c, vkl=None)[0]) == 1          # 20 мин назад — уже старое
+    assert len(_vyd(tmp_path, [a1], '[07:20] a10 №3: ВЗЯЛ Z9 · 09:00\n[07:25] a11: ВЫДАЧА Z9\n', c=c, vkl=None)[0]) == 1      # про другие окна — не в счёт (a1 ≠ a10/a11)
+    assert _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=9)], HOD_TIHIJ, c=c, vkl=None)[0] == []      # меньше 10 мин
+    assert len(_vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=10)], HOD_TIHIJ, c=c, vkl=None)[0]) == 1      # ровно 10 — уже можно
+    assert _vyd(tmp_path, [stroka('algor', 'work:remlab-a2', mins=30, n=None, z='')], HOD_TIHIJ, c=c, vkl={'all'})[0] == []      # окно ведущего (a2 — №2)
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'all'}, propusk={'algor'})[0] == []       # машина в pinok-propusk
+    assert _vyd(tmp_path, [a1], '', c=c, vkl={'all'})[0] == []                                  # ХОД не прочитан — не знаем, молчим
+    assert _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=30, n=None, z='')], HOD_TIHIJ, c=c, vkl={'all'})[0] == []       # направление не определено
+    assert Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+
+
+def test_n36b_vydacha_tolko_vkljuchyonnye_napravleniya_i_all(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    a1 = stroka('algor', 'work:remlab-a1', mins=12)
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'2', '7'})[2] == {} and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'      # №3 не включено → сухо
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl=set())[2] == {}                                                         # пустой файл — выключено
+    rows, calls, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'all'})
+    assert rows[0]['itog'] == 'выдана' and len(calls) == 1
+
+
+def test_n36b_vydacha_ne_doshla_zadacha_snova_gotova_povtor_cherez_5_min(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    a1 = stroka('algor', 'work:remlab-a1', mins=12)
+    rows, calls, sost, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, rc=5)
+    assert 'не дошла' in rows[0]['itog'] and not rows[0].get('hod') and Q.spisok(c, napr=3)[0]['sost'] == 'gotova' and Q.spisok(c, napr=3)[0]['ispolnitel'] is None
+    assert O.VYDACHA_OKNU_MIN == 15 and sost['vyd algor work:remlab-a1'] == _t_london(7, 30) - 10 * 60
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 34))[0] == []                       # 4 мин — рано
+    rows2, _, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 36))                       # 6 мин — можно
+    assert rows2[0]['itog'] == 'выдана' and Q.spisok(c, napr=3)[0]['sost'] == 'vzyata'
+
+
+def test_n36b_vydacha_odnomu_oknu_ne_chashche_15_min_i_nelzya_dve_vzyatykh(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    Q.dobavit(c, 'Z501', 3, kto='c2')
+    a1 = stroka('algor', 'work:remlab-a1', mins=12)
+    r1, _, sost, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'})
+    assert r1[0]['itog'] == 'выдана'
+    assert _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 40))[0] == []           # 10 мин — рано
+    r3, calls3, _, _ = _vyd(tmp_path, [a1], HOD_TIHIJ, c=c, vkl={'3'}, sost=sost, teper=_t_london(7, 46))        # 16 мин, но Z500 не сдана
+    assert r3[0]['itog'].startswith('не выдана') and 'Z500' in r3[0]['itog'] and calls3 == [] and Q.spisok(c, napr=3)[1]['sost'] == 'gotova'
+
+
+def test_n36b_vozvrashchennaya_zadacha_vydaetsya_s_prichinoj(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2', tekst='делай')
+    Q.vzyat(c, 'a9', napr=3)
+    Q.sdat(c, 'Z500', 'a9', 'сделал')
+    Q.vernut(c, 'Z500', 'c2', 'нет теста на границу')
+    rows, calls, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'})
+    assert rows[0]['itog'] == 'выдана' and 'возвращена: нет теста на границу' in calls[0][1]
+
+
+def test_n36b_bez_vydachi_pomechaet_pustuyu_ochered(tmp_path):
+    a1 = stroka('algor', 'work:remlab-a1', mins=22)
+    k, tx = O.bez_vydachi([a1], HOD_TIHIJ, VED7, {}, _t_london(7, 30), pustye={'3'})
+    assert '№3 (очередь пуста): a1 22 мин' in tx
+    k, tx = O.bez_vydachi([a1], HOD_TIHIJ, VED7, {}, _t_london(7, 30), pustye={'2'})
+    assert '№3: a1 22 мин' in tx and 'очередь пуста' not in tx
+    k, tx = O.bez_vydachi([a1], HOD_TIHIJ, VED7, {}, _t_london(7, 30))
+    assert 'очередь пуста' not in tx
+
+
+def test_n36b_vydacha_vkl_chitaet_fajl_nomerov_i_all(tmp_path):
+    f = tmp_path / 'v.txt'
+    assert O.vydacha_vkl(str(f)) is None
+    f.write_text('# включено 3 и 7\n3 7\n', encoding='utf-8')
+    assert O.vydacha_vkl(str(f)) == {'3', '7'}
+    f.write_text('all\n', encoding='utf-8')
+    assert O.vydacha_vkl(str(f)) == {'all'}
+    f.write_text('', encoding='utf-8')
+    assert O.vydacha_vkl(str(f)) == set()
+
+
+def test_n36b_hod_pro_okno_granitsy_imen_i_vremya_cherez_polnoch():
+    t = _t_london(0, 5)
+    assert O.hod_pro_okno('[23:55] a1: ВЗЯЛ Z1\n', 'a1', t)            # 10 мин назад через полночь
+    assert not O.hod_pro_okno('[23:40] a1: ВЗЯЛ Z1\n', 'a1', t)        # 25 мин
+    assert not O.hod_pro_okno('[00:03] a10: ВЗЯЛ Z1\n[00:04] a1: готово\n', 'a1', t)      # другое окно / нет слова ВЗЯЛ
+    assert O.hod_pro_okno('Wed 30.12 00:02 a1 №3: ВЫДАЧА Z1\n', 'a1', t)
+
+
+def test_n36b_main_vydacha_suho_bez_fajla_i_vklyuchena_s_failom(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая по плану')
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] c2 → директору: готово\n')
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от c2] Z286')]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert 'выдача: algor work:remlab-a8 (№3) — сухо: выдал бы Z500' in out
+    assert not [k for m, k in calls if 'Z500' in k] and Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+    d = tmp_path / 'dom' / '.local' / 'state' / 'remlab'
+    d.mkdir(parents=True)
+    (d / 'vydacha-napr.txt').write_text('3\n', encoding='utf-8')
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    assert 'выдача: algor work:remlab-a8 (№3) — выдана' in out2
+    assert len([k for m, k in calls2 if m == 'algor' and 'Z500' in k]) == 1
+    assert len([k for m, k in calls2 if m == 'pakardev' and 'ВЫДАЧА a8: Z500' in k]) == 1
+    assert Q.spisok(c, napr=3)[0]['sost'] == 'vzyata'
+
+
+def test_n36b_main_sboj_ocheredi_ne_roni_obhod(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'net-papki' / 'x' / 'q.sqlite') + '/')      # путь-«каталог»: sqlite не откроет
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] x\n')
+    monkeypatch.setattr(Q, 'otkryt', lambda put=None: (_ for _ in ()).throw(RuntimeError('база сломана')))
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от a5] Z286')])
+    assert 'выдача: ОШИБКА RuntimeError: база сломана' in out
+
+
+# ---- Z180-n36 3: сторож общего git config (директор 30.12 07:28) ----
+
+def _gc(out, rc=0):
+    return O.git_config_strazh(lambda m, k, v: (rc, out))
+
+
+def test_n36c_git_config_norma_core_bare_false_molchit():
+    assert _gc('') is None and _gc('core.bare false\n') is None and _gc('core.bare False\n') is None
+    assert _gc('core.worktree /x\n', rc=255) is None      # не ответил — не знаем
+
+
+def test_n36c_git_config_opasnye_klyuchi_dayut_stroku():
+    for ln in ('core.worktree /home/pakar/remlab-logs/T-1/t', 'core.hookspath /tmp/h', 'core.bare true', 'core.sparsecheckout true', 'core.gitdir /x'):
+        r = _gc('core.bare false\n' + ln + '\n')
+        assert r and r[0] == 'dir git-config' and ln.split()[0] in r[1] and '\n' not in r[1]
+    r = _gc('core.worktree /a\ncore.hookspath /b\n')
+    assert 'core.worktree=/a' in r[1] and 'core.hookspath=/b' in r[1]
+
+
+def test_n36c_git_config_komanda_ishchet_tolko_core_klyuchi_obshchego_config():
+    import re as _re
+    assert '--local' in O.GIT_CONFIG_CMD and '/home/pakar/igor/remlab' in O.GIT_CONFIG_CMD and O.GIT_CONFIG_CMD.rstrip().endswith('true')
+    rx = _re.compile(r'"\^(.*)\$"').search(O.GIT_CONFIG_CMD).group(1)
+    for k, ok in (('core.worktree', 1), ('core.bare', 1), ('core.hookspath', 1), ('branch.worktree-x.remote', 0), ('extensions.worktreeconfig', 0), ('core.worktreeprune', 0)):
+        assert bool(_re.fullmatch(rx, k)) == bool(ok), k
+
+
+def test_n36c_main_git_config_odna_stroka_direktoru_za_15_min(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(O, 'GIT_CONFIG_CMD', 'git-config-proba')
+    okna = [okno('work', 'remlab-a8', BUSY)]
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] x\n')
+    seen = []
+    orig = O.git_config_strazh
+    monkeypatch.setattr(O, 'git_config_strazh', lambda zv: seen.append(1) or ('dir git-config', '❗ ОБЩИЙ git config pakardev: core.worktree=/t'))
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    zap = [k for m, k in calls if 'hod_vremya.py' in k and 'core.worktree=/t' in k]
+    assert seen and len(zap) == 1
+    out2, calls2 = _main_lest(tmp_path, monkeypatch, capsys, okna, sost=json.loads((tmp_path / 'st.json').read_text(encoding='utf-8')))
+    assert not [k for m, k in calls2 if 'core.worktree=/t' in k]
+
+
+def test_n36d_vydacha_suho_pechataet_i_ne_trogaet_ni_okna_ni_ochered_ni_sostoyanie_ni_hod(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая по плану')
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] c2 → директору: готово\n')
+    d = tmp_path / 'dom' / '.local' / 'state' / 'remlab'
+    d.mkdir(parents=True)
+    (d / 'vydacha-napr.txt').write_text('all\n', encoding='utf-8')      # даже «включено» — проба ничего не берёт
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от c2] Z286')]
+    monkeypatch.setattr(O, 'MASHINY', ('algor',))
+    monkeypatch.setattr(O, 'STATE', str(tmp_path / 'st.json'))
+    monkeypatch.setattr(O, 'WFILE', str(tmp_path / 'zh.json'))
+    monkeypatch.setattr(O, 'ZADACHI', (str(tmp_path / 'net.tsv'),))
+    monkeypatch.setattr(O, 'vedushchie', lambda put=None: VED7)
+    out = vyvod('18:05', *okna)
+    calls = []
+
+    def zapusk(m, k, v='', taimaut=0):
+        calls.append((m, k))
+        if k.startswith('find '):
+            return 0, '14\n', ''
+        if m == 'algor' and k == 'bash -s':
+            return 0, out, ''
+        if 'config --local' in k:
+            return 0, 'core.bare false\ncore.worktree /x/t\n', ''
+        return 0, '', ''
+
+    rec = {}
+    orig_p, orig_k = O.primenit_zhdet, O.kesh_vedushchih
+    monkeypatch.setattr(O, 'primenit_zhdet', lambda st, t, z=True: rec.__setitem__('zhdet', z) or orig_p(st, t, z))
+    monkeypatch.setattr(O, 'kesh_vedushchih', lambda st, v, h, so, t, zapis=True: rec.__setitem__('kesh', zapis) or orig_k(st, v, h, so, t, zapis=zapis))
+    sys.modules['napr'] = types.SimpleNamespace(zapusk=zapusk)
+    assert O.main(['--vydacha-suho']) == 0
+    assert rec == {'zhdet': False, 'kesh': False}      # проба не копит «ждание» и не пишет память ведущих
+    o = capsys.readouterr().out
+    assert 'выдача (сухо): окон к выдаче 1' in o and 'algor work:remlab-a8 (№3) — сухо: выдал бы Z500' in o and 'core.worktree=/x/t' in o
+    assert not [k for m, k in calls if 'send-keys' in k or 'hod_vremya' in k or 'hod-zapis' in k]
+    assert Q.spisok(c, napr=3)[0]['sost'] == 'gotova'
+    assert not (tmp_path / 'st.json').exists()
+
+
+def test_n36e_hod_pro_okno_rovno_15_min_schitaetsya_16_net_i_levaya_granitsa_imeni():
+    t = _t_london(7, 30)
+    assert O.hod_pro_okno('[07:15] a1: ВЗЯЛ Z1\n', 'a1', t) and not O.hod_pro_okno('[07:14] a1: ВЗЯЛ Z1\n', 'a1', t)
+    assert not O.hod_pro_okno('[07:25] ba1: ВЗЯЛ Z1\n', 'a1', t) and not O.hod_pro_okno('[07:25] x-a1: ВЗЯЛ Z1\n', 'a1', t)
+    assert O.hod_pro_okno('[07:25] (a1) ВЗЯЛ Z1\n', 'a1', t)
+
+
+def test_n36e_git_config_chuzhie_stroki_ne_trevozhat():
+    assert _gc('branch.worktree-x.remote origin\nextensions.worktreeconfig true\n') is None
+
+
+def test_n36e_vydacha_obhoda_ne_na_router_molchit_i_ne_otkryvaet_ochered(tmp_path, monkeypatch):
+    monkeypatch.delenv('OCHERED_DB', raising=False)
+    monkeypatch.setattr(Q.socket, 'gethostname', lambda: 'pakardev')
+    monkeypatch.setattr(Q, 'otkryt', lambda put=None: (_ for _ in ()).throw(RuntimeError('не должна открываться')))
+    assert O.vydacha_obhoda([stroka('algor', 'work:remlab-a1', mins=12)], VED7, {}, HOD_TIHIJ, None, {}, _t_london(7, 30)) == ([], None)
+
+
+def test_n36e_main_pustaya_ochered_popadaet_v_stroku_direktoru(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OCHERED_DB', str(tmp_path / 'q.sqlite'))
+    monkeypatch.setattr(O, 'chitat_hod', lambda zv, *a, **k: '[18:00] x\n')
+    okna = [okno('work', 'remlab-a8', prostoj('5:40 PM'), z='[рабочий a8 №3 от c2] Z286')]
+    out, calls = _main_lest(tmp_path, monkeypatch, capsys, okna)
+    zap = [k for m, k in calls if 'hod_vremya.py' in k and 'без ВЫДАЧИ' in k]
+    assert len(zap) == 1 and '№3 (очередь пуста): a8' in zap[0]
+
+
+# ---- Z180-n36 2б, условия r14 (otchet-vydacha.md): слабый ведущий, исключение, таймаут, текст, формы ХОД ----
+
+def test_n36f_vydacha_tolko_po_shapke_v_paneli_slabyj_priznak_ne_vydayot(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z400', 4, kto='c1', tekst='чужая очередь')
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    a11 = stroka('algor', 'work:remlab-a11', mins=12, n=None, z='')
+    rows, calls, sost, _ = _vyd(tmp_path, [a11], HOD_TIHIJ, c=c, vkl={'all'}, silno=False)      # направление у него только из ХОД/памяти
+    hod = {'a11': '4'}
+    c2 = _q(tmp_path)
+    rows = O.vydacha_kruga([a11], VED7, hod, HOD_TIHIJ, lambda m, k, v='': calls.append((m, k)) or 0, {}, _t_london(7, 30), vkl={'all'}, Q=Q, c=c2)
+    assert rows and rows[0]['napr'] == '4' and rows[0]['itog'].startswith('не выдаю') and rows[0]['z'] is None and not rows[0]['pusta']
+    assert calls == [] and {r['z']: r['sost'] for r in Q.spisok(c2)} == {'Z400': 'gotova', 'Z500': 'gotova'}
+
+
+def test_n36f_ispolnenie_mezhdu_vzyat_i_otpravkoj_zadacha_vozvrashchaetsya(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    with pytest.raises(OSError):
+        _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'}, rc=OSError('ssh упал'))
+    z = Q.spisok(c, napr=3)[0]
+    assert z['sost'] == 'gotova' and z['ispolnitel'] is None
+
+
+def test_n36f_taymaut_kod_20_zadacha_ostayotsya_u_okna_i_pishetsya_v_hod(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2')
+    Q.dobavit(c, 'Z501', 3, kto='c2')
+    rows, calls, sost, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'}, rc=20)
+    assert 'ответ не получен' in rows[0]['itog'] and rows[0]['hod'].startswith('ВЫДАЧА a1: Z500') and 'проверьте окно' in rows[0]['hod']
+    assert {r['z']: (r['sost'], r['ispolnitel']) for r in Q.spisok(c, napr=3)} == {'Z500': ('vzyata', 'a1'), 'Z501': ('gotova', None)}
+    assert sost['vyd algor work:remlab-a1'] == _t_london(7, 30)
+    rows2, calls2, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a9', mins=12)], HOD_TIHIJ, c=c, vkl={'3'}, rc=0)      # другому окну — следующую, не ту же
+    assert rows2[0]['z'] == 'Z501'
+
+
+def test_n36f_tekst_v_okno_odna_stroka_i_ne_dlinnee_400(tmp_path):
+    c = _q(tmp_path)
+    Q.dobavit(c, 'Z500', 3, kto='c2', tekst='первая\nвторая\r\nтретья ' + 'я' * 600, srok='12:00\n13:00')
+    rows, calls, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'})
+    k = calls[0][1]
+    tx = O.tekst_vydachi(stroka('algor', 'work:remlab-a1', mins=12), Q.spisok(c, napr=3)[0])
+    assert '\n' not in tx and '\r' not in tx and 'первая вторая третья ' in tx and 'срок 12:00 13:00' in tx
+    assert len(tx.split(' · ')[1]) == 400 and tx.split(' · ')[1].endswith('я')
+    assert rows[0]['hod'].count('\n') == 0
+
+
+def test_n36f_hod_pro_okno_registr_i_formy_s_datoj():
+    t = _t_london(7, 30)
+    assert O.hod_pro_okno('[30.12 07:25] a1: взял Z1\n', 'a1', t) and O.hod_pro_okno('[07:25] a1: Выдача Z1\n', 'a1', t)
+    assert O.hod_pro_okno('Wed 30.12 07:25 a1: ВЗЯЛ\n', 'a1', t) and O.hod_pro_okno('07:25 a1: ВЗЯЛ\n', 'a1', t)
+    assert not O.hod_pro_okno('[30.12 06:25] a1: взял Z1\n', 'a1', t)
+
+
+# ---- Z180-n33 1ч-г: ложный a11 №4 из строк c1 (r14, a11-stroki.txt) ----
+
+def test_n36g_stroki_c1_07_24_i_07_27_a11_a10_ne_uchenik_c1():
+    hod = ('[07:24] c1 №4 → a11 (Z392), c2 №3, директору, r13: ❗ core.worktree в общем .git/config УЖЕ СЛОМАЛ очередь 340\n'
+           '[07:27] c1 №4 → a11, a10, c2, директору, r13: core.worktree СНЯТ (07:27) — спасибо. Z365 ставлю заново очередью 341\n')
+    r = O.ucheniki_iz_hod(hod, VED7)
+    assert 'a11' not in r and 'a10' not in r
+
+
+def test_n36g_razdacha_vedushchego_po_prezhnemu_i_skobka_ne_obryvaet_spisok():
+    r = O.ucheniki_iz_hod('[07:24] c2 → a8 (Z286), a14, директору: взяли\n[07:25] a5 → a15, a16\n', VED7)
+    assert r.get('a8') == '3' and r.get('a14') == '3' and r.get('a15') == '7' and r.get('a16') == '7'
+
+
+def test_n36g_skobka_posle_okna_ne_teryaet_sleduyushchih_adresatov():
+    r = O.ucheniki_iz_hod('[07:24] c2 → a8 (Z286, срочно), a14 (Z9), a15\n', VED7)
+    assert r.get('a8') == '3' and r.get('a14') == '3' and r.get('a15') == '3'
+
+
+def test_n36g_vedushchij_plus_direktoru_plus_drugoj_vedushchij_rassylka_bez_direktoru_razdacha():
+    assert 'a8' not in O.ucheniki_iz_hod('[07:24] c2 → a8, a2, директору: готово\n', VED7)
+    assert O.ucheniki_iz_hod('[07:24] c2 → a8, a2: готово\n', VED7).get('a8') == '3'      # без «директору» — раздача, как в Z180-n27
+    assert O.ucheniki_iz_hod('[07:24] c2 → a8, директору: готово\n', VED7).get('a8') == '3'
+    assert O.ucheniki_iz_hod('[07:24] c2 → a8, c2, директору: готово\n', VED7).get('a8') == '3'      # своё же окно в списке — не «другой ведущий»

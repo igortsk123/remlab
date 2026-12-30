@@ -83,7 +83,7 @@ OT_VEDUSHCHEGO = re.compile(r'\bот\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?
 HOD_CMD = 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt'
 HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<lnn>\d))?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»; слева может быть и рабочее окно
 HOD_DLYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?\d{1,2}:\d{2}\]?\s+\[?(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s+для\s+(?P<ved>[a-z]\d{1,2})(?![\w-])')      # Z180-n30: «19:42 a9 №7 для a5 Z264 готово» — рабочий пишет «для» своего ведущего
-HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<nn>\d))?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
+HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<nn>\d))?(?:\s*\([^()]*\))?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
 
 
 def _okna_imena():
@@ -446,18 +446,23 @@ def ucheniki_iz_hod(tekst, ved):
         if not m:
             continue
         rest, pos, okna, rassylka = m.group('rest'), 0, [], False
+        drugoj_ved = k_dir = False
         while True:
             c = HOD_CEL.match(rest, pos)
             if not c or c.end() == pos:
                 break
             pos = c.end()
+            k_dir = k_dir or c.group(0).strip().startswith('директору')
             if c.group('w'):
                 okna.append(c.group('w'))
+                drugoj_ved = drugoj_ved or (c.group('w') in po_oknu and c.group('w') != m.group('ved') and m.group('ved') in po_oknu)
                 if c.group('nn') and c.group('nn') in ved and c.group('w') not in po_oknu:      # 1ч-б (r14 otchet-c8): «→ c8 №7» — метка №K у не-ведущего окна и есть его направление
                     metki[c.group('w')] = c.group('nn')
                 if c.group('nn') and c.group('w') in po_oknu and m.group('ved') in po_oknu:      # «c1 №4 → c2 №3, a14, a16, r14»: ведущий шлёт ведущему с номером — рассылка (c1 об очереди в main), а не раздача окон (Z180-n33 1ч, r14)
                     rassylka = True
         sleva = m.group('ved')
+        if k_dir and drugoj_ved:
+            rassylka = True      # 1ч-г: «c1 №4 → a11, a10, c2, директору, r13: …» — извещение, а не раздача окон
         if m.group('lnn') and m.group('lnn') in ved and sleva not in po_oknu:      # «c8 №7 → a5, a5w1, c1»
             metki[sleva] = m.group('lnn')
         if rassylka:
@@ -877,7 +882,7 @@ def pomehi_stroki(stroki, du, kopii):
 
 BEZ_VYDACHI_MIN = 15        # окно стоит дольше 15 мин и ведущий не написал «ВЫДАЧА» про него в ХОД — директору (владелец TG 928, директор 30.12 07:18)
 BEZ_VYDACHI_RAZ_MIN = 15    # одна строка-список на круг, повтор того же ключа — не чаще раза в 15 мин
-HOD_VREMYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?(\d{1,2}):(\d{2})\]?')      # «[06:52] …», «06:52 …», «Wed 30.12 05:00 …»
+HOD_VREMYA = re.compile(r'^\[?(?:(?:[A-Z][a-z]{2}\s+)?\d{1,2}\.\d{1,2}\s+)?(\d{1,2}):(\d{2})\]?')      # «[06:52] …», «06:52 …», «Wed 30.12 05:00 …»
 
 
 def minuta_londona(teper):
@@ -887,9 +892,9 @@ def minuta_londona(teper):
     return d.hour * 60 + d.minute
 
 
-def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN):
+def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=()):
     """Z180-n36 (директор 30.12): окна, стоящие дольше porog мин, про которые с начала простоя в ХОД нет строки с «ВЫДАЧА» и названием окна → ОДНА строка директору со списком
-    по ведущим (не по окну). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
+    по ведущим (не по окну); у направления, где очередь задач пуста (pustye), — пометка «очередь пуста» (Z180-n36, пункт 3). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
     if not hod_tekst:
         return None
     okna_ved = {(m, ok) for m, ok in ved.values()}
@@ -914,8 +919,153 @@ def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN):
     for s in sorted(bez, key=lambda x: -x['minuty']):
         a = adresat(s, ved, hod)
         po_ved.setdefault(f'№{a[0]}' if a else 'ведущий не определён', []).append(f'{korotkoe(s["okno"])} {s["minuty"]} мин')
-    spisok = '; '.join(f'{k}: ' + ', '.join(v) for k, v in sorted(po_ved.items()))
+    spisok = '; '.join(f'{k}' + (' (очередь пуста)' if k[1:] in {str(p) for p in pustye} else '') + ': ' + ', '.join(v) for k, v in sorted(po_ved.items()))
     return ('dir bez-vydachi', f'❗ {len(bez)} окон стоят дольше {porog} мин без ВЫДАЧИ в ХОД — {spisok}; ведущие не раздают: дайте задачи из плана или погасите окна')
+
+
+VYDACHA_MIN = 10          # простой ≥10 мин и про окно нет ВЫДАЧА/ВЗЯЛ в ХОД → сторож сам выдаёт верхнюю готовую задачу очереди направления окна (владелец TG 932 «кодом все пинаться должно»)
+VYDACHA_SRC = ('sil',)     # источники направления окна, по которым можно выдавать: шапка в панели сейчас
+VYDACHA_HOD_MIN = 15      # «про окно в ХОД» — за последние 15 мин
+VYDACHA_OKNU_MIN = 15     # одному окну не чаще раза в 15 мин (при неудаче — повтор через 5)
+VYDACHA_VKL = '~/.local/state/remlab/vydacha-napr.txt'      # номера направлений через пробел или «all»; нет файла — сухо (печатает «выдал бы», ничего не берёт и не шлёт). Включает директор своим словом
+
+
+def vydacha_vkl(put=None):
+    """→ множество строк-направлений ('1', …) или {'all'}; None — файла нет (сухо)."""
+    try:
+        with open(os.path.expanduser(put or VYDACHA_VKL), encoding='utf-8') as f:
+            return set(re.findall(r'\b(all|[1-7])\b', f.read()))
+    except OSError:
+        return None
+
+
+def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN):
+    """Есть ли в ХОД за последние minut мин строка с «ВЫДАЧА» или «ВЗЯЛ» и именем окна (целым словом)."""
+    seichas = minuta_londona(teper)
+    rx = re.compile(r'(?<![\w-])' + re.escape(imya) + r'(?![\w-])')
+    for ln in (hod_tekst or '').splitlines():
+        if ('ВЫДАЧА' in ln.upper() or 'ВЗЯЛ' in ln.upper()) and rx.search(ln):
+            m = HOD_VREMYA.match(ln.strip())
+            if m and (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 <= minut:
+                return True
+    return False
+
+
+def tekst_vydachi(s, z):
+    """Строка в окно: первая часть — как требует бриф рабочему («[рабочий W машина] Z… · …»), потом указатель задачи и как сдать. Одна строка (Enter один раз)."""
+    kto = korotkoe(s['okno'])
+    odna = lambda x: ' '.join(str(x or '').split())[:400]      # перевод строки в тексте задачи ушёл бы в окно несколькими сообщениями (r14, п.6)
+    return (f'[рабочий {kto} {s["mashina"]}] {z["z"]} · {odna(z.get("tekst")) or "бриф у ведущего направления " + str(z["napr"])}'
+            + (f' · срок {odna(z["srok"])}' if z.get('srok') else '') + (f' · возвращена: {odna(z["vozvrat"])}' if z.get('vozvrat') else '')
+            + f' · выдано обходом из очереди направления {z["napr"]} (владелец TG 932). Сдача: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih '
+              f'sdat {z["z"]} --kto {kto} "что сделано"; шаг — shag; жду приёмки — не стой, возьми следующую (vzyat --kto {kto} --napr {z["napr"]}); строка в ХОД «ВЗЯЛ {kto} …».')
+
+
+def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None):
+    """Z180-n36 фаза 2б: простаивающему ≥10 мин окну без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин — верхняя готовая задача очереди ЕГО направления (vzyat от имени окна → строка в окно;
+    не дошло — задача сразу обратно в готовые). Не включено (нет файла vydacha-napr.txt для направления) или suho — только «выдал бы». Окна ведущих, чужие машины propusk,
+    окна с ВЗЯТОЙ задачей и ХОД не прочитан (пусто) — не трогаем. → [dict(okno, napr, z, itog, hod)]; hod — текст строки в ХОД (только при выдаче)."""
+    rows = []
+    if not hod_tekst or Q is None or c is None:
+        return rows
+    okna_ved = {(m, ok) for m, ok in ved.values()}
+    razresheno = vkl if vkl is not None else vydacha_vkl()
+    for s in stroki:
+        if s['vid'] != 'prostoj' or s['minuty'] is None or s['minuty'] < VYDACHA_MIN or (s['mashina'], s['okno']) in okna_ved or s['mashina'] in propusk:
+            continue
+        kto = korotkoe(s['okno'])
+        k = f'vyd {s["mashina"]} {s["okno"]}'
+        if teper - float(sost.get(k, 0) or 0) < VYDACHA_OKNU_MIN * 60 or hod_pro_okno(hod_tekst, kto, teper):
+            continue
+        adr, src = adresat_src(s, ved, hod)
+        if not adr:
+            continue
+        napr = str(adr[0])
+        row = dict(okno=f'{s["mashina"]} {s["okno"]}', napr=napr, z=None, itog='', hod=None, pusta=False)
+        rows.append(row)
+        if src not in VYDACHA_SRC:      # r14 п.1: по слабому признаку (память/ХОД/реестр) a11 вышел бы №4 — чужая очередь; только шапка в панели
+            row['itog'] = f'не выдаю: направление окна определено слабым признаком ({src}), нужна шапка «[рабочий … №K от aM]»'
+            continue
+        vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
+        if not vkl_n:
+            gotovye = [r for r in Q.spisok(c, napr=napr) if r['sost'] in ('gotova', 'vozvrashchena')]
+            row['z'] = gotovye[0]['z'] if gotovye else None
+            row['pusta'] = not gotovye
+            row['itog'] = ('сухо: выдал бы ' + gotovye[0]['z']) if gotovye else f'сухо: очередь направления {napr} пуста'
+            continue
+        try:
+            z = Q.vzyat(c, kto, napr=napr, teper=int(teper))
+        except Q.OcheredError as e:
+            row['itog'] = f'не выдана: {e}'
+            continue
+        if not z:
+            row['itog'] = f'очередь направления {napr} пуста'
+            row['pusta'] = True
+            continue
+        row['z'] = z['z']
+        try:
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_vydachi(s, z)), '')
+        except BaseException:      # r14 п.2: упали между «взяла» и «отправила» (в т. ч. SIGTERM cron-таймаута) — задача не должна повиснуть у окна
+            try:
+                Q.osvobodit(c, z['z'], 'obhod', 'выдача оборвалась исключением', teper=int(teper))
+            except Exception:      # noqa: BLE001
+                pass
+            raise
+        if rc == 20:      # r14 п.3: таймаут и «нет связи» — один код; строка могла дойти после send-keys — не освобождаем (двойная выдача хуже), ведущему — строка ХОД
+            sost[k] = teper
+            row['itog'] = 'ответ не получен (таймаут или ssh) — задача осталась взятой за окном, проверь окно'
+            row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из очереди направления {napr}, обход; ответ не получен — проверьте окно, не взяло — освободите: ochered-rabochih osvobodit)'
+        elif rc == 0:
+            sost[k] = teper
+            row['itog'] = 'выдана'
+            row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из очереди направления {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}'
+        else:
+            try:
+                Q.osvobodit(c, z['z'], 'obhod', f'выдача не дошла: {ITOG_KOD.get(rc, f"код {rc}")}', teper=int(teper))
+            except Q.OcheredError as e:
+                row['itog'] = f'не дошла и не освобождена: {e}'
+                continue
+            sost[k] = teper - (VYDACHA_OKNU_MIN - 5) * 60
+            row['itog'] = f'не дошла: {ITOG_KOD.get(rc, f"код {rc}")} — задача снова готова'
+    return rows
+
+
+GIT_CONFIG_CMD = 'git -C /home/pakar/igor/remlab config --local --get-regexp "^core\\.(worktree|bare|hookspath|sparsecheckout|gitdir)$"; true'
+GIT_CONFIG_RAZ_MIN = 15
+
+
+def git_config_strazh(zapusk_vyvod):
+    """Директор 30.12 07:28: core.worktree в ОБЩЕМ .git/config (Z392 a11, 07:18–07:28) подменил дерево во всех копиях. Поэтому каждый круг смотрим общий config pakardev:
+    core.worktree, core.hooksPath, core.sparseCheckout, core.gitdir и core.bare=true — ❗ директору сразу (core.bare=false — норма). Не ответил/пусто — молчим. → (ключ, строка) | None."""
+    try:
+        rc, out = zapusk_vyvod('pakardev', GIT_CONFIG_CMD, '')
+    except OSError:
+        return None
+    if rc != 0:
+        return None
+    bad = []
+    for ln in (out or '').splitlines():
+        k, _, v = ln.strip().partition(' ')
+        k = k.lower()
+        if k == 'core.bare' and v.strip().lower() in ('false', '0', 'no', 'off', ''):
+            continue
+        if k.startswith('core.'):
+            bad.append(f'{k}={v.strip()[:80]}')
+    if not bad:
+        return None
+    return ('dir git-config', '❗ ОБЩИЙ git config pakardev (/home/pakar/igor/remlab/.git/config) изменён: ' + ', '.join(bad)
+            + ' — git во всех копиях может читать и писать чужую папку; не коммитить и не пушить, снять: git config --unset <ключ> (правило директора 30.12: общий config не менять никогда)')
+
+
+def vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False):
+    """Обёртка выдачи для main: очередь рабочих есть только на router (Q.dostupna()); любой сбой — в строку «ОШИБКА», обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=propusk, suho=suho, Q=Q, c=Q.otkryt()), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
 
 
 def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
@@ -1129,7 +1279,7 @@ def main(argv=None):
                                         wait=s.get('wait'), fon=s.get('fon', False)) for s in stroki], down=[o.split(':')[0] for o in oshibki]), ensure_ascii=False))
         return 0
     itogi = []
-    primenit_zhdet(stroki, teper, '--bez-pinkov' not in argv and '--snimok' not in argv)      # сухие режимы минут «с первого вида» не копят
+    primenit_zhdet(stroki, teper, '--bez-pinkov' not in argv and '--snimok' not in argv and '--vydacha-suho' not in argv)      # сухие режимы минут «с первого вида» не копят
     spisok = prostoi(stroki)
     ved = vedushchie()
     hod_tekst = chitat_hod(zapusk_vyvod) if spisok else ''
@@ -1143,6 +1293,18 @@ def main(argv=None):
             return (print('снимок: 0 окон — обход запущен не на router, очередь рабочих только там') or 1)
         print(f'снимок: {n} окон' + (f' — ОШИБКА записи: {SNIMOK_OSHIBKA}' if SNIMOK_OSHIBKA else ''))
         return 1 if SNIMOK_OSHIBKA else 0
+    if '--vydacha-suho' in argv:      # проба фазы 2б на живом журнале (директор: «проба --suho, без выдачи»): ни окнам, ни в очередь, ни в состояние, ни в ХОД; память ведущих только читаем
+        sost = sostoyanie_pinkov()
+        kesh_vedushchih(stroki, ved, hod, sost, teper, zapis=False)
+        vr, osh = vydacha_obhoda(stroki, ved, hod, hod_tekst, None, {}, teper, propuskaemye_mashiny(), suho=True)
+        print(f'выдача (сухо): окон к выдаче {len(vr)}' + (f' — ОШИБКА {osh}' if osh else '') + ('' if vr or osh else ' (нет окон ≥ 10 мин без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин или очередь недоступна на этой машине)'))
+        for r in vr:
+            print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
+        bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')})
+        print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
+        gc = git_config_strazh(zapusk_vyvod)
+        print(gc[1] if gc else 'общий git config pakardev: чисто')
+        return 0
     if bez_pinkov:
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
@@ -1162,7 +1324,18 @@ def main(argv=None):
     rz_rows = zhdut_razresheniya(stroki, sost, teper)
     stroki_dir = pomehi_stroki(stroki, du, kopii_git(zapusk_vyvod)) + [(r['kl'], r['dir']) for r in hk_rows] + [(r['kl'], r['dir']) for r in vv_rows] + rz_rows + ([('dir snimki', f'❗ снимки очереди (меры часовой сводки) не записаны: {SNIMOK_OSHIBKA}')] if SNIMOK_OSHIBKA else []) + [(f'dir stoyat {r["s"]["mashina"]} {r["s"]["okno"]}', r['dir']) for r in rows if r['dir']]
     dir_itogi = pisat_direktoru(stroki_dir, zapusk, sost, teper)
-    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper)
+    vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk)
+    for r in vyd_rows:
+        print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
+        if r.get('hod'):
+            dir_itogi += pisat_direktoru([(f'vyd-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    if vyd_oshibka:
+        print(f'выдача: ОШИБКА {vyd_oshibka} — обход продолжается без выдачи')
+    gc = git_config_strazh(zapusk_vyvod)
+    if gc:
+        dir_itogi += pisat_direktoru([gc], zapusk, sost, teper, raz_min=GIT_CONFIG_RAZ_MIN)
+    pustye = {str(r['napr']) for r in vyd_rows if r.get('pusta')}
+    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye)
     if bv:
         dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
     zapisat_pinki(sost)
