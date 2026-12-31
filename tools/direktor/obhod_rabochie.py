@@ -1859,10 +1859,10 @@ def zhdut_zrya_obhoda(hod_tekst, teper, ved=None):
 
 
 PROSTOJ_ZADACHA_MIN = 10      # Z180-ochered-s37/s44: окно простаивает ≥ 10 мин (s44: было 15 — круг 08:20 видел 14,2 мин и не пинал) с ВЗЯТОЙ задачей без «жду» — пинок «сделай / sdat / osvobodit»
-PROSTOJ_OTVET_MIN = 30      # …и 30 мин после пинка ни sdana / osvobozhdena / vzyata / priemka-verdikt — обход освобождает задачу сам
+PROSTOJ_OTVET_MIN = 30      # …и 30 мин после пинка ни sdana / osvobozhdena / zhdet / vzyata / priemka-verdikt — обход освобождает задачу сам
 PSZ = 'psz '      # состояние: ключ на окно, значение {t: время пинка, z: [(Z, 'vzyata'|'priemka')]}; снимается, когда окно перестало быть «простой + взятая»
 PSZ_T = 'pszt '      # время последнего пинка окну — не чаще PINOK_MIN, и после освобождения тоже
-PSZ_OTVET = ('sdana', 'osvobozhdena', 'vzyata', 'priemka-verdikt')      # события очереди, которые считаются ответом окна на пинок
+PSZ_OTVET = ('sdana', 'osvobozhdena', 'zhdet', 'vzyata', 'priemka-verdikt')      # события очереди, которые считаются ответом окна на пинок; текст в окне и движение экрана — НЕ ответ (Z180-ochered-s41)
 PSZ_PRICHINA = 'простой с задачей'
 
 
@@ -1892,11 +1892,18 @@ def _otvet_posle(Q, c, kto, t0):
     return False
 
 
+def _pinok_derzhitsya(Q, c, kto, sost, klyuch):
+    """Есть состояние пинка окна, задача всё ещё у него и после пинка в очереди нет ни одного действия окна → состояние держим (иначе малый простой после ответа текстом
+    стирает его и следующий простой ≥ 10 мин даёт новый пинок вместо освобождения — круг s41)."""
+    zap = sost.get(klyuch)
+    return bool(isinstance(zap, dict) and zap.get('t') and _derzhit_okno(Q, c, kto) and not _otvet_posle(Q, c, kto, zap['t']))
+
+
 def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, propusk=(), porog=PROSTOJ_ZADACHA_MIN, otvet=PROSTOJ_OTVET_MIN, pinok_min=PINOK_MIN):
     """Z180-ochered-s37 (директор 05:50; окна c6 18 мин и c7 20 мин стояли с взятой задачей без «жду»: пул «вторую не выдаём», напоминания нет).
     «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (10) мин с такой задачей → один пинок «сделай / sdat / osvobodit»
-    (не чаще pinok_min мин; ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / vzyata / priemka-verdikt окна
-    и без работы после пинка — Q.osvobodit(«простой с задачей») → готова; активную проверку закрывает Q.priemka_otpustit. Окна, чьи взятые все в «жду», не трогаются.
+    (не чаще pinok_min мин; ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / zhdet / vzyata / priemka-verdikt окна
+    (текст в окне и движение экрана ответом не считаются) — Q.osvobodit(«простой с задачей») → готова; активную проверку закрывает Q.priemka_otpustit. Окна, чьи взятые все в «жду», не трогаются.
     suho — очередь только на чтение, окну и в состояние не пишет. → [dict(okno, z=[Z…], napr, minuty, itog, osvobozhdeno, hod)]."""
     vedushchie = {Q.kto_norm(korotkoe(v[1])) for v in (ved or {}).values() if v and len(v) > 1}
     okna = {}
@@ -1905,12 +1912,16 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
     rows, derzhim = [], set()
     for kto, s in okna.items():
         if s['vid'] != 'prostoj' or s['minuty'] is None or s['minuty'] < porog or kto in vedushchie or s['mashina'] in propusk:
+            if _pinok_derzhitsya(Q, c, kto, sost, PSZ + kto) and kto not in vedushchie and s['mashina'] not in propusk:
+                derzhim.add(PSZ + kto)      # Z180-ochered-s41: ответ ТЕКСТОМ двигает экран и простой становится < порога — состояние пинка не стираем, пока в очереди нет действия окна
             continue
         zs = _derzhit_okno(Q, c, kto)
         if not zs:
             continue
         stoit = min(s['minuty'], (teper - min(t for _z, _v, t in zs)) / 60)      # простой С ЗАДАЧЕЙ: не дольше, чем она у окна без событий (только что выданная задача окну не «простой»)
         if stoit < porog:
+            if _pinok_derzhitsya(Q, c, kto, sost, PSZ + kto):
+                derzhim.add(PSZ + kto)
             continue
         klyuch = PSZ + kto
         derzhim.add(klyuch)
@@ -1925,8 +1936,8 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
             proshlo = (teper - zap['t']) / 60
             if proshlo < otvet:
                 row['itog'] = f'пинок {int(proshlo)} мин назад — ждём ответа'
-            elif s['minuty'] * 60 < teper - zap['t'] - 60 or _otvet_posle(Q, c, kto, zap['t']):
-                row['itog'] = 'окно ответило после пинка'      # работало (экран двигался) или написало в очередь
+            elif _otvet_posle(Q, c, kto, zap['t']):
+                row['itog'] = 'окно ответило после пинка'      # только действие в очереди; ответ текстом в окне (экран двигался) ответом не считается — иначе окно пинают по кругу и не освобождают
                 derzhim.discard(klyuch)
             else:
                 otv = int(proshlo)

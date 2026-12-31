@@ -153,7 +153,7 @@ def test_rovno_30_minut_posle_pinka_bez_otveta_osvobozhdaet_kodom(mir):
     assert 'Z500' in rows[0]['hod'] and 'простой с задачей' in rows[0]['hod']
 
 
-@pytest.mark.parametrize('dejstvie', ['sdana', 'osvobozhdena', 'vzyata', 'priemka-verdikt'])
+@pytest.mark.parametrize('dejstvie', ['sdana', 'osvobozhdena', 'zhdet', 'vzyata', 'priemka-verdikt'])
 def test_otvet_okna_posle_pinka_ne_osvobozhdaem(mir, dejstvie):
     c = Q.otkryt()
     vzyata(c)
@@ -183,18 +183,56 @@ def test_okno_rabotalo_posle_pinka_ne_osvobozhdaem(mir):
     vzyata(c)
     sost = {}
     krug(c, minuty=10, sost=sost)
-    rows, sost, zap = krug(c, minuty=3, mi=10 + 35, sost=sost)      # экран двигался: «done» 3 мин назад
-    assert rows == [] and sostoyanie(c, 'Z500')['sost'] == 'vzyata' and 'psz a1' not in sost
+    rows, sost, zap = krug(c, minuty=3, mi=10 + 35, sost=sost)      # экран двигался: «done» 3 мин назад — не простой, не освобождаем
+    assert rows == [] and sostoyanie(c, 'Z500')['sost'] == 'vzyata' and 'psz a1' in sost      # s41: состояние пинка держится — действия окна в очереди не было
 
 
-def test_okno_rabotalo_posle_pinka_i_snova_vstalo_ne_osvobozhdaem_i_otschet_s_nulya(mir):
+def test_otvet_tekstom_v_okne_bez_deystviya_v_ocheredi_ne_otvet_osvobozhdaem(mir):
+    """Z180-ochered-s41: окно ответило на пинок ТЕКСТОМ (экран двигался, «done» моложе пинка) и снова стоит 16 мин; в очереди ни sdana / osvobozhdena / zhdet / vzyata / verdikt —
+    раньше «окно ответило после пинка», состояние снималось и окно пинали по кругу; теперь через 30 мин после пинка задача освобождается."""
     c = Q.otkryt()
     vzyata(c)
     sost = {}
     krug(c, minuty=10, sost=sost)      # пинок на 10-й минуте
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 31, sost=sost)      # окно работало после пинка и стоит снова 16 мин — «done» моложе пинка
-    assert rows[0]['itog'] == 'окно ответило после пинка' and not rows[0]['osvobozhdeno'] and zap.vyzovy == []
-    assert sostoyanie(c, 'Z500')['sost'] == 'vzyata' and 'psz a1' not in sost
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 31, sost=sost)      # экран двигался после пинка (16 мин < 31 мин), действия в очереди нет
+    assert rows[0]['osvobozhdeno'] and rows[0]['itog'] != 'окно ответило после пинка' and zap.vyzovy == []
+    assert sostoyanie(c, 'Z500') == {'sost': 'gotova', 'ispolnitel': None} and 'psz a1' not in sost
+
+
+def test_tekst_v_okne_ne_snimaet_sostoyanie_pinka_i_ne_pinaet_snova(mir):
+    """Окно ответило текстом и снова встало до конца 30 мин: состояние пинка держится, второго пинка нет, на 30-й минуте — освобождение."""
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    zap = Otpravka()
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 20, sost=sost, zapusk=zap)      # ответило текстом, снова стоит; 20 мин после пинка
+    assert zap.vyzovy == [] and 'ждём ответа' in rows[0]['itog'] and 'psz a1' in sost
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 30, sost=sost, zapusk=zap)
+    assert rows[0]['osvobozhdeno'] and zap.vyzovy == []
+
+
+def test_granitsa_30_minut_bez_zapasa_v_60_sekund(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    t_pinka = sost['psz a1']['t']
+    for sek, ozhid in ((30 * 60 - 1, False), (30 * 60, True)):
+        zap = Otpravka()
+        s2 = {k: (dict(v) if isinstance(v, dict) else v) for k, v in sost.items()}
+        rows = O.prostoj_s_zadachej([okno_s(minuty=16)], VED, t_pinka + sek, Q, c, s2, zapusk=zap)
+        assert rows[0]['osvobozhdeno'] is ozhid, sek
+        if ozhid:
+            assert sostoyanie(c, 'Z500')['sost'] == 'gotova'
+
+
+def test_obertka_lovit_isklyuchenie_obhod_idyot_dalshe(mir, monkeypatch):
+    def upalo(*a, **k):
+        raise RuntimeError('сломалось')
+    monkeypatch.setattr(O, 'prostoj_s_zadachej', upalo)
+    rows, osh = O.prostoj_s_zadachej_obhoda([okno_s()], VED, Otpravka(), {}, T0 + 20 * 60)
+    assert rows == [] and osh == 'RuntimeError: сломалось'
 
 
 def test_pinok_ne_dostavlen_osvobozhdeniya_bez_pinka_net(mir):
@@ -291,7 +329,10 @@ def test_okno_ushlo_iz_prostoya_sostoyanie_snimaetsya_okno_ne_vidno_sostoyanie_o
     assert 'psz a1' in sost
     _r, sost, _z = krug(c, stroki=[okno_s(imya='a2', minuty=1)], sost=sost)      # a1 нет в опросе (машина не ответила) — не сбрасываем
     assert 'psz a1' in sost
-    _r, sost, _z = krug(c, stroki=[okno_s(vid='zanyat', minuty=None)], sost=sost)      # a1 видно и оно работает — снимаем
+    _r, sost, _z = krug(c, stroki=[okno_s(vid='zanyat', minuty=None)], sost=sost)      # a1 видно и оно работает (ответило текстом), но в очереди действия нет — s41: состояние пинка держим
+    assert 'psz a1' in sost
+    Q.sdat(c, 'Z500', 'a1', 'готово', teper=T0 + 17 * 60)      # действие в очереди — снимаем
+    _r, sost, _z = krug(c, stroki=[okno_s(vid='zanyat', minuty=None)], sost=sost)
     assert 'psz a1' not in sost
 
 
@@ -369,3 +410,105 @@ def test_s44_povtornyj_pinok_vse_ravno_ne_chashche_pinok_min_15(mir):
 
 def test_konstanty_porogov():
     assert (O.PROSTOJ_ZADACHA_MIN, O.PROSTOJ_OTVET_MIN, O.PINOK_MIN) == (10, 30, 15)
+
+
+def test_krug_s41_pinok_tekst_maly_prostoj_snova_prostoj_bez_novogo_pinka_i_bez_sbrosa_psz(mir):
+    """Z180-ochered-s41, возврат a1: пинок → ответ ТЕКСТОМ (экран двигался, простой < 10 мин) → снова простой ≥ 10 мин → нового пинка нет, состояние не сброшено,
+    на 30-й минуте после пинка — освобождение (раньше малый простой стирал psz, и окно получало второй пинок вместо освобождения)."""
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    rows, sost, zap = krug(c, minuty=10, sost=sost)      # пинок на 10-й минуте
+    assert rows[0]['itog'] == 'пинок отправлен' and len(zap.vyzovy) == 1
+    t_pinka = sost['psz a1']['t']
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 5, sost=sost, zapusk=zap)      # ответило текстом: экран двигался, простой 2 мин (< порога)
+    assert rows == [] and sost['psz a1']['t'] == t_pinka and len(zap.vyzovy) == 1
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 20, sost=sost, zapusk=zap)      # снова простой ≥ 10 мин, с пинка 20 мин
+    assert 'ждём ответа' in rows[0]['itog'] and len(zap.vyzovy) == 1 and sost['psz a1']['t'] == t_pinka and not rows[0]['osvobozhdeno']
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 25, sost=sost, zapusk=zap)      # ещё раз малый простой
+    assert rows == [] and sost['psz a1']['t'] == t_pinka
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 30, sost=sost, zapusk=zap)
+    assert rows[0]['osvobozhdeno'] and len(zap.vyzovy) == 1 and sostoyanie(c, 'Z500') == {'sost': 'gotova', 'ispolnitel': None}
+
+
+def test_s41_psz_posle_malogo_prostoya_snova_prostoj_posle_30_minut_osvobozhdaet_bez_novogo_pinka(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    krug(c, minuty=3, mi=10 + 10, sost=sost)      # малый простой
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 40, sost=sost)      # окно работало и снова стоит; с пинка 40 мин, действий нет
+    assert rows[0]['osvobozhdeno'] and zap.vyzovy == []
+
+
+@pytest.mark.parametrize('dejstvie', ['sdana', 'osvobozhdena', 'zhdet', 'vzyata', 'priemka-verdikt'])
+def test_s41_deystvie_okna_v_ocheredi_snimaet_psz_dazhe_pri_malom_prostoe(mir, dejstvie):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    Q._log(c, T0 + 20 * 60, 'Z999', 1, 'remlab-a1' if dejstvie == 'sdana' else 'a1', dejstvie, 'ответ окна')
+    c.commit()
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost)
+    assert rows == [] and 'psz a1' not in sost
+
+
+def test_s41_zadacha_sdana_ili_osvobozhdena_psz_snimaetsya_pri_malom_prostoe(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    Q.sdat(c, 'Z500', 'a1', 'готово', teper=T0 + 17 * 60)
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost)
+    assert rows == [] and 'psz a1' not in sost
+
+
+def test_s41_vedushchemu_i_propusku_psz_ne_derzhim(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {'psz a1': dict(t=T0 + 10 * 60, z=[['Z500', 'vzyata']])}
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost, propusk=('algor',))
+    assert 'psz a1' not in sost
+
+
+def test_s41_shag_zadachi_ne_otvet_psz_derzhitsya_i_posle_30_minut_osvobozhdenie(mir):
+    """Пинок → окно записало шаг задачи (не ответ из списка): простой с задачей < порога, состояние пинка держим, нового пинка нет; через 30 мин после пинка — освобождение."""
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    t_pinka = sost['psz a1']['t']
+    Q._log(c, T0 + 20 * 60, 'Z500', 1, 'a1', 'shag', 'шаг')
+    c.commit()
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 10, sost=sost)      # простой экрана 16 мин, но шаг был 5 мин назад → простой с задачей 5 мин
+    assert rows == [] and sost['psz a1']['t'] == t_pinka and zap.vyzovy == []
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 31, sost=sost)
+    assert rows[0]['osvobozhdeno'] and zap.vyzovy == []
+
+
+def test_s41_zadacha_osvobozhdena_drugim_psz_snimaetsya_pri_malom_prostoe(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost = {}
+    krug(c, minuty=10, sost=sost)
+    Q.osvobodit(c, 'Z500', 'direktor', 'вернули', teper=T0 + 17 * 60)
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost)
+    assert rows == [] and 'psz a1' not in sost
+
+
+def test_s41_pustoe_sostoyanie_bez_vremeni_pinka_ne_derzhim(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost={'psz a1': {}})
+    assert rows == [] and 'psz a1' not in sost
+
+
+def test_s41_vedushchemu_s_ved_psz_ne_derzhim_v_vetke_ne_prostoj(mir):
+    """Замечание c8 (M5): список ведущих (ved=) в ветке «не простой» реально отсекает ведущего; рабочее окно с тем же состоянием держится."""
+    c = Q.otkryt()
+    vzyata(c, z="Z501", okno="c2")
+    vzyata(c, z="Z500", okno="a1")
+    for imya, mashina in (("c2", "common"), ("a1", "algor")):
+        sost = {f"psz {imya}": dict(t=T0 + 10 * 60, z=[["Z501" if imya == "c2" else "Z500", "vzyata"]])}
+        rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost, stroki=[okno_s(imya=imya, minuty=2, mashina=mashina)], ved=VED)
+        assert (f"psz {imya}" in sost) is (imya == "a1"), imya      # ведущему состояние не держим, рабочему — держим (действия окна в очереди после пинка нет)
