@@ -68,6 +68,41 @@ VOPROS_TEKST = ('[ИИ-директор, автопинок] Твой вопро
 OTVET = re.compile(r'❓|жд[уёе]т? (?:ответа|слова|решения|ответ)|ждём ответа|вопрос (?:ведущему|владельцу|директору)', re.I)
 SZHATIE = re.compile(r'Compacting')
 SUDO = re.compile(r'\[sudo\] (?:password|пароль)|sudo: a password is required|sudo: необходимо ввести пароль')
+# Z180-ochered-s47: окно упёрлось в лимит 5 ч — по ПАНЕЛИ самого окна (а не по машине: у algor данных 5 ч в limity-mashin нет). Образцы с живых окон algor 31.12 11:2x:
+#   «  ⚠ Usage limit reached · limit resets 11:40am» / «    Continuing automatically at 11:40am · esc to cancel · /usage-credits to continue now» / «  Opus 5.5 · 5ч 100% · 7д 81% · контекст 26%»
+LIMIT5_STATUS = re.compile(r'(?:5ч|5h)\s*(\d{1,3})\s*%')
+LIMIT5_SOOBSH = re.compile(r'^\s*(?:⚠\s*)?Usage limit reached\b', re.I)      # якорь начала строки: слова работника «limit reached» в середине строки и «Context limit reached» лимитом 5 ч не считаются
+LIMIT5_PRODOLZH = re.compile(r'^\s*Continuing automatically at\s+(\d{1,2}):(\d{2})\s*([ap]m)?', re.I)
+LIMIT5_SBROS = re.compile(r'limit resets\s+(\d{1,2}):(\d{2})\s*([ap]m)?', re.I)
+
+
+def _chm(m):
+    h = int(m.group(1))
+    if m.group(3):
+        h = h % 12 + (12 if m.group(3).lower() == 'pm' else 0)
+    return f'{h:02d}:{m.group(2)}'
+
+
+def limit5_okna(stroki):
+    """Окно упёрлось в лимит 5 ч? stroki — непустые строки панели. → None (нет) | 'ЧЧ:ММ' (до какого часа) | '' (лимит есть, час не виден).
+    Признак — строка состояния «5ч N %» с N ≥ 100 либо сообщение «Usage limit reached» / «Continuing automatically at …» в начале строки среди последних 12; если строка состояния показывает
+    N < 100 — окно уже снова с запасом, оставшееся на экране сообщение лимитом не считается."""
+    ch = [x for x in stroki if x.strip()][-12:]
+    pct = None
+    for x in ch[-4:]:
+        m = LIMIT5_STATUS.search(x)
+        if m:
+            pct = int(m.group(1))
+    soobsh = any(LIMIT5_SOOBSH.match(x) or LIMIT5_PRODOLZH.match(x) for x in ch)
+    if pct is not None and pct < 100:
+        return None
+    if not (soobsh or (pct is not None and pct >= 100)):
+        return None
+    for x in reversed(ch):
+        m = LIMIT5_PRODOLZH.match(x) or LIMIT5_SBROS.search(x)
+        if m:
+            return _chm(m)
+    return ''
 SROK = re.compile(r'(?:\bдо|срок|окончани\w*|закончит\w*|\bETA|\beta)\s*[≈~:]?\s*(\d{1,2}):(\d{2})')
 ITOG_KOD = {8: 'окно директора или советника — решает человек', 3: 'диалог Claude — не трогаю', 4: 'окна нет', 5: 'не готово к вводу (занято или сжимает контекст)', 6: 'в строке ввода набран текст — не трогаю', 7: 'ввод уже пуст'}
 PINOK_MIN = 15          # пинок окну — не чаще раза в 15 мин (и между простоями)
@@ -244,6 +279,8 @@ def sostoyanie(tail, seichas_hm, prompt_e=None):
         nh, nm = (int(x) for x in seichas_hm.split(':'))
         mins = (nh * 60 + nm) - (h * 60 + int(m.group(2)))
         mins = mins + 1440 if mins < 0 else mins
+    if limit5_okna(stroki) is not None:      # Z180-ochered-s47: окно упёрлось в лимит 5 ч — не простой: ни пинка, ни выдачи (причина с часом — vid_dlya_vydachi)
+        return 'limit5', mins, last
     if MESTO.search(t):      # окно стоит, а в последних строках «Disk quota exceeded» / «No space left» — причина в месте на машине (Z180-n32); минуты простоя сохраняем
         return 'mesto', mins, last
     if SUDO.search(t):       # Z180-n33: общая помеха — ждёт пароль sudo (рабочим нельзя)
@@ -530,7 +567,7 @@ def sobrat(mashina, vyvod, udal=None):
         fon = bool(FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])))
         mot = OT_VEDUSHCHEGO.search(mz.group(1)) if mz else None
         mv = re.search(r'№(\d)', o.get('v', ''))
-        stroki.append(dict(razr_t=razreshenie(o['tail']) if vid == 'dialog' else None, vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', shell_mertv=shell_mertv, mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
+        stroki.append(dict(razr_t=razreshenie(o['tail']) if vid == 'dialog' else None, vvod_t=vvod_tekst(o['tail'], o.get('p') or None) if vid == 'vvod' else '', shell_mertv=shell_mertv, lim5_do=((limit5_okna(o['tail']) or '') if vid == 'limit5' else ''), mashina=mashina, hook=(hook_zavis(o['tail']) or ('',))[0] if vid == 'hook' else None, fon=fon, fon_srok=ost, mins_done=mins0, ekran=ekran_sig(o['tail']), ot=mot.group(1) if mot else None, vedN=mv.group(1) if mv else None, okno=f'{o["sessiya"]}:{o["okno"]}', vid=vid, minuty=mins, last=last, z=z, napravlenie=(napravlenie_zadachi(z) if z else None) or (mn.group(1) if mn else None)))
     return stroki
 
 
@@ -1341,11 +1378,13 @@ def vid_dlya_vydachi(s, mesto_gb=None):
         return 'mesto', f'на машине свободно {gb:.1f} ГБ'
     if s.get('shell_mertv') and vid in ('fon', 'zanyat'):
         return 'prostoj', ''
+    if vid == 'limit5':
+        return 'limit5', ('до ' + s['lim5_do']) if s.get('lim5_do') else ''
     return vid, ''
 
 
 VID_TXT = {'zanyat': 'работает', 'fon': 'фоновая работа идёт', 'zakryt': 'окно закрыто (оболочка)', 'zhdet': 'простой не измерен', 'dialog': 'диалог Claude — нужен человек', 'sudo': 'ждёт пароль sudo',
-           'vvod': 'в строке ввода набран текст — не будим', 'hook': 'завис хук', 'vstavka': 'вставка не отправлена', 'mesto': 'нет места на машине', 'prostoj': 'простой'}
+           'vvod': 'в строке ввода набран текст — не будим', 'hook': 'завис хук', 'vstavka': 'вставка не отправлена', 'mesto': 'нет места на машине', 'prostoj': 'простой', 'limit5': 'окно упёрлось в лимит 5 ч'}
 
 
 def aktivnye_okna(Q, c, kto):
@@ -2301,7 +2340,7 @@ def zapisat_zhdet(d):
 
 def podpis(s):
     vid = {'zanyat': 'занят', 'prostoj': f'простаивает {s["minuty"]} мин' + (' (строки «done» нет — минуты от первого вида)' if s.get('zhdet_s') else '') + (f' — фоновый шелл мёртв ({s["shell_mertv"]})' if s.get('shell_mertv') else ''), 'vstavka': 'ждёт ввода — вставка НЕ отправлена (нажать Enter)', 'dialog': 'диалог Claude — нужен человек',
-           'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'sudo': 'ПОМЕХА: ждёт пароль sudo', 'szhatie': 'сжимает контекст (не простой)',
+           'mesto': 'ПРОСТОЙ ИЗ-ЗА МЕСТА (Disk quota exceeded / No space left)', 'sudo': 'ПОМЕХА: ждёт пароль sudo', 'szhatie': 'сжимает контекст (не простой)', 'limit5': f'лимит 5 ч до {s.get("lim5_do") or "?"} — не простой: не будим, задачу не выдаём',
            'vvod': 'в строке ввода набран текст — не трогаю', 'hook': f'ЗАВИС ХУК ({s["minuty"]} мин «running … hook») — Esc окну и ❗ директору', 'fon': 'фоновая работа' + (f' до срока (осталось {s["fon_srok"]} мин)' if s.get('fon_srok') is not None else ' — срок не записан (записать срок и % в ХОД)'), 'zakryt': 'закрыт (оболочка)', 'zhdet': 'ждёт ввода (время простоя неизвестно)'}[s['vid']]
     return vid
 
