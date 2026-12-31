@@ -18,7 +18,7 @@
 | `memory-process.md` | Память, процесс, работа с владельцем | 17 |
 | `estimate-ads-leads.md` | Смета, калькуляторы, Директ, лиды (+ source-KB) | 17 |
 | `flat3d-configurator.md` | 3D-конфигуратор `/flat`, движок сцены демо | — |
-| `dev-ops.md` | DEV-машина pakardev: память, /tmp, диск, кроны, worktree | 16 |
+| `dev-ops.md` | DEV-машина pakardev: память, /tmp, диск, кроны, worktree | 17 |
 | `floorplan-trial.md` | Распознавание плана, проба агента /try | 4 |
 | | **Итого** (без `dev-ops.md` и новых с 547) | **475** |
 
