@@ -167,3 +167,22 @@ def test_t7_novaya_baza_bez_avto_gc(mir):
     assert r.stdout.strip() == '0'                                  # свежесозданная база не запускает gc/repack сама
     kod = open(os.path.join(KORNI, 'tools', 'azure', 'cpu', 'cpu_zadanie.py'), encoding='utf-8').read()
     assert not re.search(r'git\b[^\n]*\b(gc|repack|prune)\b(?! --)', kod.replace('worktree prune', ''))     # в коде нет gc/repack/prune базы (worktree prune — только внутри замка)
+
+
+def test_t8_bitye_refs_jobs_snimayutsya_pod_zamkom_zhivye_ostayutsya(mir):
+    rep, kor = mir
+    CZ.podgotovit('w1', 'j1', None, str(rep), Lokalno())
+    zhivaya = subprocess.run(['git', '-C', baza(kor), 'for-each-ref', '--format=%(refname)', 'refs/jobs'], capture_output=True, text=True).stdout.split()
+    assert zhivaya                                                   # у первого окна есть живая ссылка
+    for imya in ('c8-z2784/0d09c39010-1-aaaaaa', 'p1/87956fe5b3-2-bbbbbb'):
+        d = os.path.join(baza(kor), 'refs', 'jobs', imya)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'code'), 'w') as f:
+            f.write('' if imya.startswith('c8') else 'a' * 40 + '\n')    # c8: пустой файл (как на cpu1, 0 байт); p1: sha, объекта нет
+    novyj_kommit(rep, 'a2\n')
+    CZ.podgotovit('w2', 'j2', None, str(rep), Lokalno())             # раньше такая ссылка роняла бы fetch; теперь снимается
+    r = subprocess.run(['git', '-C', baza(kor), 'for-each-ref', '--format=%(refname)', 'refs/jobs'], capture_output=True, text=True)
+    est = r.stdout.split()
+    assert not any('c8-z2784' in x or '/p1/' in x for x in est) and 'broken' not in r.stderr
+    assert all(z in est for z in zhivaya) and any('/w2/' in x for x in est)
+    assert (kopiya(kor, 'w2', 'j2') / 'a.txt').read_text() == 'a2\n'
