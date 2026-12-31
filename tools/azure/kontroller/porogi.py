@@ -48,6 +48,10 @@ PO_UMOLCHANIYU = {
     'srok_stop_dnej': 2,
 }
 
+# Ключи, добавленные ПОСЛЕ того, как живой файл порогов был записан (Z151, приёмка a16 31.12): файл без такого ключа ГОДЕН (старый файл, выкладка в любом порядке), значение —
+# умолчание отсюда; есть — проверяется по коридору. Ключ появляется в файле, когда владелец правит его кнопкой бота. Сторож в /opt автономен — держит копию числа (согласие держит тест).
+NOVYE_S_UMOLCHANIEM = {'sutki_gpu': 30}
+
 # Пороги, что лежат в файле (набор ключей проверяется строго, поэтому убрать их нельзя), но НЕ исполняются ни контроллером, ни сторожем: на экране бота их нет
 # (совет 25.12, шаг 4: «порог без исполнения — исполнять или убрать с экрана»). Исполнили — вычеркнуть отсюда; структурный тест держит список честным.
 # balans_avariya_dnej — «авария, если кредита хватит меньше N дней»: расчёта «хватит» нет (есть только «баланс не обновляли» — balans_blok_dnej);
@@ -90,8 +94,9 @@ DOP_KLYUCHI = frozenset(NEOBYAZATELNYE) | {KREDIT_DATA, KURS_DATA, KREDIT_KONEC,
 def proverit(p):
     """Список ошибок файла порогов (пусто — годен). Лишний или пропущенный ключ — ошибка: молча по умолчанию не считаем."""
     osh = []
-    if set(p) - DOP_KLYUCHI != set(PO_UMOLCHANIYU):
-        osh.append(f'ключи: лишние {sorted(set(p) - set(PO_UMOLCHANIYU) - DOP_KLYUCHI)}, нет {sorted(set(PO_UMOLCHANIYU) - set(p))}')
+    esli = set(p) - DOP_KLYUCHI
+    if not (set(PO_UMOLCHANIYU) - set(NOVYE_S_UMOLCHANIEM) <= esli <= set(PO_UMOLCHANIYU)):
+        osh.append(f'ключи: лишние {sorted(esli - set(PO_UMOLCHANIYU))}, нет {sorted(set(PO_UMOLCHANIYU) - set(NOVYE_S_UMOLCHANIEM) - esli)}')
         return osh
     if ('kredit_ostatok' in p) != (KREDIT_DATA in p):
         osh.append('kredit_ostatok и kredit_data — только вместе')
@@ -114,6 +119,8 @@ def proverit(p):
         if k in p and (isinstance(p[k], bool) or not isinstance(p[k], (int, float)) or not nizhe <= p[k] <= vyshe):
             osh.append(f'{k}={p[k]!r} вне [{nizhe}, {vyshe}]')
     for k, gran in KORIDOR.items():
+        if k not in p and k in NOVYE_S_UMOLCHANIEM:
+            continue                                                      # старый файл без нового ключа — годен, берём умолчание
         v = p[k]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= gran:
             osh.append(f'{k}={v!r} вне (0, {gran}]')
@@ -145,6 +152,13 @@ def zagruzit(put):
     if osh:
         raise ValueError('пороги негодны: ' + '; '.join(osh))
     return p
+
+
+def porog(p, k):
+    """Верхний порог по имени: из файла, а у ключа из NOVYE_S_UMOLCHANIEM, которого в старом файле нет, — умолчание. Остальные ключи обязательны (KeyError, как раньше)."""
+    if k in NOVYE_S_UMOLCHANIEM and k not in p:
+        return NOVYE_S_UMOLCHANIEM[k]
+    return p[k]
 
 
 def servis_vklyuchen(p, imya):

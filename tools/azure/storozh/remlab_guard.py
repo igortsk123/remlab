@@ -120,12 +120,15 @@ def sutki_nad_potolkom(snimok, porogi):
     return out
 
 
+SUTKI_GPU_PO_UMOLCHANIYU = 30          # нет ключа sutki_gpu в живом файле порогов (файл записан до Z151) — слово владельца 30.12; копия kontroller/porogi.NOVYE_S_UMOLCHANIEM (тест держит согласие)
+
+
 def sutki_gpu_nad_predelom(snimok, porogi):
     """[(ресурс, расход за сегодня, предел)] — работающие видеокарты (VM из GPU_KLASS), если расход сервиса № 1 «видеокарты» по СВЕЖЕМУ чтению счёта Azure за сегодняшнюю дату UTC
     уже ≥ порога `sutki_gpu` (Z151-s2, слово владельца 30.12: «видеокарты 30 долл. в сутки, сторож останавливает сверх»). Нет чтения, нет данных за сутки, порог не число — пусто.
     Расход «за сегодня по UTC», не скользящие 24 часа, и счёт опаздывает на часы, поэтому число занижено, а не завышено: предел сработает с опозданием, но не раньше срока."""
     ss = snimok.get('servisy_schet')
-    predel = porogi.get('sutki_gpu')
+    predel = porogi.get('sutki_gpu', SUTKI_GPU_PO_UMOLCHANIYU)
     if not (ss and ss.get('ok')) or isinstance(predel, bool) or not isinstance(predel, (int, float)) or predel <= 0:
         return []
     sutki = {int(k): float(v) for k, v in (ss.get('sutki') or {}).items() if str(k).lstrip('-').isdigit()}    # ключи — числа; после JSON (кэш) — строки
@@ -422,7 +425,7 @@ def predupr_80_sutki(c, now, snimok, porogi):
             sk[kluch] = den
             out.append(Stroka(tekst, 'К5'))
 
-    gpu_predel = porogi.get('sutki_gpu')
+    gpu_predel = porogi.get('sutki_gpu', SUTKI_GPU_PO_UMOLCHANIYU)
     if any(r.get('tip') == 'vm' and r.get('rabotaet') and r.get('sku') in GPU_KLASS for r in snimok.get('resursy', [])):
         proverit('gpu', sutki.get(1, 0.0), gpu_predel,
                  f'❗ Видеокарты: за сегодня израсходовано 80 % суточного предела ({gpu_predel:g} долл.) — при 100 % сторож остановит их все, даже посреди прогона. '

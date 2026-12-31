@@ -199,3 +199,16 @@ def test_s4_rovno_sto_procentov_bez_predyduschego_80_tishina_predupr(g):
     a, c = vm('gpu1'), vm('cpu1', **CPU)
     r = g.tik(T0, [a, c], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 30.0, 2: 20.0}))          # сразу 100 %: предупреждения «80 %» нет, работают действие s2 и ❗ потолка CPU
     assert predupr80(r) == [] and ('суточный предел видеокарт', 'освободить') in prichiny(r)
+
+
+def test_sutki_gpu_klyucha_net_v_starom_fajle_deistvuet_umolchanie_30(g, monkeypatch):
+    """Приёмка a16 31.12: живой файл порогов без ключа sutki_gpu — сторож всё равно держит предел 30 и предупреждает на 80 %."""
+    staryj = {k: v for k, v in POROGI.items() if k != 'sutki_gpu'}
+    import test_azure_storozh as TS
+    monkeypatch.setattr(TS, 'POROGI', staryj)                    # Stor.tik берёт пороги из глобала своего модуля
+    a = vm('gpu1')
+    sch = lambda x: dict(ok=True, mesyac={}, sutki={1: x})
+    assert g.tik(T0, [a], servisy_schet=sch(23.99))['novye'] == []
+    assert len(predupr80(g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=sch(24.0)))) == 1
+    r = g.tik(T0 + timedelta(minutes=2), [a], servisy_schet=sch(30.0))
+    assert ('суточный предел видеокарт', 'освободить') in prichiny(r)

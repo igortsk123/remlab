@@ -5309,3 +5309,21 @@ def test_trevoga_servis_vyklyuchen_vladeltsem_ekran_slovami(tmp_path):
     assert "remlabacr" in tekst and "выключен вами" in tekst and "удалил" in tekst, tekst
     tekst, _ = trevoga(pp(tmp_path / "v2"), "не трогать, ❗: /subscriptions/s/resourceGroups/RemLab/providers/Microsoft.KeyVault/vaults/kv — сервис «Key Vault» выключен владельцем (+0)")
     assert "Key Vault" in tekst and "выключен вами" in tekst and "это решает человек" in tekst, tekst
+
+
+def test_sutki_gpu_stariy_fajl_bez_klyucha_ekran_i_pravka(tmp_path):
+    """Приёмка a16 31.12: живой файл порогов записан ДО Z151 и ключа sutki_gpu не содержит — бот его открывает, на экране 30 (умолчание), правка кладёт ключ; прочее не трогает."""
+    mir = Mir()
+    papka = tmp_path / 'porogi-dir'
+    papka.mkdir()
+    pf = papka / 'porogi.json'
+    staryj = {k: v for k, v in PG.PO_UMOLCHANIYU.items() if k != 'sutki_gpu'}
+    pf.write_text(json.dumps(staryj))
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(cb('porogi'))
+    assert 'Видеокарты за 24 часа: предел 30 долл.' in ekran(mir)
+    b.obrabotat(upd('/set sutki_gpu 20', mid=9))
+    assert 'Порог ниже — вступит сразу' in ekran(mir)
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=2))
+    novyj = json.load(open(pf))
+    assert novyj['sutki_gpu'] == 20 and {k: v for k, v in novyj.items() if k != 'sutki_gpu'} == staryj

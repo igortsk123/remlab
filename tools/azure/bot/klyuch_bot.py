@@ -1113,6 +1113,8 @@ def poluchit_porog(p: dict, imya: str):
         return p.get(imya) is True
     if imya.startswith(SERVIS_PREFIKS):            # нет ключа `servisy_vkl` или сервиса в нём — сервис включён (как у контроллера и сторожа)
         return P.servis_vklyuchen(p, imya[len(SERVIS_PREFIKS):])
+    if imya in P.NOVYE_S_UMOLCHANIEM:                # ключ добавлен позже живого файла: нет в файле — умолчание (как у контроллера и сторожа)
+        return P.porog(p, imya)
     uzel = p
     for chast in imya.split('.'):
         uzel = uzel[chast]
@@ -2484,7 +2486,7 @@ class Bot:
                    f'Сутки: больше {ch(p["sutki_myagko"])} — выключу виновника · больше {ch(p["sutki_zhestko"])} — останавливаю всё'),
                   self._stroka_chasa(p),
                   f'GPT за 24 часа: больше {ch(p["gpt_sutki"])} — снимаю развёртывания',
-                  f'Видеокарты за 24 часа: предел {ch(p["sutki_gpu"])} долл.',
+                  f'Видеокарты за 24 часа: предел {ch(P.porog(p, "sutki_gpu"))} долл.',
                   f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})',
                   self._stroka_kredita(p)]
         stroki += [SE.e(t) for t in ST.porogi_stroki(ST.chitat_vnesh(self._salad_fajl()), self.sejchas())]   # Z182-n10: Salad и Clore рядом с Azure

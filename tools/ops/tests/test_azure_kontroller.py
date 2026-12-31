@@ -253,14 +253,17 @@ def test_dva_na_poslednij_dollar(gotov, tmp_path):
 
 
 def test_porogi_sutki_gpu_z151_s1():
-    """Z151-s1 (владелец: «видеокарты 30 долл. в сутки»): ключ sutki_gpu — по умолчанию 30, коридор (0, 100], ключ обязателен (набор ключей строгий),
+    """Z151-s1 (владелец: «видеокарты 30 долл. в сутки»): ключ sutki_gpu — по умолчанию 30, коридор (0, 100], ключ НЕОБЯЗАТЕЛЕН (приёмка a16 31.12: файл, записанный до Z151, годен — выкладка в любом порядке),
     не число / true / 0 / выше коридора — негоден; свободный от sutki_myagko (видеокарты — свой предел, а не часть общего)."""
     assert P.PO_UMOLCHANIYU['sutki_gpu'] == 30 and P.KORIDOR['sutki_gpu'] == 100
     assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=100)) == [] and P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=0.5)) == []
     for plokho in (0, -1, 100.01, 101, True, '30', None):
         assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=plokho)), plokho
     bez = {k: v for k, v in P.PO_UMOLCHANIYU.items() if k != 'sutki_gpu'}
-    assert any('sutki_gpu' in o for o in P.proverit(bez))                                     # файл без ключа негоден: молча по умолчанию не считаем
+    assert P.proverit(bez) == [] and P.porog(bez, 'sutki_gpu') == 30 and P.porog(dict(bez, sutki_gpu=12), 'sutki_gpu') == 12   # старый файл годен, умолчание 30
+    assert any('нет' in o and 'mesyac' in o for o in P.proverit({k: v for k, v in bez.items() if k != 'mesyac'}))               # остальные ключи по-прежнему обязательны
+    assert any('лишние' in o and 'zzz' in o for o in P.proverit(dict(bez, zzz=1)))                                                 # лишние по-прежнему негодны
+    assert P.NOVYE_S_UMOLCHANIEM == {'sutki_gpu': P.PO_UMOLCHANIYU['sutki_gpu']}                                                  # умолчание и таблица умолчаний не расходятся
     assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=90, sutki_myagko=75)) == []            # предел видеокарт не привязан к общему суточному
     assert P.otpechatok(P.PO_UMOLCHANIYU) != P.otpechatok(dict(P.PO_UMOLCHANIYU, sutki_gpu=31))
     assert 'sutki_gpu' not in P.NE_ISPOLNYAETSYA                                               # Z151-s2: исполняется сторожем (sutki_gpu_nad_predelom), на экране бота — пункт и кнопка
@@ -405,3 +408,12 @@ def test_gpt_otkrytye_rezervy_v_rezhime_otkazy_derzhat_dengi_i_ispochennyj_fajl_
     assert r['reshenie'] == 'отказал бы' and any('резервов GPT не читается — закрыто по умолчанию' in x for x in r['prichiny']), r
     _gpt_rezervy(monkeypatch, tmp_path, 'otkazy', {})
     assert K.zayavka(c, dict(vid='gpt', chasy=1, zadacha='Z1', maks_doll=10), NOW, P.PO_UMOLCHANIYU, pu)['reshenie'] == 'разрешил бы'
+
+
+def test_sutki_gpu_umolchanie_sstorozha_sovpadaet_s_kontrollerom():
+    """Сторож в /opt автономен: его копия числа 30 не должна разойтись с kontroller/porogi (приёмка a16 31.12)."""
+    import os
+    import sys
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_azure_storozh import G
+    assert G.SUTKI_GPU_PO_UMOLCHANIYU == P.NOVYE_S_UMOLCHANIEM['sutki_gpu']
