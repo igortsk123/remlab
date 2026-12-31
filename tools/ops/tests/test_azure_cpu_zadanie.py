@@ -272,10 +272,11 @@ def test_ubrat_starye_tolko_starshe_sutok_i_bez_processov(mir):
     _data(kor, 'w1', 'staroe', '2026-01-01T00:00:00Z')
     _data(kor, 'w2', 'zanyato', '2026-01-01T00:00:00Z')
     _data(kor, 'w2', 'bitoe', 'вчера')
-    p = subprocess.Popen(['sleep', '4'], cwd=kopiya(kor, 'w2', 'zanyato'))
+    p = subprocess.Popen(['sleep', '60'], cwd=kopiya(kor, 'w2', 'zanyato'))      # 60, не 4: на загруженной cpu1 за 4 с процесс успевал уйти (Z3366)
     try:
         itog = CZ.ubrat_starye(tr, 24)
     finally:
+        p.terminate()
         p.wait()
     assert itog['snyato'] == ['w1/staroe']
     assert any(x.startswith('w2/zanyato') and 'процессы' in x for x in itog['ostavleno']) and any(x.startswith('w2/bitoe') and 'даты' in x for x in itog['ostavleno'])

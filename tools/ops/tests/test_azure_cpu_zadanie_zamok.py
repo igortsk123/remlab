@@ -166,7 +166,7 @@ def test_t7_novaya_baza_bez_avto_gc(mir):
     r = subprocess.run(['git', '-C', baza(kor), 'config', '--get', 'gc.auto'], capture_output=True, text=True)
     assert r.stdout.strip() == '0'                                  # свежесозданная база не запускает gc/repack сама
     kod = open(os.path.join(KORNI, 'tools', 'azure', 'cpu', 'cpu_zadanie.py'), encoding='utf-8').read()
-    assert not re.search(r'git\b[^\n]*\b(gc|repack|prune)\b(?! --)', kod.replace('worktree prune', ''))     # в коде нет gc/repack/prune базы (worktree prune — только внутри замка)
+    assert not re.search(r'git\b[^\n]*\b(gc|repack|prune)\b(?!\.auto| --)', kod.replace('worktree prune', ''))     # в коде нет gc/repack/prune базы (worktree prune — только внутри замка)
 
 
 def test_t8_bitye_refs_jobs_snimayutsya_pod_zamkom_zhivye_ostayutsya(mir):

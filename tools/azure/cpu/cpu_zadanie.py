@@ -208,16 +208,16 @@ ZAMOK_FAJL = 'podgotovka.lock'                  # файл-замок в пап�
 SBOJ_BUNDLE_RX = re.compile(r'prerequisite commits|did not send all necessary|not connected|bad object|did not receive expected object|missing (?:blob|tree|commit)|index-pack failed', re.I)
 
 
-# Битая ссылка refs/jobs/* (объекта нет — потеряли при уборке/смене машины) валит КАЖДЫЙ fetch в общую базу («bad object refs/jobs/…», «did not send all necessary objects»).
-# Под замком снимаем только такие ссылки (git сам пишет «warning: ignoring broken ref <имя>»); живые refs/jobs, refs/mirror и копии не трогаем (Z3366, найдено 31.12 23:06: 19 из 66).
-LECHENIE_BITYH = ('git -C "$B" for-each-ref refs/jobs 2>&1 >/dev/null | sed -n "s/^warning: ignoring broken ref //p" | '
-                  'while read -r r; do case "$r" in refs/jobs/*/code) if [ -e "$B/$r" ] && [ ! -s "$B/$r" ]; then rm -f -- "$B/$r"; else git -C "$B" update-ref -d "$r" || true; fi;; esac; done; ')
-# Пустой (0 байт) файл ссылки git не снимает даже `update-ref -d` («reference broken») — его убираем сами; непустой с отсутствующим объектом — штатно через update-ref -d.
+# Битая ссылка refs/jobs/* валит КАЖДЫЙ fetch в общую базу («bad object refs/jobs/…», «did not send all necessary objects»): либо файл ссылки пустой (0 байт — запись прервалась;
+# git его не снимает даже `update-ref -d`, «reference broken»), либо sha без объекта. Под замком снимаем только такие ссылки по ЛУЗНЫМ файлам refs/jobs/*/code:
+# пустой — убираем файл, sha без объекта — `update-ref -d`. Живые refs/jobs, refs/mirror и копии не трогаем (Z3366, найдено 31.12 23:06: 19 пустых из 66 ссылок).
+LECHENIE_BITYH = ('for f in $(find "$B/refs/jobs" -type f -name code 2>/dev/null); do s=$(tr -d "[:space:]" < "$f"); '
+                  'if [ -z "$s" ]; then rm -f -- "$f"; elif ! git -C "$B" cat-file -e "$s" 2>/dev/null; then git -C "$B" update-ref -d "${f#$B/}" || true; fi; done; ')
 
 
 def zamok_cmd(B: str) -> str:
     """Начало удалённой команды: взять замок базы (B уже в кавычках, как `$B`). Не дождались — код 7. Все, кто пишет refs/worktrees базы (подготовка и снятие копий), идут через него."""
-    return f'exec 9>"{B}/{ZAMOK_FAJL}"; flock -w {ZAMOK_S} 9 || {{ echo ZAMOK; exit 7; }}; '
+    return f'if [ -d "{B}" ]; then exec 9>"{B}/{ZAMOK_FAJL}"; flock -w {ZAMOK_S} 9 || {{ echo ZAMOK; exit 7; }}; fi; '      # базы нет (старый диспетчер, снимать нечего) — замок не нужен
 
 
 def _postroit_bundle(koren: str, tmp: str, ud: str, transport, refs: dict, sha: str, glav: str | None, zerkalo: str, polnyj: bool, n: int):
