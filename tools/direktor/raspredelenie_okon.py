@@ -318,12 +318,12 @@ def _klyuch_okna(o):
     return (-o['ozu'], -o['zapas'], o['mashina'], o['okno'])      # больше ОЗУ, потом больше запаса недели, потом стабильный порядок
 
 
-def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
+def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=(), dopusk=None):
     """f3b. Чистая функция → dict(ok, tablica {N: потребность+…}, naznacheniya [dict(okno, napr, z, istochnik, pochemu, raund)], prosba [(N, сколько)], otsev, bez_napravleniya, prostoj)."""
     if konf is None:
         return dict(ok=False, tablica={}, naznacheniya=[], prosba=[], otsev=[], otkazy=[], bez_napravleniya=[], prostoj={})
     po, bez = razobrat_zadachi(zadachi)
-    sdvig = konf.get('priemka_sdvig', 0)
+    sdvig = konf.get('priemka_sdvig', 0)      # Z2534: dopusk(zz, kto, naznacheno) → (разрешено, КОД) — ЕДИНАЯ функция допуска очереди (ochered_rabochih.dopusk_okna); нет — прежнее поведение
     tab = potrebnost(zadachi, konf)
     gody, otsev = svobodnye(stroki, zadachi, ved, resursy, konf, propusk, zanyato)
     ostalos = {n: sorted([r for r in po[n] if r['sost'] in GOTOVYE], key=lambda r: poryadok_vydachi(r, sdvig)) for n in NAPR}
@@ -350,11 +350,14 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def zarezervirovano(n):      # свои свободные окна n нужны самому n, пока у него нехватка
         return nuzhno[n]['min'] + nuzhno[n]['dob'] if zhdut(n) else 0
 
-    def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None):
+    def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None, zz=None):
         """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3).
         chuzhoe — ведущий разрешил исполнителя из другого направления (s7): без этого окно с другим родным направлением задачу не получает."""
         dop = ((lambda k: k == tolko_okno) if tolko_okno else None) if isinstance(tolko_okno, str) else tolko_okno      # Z2414: строка (адрес), условие-функция (razreshennye_okna) или None
         sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (dop is None or dop(kto_norm(o['kto'])))]      # s25: «для aN» — только окну aN
+        if dopusk is not None and zz is not None:      # Z2534: окно, которому очередь эту задачу не отдаст (автор, «не pN», все исполнители, лимит проверяющих, Фигма, адрес…), в выбор не входит — берём следующее окно / следующую Z
+            zan = [(a['z'], a['kto']) for a in nazn]
+            sv = [o for o in sv if dopusk(zz, kto_norm(o['kto']), zan)[0]]
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
@@ -380,7 +383,7 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
 
     def vydat(n, raund):
         for i, zz in enumerate(ostalos[n]):      # первая задача, которую есть кому дать (приёмку своей сдачи окно не получает)
-            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3, tolko_okno=razreshennye_okna(zz))      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего; Z2414: адрес и/или «нужна Фигма» — набор окон
+            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3, tolko_okno=razreshennye_okna(zz), zz=zz)      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего; Z2414: адрес и/или «нужна Фигма» — набор окон
             if w is None and zz.get('tolko_okno'):      # Z180-ochered-s25: адресат занят/ведущий/не в списке — задача остаётся готовой, чужому окну не отдаём
                 if not any(x[0] == zz['z'] for x in otkazy):
                     otkazy.append((zz['z'], f'для {zz["tolko_okno"]}, ждёт адресата'))

@@ -35,6 +35,7 @@ ZAMOK = '~/.local/state/remlab/zalivka.lock'
 ZAMOK_HOST = '~/.local/state/remlab/zalivka-host.txt'     # Z180-f3-zamok-c1 (❓50): первая строка — ssh-адрес машины с замком (pakardev); нет файла/пусто — замок на этой машине
 ZAMOK_UDAL = '$HOME/.local/state/remlab/zalivka.lock'      # путь замка на той машине (её shell раскрывает $HOME)
 LIMITY_KOM = '~/.local/bin/limity-mashin'      # на pakardev; строка на машину (проценты, ОЗУ, окно 5 ч)
+POVTOR_V_KRUGE = 2      # Z2534: сколько раз за круг пересчитать назначение окнам, у которых назначенная Z не взялась (взята другим, лимит проверяющих, запрет пары) — следующая совместимая Z в том же круге
 
 
 def put_zamka():
@@ -202,8 +203,9 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
         if not vkl(x['napr']):
             continue
         ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (x['z'],)).fetchone()
+        ne = set(x.get('ispolniteli') or ()) | ({Q.kto_norm(ev['kto'])} if ev and ev['kto'] else set())      # Z2534: как у vzyat_priemku — ВСЕ, кто брал задачу, а не только последний сдавший
         rows.append(dict(id=10 ** 9 + int(x['versiya']), z=x['z'] + '-priemka', napr=x['napr'], prioritet=x['prioritet'], sost='vzyata' if x['proveryayushchij'] else 'gotova', ispolnitel=x['proveryayushchij'] or '',
-                         sozd_t=x['sdana_t'], tekst='', ne_okno=Q.kto_norm(ev['kto']) if ev and ev['kto'] else None, s5=x, nedostupna='приёмка'))
+                         sozd_t=x['sdana_t'], tekst='', ne_okno=(next(iter(ne)) if len(ne) == 1 else (ne or None)), s5=x, nedostupna='приёмка'))
     return rows
 
 
@@ -313,16 +315,29 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog=f'не выдаю: {kto} — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
-        zad = otkrytye(c, teper=int(teper), zhivye={Q.kto_norm(O.korotkoe(s['okno'])) for s in gody})      # s31: «жив и свободен» = окно в списке кандидатов круга
-        vmesto_z = {r['z']: r['vmesto'] for r in zad if r.get('vmesto')}
-        s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
-        Q.pometit_figma(c, zad)      # Z2414: «нужна Фигма» / «для c5|c6» / приёмка такой основы — круг выдачи отдаёт только окнам с Фигмой (pakardev, c5, c6; логика — raspredelenie_okon.razreshennye_okna)
-        plan = R.raspredelit(zad, gody, ved, resursy, konf, propusk=propusk)
+        zhivye_kruga = {Q.kto_norm(O.korotkoe(s['okno'])) for s in gody}      # s31: «жив и свободен» = окно в списке кандидатов круга
+        isklyucheno = set()      # Z2534: пары (окно, Z), не удавшиеся В ЭТОМ КРУГЕ (взята другим, лимит проверяющих…): расчёт повторяется без них — окно получает следующую совместимую Z в том же круге
+
+        def raschet(kand):
+            """Z2534: один расчёт по свежему состоянию очереди для окон kand → (zad, vmesto_z, s5_po_imeni, plan). Допуск окна к задаче — единая Q.dopusk_okna (та же, что у vzyat/vzyat_z/vzyat_priemku)."""
+            zad_ = otkrytye(c, teper=int(teper), zhivye=zhivye_kruga)
+            vmesto_ = {r['z']: r['vmesto'] for r in zad_ if r.get('vmesto')}
+            s5_ = {r['z']: r['s5'] for r in zad_ if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
+            Q.pometit_figma(c, zad_)      # Z2414: «нужна Фигма» / «для c5|c6» / приёмка такой основы — круг выдачи отдаёт только окнам с Фигмой (pakardev, c5, c6; логика — raspredelenie_okon.razreshennye_okna)
+            kesh = {}
+
+            def dopusk(zz, kto_, naznacheno=()):
+                return Q.dopusk_okna(c, zz, kto_, dict(teper=int(teper), rezhim='pul', naznacheno=naznacheno, isklyucheno=isklyucheno, kesh=kesh, predel=False))      # предел взятых s17 — не отсев в расчёте: его причину («предел 3…») окно видит в строке отказа vzyat_z
+            return zad_, vmesto_, s5_, R.raspredelit(zad_, kand, ved, resursy, konf, propusk=propusk, dopusk=dopusk)
+        zad, vmesto_z, s5_po_imeni, plan = raschet(gody)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
                       vkl=bool(razresheno) and not suho)
         rows = []
-        for a in plan['naznacheniya']:
+        def obrabotat(a, vmesto_z, s5_po_imeni):
+            """Z2534: одно назначение расчёта → строка в rows и закрепление задачи/проверки. → True, если не удалось не по вине окна (запрет пары, взята другим, лимит проверяющих, отказ допуска) — окну можно дать следующую Z в этом же круге;
+            False — выдано, сухо, недоставка в окно (_otpravit: занятый интерфейс — без повтора в круге) или окно занято (UzheVzyataError)."""
             s = by_okno[a['okno']]
+            par = (R.kto_norm(s['okno']), a['z'])      # пара для isklyucheno (так же, как dopusk видит окно: R.svobodnye берёт kto_norm(s['okno']))
             kto = O.korotkoe(s['okno'])
             napr = a['napr']
             row = dict(okno=a['okno'], napr=napr, z=a['z'], z_nazn=a['z'], itog='', hod=None, pusta=False, nazn=True)      # Z180-ochered-s33: z_nazn — назначенная Z; z потом обнуляется при отказе, а журналу нужна задача отказа
@@ -331,11 +346,12 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 row['itog'] = f'не выдаю: пара окно+{a["z"]} в запрете {O.PARA_ZAPRET_MIN} мин (недоставка)'
                 row['z'] = None
                 row['molch'] = True
-                continue
+                isklyucheno.add(par)
+                return True
             vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
             if not vkl_n:
                 row['itog'] = f'сухо: выдал бы {a["z"]} (пул: {a["istochnik"]}, круг {a["raund"]})' + ('' if suho or razresheno else ' — выдача направлений не включена (vydacha-napr)') + ('' if suho or not razresheno or napr in razresheno or 'all' in razresheno else f' — направление {napr} не включено')
-                continue
+                return False
             x5 = s5_po_imeni.get(a['z'])
             if x5 is not None:      # сдача на проверку (s5): закрепляем проверяющего vzyat_priemku, а не задачу «Z-priemka» (s3)
                 try:
@@ -345,11 +361,14 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                     row['z'] = None
                     if isinstance(e, Q.UzheVzyataError):
                         sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
-                    continue
+                        return False
+                    isklyucheno.add(par)
+                    return True
                 if not got:
                     row['itog'] = f'{a["z"]} уже не доступна для проверки (взята другим, лимит проверяющих или своя сдача) — пропущено'
                     row['z'] = None
-                    continue
+                    isklyucheno.add(par)
+                    return True
                 zp = dict(z=a['z'], napr=napr, tekst='')
                 _otpravit(s, zp, kto, napr, zapusk, sost, teper, Q, c, row, tekst=tekst_priemki(s, got, teper),
                           otpustit=lambda prich, _z=got['z'], _k=kto: Q.priemka_otpustit(c, _z, _k, prich, teper=int(teper)))
@@ -359,7 +378,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                         row['s3_snyato'] = PZ.zakryt_s3_pri_s5(c, Q, got['z'], kto, teper)
                     except Exception as e:      # noqa: BLE001
                         row['s3_oshibka'] = f'{type(e).__name__}: {e}'[:200]
-                continue
+                return False
             try:
                 z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA, vmesto=vmesto_z.get(a['z']))
             except Q.OcheredError as e:
@@ -367,14 +386,28 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 row['z'] = None
                 if isinstance(e, Q.UzheVzyataError):
                     sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
-                continue
+                    return False
+                isklyucheno.add(par)
+                return True
             if not z:
                 row['itog'] = f'{a["z"]} уже не готова (взята другим) — пропущено'
                 row['z'] = None
-                continue
+                isklyucheno.add(par)
+                return True
             _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row)
             if vmesto_z.get(a['z']) and row.get('hod'):
                 row['hod'] += f' · вместо {vmesto_z[a["z"]]}'      # Z180-ochered-s31
+            return False
+        naznacheniya = plan['naznacheniya']
+        for _krug in range(POVTOR_V_KRUGE + 1):
+            povtor = [by_okno[a['okno']] for a in naznacheniya if obrabotat(a, vmesto_z, s5_po_imeni)]
+            if not povtor or _krug >= POVTOR_V_KRUGE:
+                break
+            zad, vmesto_z, s5_po_imeni, plan2 = raschet(povtor)      # свежая очередь: задача, которую взяли другие, в расчёт уже не входит; пары из isklyucheno — тоже
+            naznacheniya = plan2['naznacheniya']
+            svodka['nazn'] += len(naznacheniya)
+            if not naznacheniya:
+                break
         for nm, pr in plan['otsev']:
             rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False, molch=True))
         for nm, pr in otsev_ad:

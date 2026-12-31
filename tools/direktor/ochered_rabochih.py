@@ -580,6 +580,84 @@ def pometit_figma(c, rows):
     return rows
 
 
+# ── Z2534: ЕДИНАЯ функция допуска «можно ли окну kto выдать задачу zad» ───────────────────────────────────────────────────────────────────────────
+# До Z2534 правило было размазано: пул (vydacha_pula.otkrytye/raspredelit) исключал для приёмки s5 только ПОСЛЕДНЕГО сдавшего, а vzyat_priemku — всех исполнителей, лимит проверяющих и Фигму;
+# vzyat/vzyat_z/vzyat_priemku проверяли каждый свой набор. Из 26 отказов пула за час 17 были «проверка уже не доступна» — планировщик назначал то, что очередь отдать не могла.
+# Теперь решение одно: dopusk_okna → (разрешено, КОД). Его зовут vzyat, vzyat_z, priemka_vybrat (vzyat_priemku) И планировщик пула (raspredelit(dopusk=…)).
+# Чужое направление (vneshnee) и пересечение файлов — понятия круга (родное направление окна и задачи в работе этого круга): их считает raspredelenie_okon.raspredelit; «ресурсы машины» и «окно ведущего» —
+# raspredelenie_okon.svobodnye (mashina_godna) — тоже до выбора окна; здесь — всё, что зависит от пары «задача × окно» и состояния очереди.
+KODY_DOPUSKA = ('avtor', 'ne_okno', 'vozvrat', 'sama', 'figma', 'adres', 'srok', 'ne_gotova', 'aktivnaya', 'vedushchij', 'predel', 'zanyata', 'limit', 'napr', 'ne_ta_z', 'ne_udalos')
+
+
+def dopusk_okna(c, zad, okno, sostoyanie=None):
+    """Z2534: → (True, '') | (False, КОД из KODY_DOPUSKA). zad — строка очереди (dict/sqlite3.Row) ИЛИ сдача s5: dict(z, napr, s5=<строка priemka_ochered>) (так её даёт пул; priemka_vybrat — так же).
+    sostoyanie (dict, необязателен): teper; rezhim — 'vzyat' (первая готовая), 'vzyat_z' (по имени), 'pul' (расчёт пула), 'priemka' (priemka_vybrat); sama — множество Z, освобождённых самим окном недавно (vzyat);
+    vmesto — приёмка «вместо aN» (пул/vzyat_z); predel — проверять предел взятых s17 (по умолчанию True; vzyat/vzyat_z проверяют его сами позже и сами называют причину); naznacheno — [(Z, окно)] уже назначенные в ЭТОМ круге
+    (для лимита проверяющих); isklyucheno — {(окно, Z)}, не удавшиеся в этом круге; napr, z — отбор priemka_vybrat; kesh — общий dict на круг (очередь s5 считается один раз).
+    Порядок проверок один для всех путей; КОД — в тексте отказа пула и в тестах (одна пара (окно, задача) → один ответ во всех путях)."""
+    st = sostoyanie if sostoyanie is not None else {}
+    kto = kto_norm(okno)
+    t = int(st['teper'] if st.get('teper') is not None else time.time())
+    rezhim = st.get('rezhim', 'vzyat_z')
+    zad = dict(zad)
+    z = str(zad['z'])
+    if (kto, z) in set(st.get('isklyucheno') or ()):
+        return False, 'ne_udalos'
+    kesh = st.setdefault('kesh', {})      # общий на круг/вызов: список ведущих и очередь s5 читаются один раз
+    if rezhim in ('vzyat', 'pul'):
+        if 'vedushchie' not in kesh:
+            kesh['vedushchie'] = vedushchie_okna()
+        if kto in kesh['vedushchie']:
+            return False, 'vedushchij'
+    x = zad.get('s5')
+    if x is not None:      # ── сдача на проверку (s5) ──
+        if _tablica_est(c) and c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
+            return False, 'aktivnaya'
+        if kto in set(x.get('ispolniteli') or ()):
+            return False, 'avtor'
+        if x.get('proveryayushchij'):
+            return False, 'zanyata'
+        if (st.get('napr') is not None and str(x['napr']) != str(st['napr'])):
+            return False, 'napr'
+        if st.get('z') is not None and x['z'] != st['z']:
+            return False, 'ne_ta_z'
+        if figma_chuzhoe(c, x['z'], kto):
+            return False, 'figma'
+        if 'limit' not in kesh:      # лимит проверяющих по очереди сдач: считается один раз на круг/вызов
+            spisok = st.get('spisok_s5') if st.get('spisok_s5') is not None else priemka_ochered(c, tolko_zanyatye=True)
+            aktivno = c.execute("SELECT COUNT(*) FROM priemka_proverka WHERE status='aktivna'").fetchone()[0] if _tablica_est(c) else 0
+            kesh['limit'] = (aktivno, priemka_limit(len(spisok)))
+        aktivno, limit = kesh['limit']
+        uzhe = sum(1 for zn, _k in (st.get('naznacheno') or ()) if str(zn).endswith('-priemka') or zn == x['z'])      # назначенные в этом круге сдачи s5 тоже занимают место проверяющих
+        if aktivno + uzhe >= limit:
+            return False, 'limit'
+        return True, ''
+    # ── обычная задача ──
+    if c.execute("SELECT 1 FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchone():
+        return False, 'aktivnaya'      # у окна уже есть активная взятая (vzyat/vzyat_z отказывают исключением раньше; пул такое окно в расчёт не берёт)
+    if zad.get('sost') not in ('gotova', 'vozvrashchena'):
+        return False, 'ne_gotova'
+    avt = avtory_priemki(c, z)
+    if kto in avt:
+        return False, ('ne_okno' if kto in ne_okna_iz_teksta(zad.get('tekst')) else 'avtor')      # сдавший задачу/названную в тексте Z — или «не pN» из текста приёмки (Z2469)
+    if vozvrat_chuzhomu(c, zad, kto, t):
+        return False, 'vozvrat'
+    if z in set(st.get('sama') or ()):
+        return False, 'sama'
+    if figma_chuzhoe(c, z, kto, zad.get('tekst')):
+        return False, 'figma'
+    if not (st.get('vmesto') or zad.get('vmesto')) and chuzhoj_adres(c, zad, kto):
+        return False, 'adres'
+    if zhdet_srok(c, zad, t):
+        return False, 'srok'
+    if st.get('predel', True):
+        try:
+            _predel_vzyatyh(c, kto, z, t)
+        except PredelVzyatyhError:
+            return False, 'predel'
+    return True, ''
+
+
 def _petlya_pauza(c, kto, t):
     """→ (секунд паузы, последняя освобождённая Z): паузa PETLYA_PAUZA_MIN мин после ПЕРВОЙ же тройки освобождений окном kto в пределах PETLYA_OKNO_S сек; 0 — паузы нет.
     Считаются только освобождения самим окном (kto=окно); освобождения обходом и директором (kto=obhod/…) окно не штрафуют."""
@@ -640,20 +718,13 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             kand = sorted(kand, key=lambda x: 0 if x['sost'] == 'vozvrashchena' and _byvshij(c, x['z']) == kto else 1)      # Z180-ochered-s32: возвращённую сперва её автору, раньше прочих (порядок прочих прежний)
 
             figma_propushena = []
+            st_dopusk = dict(teper=t, rezhim='vzyat', sama=sama, predel=False)      # один dict на вызов — кеш списка ведущих общий
 
-            def mozhno(x):
-                if vozvrat_chuzhomu(c, x, kto, t):      # s32: возвращённая — сперва автору
-                    return False
-                if kto in avtory_priemki(c, x['z']):      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3; s38 — и названную в тексте)
-                    return False
-                if x['z'] in sama:
-                    return False
-                if zhdet_srok(c, x, t):      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока
-                    return False
-                if figma_chuzhoe(c, x['z'], kto, x['tekst']):      # Z2414: «нужна Фигма» — окну без Фигмы нельзя
+            def mozhno(x):      # Z2534: решение — единая dopusk_okna (автор/«не pN», возврат, своя освобождённая, срок, Фигма, чужой адрес); предел s17 проверяется ниже, после выбора
+                ok, kod = dopusk_okna(c, x, kto, st_dopusk)
+                if kod == 'figma':      # Z2414: «нужна Фигма» — окну без Фигмы нельзя
                     figma_propushena.append(x['z'])
-                    return False
-                return not chuzhoj_adres(c, x, kto)      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес (s25: то же правило в vzyat_z, пуле и круге выдачи)
+                return ok
             r = next((x for x in kand if mozhno(x)), None)
             if not r:
                 if figma_propushena:      # Z2414: другой работы нет, а «фигма»-задачи окну не положены — явный отказ, а не «очередь пуста»
@@ -695,17 +766,12 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
         r = _zadacha(c, z)
         if r['sost'] not in ('gotova', 'vozvrashchena'):
             return None
-        if kto in avtory_priemki(c, r['z']):
-            return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
-        if vozvrat_chuzhomu(c, r, kto, t):
-            return None      # Z180-ochered-s32: возвращённая — сперва автору (остаётся возвращённой)
-        if figma_chuzhoe(c, r['z'], kto, r['tekst']):
-            raise FigmaError(f'{kto}: {_raspredelenie().FIGMA_OTKAZ} ({r["z"]})')      # Z2414: чужому окну — отказ, задача остаётся готовой
+        ok, kod = dopusk_okna(c, r, kto, dict(teper=t, rezhim='vzyat_z', vmesto=vmesto, predel=False))      # Z2534: одно решение с пулом и vzyat (автор/«не pN», возврат, Фигма, чужой адрес, срок)
+        if not ok:
+            if kod == 'figma':
+                raise FigmaError(f'{kto}: {_raspredelenie().FIGMA_OTKAZ} ({r["z"]})')      # Z2414: чужому окну — отказ, задача остаётся готовой
+            return None      # остальное — задача остаётся готовой/возвращённой (s3, s25, s29, s32)
         vm = kto_norm(vmesto) if vmesto else adres_vmesto(c, r, kto)      # s31: пул сам решил «вместо aN» (адресат не жив/занят) либо адресат занят в очереди
-        if not vm and chuzhoj_adres(c, r, kto):
-            return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
-        if zhdet_srok(c, r, t):
-            return None      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока (остаётся готовой)
         _predel_vzyatyh(c, kto, r['z'], t)
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
@@ -1348,15 +1414,10 @@ def priemka_vybrat(c, kto, napr=None, z=None):
     if est and c.execute("SELECT 1 FROM priemka_proverka WHERE status='aktivna' AND proveryayushchij=?", (kto,)).fetchone():
         raise UzheVzyataError(f'{kto}: уже проверяет сдачу — сначала вердикт (priemka-verdikt)')
     spisok = priemka_ochered(c, tolko_zanyatye=True)                       # (s11) готовая s3-приёмка сдачу не скрывает — её снимет vzyat_priemku; хвост считается по всем направлениям: проверяющие — общий пул окон
-    aktivno = sum(1 for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='aktivna'")) if est else 0
-    if aktivno >= priemka_limit(len(spisok)):
-        return None
-    for x in spisok:
-        if x['proveryayushchij'] or kto in x['ispolniteli'] or (napr is not None and str(x['napr']) != str(napr)) or (z is not None and x['z'] != z):
-            continue
-        if figma_chuzhoe(c, x['z'], kto):      # Z2414: приёмка «фигма»-задачи — тоже только окну с Фигмой
-            continue
-        return x
+    st = dict(rezhim='priemka', napr=napr, z=z, spisok_s5=spisok, kesh={})
+    for x in spisok:      # Z2534: решение по каждой сдаче — единая dopusk_okna (исполнители, занята, направление, Z, Фигма, лимит проверяющих) — то же, что видит планировщик пула
+        if dopusk_okna(c, dict(z=x['z'], napr=x['napr'], s5=x), kto, st)[0]:
+            return x
     return None
 
 
