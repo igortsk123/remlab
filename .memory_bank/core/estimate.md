@@ -8,8 +8,8 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-09
-review_after: 2027-01-09
+last_verified: 2026-12-31
+review_after: 2027-01-31
 ---
 
 # Смета-лист — Tier 1 (ядро «Смета-first», ADR-0016)

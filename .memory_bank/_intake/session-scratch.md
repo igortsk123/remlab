@@ -19,3 +19,4 @@
 - 2026-12-30 — свод выполнен (/memory-check, ночной router), блокнот разнесён (ADR-0588/0589, lessons 1398/1399, orchestration, domain/ux-baza, integrations § Azure); выше — открытые ❓ директору
 - 2026-12-30 16:55 — свод выполнен (/memory-check, директор router): ADR-0592 (прод — /vylozhit, push-бот снят), orchestration § 30.12 после обеда (наполнитель, TG 1260, Astra №2); выше — открытые ❓ директору
 - 2026-12-30 21:00 — свод выполнен (/memory-check, директор router): deployment + details § 30.12 (вход Админа, каталог на прод), orchestration § 30.12 вечер, ux-baza § 30.12 вечер, lessons 1403; выше — открытые ❓ директору
+- 2026-12-31 01:5x — свод выполнен (/memory-check, ночной common): стенограмма c7 → уроки 1404 (мерка цвета 67) и 1405 (очередь), мост авто-памяти → 1406; план cvet-po-chastyam-temnit-01 → partial; выше — открытые ❓ директору
