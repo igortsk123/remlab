@@ -1744,7 +1744,7 @@ def zhdut_zrya(c, hod_tekst, teper, Q, porog=None, minut=ZRYA_MIN, vedushchie_ok
         okno = r['ispolnitel']
         if korotkoe(okno) in vedushchie_okna:
             continue
-        zhd = [z for z, zh in Q.vzyato_okna(c, okno) if zh]
+        zhd = [z for z, zh, vn in Q.vzyato_okna_vnesh(c, okno, teper) if zh and not vn]      # Z180-ochered-s29: внешнее ожидание (правило предела s28) в «числятся зря» не входит
         if len(zhd) < porog or okno_pisalo_v_hod(hod_tekst, okno, teper, minut):
             continue
         rows.append(dict(okno=okno, zadachi=zhd, hod=f'❗ снять: окно {okno} держит {len(zhd)} задач в «жду» ({", ".join(zhd)}) без своей строки в ХОД ≥ {minut} мин — числятся зря; ведущему: osvobodit каждую или вернуть окну в работу'))
