@@ -687,6 +687,36 @@ def eto_vedushchij(kto):
     return kto_norm(kto) in vedushchie_okna()
 
 
+class PropuskError(OcheredError):
+    """Z180-ochered-s50: окно машины из pinok-propusk.txt задач не берёт (слово владельца/директора), кроме ведущих."""
+
+
+def mashina_okna_v_propuske(kto, put_propusk=None, put_okna=None):
+    """Z180-ochered-s50 (владелец 31.12: пропуск algor постоянный, а окна a9, a10, a12, a13, a15 после снятия лимита взяли 5 задач вручную): имя МАШИНЫ окна kto, если она в
+    pinok-propusk.txt (первое слово строки — машина) и окно не ведущий; иначе None. Машина окна — из okna.yaml (короткое имя окна → машина). Не знаем машину (нет карты, окна нет в карте, одно имя
+    на двух машинах и не все в пропуске) или не удалось прочитать — None: очередь работает как раньше. Условие «в пропуске, кроме ведущих» — obhod_rabochie.okno_v_propuske, общее с s49 (три сторожа)."""
+    kto = kto_norm(kto)
+    try:
+        import obhod_rabochie as O
+        propusk = O.propuskaemye_mashiny(put_propusk)
+        if not propusk or eto_vedushchij(kto):
+            return None
+        karta = O.okna_yaml(put_okna)
+        mashiny = sorted({m for (m, ok) in (karta or {}) if ok == kto})
+        if not mashiny:
+            return None
+        v = [m for m in mashiny if O.okno_v_propuske(m, kto, propusk, karta)]      # ведущих по okna.yaml исключает само условие s49
+        return v[0] if v and len(v) == len(mashiny) else None
+    except Exception:      # noqa: BLE001 — очередь не должна падать из-за чтения списков
+        return None
+
+
+def _otkaz_propusk(kto):
+    m = mashina_okna_v_propuske(kto)
+    if m:
+        raise PropuskError(f'{kto_norm(kto)}: окно машины {m} в пропуске — задач не берёт (слово владельца/директора; pinok-propusk.txt)')
+
+
 VEDUSHCHIJ_VZYAL = 'vedushchij_vzyal'      # Z180-ochered-s39: событие — ведущий взял задачу ПО ИМЕНИ (vzyat_z); обход пишет в ХОД «ведущий <окно> взял по имени <Z>»
 
 
@@ -702,6 +732,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
     if eto_vedushchij(kto):      # Z180-ochered-s39: ведущий берёт по имени (vzyat_z), из очереди «первую готовую» — нет
         raise VedushchijError(f'{kto}: ведущий — распиши ≥3 шага в план / прими вердикты (prinyat/vernut); vzyat без имени задачи ведущему не выдаётся '
                               '(свой пункт по имени закрепляет директор или ведущий — vzyat_z)')
+    _otkaz_propusk(kto)      # Z180-ochered-s50: окно машины из пропуска задач не берёт
     pauza = 0
     with _Tx(c):
         pauza, zz = _petlya_pauza(c, kto, t)
@@ -759,6 +790,7 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
     kto = kto_norm(kto)
     if not kto:
         raise OcheredError('укажи --kto (своё окно, например a8)')
+    _otkaz_propusk(kto)      # Z180-ochered-s50: окно машины из пропуска задач не берёт (ведущие — как раньше)
     with _Tx(c):
         svoi = c.execute("SELECT z FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (kto,)).fetchall()
         if svoi:
