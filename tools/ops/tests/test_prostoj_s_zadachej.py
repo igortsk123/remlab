@@ -68,10 +68,10 @@ def test_10_minut_prostoya_s_vzyatoj_pinok_okny_s_z_i_tremya_vyhodami(mir):
 
 def test_tolko_chto_vydannaya_zadacha_prostoem_ne_schitaetsya(mir):
     c = Q.otkryt()
-    vzyata(c, t=T0 + 40 * 60)      # окно стоит 45 мин, но задачу получило 5 мин назад
+    vzyata(c, t=T0 + 42 * 60)      # окно стоит 45 мин, но задачу получило 3 мин назад
     rows, sost, zap = krug(c, minuty=45, mi=45)
     assert rows == [] and zap.vyzovy == [] and sost == {}
-    rows, sost, zap = krug(c, minuty=55, mi=55)      # 15 мин с задачей — пинок (порог 10)
+    rows, sost, zap = krug(c, minuty=55, mi=55)      # 13 мин с задачей — пинок (порог 5)
     assert rows[0]['itog'] == 'пинок отправлен'
 
 
@@ -79,16 +79,16 @@ def test_shag_zadachi_sdvigaet_otschet_prostoya(mir):
     c = Q.otkryt()
     vzyata(c)
     Q.shag(c, 'Z500', 'a1', 'делаю', teper=T0 + 30 * 60)
-    rows, sost, zap = krug(c, minuty=40, mi=38)      # последний шаг 8 мин назад
+    rows, sost, zap = krug(c, minuty=40, mi=34)      # последний шаг 4 мин назад
     assert rows == [] and zap.vyzovy == []
     rows, sost, zap = krug(c, minuty=45, mi=45)      # 15 мин от шага
     assert rows[0]['itog'] == 'пинок отправлен'
 
 
-def test_9_minut_prostoya_ne_trogaem(mir):
+def test_4_minuty_prostoya_ne_trogaem(mir):
     c = Q.otkryt()
     vzyata(c)
-    rows, sost, zap = krug(c, minuty=9)
+    rows, sost, zap = krug(c, minuty=4)
     assert rows == [] and zap.vyzovy == [] and sost == {}
 
 
@@ -135,8 +135,8 @@ def test_povtornyj_pinok_ne_chashche_pinok_min_i_osvobozhdeniya_do_30_minut_net(
     zap = Otpravka()
     rows, sost, zap = krug(c, minuty=20, mi=20, sost=sost, zapusk=zap)
     assert zap.vyzovy == [] and 'ждём ответа' in rows[0]['itog']
-    rows, sost, zap = krug(c, minuty=44, mi=10 + 29, sost=sost, zapusk=zap)      # 29 мин после пинка
-    assert zap.vyzovy == [] and not rows[0]['osvobozhdeno'] and sostoyanie(c, 'Z500')['sost'] == 'vzyata'
+    rows, sost, zap = krug(c, minuty=44, mi=10 + 29, sost=sost, zapusk=zap)      # 29 мин после пинка: второй пинок (Z2490, ≥15 мин от первого), освобождения нет
+    assert len(zap.vyzovy) == 1 and 'пинок 2' in zap.vyzovy[0][1] and not rows[0]['osvobozhdeno'] and sostoyanie(c, 'Z500')['sost'] == 'vzyata'
 
 
 def test_rovno_30_minut_posle_pinka_bez_otveta_osvobozhdaet_kodom(mir):
@@ -206,10 +206,10 @@ def test_tekst_v_okne_ne_snimaet_sostoyanie_pinka_i_ne_pinaet_snova(mir):
     sost = {}
     krug(c, minuty=10, sost=sost)
     zap = Otpravka()
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 20, sost=sost, zapusk=zap)      # ответило текстом, снова стоит; 20 мин после пинка
-    assert zap.vyzovy == [] and 'ждём ответа' in rows[0]['itog'] and 'psz a1' in sost
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 30, sost=sost, zapusk=zap)
-    assert rows[0]['osvobozhdeno'] and zap.vyzovy == []
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 20, sost=sost, zapusk=zap)      # ответило текстом, снова стоит; 20 мин после пинка → второй пинок (Z2490), состояние держится
+    assert len(zap.vyzovy) == 1 and 'пинок 2' in rows[0]['itog'] and 'psz a1' in sost
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 30, sost=sost, zapusk=zap)      # 30-я минута: освобождение; ведущему №1 — одно сообщение
+    assert rows[0]['osvobozhdeno'] and len(zap.vyzovy) == 2 and zap.vyzovy[1][0] == 'router'
 
 
 def test_granitsa_30_minut_bez_zapasa_v_60_sekund(mir):
@@ -363,28 +363,28 @@ def test_s44_zadacha_vzyata_11_minut_nazad_okno_stoit_12_pinok(mir):
     assert [(r['okno'], r['itog']) for r in rows] == [('a1', 'пинок отправлен')] and len(zap.vyzovy) == 1
 
 
-def test_s44_zadacha_vzyata_8_minut_nazad_okno_stoit_12_pinka_net(mir):
+def test_s44_zadacha_vzyata_4_minuty_nazad_okno_stoit_12_pinka_net(mir):
     c = Q.otkryt()
     vzyata(c, t=T0)
-    rows, sost, zap = krug(c, minuty=12, mi=8)
+    rows, sost, zap = krug(c, minuty=12, mi=4)
     assert rows == [] and zap.vyzovy == [] and sost == {}
 
 
-def test_s44_granica_10_minut_s_obeih_storon(mir):
+def test_s44_granica_5_minut_s_obeih_storon(mir):
     c = Q.otkryt()
     vzyata(c, t=T0)
-    rows, sost, zap = krug(c, minuty=20, mi=9.9)      # задача у окна 9,9 мин (594 с) — рано
+    rows, sost, zap = krug(c, minuty=20, mi=4.9)      # задача у окна 4,9 мин (294 с) — рано
     assert rows == [] and zap.vyzovy == [] and sost == {}
-    rows, sost, zap = krug(c, minuty=9, mi=20)      # окно стоит 9 мин (панель «prostoj 9») — рано
+    rows, sost, zap = krug(c, minuty=4, mi=20)      # окно стоит 4 мин (панель «prostoj 4») — рано
     assert rows == [] and zap.vyzovy == [] and sost == {}
-    rows, sost, zap = krug(c, minuty=10, mi=10)      # ровно 10 и 10 — пинок
+    rows, sost, zap = krug(c, minuty=5, mi=5)      # ровно 5 и 5 — пинок
     assert rows[0]['itog'] == 'пинок отправлен' and len(zap.vyzovy) == 1
 
 
-def test_s44_porog_po_umolchaniyu_10_a_pinok_min_i_otvet_min_ne_tronuty(mir):
+def test_s44_porog_po_umolchaniyu_5_a_pinok_min_i_otvet_min_ne_tronuty(mir):
     import inspect
     p = inspect.signature(O.prostoj_s_zadachej).parameters
-    assert p['porog'].default == O.PROSTOJ_ZADACHA_MIN == 10
+    assert p['porog'].default == O.PROSTOJ_ZADACHA_MIN == 5
     assert p['otvet'].default == O.PROSTOJ_OTVET_MIN == 30 and p['pinok_min'].default == O.PINOK_MIN == 15
 
 
@@ -409,7 +409,7 @@ def test_s44_povtornyj_pinok_vse_ravno_ne_chashche_pinok_min_15(mir):
 
 
 def test_konstanty_porogov():
-    assert (O.PROSTOJ_ZADACHA_MIN, O.PROSTOJ_OTVET_MIN, O.PINOK_MIN) == (10, 30, 15)
+    assert (O.PROSTOJ_ZADACHA_MIN, O.PROSTOJ_OTVET_MIN, O.PINOK_MIN) == (5, 30, 15)
 
 
 def test_krug_s41_pinok_tekst_maly_prostoj_snova_prostoj_bez_novogo_pinka_i_bez_sbrosa_psz(mir):
@@ -423,7 +423,7 @@ def test_krug_s41_pinok_tekst_maly_prostoj_snova_prostoj_bez_novogo_pinka_i_bez_
     t_pinka = sost['psz a1']['t']
     rows, sost, zap = krug(c, minuty=2, mi=10 + 5, sost=sost, zapusk=zap)      # ответило текстом: экран двигался, простой 2 мин (< порога)
     assert rows == [] and sost['psz a1']['t'] == t_pinka and len(zap.vyzovy) == 1
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 20, sost=sost, zapusk=zap)      # снова простой ≥ 10 мин, с пинка 20 мин
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 14, sost=sost, zapusk=zap)      # снова простой ≥ 5 мин, с пинка 14 мин (< 15 — второго пинка ещё нет)
     assert 'ждём ответа' in rows[0]['itog'] and len(zap.vyzovy) == 1 and sost['psz a1']['t'] == t_pinka and not rows[0]['osvobozhdeno']
     rows, sost, zap = krug(c, minuty=2, mi=10 + 25, sost=sost, zapusk=zap)      # ещё раз малый простой
     assert rows == [] and sost['psz a1']['t'] == t_pinka
@@ -480,10 +480,10 @@ def test_s41_shag_zadachi_ne_otvet_psz_derzhitsya_i_posle_30_minut_osvobozhdenie
     t_pinka = sost['psz a1']['t']
     Q._log(c, T0 + 20 * 60, 'Z500', 1, 'a1', 'shag', 'шаг')
     c.commit()
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 10, sost=sost)      # простой экрана 16 мин, но шаг был 5 мин назад → простой с задачей 5 мин
-    assert rows == [] and sost['psz a1']['t'] == t_pinka and zap.vyzovy == []
-    rows, sost, zap = krug(c, minuty=16, mi=10 + 31, sost=sost)
-    assert rows[0]['osvobozhdeno'] and zap.vyzovy == []
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 10, sost=sost)      # Z2490: шаг (shag) — ответ окна: счёт пинков сброшен, состояние снято
+    assert rows == [] and 'psz a1' not in sost and zap.vyzovy == []
+    rows, sost, zap = krug(c, minuty=16, mi=10 + 31, sost=sost)      # через 21 мин после шага — снова простой: новый пинок (а не освобождение)
+    assert rows[0]['itog'] == 'пинок отправлен' and not rows[0]['osvobozhdeno'] and len(zap.vyzovy) == 1
 
 
 def test_s41_zadacha_osvobozhdena_drugim_psz_snimaetsya_pri_malom_prostoe(mir):
@@ -512,3 +512,129 @@ def test_s41_vedushchemu_s_ved_psz_ne_derzhim_v_vetke_ne_prostoj(mir):
         sost = {f"psz {imya}": dict(t=T0 + 10 * 60, z=[["Z501" if imya == "c2" else "Z500", "vzyata"]])}
         rows, sost, zap = krug(c, minuty=2, mi=10 + 10, sost=sost, stroki=[okno_s(imya=imya, minuty=2, mashina=mashina)], ved=VED)
         assert (f"psz {imya}" in sost) is (imya == "a1"), imya      # ведущему состояние не держим, рабочему — держим (действия окна в очереди после пинка нет)
+
+
+# ---- Z2490 (директор 15:47): пинок «продолжай Z…» от 5 мин, второй через 15, после двух — ведущему направления ----
+def pr(c, sost, zap, mi, minuty=10, otvet=O.PROSTOJ_OTVET_MIN, hod_tekst=None, stroki=None, propusk=()):
+    return O.prostoj_s_zadachej([okno_s(minuty=minuty)] if stroki is None else stroki, VED, T0 + mi * 60, Q, c, sost, zapusk=zap, propusk=propusk, otvet=otvet, hod_tekst=hod_tekst)
+
+
+def test_z2490_4_minuty_net_pinka_5_minut_pinok_prodolzhaj_s_pervoj_strokoj(mir):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z500', 1, kto='c2', prioritet=5, tekst='Сделать макет «воздух»: акт\nвторая строка в пинок не идёт')
+    Q.vzyat_z(c, 'a1', 'Z500', teper=T0)
+    rows, sost, zap = krug(c, minuty=4)
+    assert rows == [] and zap.vyzovy == []
+    rows, sost, zap = krug(c, minuty=5)
+    assert rows[0]['itog'] == 'пинок отправлен' and len(zap.vyzovy) == 1 and zap.vyzovy[0][0] == 'algor'
+    cmd = zap.vyzovy[0][1]
+    assert 'продолжай Z500: Сделать макет «воздух»: акт' in cmd and 'вторая строка' not in cmd and 'sdat Z500 --kto a1' in cmd
+    assert sost['psz a1']['n'] == 1
+
+
+def test_z2490_pervaya_stroka_do_200_znakov_i_pustoj_tekst(mir):
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z500', 1, kto='c2', prioritet=5, tekst='\n  \n' + 'ж' * 300)
+    s = O.pervaya_stroka_zadachi(c, 'Z500')
+    assert s == 'ж' * 199 + '…' and len(s) == 200
+    assert O.pervaya_stroka_zadachi(c, 'Z999') == ''
+
+
+def test_z2490_vtoroj_pinok_ne_ranshe_15_minut_i_tretjego_net(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    rows, sost, zap = krug(c, minuty=5)
+    assert len(zap.vyzovy) == 1
+    rows, sost, zap = krug(c, minuty=10, mi=5 + 14, sost=sost, zapusk=zap)      # 14 мин от первого — второго нет
+    assert len(zap.vyzovy) == 1 and 'ждём ответа' in rows[0]['itog']
+    rows, sost, zap = krug(c, minuty=10, mi=5 + 15, sost=sost, zapusk=zap)      # 15 мин — есть
+    assert len(zap.vyzovy) == 2 and 'пинок 2' in zap.vyzovy[1][1] and zap.vyzovy[1][0] == 'algor' and sost['psz a1']['n'] == 2
+    rows, sost, zap = krug(c, minuty=10, mi=5 + 20, sost=sost, zapusk=zap)      # третьего пинка не бывает
+    assert len(zap.vyzovy) == 2
+
+
+def test_z2490_posle_dvuh_pinkov_odno_soobshchenie_vedushchemu_ne_direktoru(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20):
+        rows = pr(c, sost, zap, mi, otvet=120)
+    assert len(zap.vyzovy) == 2
+    rows = pr(c, sost, zap, 35, otvet=120)      # 15 мин от второго пинка без движения
+    assert len(zap.vyzovy) == 3 and 'ведущему №1: отправлено' in rows[0]['itog']
+    mashina, cmd = zap.vyzovy[2]
+    assert mashina == 'router' and 'рабочие:r13' in cmd and 'Z500' in cmd and 'a1' in cmd and 'pakardev' not in cmd and 'hod-zapis' not in cmd.lower()
+    assert sost['psz a1'].get('ved')
+    pr(c, sost, zap, 36, otvet=120)
+    pr(c, sost, zap, 50, otvet=120)
+    assert len(zap.vyzovy) == 3      # одно сообщение на пару
+
+
+def test_z2490_ved_napravleniya_zadachi_a_ne_okna(mir):
+    c = Q.otkryt()
+    vzyata(c, z='Z600', napr=3)      # задача направления 3 → ведущий common:remlab-c2
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20, 35):
+        pr(c, sost, zap, mi, otvet=120)
+    assert len(zap.vyzovy) == 3 and zap.vyzovy[2][0] == 'common' and 'common:remlab-c2' in zap.vyzovy[2][1] and 'Z600' in zap.vyzovy[2][1]
+
+
+def test_z2490_shag_okna_sbrasyvaet_schet_ved_ne_pishem(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20):
+        pr(c, sost, zap, mi, otvet=120)
+    Q.shag(c, 'Z500', 'a1', 'делаю', teper=T0 + 30 * 60)
+    rows = pr(c, sost, zap, 35, otvet=120)
+    assert len(zap.vyzovy) == 2 and 'психология' not in str(rows) and 'psz a1' not in sost      # шаг — ответ: ведущему ничего, состояние снято, счёт заново
+
+
+def test_z2490_stroka_okna_v_hod_posle_pinka_ved_ne_pishem(mir):
+    import datetime
+    from zoneinfo import ZoneInfo
+    c = Q.otkryt()
+    vzyata(c)
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20):
+        pr(c, sost, zap, mi, otvet=120)
+    hh = datetime.datetime.fromtimestamp(T0 + 30 * 60, ZoneInfo('Europe/London')).strftime('%H:%M')
+    rows = pr(c, sost, zap, 35, otvet=120, hod_tekst=f'{hh} a1 шаг Z500 · делаю')
+    assert len(zap.vyzovy) == 2 and 'ведущему' not in rows[0]['itog']
+
+
+def test_z2490_ved_ne_ushel_povtor_na_sleduyushchem_kruge_nedostavlen_kod(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20):
+        pr(c, sost, zap, mi, otvet=120)
+    zap.rc = 5
+    rows = pr(c, sost, zap, 35, otvet=120)
+    assert 'не дошло (код 5)' in rows[0]['itog'] and not sost['psz a1'].get('ved')
+    zap.rc = 0
+    rows = pr(c, sost, zap, 36, otvet=120)
+    assert 'ведущему №1: отправлено' in rows[0]['itog'] and sost['psz a1'].get('ved')
+
+
+def test_z2490_ved_pered_osvobozhdeniem_na_30_minute_odin_raz(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    sost, zap = {}, Otpravka()
+    for mi in (5, 20):
+        pr(c, sost, zap, mi)
+    rows = pr(c, sost, zap, 35)      # 30 мин от первого пинка: ведущему и освобождение в одном круге
+    assert rows[0]['osvobozhdeno'] and 'ведущему №1: отправлено' in rows[0]['itog'] and len(zap.vyzovy) == 3
+    assert sostoyanie(c, 'Z500')['sost'] == 'gotova'
+
+
+def test_z2490_okno_v_zhdu_ved_i_propusk_ne_pinaem(mir):
+    c = Q.otkryt()
+    vzyata(c)
+    Q.zhdet(c, 'Z500', 'a1', 'жду Azure', teper=T0 + 30)
+    sost, zap = {}, Otpravka()
+    assert pr(c, sost, zap, 30) == [] and zap.vyzovy == []
+    vzyata(c, z='Z501', okno='r13')
+    assert pr(c, sost, zap, 60, stroki=[dict(okno_s(imya='r13', minuty=40), okno='рабочие:r13', mashina='router')]) == [] and zap.vyzovy == []
+    vzyata(c, z='Z502', okno='a2')
+    assert pr(c, sost, zap, 60, stroki=[okno_s(imya='a2', minuty=40)], propusk=('algor',)) == [] and zap.vyzovy == []
