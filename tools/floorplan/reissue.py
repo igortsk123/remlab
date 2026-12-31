@@ -61,7 +61,8 @@ READ_MAX = 24 * 1024 * 1024                  # ответ «исходник»: 
 SKIP = ('busy', 'expired', 'not_ready', 'not_found', 'no_bundle')   # пропуски: тур не трогаем, пересборка не сбоила
 WHY = {'hold': 'в списке «держать» (--hold) — не перевыпускаем, пока ведущий не снимет', 'busy': 'идёт пересборка агента', 'expired': 'срок тура вышел', 'not_ready': 'тур ещё не готов', 'not_found': 'тура нет',
        'no_bundle': 'файла версии данных нет на сервере — пересобирать не из чего', 'stale': 'версия сменилась, пока собирали'}
-ROOMS = ('kept_furniture', 'kept_outcome', 'no_source', 'renamed_rooms', 'mebel_do', 'mebel_posle')
+ROOMS = ('kept_furniture', 'kept_outcome', 'no_source', 'renamed_rooms', 'mebel_do', 'mebel_posle', 'carried_tiles')
+TILE_KEYS = ('set', 'msid_set', 'no_pid', 'no_sid', 'no_tile', 'off_prod', 'box', 'art_set', 'art_off_prod')   # порядок строки «плитки» (Z1803)
 ZHURNAL = 'reissue-zhurnal.jsonl'    # <TRIAL_WORK_DIR>/reissue-zhurnal.jsonl — строка на КАЖДЫЙ тур каждого прохода (T-20261218-reissue-mebel)
 
 # ── ДОКЛЕЙКА ОСЕЙ СТЕН старым турам читателя Этажей (ответ советника 137, план try-kosye-steny-3d-01 § 10, `R-TRY-DOKLEIT-OSI`) ──
@@ -432,7 +433,7 @@ def one(api: wk.Api, cfg: wk.Cfg, jid: str, run_dir: Path, dry: bool, cmd: list 
 def zhurnal_add(base: Path, r: dict, dry: bool) -> None:
     """Строка в постоянный журнал перевыпусков: когда, тур, исход (опубликован/отказ/пропуск/сбой), версии, комнат с мебелью было → стало.
     Журнал не ломает проход: не записался — молча дальше."""
-    keys = ('id', 'status', 'why', 'detail', 'from', 'old_from', 'version', 'mebel_do', 'mebel_posle', 'kept_furniture', 'sec')
+    keys = ('id', 'status', 'why', 'detail', 'from', 'old_from', 'version', 'mebel_do', 'mebel_posle', 'kept_furniture', 'carried_tiles', 'sec')
     row = {'t': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'dry': dry, **{k: r.get(k) for k in keys if r.get(k) is not None}}
     try:
         path = base / ZHURNAL
@@ -467,9 +468,19 @@ def _osi_tail(r: dict) -> str:
     return ' · ' + ' · '.join(x for x in parts if x)
 
 
+def tiles_tail(r: dict) -> str:
+    """Хвост строки: что вышло с плитками фото у перенесённых предметов (`carried_tiles` сборки, Z1803): «плитки: set 12 · msid_set 12 · no_pid 0 …».
+    Только у собранного/опубликованного тура и только если сборка отдала счётчики; `set` — всегда, остальные — когда не нули."""
+    c = r.get('carried_tiles')
+    if r.get('status') not in ('published', 'built') or not isinstance(c, dict):
+        return ''
+    bits = [f'{k} {c[k]}' for k in TILE_KEYS if isinstance(c.get(k), int) and (k == 'set' or c[k])]
+    return ' · плитки: ' + ' · '.join(bits)
+
+
 def line(r: dict) -> str:
     """Строка оператору по-русски: что вышло и что осталось прежним."""
-    return _line(r) + _osi_tail(r)
+    return _line(r) + tiles_tail(r) + _osi_tail(r)
 
 
 def _line(r: dict) -> str:

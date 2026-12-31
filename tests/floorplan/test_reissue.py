@@ -590,3 +590,30 @@ def test_sverka_mebeli_poyavlenie_podkraski_ne_zamena():
     """Подкраска/семья, которых в живой не было и которые появились в новой, — не замена товара; потеря и смена — расхождение."""
     assert _sv(_mebel(tint=False, fam=None), _mebel(), ['living'])[0] == []
     assert _sv(_mebel(), _mebel(tint=False), ['living'])[0] and _sv(_mebel(fam='1_a'), _mebel(fam='1_b'), ['living'])[0]
+
+
+def test_line_pokazyvaet_plitki_perenesyonnyh_predmetov():
+    """Z1803: после перевыпуска в строке оператора видно, сколько плиток перенесено и что потеряно; нулевые счётчики не шумят, `set` — всегда."""
+    c = {'set': 12, 'msid_set': 12, 'no_pid': 0, 'no_sid': 0, 'no_tile': 1, 'off_prod': 0, 'box': 5, 'art_set': 0, 'art_off_prod': 0}
+    r = {'id': A, 'status': 'published', 'from': 2, 'version': 3, 'release': 'abcdef012345xyz', 'kept_furniture': ['living'], 'carried_tiles': c}
+    assert RS.tiles_tail(r) == ' · плитки: set 12 · msid_set 12 · no_tile 1 · box 5'
+    assert RS.line(r).endswith(' · плитки: set 12 · msid_set 12 · no_tile 1 · box 5')
+    assert RS.tiles_tail({**r, 'carried_tiles': {'set': 0, 'no_pid': 0}}) == ' · плитки: set 0'
+
+
+def test_line_bez_plitok_ostayotsya_prezhnej():
+    """Нет счётчика, не словарь или тур пропущен/сбой — хвоста нет (прежние строки не меняются)."""
+    base = {'id': A, 'status': 'published', 'from': 2, 'version': 3, 'release': 'abc'}
+    assert RS.tiles_tail(base) == '' and RS.line(base) == RS._line(base) + RS._osi_tail(base)
+    assert RS.tiles_tail({**base, 'carried_tiles': 'x'}) == ''
+    assert RS.tiles_tail({'id': A, 'status': 'failed', 'why': 'x', 'carried_tiles': {'set': 1}}) == ''
+    assert RS.tiles_tail({'id': A, 'status': 'skipped', 'why': 'hold', 'carried_tiles': {'set': 1}}) == ''
+
+
+def test_zhurnal_i_row_nesut_carried_tiles(tmp_path):
+    """Счётчик плиток пишется в постоянный журнал перевыпусков и переходит из отчёта сборки в строку тура (`ROOMS`)."""
+    assert 'carried_tiles' in RS.ROOMS
+    r = {'id': A, 'status': 'published', 'from': 2, 'version': 3, 'carried_tiles': {'set': 3, 'box': 1}, 'sec': 1.0}
+    RS.zhurnal_add(tmp_path, r, False)
+    row = json.loads((tmp_path / RS.ZHURNAL).read_text(encoding='utf-8').strip())
+    assert row['carried_tiles'] == {'set': 3, 'box': 1} and row['id'] == A

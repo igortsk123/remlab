@@ -1805,7 +1805,9 @@ def carried_tiles(variants: list, tiles_of, goods, published, msid_tiles: dict |
     (T-20261219-kartiny-fon: тур собирался без среза, полотно в 3D рисовалось с полем плитки).
     → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n, 'art_set': n, 'art_off_prod': n} (предметы и декор без `img`; картины без `img_art`).
     `msid_tiles` (Z1703, снимок `msid_tiles_file()`): если по `pid`/`sid`/`goods` плитку не нашли, а у предмета есть `msid` из снимка — берём плитку оттуда, тем же правилом
-    «ставится только если её отдаёт прод»; такие предметы идут в `set`/`off_prod`, а число поставленных этим путём — в ключе `msid_set` (ключ есть, только когда снимок дан)."""
+    «ставится только если её отдаёт прод»; такие предметы идут в `set`/`off_prod`, а число поставленных этим путём — в ключе `msid_set` (ключ есть, только когда снимок дан).
+    Ключ `box` (Z1803; есть, только если такие нашлись) — предметы `strategy: opus_box` без `pid` и без плитки по снимку: серая коробка нейросети, в списке «Предметы» её нет,
+    поэтому в `no_pid` («настоящая потеря») она не идёт."""
     st = {'set': 0, 'no_pid': 0, 'no_sid': 0, 'no_tile': 0, 'off_prod': 0, 'art_set': 0, 'art_off_prod': 0}
     _carried_art(variants, published, st)
     todo = [(it, it['sku']) for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
@@ -1833,7 +1835,11 @@ def carried_tiles(variants: list, tiles_of, goods, published, msid_tiles: dict |
     for it, sk in todo:
         pid = sk.get(PID_KEY)
         if not pid:
-            if not _po_msid(it, sk):
+            if _po_msid(it, sk):
+                continue
+            if it.get('strategy') == 'opus_box':      # коробка ответа нейросети без товара: плитки у неё не будет по замыслу — не потеря (Z1802)
+                st['box'] = st.get('box', 0) + 1
+            else:
                 st['no_pid'] += 1
             continue
         if sid_of is None:

@@ -651,3 +651,25 @@ def test_snimok_beret_adres_iz_ocheredi_kartinok(tmp_path):
     (tmp_path / MS.tile_name(u)).write_bytes(b'x')
     out, st = MS.snapshot([{'items': [mk({'msid': '5_q'})]}], lambda mid, eid: None, {'5_q': [u]}, str(tmp_path), TB.goods_img_urls)
     assert out == {'5_q': MS.tile_name(u)} and st['найдено'] == 1
+
+
+def test_carried_tiles_korobka_nejroseti_ne_poterya_no_pid():
+    """Z1803 (Z1802): предмет `opus_box` без pid и без плитки в снимке — это `box`, а не «нет pid»; настоящая потеря по-прежнему `no_pid`."""
+    vs = [{'items': [{'role': 'ванна', 'strategy': 'opus_box', 'sku': {'msid': None}}, mk({'msid': None}), mk({'msid': '5_a'})]}]
+    st = TB.carried_tiles(vs, lambda: {}, NET_GOODS, lambda img: True, {'5_a': PLITKA})
+    assert (st['set'], st['msid_set'], st['box'], st['no_pid']) == (1, 1, 1, 1)
+
+
+def test_carried_tiles_bez_korobok_klyucha_box_net():
+    """Прежние данные без коробок: ключа `box` в счётчике нет — прежние сравнения словаря не ломаются."""
+    st = TB.carried_tiles([{'items': [mk({'msid': None})]}], lambda: {}, NET_GOODS, lambda img: True)
+    assert 'box' not in st and st['no_pid'] == 1
+
+
+def test_carried_tiles_popadaet_v_otchet_perevypuska():
+    """Счётчик плиток доходит до `report['carried_tiles']` (его читает `tools/floorplan/reissue.py` → строка, report.json, журнал)."""
+    from test_trial_bundle import CATALOG, GCTX, goods_bedroom_part
+    flat = flat_with_bedrooms()
+    old = TB.build(JOB, flat, scene_for(flat), ctx=GCTX, parts=[goods_bedroom_part()])
+    new, rep = RI.reissue(JOB, flat, old, ctx={**GCTX, 'catalog_tiles': lambda: {}, 'na_prode': lambda img: True})
+    assert isinstance(rep.get('carried_tiles'), dict) and {'set', 'no_pid', 'no_sid', 'no_tile', 'off_prod'} <= set(rep['carried_tiles'])
