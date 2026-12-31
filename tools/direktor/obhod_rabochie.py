@@ -736,10 +736,58 @@ def propuskaemye_mashiny(put=None):
     """Машины, окнам которых не пишем (первое слово каждой строки файла; чужие слова и пустые строки — не в счёт). Нет файла — никого."""
     try:
         with open(os.path.expanduser(put or PROPUSK), encoding='utf-8') as f:
-            slova = [(s.split() or [''])[0] for s in f.read().splitlines()]
+            return propuskaemye_iz_teksta(f.read())
     except OSError:
         return set()
-    return {w for w in slova if w in MASHINY}
+
+
+def propuskaemye_iz_teksta(tx):
+    """Тот же разбор, что у propuskaemye_mashiny, но по тексту файла (AD2 на pakardev читает его с router по ssh — Z180-ochered-s49)."""
+    return {w for w in ((s.split() or [''])[0] for s in (tx or '').splitlines()) if w in MASHINY}
+
+
+def okno_v_propuske(mashina, okno, propusk, karta=None, okna_ved=()):
+    """Z180-ochered-s49 — ОДНО условие «окно в пропуске» для трёх сторожей (bez_vydachi, AD2 razdaj / razdaj_pusto): окно машины из pinok-propusk.txt шума не даёт —
+    КРОМЕ окон ведущих (okna.yaml: rol vedushchij, либо окно из реестра ведущих okna_ved): ведущий остаётся на связи, его простой по-прежнему тревога."""
+    if mashina not in (propusk or ()):
+        return False
+    kr = korotkoe(okno)
+    if (karta or {}).get((mashina, kr), {}).get('rol') == 'vedushchij' or (mashina, okno) in okna_ved or (mashina, kr) in okna_ved:
+        return False
+    return True
+
+
+PROPUSK_KESH_S = 60
+_propusk_kesh = {}      # {'t': epoch, 'v': (propusk, karta)} — AD2 спрашивает на каждом окне круга, а читать router по ssh надо раз в минуту
+
+
+def propusk_dannye(udalenno=False, teper=None, put_propuska=None, put_karty=None):
+    """→ (множество машин пропуска, карта окон okna.yaml | None). Сперва локальные файлы (обход на router); их нет и udalenno=True (AD2 на pakardev) — один ssh на router за оба файла
+    (8 с; недоступен — пусто, шума не гасим, как до правки). Кеш на PROPUSK_KESH_S секунд."""
+    import time
+    t = time.time() if teper is None else teper
+    lp, lk = os.path.expanduser(put_propuska or PROPUSK), os.path.expanduser(put_karty or os.environ.get('OKNA_YAML_FILE') or OKNA_YAML)
+    udalenno = udalenno and os.environ.get('OBHOD_PROPUSK_SSH', '1') != '0'      # 0 — тесты и проба без сети: ssh не зовём
+    kl = (lp, lk, udalenno)
+    if _propusk_kesh.get('kl') == kl and t - _propusk_kesh['t'] < PROPUSK_KESH_S:
+        return _propusk_kesh['v']
+    if os.path.exists(lp) or not udalenno:
+        v = (propuskaemye_mashiny(lp), okna_yaml(lk))
+    else:
+        v = (set(), None)
+        try:
+            import subprocess
+            import kto
+            cel = kto.MASHINY['router'].ssh
+            r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', cel, f'cat {PROPUSK} 2>/dev/null; echo @@@OKNA; cat {OKNA_YAML} 2>/dev/null'],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 0 and '@@@OKNA' in r.stdout:
+                a, b = r.stdout.split('@@@OKNA', 1)
+                v = (propuskaemye_iz_teksta(a), okna_yaml_iz_teksta(b) if b.strip() else None)
+        except Exception:      # noqa: BLE001  # нет связи с router — как до правки: ничего не гасим
+            pass
+    _propusk_kesh.update(t=t, v=v, kl=kl)
+    return v
 
 
 def sostoyanie_pinkov():
@@ -991,14 +1039,14 @@ def minuta_londona(teper):
     return d.hour * 60 + d.minute
 
 
-def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=(), vydany=(), bez_otveta=()):
+def bez_vydachi(stroki, hod_tekst, ved, hod, teper, porog=BEZ_VYDACHI_MIN, pustye=(), vydany=(), bez_otveta=(), propusk=(), karta=None):
     """Z180-n36 (директор 30.12): окна, стоящие дольше porog мин, про которые с начала простоя в ХОД нет строки с «ВЫДАЧА» и названием окна → ОДНА строка директору со списком
     по ведущим (не по окну); у направления, где очередь задач пуста (pustye), — пометка «очередь пуста» (Z180-n36, пункт 3). Окна самих ведущих не в счёт (они раздают, им не раздают). ХОД недоступен (пусто) — молчим: не знаем. → (ключ, строка) | None."""
     if not hod_tekst:
         return None
     okna_ved = {(m, ok) for m, ok in ved.values()}
     kand = [s for s in stroki if s['vid'] == 'prostoj' and s['minuty'] is not None and (s['minuty'] > porog or f'{s["mashina"]} {s["okno"]}' in bez_otveta) and (s['mashina'], s['okno']) not in okna_ved
-            and f'{s["mashina"]} {s["okno"]}' not in vydany]      # vydany — окна, которым ВЫДАЧА ушла в этом круге (ХОД читали до неё); bez_otveta (Z180-ochered-s8) — выдача ≥10 мин назад, окно не ответило: строка ВЫДАЧА его не оправдывает
+            and f'{s["mashina"]} {s["okno"]}' not in vydany and not okno_v_propuske(s['mashina'], s['okno'], propusk, karta, okna_ved)]      # Z180-ochered-s49: окна машин из pinok-propusk.txt (кроме ведущих) не считаем; vydany — окна, которым ВЫДАЧА ушла в этом круге (ХОД читали до неё); bez_otveta (Z180-ochered-s8) — выдача ≥10 мин назад, окно не ответило: строка ВЫДАЧА его не оправдывает
     if not kand:
         return None
     seichas = minuta_londona(teper)
@@ -1327,6 +1375,11 @@ def okna_yaml(put=None):
             tx = f.read()
     except OSError:
         return None
+    return okna_yaml_iz_teksta(tx)
+
+
+def okna_yaml_iz_teksta(tx):
+    """Разбор текста okna.yaml (тот же, что у okna_yaml; Z180-ochered-s49 — AD2 получает текст с router по ssh)."""
     karta, cur = {}, None
 
     def zakryt():
@@ -2531,7 +2584,8 @@ def main(argv=None):
         print(f'выдача (сухо): окон к выдаче {len(vr)}' + (f' — ОШИБКА {osh}' if osh else '') + ('' if vr or osh else ' (нет окон ≥ 10 мин без ВЗЯЛ/ВЫДАЧА в ХОД за 15 мин или очередь недоступна на этой машине)'))
         for r in vr:
             print(f'  {r["okno"]} (№{r["napr"]}) — {r["itog"]}')
-        bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
+        bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper),
+                         propusk=propuskaemye_mashiny(), karta=okna_yaml())
         print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
         vz_rows, vz_osh = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper, suho=True)      # Z180-f3-vozvrat-zavisshih: проба, очередь только на чтение
         pr_rows, pr_osh = modul_priemki().priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst, prostoyat=prostoyat_priemki(stroki, ved))      # Z180-ochered-s3: проба, очередь только на чтение
@@ -2754,7 +2808,8 @@ def main(argv=None):
     if ok:
         dir_itogi += pisat_direktoru([ok], zapusk, sost, teper, raz_min=OSN_KOPIYA_RAZ_MIN)      # Z180-ochered-s13: основная копия грязная по отслеживаемым >10 мин — список файлов и возраст
     pustye = {str(r['napr']) for r in vyd_rows if r.get('pusta')}
-    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
+    bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye=pustye, vydany={r['okno'] for r in vyd_rows if r.get('hod')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper),
+                     propusk=propuskaemye_mashiny(), karta=okna_yaml())
     if bv:
         dir_itogi += pisat_direktoru([bv], zapusk, sost, teper, raz_min=BEZ_VYDACHI_RAZ_MIN)      # отдельно: список — раз в 15 мин, а не в час
     mesto_mashin_obhoda(zapusk4, stroki, sost, teper, False, lambda pary, raz: pisat_direktoru(pary, zapusk, sost, teper, raz_min=raz), bot_vladelcu)      # Z180-ochered-s19: место на дисках всех машин

@@ -225,6 +225,13 @@ def vlito_otmetki(c, zst, vlito, now):
     return out
 
 
+def v_propuske(mashina, okno):
+    """Z180-ochered-s49: окно машины из pinok-propusk.txt (кроме ведущих по okna.yaml) — ОДНО условие с обходом (obhod_rabochie.okno_v_propuske); файлы лежат на router, AD2 читает их по ssh раз в минуту."""
+    import obhod_rabochie as OB
+    propusk, karta = OB.propusk_dannye(udalenno=True)
+    return OB.okno_v_propuske(mashina, okno, propusk, karta)
+
+
 def okna_zanyatye(zst, now):
     """Z135: окна, за которыми числится живое дело — «свободное окно простаивает» про них не пишется (ни при очереди, ни при пустой): поручение НАЗНАЧЕНА/ПРИНЯЛ/ХОД/СДАЛ/СТОП
     (СДАЛ — ждёт приёмки), ЖДУ с НЕИСТЁКШИМ сроком (ждёт ответа/машину — не шуметь; срок вышел — окно снова свободно и сторож зовёт директора), и окно-приёмщик открытой Z (zadacha priemka)."""
@@ -366,6 +373,8 @@ def obnaruzhit(c, zst, ev, ved, now, rezh, vhod=None, bad_zhurnal=(), most_posl=
     derzhat = okna_zanyatye(zst, now)
     for v in ved:
         okno = f"{v['mashina']}/{v['okno']}"
+        if v_propuske(v['mashina'], v['okno']):
+            continue                                                           # Z180-ochered-s49: окно машины из pinok-propusk.txt (кроме ведущих) — ни «раздай», ни «очередь пуста»
         if okno in derzhat or not OKNO_RAB.fullmatch(v['okno'] or '') or v['sostoyanie'] not in ('zhdyot', 'pusto') or v.get('zhdyot_s') or not v.get('sessiya'):
             continue
         if not mashina_svezha(ved, v['mashina'], now, SVEZHO_SNIMOK_MIN) or _fon(c, v, now):
@@ -469,6 +478,8 @@ def ushlo(ep, c, zst, po_z, ved, now, vhod=None, bad_zhurnal=()):
         if rows and not any(v['sostoyanie'] == 'oplata' for v in rows):
             return 'оплата прошла: окна машины снова работают'
         return None
+    if vid in ('razdaj', 'razdaj_pusto') and '/' in (ep['okno'] or '') and v_propuske(*ep['okno'].split('/', 1)):
+        return 'машина в списке пропуска (pinok-propusk.txt)'          # Z180-ochered-s49: уже открытые эпизоды про окна пропущенной машины гаснут, не висят и не повторяются
     if vid in ('vhod', 'zhurnal', 'razdaj', 'razdaj_pusto', 'storozh', 'zhurnal_otstal'):
         pass
     elif z:

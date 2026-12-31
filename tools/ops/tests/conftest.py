@@ -60,6 +60,12 @@ def ad2_bez_boevogo_sostoyaniya(monkeypatch, tmp_path_factory):
             monkeypatch.setenv(env, os.path.join(papka, imya))
 
 
+@pytest.fixture(autouse=True)
+def propusk_bez_ssh(monkeypatch):
+    """Z180-ochered-s49: AD2 читает pinok-propusk.txt / okna.yaml с router по ssh — тестам сеть не нужна (тест, которому нужно, ставит OBHOD_PROPUSK_SSH=1 и подменяет subprocess сам)."""
+    monkeypatch.setenv('OBHOD_PROPUSK_SSH', '0')
+
+
 # Настоящие функции берём при импорте: тесты подменяют os.scandir/os.listdir/os.lstat через monkeypatch (test_logs_size_report), а прибиратель
 # иногда отрабатывает до отката подмены — os.walk (он зовёт os.scandir) тогда падал «'Ctx' object is not an iterator». Свой обход их не использует.
 _LISTDIR, _LSTAT, _CHMOD = os.listdir, os.lstat, os.chmod
