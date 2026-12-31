@@ -142,3 +142,54 @@ def test_lestnica_shlyot_vedushchemu_svoj_pinok_a_rabochemu_prezhnij():
     O.lestnica([sv, sr], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, 1e6, sost)
     by = {m: k for m, k in vyz}
     assert 'распиши ≥3 шага' in by['router'] and 'распиши' not in by['algor'] and 'ochered-rabochih vzyat --kto' in by['algor']
+
+
+# ───── хвост по мутантам c8 (приёмка s39): повторный пинок, проводка из main, except в обёртке ─────
+def _zap_prostoya(teper, n, minut=20):
+    return {'ep_t': teper - minut * 60, 'r1': teper - 6 * 60, 'r1_t': teper - 6 * 60, 'r1_n': n, 'r2': teper - 5 * 60, 'm': minut, 't': teper - 60}
+
+
+def test_povtornyj_pinok_vedushchemu_tot_zhe_svoj_tekst_do_predela():
+    teper = 1e6
+    sv = dict(mashina='router', okno='рабочие:r12', vid='prostoj', minuty=20, last='', z='', napravlenie='5')
+    sr = dict(mashina='algor', okno='work:remlab-a16', vid='prostoj', minuty=20, last='', z='Z1', napravlenie='3')
+    vyz = []
+    sost = {'lest router рабочие:r12': _zap_prostoya(teper, 1), 'lest algor work:remlab-a16': _zap_prostoya(teper, 1)}
+    rows = O.lestnica([sv, sr], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, teper, sost, est_rezultat=lambda s, t0: False)
+    by = {m: k for m, k in vyz}
+    assert 'распиши ≥3 шага' in by['router'] and 'распиши' not in by['algor'] and 'ochered-rabochih vzyat --kto' in by['algor']      # повтор — тем же текстом по роли
+    assert sost['lest router рабочие:r12']['r1_n'] == 2 and sost['lest algor work:remlab-a16']['r1_n'] == 2
+    assert any('повтор 2' in (r['okno'] or '') for r in rows)
+    vyz.clear()
+    sost = {'lest router рабочие:r12': _zap_prostoya(teper, O.POVTOR_BEZ_REZULTATA_MAKS)}
+    O.lestnica([sv], VED7, {}, lambda m, k, v: vyz.append((m, k)) or 0, teper, sost, est_rezultat=lambda s, t0: False)
+    assert not [1 for m, k in vyz if 'распиши ≥3 шага' in k]      # предел повторов — молчим
+    assert sost['lest router рабочие:r12']['r1_n'] == O.POVTOR_BEZ_REZULTATA_MAKS
+
+
+def test_stroka_vedushchego_idyot_v_hod_iz_main_odin_raz_v_sutki():
+    import inspect
+    src = inspect.getsource(O.main)
+    i = src.index('vedushchij_vzyal_obhoda(teper)')
+    blok = src[i:src.index('svodka_obhoda(', i)]
+    assert 'pisat_direktoru(' in blok and 'raz_min=24 * 60' in blok and 'vv_rows' in blok      # проводка есть именно в main, суточный дедуп
+    vyz, sost = [], {}
+    kl, tx = ('ved-vzyal r12 Z916', 'ведущий r12 взял по имени Z916 (№5) · не из очереди: закреплено директором/ведущим')
+    itog = O.pisat_direktoru([(kl, tx)], lambda m, k, v: vyz.append((m, k)) or 0, sost, T0, raz_min=24 * 60)
+    assert itog == [(tx, 'записано в ХОД')] and vyz[0][0] == 'pakardev' and 'ведущий r12 взял по имени Z916' in vyz[0][1]
+    assert O.pisat_direktoru([(kl, tx)], lambda m, k, v: vyz.append((m, k)) or 0, sost, T0 + 3600, raz_min=24 * 60) == [(tx, 'недавно писали')] and len(vyz) == 1
+
+
+def test_obertka_vzyal_lyuboj_sboj_v_stroku_a_ne_padenie(monkeypatch, c):
+    dob(c, 'Z917')
+    Q.vzyat_z(c, 'r12', 'Z917', teper=T0)
+    rows, osh = O.vedushchij_vzyal_obhoda(T0 + 60)
+    assert osh is None and [k for k, _ in rows] == ['ved-vzyal r12 Z917']      # рабочий путь: строка есть
+    for isklyuchenie in (RuntimeError('boom'), OSError('диск'), ValueError('x'), Q.sqlite3.OperationalError('нет базы')):      # узкий except пропустил бы не-sqlite
+        def vz(_put=None, _e=isklyuchenie):
+            raise _e
+        monkeypatch.setattr(Q, 'otkryt_chtenie', vz)
+        rows, osh = O.vedushchij_vzyal_obhoda(T0 + 60)
+        assert rows == [] and osh.startswith(type(isklyuchenie).__name__ + ':')
+    monkeypatch.setattr(Q, 'dostupna', lambda: False)
+    assert O.vedushchij_vzyal_obhoda(T0 + 60) == ([], None)      # не на router — тишина без ошибки
