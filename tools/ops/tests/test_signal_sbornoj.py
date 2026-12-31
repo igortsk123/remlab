@@ -628,3 +628,103 @@ def test_main_sbornaya_suho_na_fajle_fikstury(glavnyj, capsys, tmp_path):
     out = capsys.readouterr().out
     assert 'сборная: уровень 1' in out and 'старшая 20 мин' in out and 'пачка Z1 c8' in out
     assert not [k for _, k, _ in glavnyj['vyz'] if 'send-keys' in k] and not (glavnyj['tmp'] / 'pinki.json').exists()
+
+
+# ---------- Z180-ochered-s56: общая пачка директора (auto_batch) ----------
+# Правило (Astra S52): ровно «≥6 РАЗНЫХ ждущих пачек, каждая СТАРШЕ 60 мин»; ранние пороги c1 (≥4 / ≥15 мин) не меняются.
+
+def s56(starye, svezhie=0, vozrast=61, dop=(), t=T0):
+    """starye разных пачек возраста vozrast мин + svezhie пачек по 5 мин (настоящий формат c1)."""
+    rows = [(3 + i, f'c{i}', f'Z{700 + i}', f'a{i:02d}000000', vozrast, 'zhdet') for i in range(starye)]
+    rows += [(30 + i, f'a{i}', f'Z{800 + i}', f'b{i:02d}000000', 5, 'zhdet') for i in range(svezhie)]
+    return tsv(*rows, *dop, t=t)
+
+
+def avto(tekst, st=None, teper=T0):
+    res, _ = prohod(tekst, {'sbornaya': st} if st else {}, teper=teper)
+    return res['avto']
+
+
+def test_s56_pyat_staryh_i_dvadcat_svezhih_ne_zapuskayut():
+    a = avto(s56(5, svezhie=20))
+    assert a['uslovie'] is False and a['zapusk'] is False and a['vse_starye'] == 5
+    # ранний сигнал c1 при этом работает как раньше (≥4 ждущих → уровень 2 при ≥8)
+    res, _ = prohod(s56(5, svezhie=20), {})
+    assert res['uroven'] == 2 and res['avto']['zapusk'] is False
+
+
+def test_s56_shest_staryh_zapuskayut_starejshie_pervymi():
+    a = avto(s56(6, svezhie=3))
+    assert a['uslovie'] is True and a['zapusk'] is True and a['zanyato'] == '' and len(a['starye']) == 6
+    assert all(r['vozrast'] == 61 for r in a['starye']) and {r['pachka'] for r in a['starye']} == {f'Z{3 + i}' for i in range(6)}
+    a = avto(s56(8))      # восемь старых — в общую пачку не больше SB_AUTO_MAKS, остальные остаются
+    assert a['vse_starye'] == 8 and len(a['starye']) == SB.SB_AUTO_MAKS == 6
+
+
+def test_s56_granica_60_i_61_minuta():
+    assert avto(s56(6, vozrast=60))['uslovie'] is False      # ровно час — ещё нет
+    assert avto(s56(6, vozrast=61))['uslovie'] is True
+    smes = tsv(*[(3 + i, f'c{i}', f'Z{i}', f'a{i:02d}000000', 61, 'zhdet') for i in range(5)], (9, 'c9', 'Z9', 'a09000000', 60, 'zhdet'))
+    a = avto(smes)
+    assert a['uslovie'] is False and a['vse_starye'] == 5      # пять старше часа и одна ровно час — не шесть
+    assert (SB.SB_AUTO_N, SB.SB_AUTO_MIN) == (6, 60)
+
+
+def test_s56_dubl_odnoj_pachki_ne_schitaetsya_dvazhdy():
+    t = s56(5, vozrast=70, dop=[(9, 'c0', 'Z700', 'a00000000', 70, 'zhdet')])      # шестая строка — тот же SHA a00000000, что у первой
+    a = avto(t)
+    assert a['uslovie'] is False and a['vse_starye'] == 5
+    assert avto(s56(5, vozrast=70, dop=[(9, 'c9', 'Z709', 'a09000000', 70, 'zhdet')]))['uslovie'] is True      # а шестая другая — запуск
+
+
+def test_s56_ne_beryom_pachki_s_nomerom_vmain_i_bez_vremeni():
+    # у одной из шести c1 уже расписал сборную (zhdet-381), у другой есть строка v-main — остаётся четыре
+    t = tsv(*[(3 + i, f'c{i}', f'Z{700 + i}', f'a{i:02d}000000', 90, 'zhdet') for i in range(4)], (20, 'c4', 'Z720', 'a04000000', 90, 'zhdet', '381'), (21, 'c5', 'Z721', 'a05000000', 90, 'zhdet'), (21, 'c5', 'Z721', 'a05000000', 80, 'v_main'))
+    a = avto(t)
+    assert a['vse_starye'] == 4 and a['uslovie'] is False
+    t2 = s56(5) + 'ccc00000\tc9\tZ99 x\t11:5x\tzhdet\n'      # шестая — время не разобрано: возраст неизвестен, не считаем
+    assert avto(t2)['vse_starye'] == 5
+
+
+def test_s56_c1_uzhe_sobiraet_zapusk_ne_idyot():
+    a = avto(s56(6, dop=[(40, 'a14', 'Z999', 'dd0000000', 10, 'v_sborke', '359')]))
+    assert a['uslovie'] is True and a['zapusk'] is False and '359' in a['zanyato']
+
+
+def test_s56_polnoch_vremya_chasy_minuty():
+    t = datetime.datetime(2026, 12, 31, 0, 55, tzinfo=datetime.timezone.utc).timestamp()      # 00:55; пачки приняты 23:50…23:54 вчера — 61…65 мин
+    rows = [(3 + i, f'c{i}', f'Z{i}', f'a{i:02d}000000', 61 + i, 'zhdet') for i in range(6)]
+    assert avto(tsv(*rows, t=t), teper=t)['uslovie'] is True
+    assert avto(tsv(*[(3 + i, f'c{i}', f'Z{i}', f'a{i:02d}000000', 60, 'zhdet') for i in range(6)], t=t), teper=t)['uslovie'] is False      # 23:55 → ровно 60
+    pyat = [(3 + i, f'c{i}', f'Z{i}', f'a{i:02d}000000', 61 + i, 'zhdet') for i in range(5)] + [(9, 'c9', 'Z9', 'a09000000', 59, 'zhdet')]
+    assert avto(tsv(*pyat, t=t), teper=t)['uslovie'] is False      # шестая — 59 мин (23:56)
+
+
+def test_s56_vremya_s_datoj_tochnyj_vozrast_cherez_sutki():
+    t = datetime.datetime(2026, 12, 31, 10, 0, tzinfo=datetime.timezone.utc).timestamp()
+    stroki_ = ['sha\tkto\tzadacha\tprinyato\tstatus\tversiya'] + [f'a{i:02d}000000a{i:02d}000000a{i:02d}0000\tc{i}\tZ{700 + i} (PASS)\t2026-12-30 09:30\tzhdet\t{100 + i}' for i in range(6)]
+    rez = SB.razbor_tsv('\n'.join(stroki_) + '\n')
+    assert len(rez['rows']) == 6 and rez['rows'][0]['versiya'] == '100' and rez['rows'][0]['polnyj'].startswith('a00000000') and rez['rows'][0]['abs_t'] is not None
+    res, _ = prohod('\n'.join(stroki_) + '\n', {}, teper=t)
+    assert res['avto']['uslovie'] is True and res['avto']['starye'][0]['vozrast'] == 24 * 60 + 30      # 30.12 09:30 → 31.12 10:00: 24 ч 30 мин
+    # то же время без даты («09:30») показало бы 30 мин и пачка считалась бы свежей: дата делает возраст точным
+    assert SB.vozrast_pachki(10 * 60, 9 * 60 + 30) == 30
+    budushchee = ['sha\tkto\tzadacha\tprinyato\tstatus', 'a00000000\tc0\tZ1 x\t2027-01-02 11:30\tzhdet']
+    assert SB.sbornaya(lambda *a: 0, zv('@@@MTIME %d\n' % (t - 60) + '\n'.join(budushchee) + '\n'), STROKI, VED, {}, {}, t)['rows'][0]['vozrast'] is None
+
+
+def test_s56_nomer_sleduyushchij_i_schyotchik_sostoyaniya():
+    a = avto(s56(6, dop=[(50, 'c1', 'Z950', 'ee0000000', 5, 'v_main', '380'), (51, 'c2', 'Z951', 'ee1000000', 5, 'zhdet', '379')]))
+    assert a['nomer'] == 381
+    assert avto(s56(6))['nomer'] == 1      # номеров в файле нет
+    assert avto(s56(6), st={'auto_posl': 400})['nomer'] == 401      # счётчик состояния не даёт номеру повториться, даже когда файл «забыл» резерв
+
+
+def test_s56_obyavlenie_tekst_i_adresaty():
+    tx = SB.tekst_obshchej(381, ['Z1', 'Z2', 'Z3'])
+    assert 'общую пачку №381: Z1, Z2, Z3' in tx and 'Повторно эти SHA не отправлять' in tx and 'c1' in tx
+    pachki = [dict(okno='c8'), dict(okno='a5'), dict(okno='c8')]
+    ad = SB.adresaty_obshchej(STROKI, VED, pachki)
+    imena = [a[3] for a in ad]
+    assert imena[:7] == [f'ведущий №{n} {O.korotkoe(VED[str(n)][1])}' for n in range(1, 8)]      # все семь ведущих первыми
+    assert imena[7:] == ['окно c8'] and len({a[0] for a in ad}) == len(ad)      # затем авторы без повторов; a5 — это ведущий №7, второй раз не пишем

@@ -22,14 +22,25 @@
 `zapisat` — пишет статусы в файл c1 (только 5-я колонка строк со своим SHA, остальное байт в байт; атомарно; даже без изменений файл перезаписывается — свежий mtime, иначе сигнал заливки через
 SB_STARYJ_MIN (15) мин решит «очередь c1 не ведётся»: запускать раз в ≤15 мин, пока сборная идёт) и, с `--vetka ИМЯ`, ставит ветку на коммит сборной (нет такой ветки — иначе отказ). Строки `v-main`,
 `zhdet-priemki`, `zhdet-ispravleniya` и любые чужие статусы не меняет никогда.
+ОБЩАЯ ПАЧКА ДИРЕКТОРА (Z180-ochered-s56; Astra S52, владелец TG 1469). Когда сигнал заливки видит ≥6 РАЗНЫХ ждущих пачек, каждая старше 60 мин (`signal_sbornoj.avto_pachki`), обход вызывает `avto_obhoda`:
+  1. РЕЗЕРВ под одним номером — `rezerv --nomer N SHA…`: под замком (flock) и атомарно меняет статус этих строк `zhdet` → `zhdet-N` (так c1 уже расписывает пачки на сборную; `gotovye` без номера их не берёт, `--po-nomeru N` собирает ровно их). Отказ (rc 5), если хоть одна уже не «zhdet без номера»,
+     если в файле есть `v-sborke` (c1 уже собирает) или номер N занят; второй параллельный запуск получает отказ — двойной резерв и двойное объявление невозможны;
+  2. ОБЪЯВЛЕНИЕ: строка в ХОД («Директор собирает общую пачку №N: Z…, Z…. Повторно не отправлять») и та же строка всем ведущим и окнам-авторам; не дошло — повтор в следующий обход (до SB_POPYTOK);
+  3. после этого пачки идут штатным путём c1: `plan`/`zapisat --po-nomeru N` → CI → `push-direktora.sh`; сама сборка и пуш — только c1 (при его недоступности — директор).
+ЗАПИСЬ СДАЧИ ПОСЛЕ PASS: `pass_obhoda` берёт вердикты PASS, которые ждут ведущего (priemka_verdikty.verdikty), достаёт полный SHA из последней сдачи («sdana») и командой `dobavit` дописывает в файл c1 строку
+`sha · kto · Z · ГГГГ-ММ-ДД ЧЧ:ММ · zhdet · версия` (колонки 1–5 — как у c1; 6-я — версия = id события сдачи; номер сборной — в статусе `zhdet-N`, когда резерв сделан). Дубль (тот же SHA уже в файле), коммит не найден, коммит уже в origin/main — не пишет.
 Тесты — tools/ops/tests/test_avtosborka_c1.py (настоящий git во временных репозиториях)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
+import datetime
+import fcntl
 import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -236,6 +247,224 @@ def postavit_vetku(repo, imya, sha):
         raise RuntimeError(f'update-ref: {err.strip()[:150]}')
 
 
+# ---------- общая пачка директора и запись сдачи после PASS (Z180-ochered-s56) ----------
+
+class Otkaz(RuntimeError):
+    """Резерв/запись отказаны по правилам (не сбой): текст — причина."""
+
+
+@contextlib.contextmanager
+def zamok(put):
+    """Один писатель на файл очереди: flock на соседнем «<файл>.lock» (не входит в маску ochered-zhdut-c1.tsv). Держится до выхода из блока; c1, правящий файл руками, замок не берёт — но запись у нас атомарная (tmp + replace)."""
+    with open(put + '.lock', 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lk, fcntl.LOCK_UN)
+
+
+def rezervirovat(put, shas, nomer, suho=False):
+    """Резерв пачек под один номер сборной: статус `zhdet` → `zhdet-<nomer>` у строк с этими SHA (префикс ≥7 знаков). Всё или ничего, под замком.
+    Отказ (Otkaz): нет SHA в файле; пачка уже не «zhdet без номера» (взята c1, другой сборной, влита); в файле есть `v-sborke` (c1 уже собирает); номер уже встречается в файле; пустой список. → список полных SHA строк, которые изменены."""
+    nomer = str(nomer).strip()
+    if not nomer.isdigit() or not shas:
+        raise Otkaz('нужны номер сборной (число) и хотя бы один SHA')
+    with zamok(put):
+        with open(put, encoding='utf-8', newline='') as f:
+            rows = razobrat(f.read())
+        sborki = sorted({r['nomer'] or '?' for r in rows if r['baza'] == 'v_sborke'})
+        if sborki:
+            raise Otkaz('c1 уже собирает сборную ' + ', '.join(sborki) + ' — общую пачку не стартую')
+        if any(r['nomer'] == nomer for r in rows):
+            raise Otkaz(f'номер {nomer} уже есть в файле')
+        izm = []
+        for k in shas:
+            sovp = [r for r in rows if r['sha'].startswith(k) or k.startswith(r['sha'])]
+            if not sovp:
+                raise Otkaz(f'{k[:9]}: нет такой строки в файле')
+            plohie = [r for r in sovp if r['baza'] != 'zhdet' or r['nomer']]
+            if plohie:
+                raise Otkaz(f'{k[:9]}: статус «{plohie[0]["status"]}» — уже не «zhdet» без номера')
+            izm.append(sovp[0]['sha'])
+        obnovit_tsv(put, {k: f'zhdet-{nomer}' for k in shas}, suho=suho)
+        return izm
+
+
+def dobavit_v_tsv(put, sha, kto, z, versiya, vremya, opis='PASS', suho=False):
+    """Дописать строку сдачи после PASS: `sha · kto · Z (opis) · ГГГГ-ММ-ДД ЧЧ:ММ · zhdet · версия`. Файла нет — Otkaz (его создаёт c1: новый файл «очередь не ведётся» не лечит). Тот же SHA (по префиксу 9 знаков) уже есть в любой строке — 'uzhe', файл не меняем.
+    Под замком, атомарно (tmp + replace), права и прежние байты файла сохраняются. → 'zapisano' | 'uzhe'."""
+    if not RE_SHA.match(sha or '') or len(sha) < 40:
+        raise Otkaz('нужен полный SHA (40 знаков)')
+    if not os.path.isfile(put):
+        raise Otkaz(f'файла очереди c1 нет: {put}')
+    for x in (kto, z, versiya, opis):
+        if '\t' in str(x) or '\n' in str(x):
+            raise Otkaz('в полях строки не должно быть табуляций и переводов строки')
+    with zamok(put):
+        with open(put, encoding='utf-8', newline='') as f:
+            tekst = f.read()
+        if any(r['sha'][:9] == sha[:9] for r in razobrat(tekst)):
+            return 'uzhe'
+        stroka = '\t'.join([sha, kto, f'{z} ({opis})', vremya, 'zhdet', str(versiya)])
+        novyj = tekst + ('' if tekst.endswith('\n') or not tekst else '\n') + stroka + '\n'
+        if not suho:
+            d = os.path.dirname(os.path.abspath(put))
+            fd, tmp = tempfile.mkstemp(prefix='.avtosborka-', dir=d)
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+                f.write(novyj)
+            os.chmod(tmp, os.stat(put).st_mode & 0o7777)
+            os.replace(tmp, put)
+    return 'zapisano'
+
+
+AVTOSBORKA_PAKARDEV = '/home/pakar/igor/remlab/tools/direktor/avtosborka_c1.py'      # обход идёт на router, а файл c1 и репозиторий — на pakardev: команды резерва и записи выполняются там (как HOD_ZAPIS)
+
+
+def proverit_kommit(repo, baza, sha):
+    """Перед записью сдачи: коммит есть в репозитории и ещё не в базе (origin/main). Иначе Otkaz."""
+    if not RE_SHA.match(sha or '') or len(sha) < 40:
+        raise Otkaz('нужен полный SHA (40 знаков)')
+    if git(repo, 'cat-file', '-e', sha + '^{commit}')[0] != 0:
+        raise Otkaz(f'коммита {sha[:9]} нет в репозитории')
+    rc, out, _ = git(repo, 'rev-parse', '--verify', baza + '^{commit}')
+    if rc == 0 and git(repo, 'merge-base', '--is-ancestor', sha, out.strip())[0] == 0:
+        raise Otkaz(f'коммит {sha[:9]} уже в {baza} — в очередь не пишу')
+
+
+RE_SHA40 = re.compile(r'\b[0-9a-f]{40}\b')
+RE_PRI_SHA = re.compile(r'(?i)(?:коммит|commit|sha)\W{0,12}$')
+
+
+def sha_iz_sdachi(tekst):
+    """Полный SHA из текста сдачи: предпочитаем стоящий сразу после слов «коммит/commit/SHA», иначе последний 40-значный; нет — ''."""
+    vse = list(RE_SHA40.finditer(tekst or ''))
+    for m in vse:
+        if RE_PRI_SHA.search((tekst or '')[max(0, m.start() - 24):m.start()]):
+            return m.group(0)
+    return vse[-1].group(0) if vse else ''
+
+
+def vremya_s_datoj(teper):
+    """«ГГГГ-ММ-ДД ЧЧ:ММ» по Лондону."""
+    from zoneinfo import ZoneInfo
+    return datetime.datetime.fromtimestamp(teper, ZoneInfo('Europe/London')).strftime('%Y-%m-%d %H:%M')
+
+
+def zapisat_passy(sdachi, zapusk_vyvod, sost, teper, suho=False):
+    """Каждая сдача dict(z, sha, kto, versiya, t) → `dobavit` на pakardev (там репозиторий и файл c1). Отметка в состоянии «sb-pass <Z>:<версия>» — один раз; не дошло (rc≠0 не из-за отказа) — повтор в следующий обход.
+    → [dict(z, itog)]."""
+    out = []
+    for d in sdachi:
+        kl = f'sb-pass {d["z"]}:{d["versiya"]}'
+        if sost.get(kl):
+            continue
+        if suho:
+            out.append(dict(z=d['z'], itog=f'сухо: записал бы {d["sha"][:9]} ({d["kto"]}) в очередь c1'))
+            continue
+        kom = ' '.join(['python3', AVTOSBORKA_PAKARDEV, 'dobavit', '--z', shlex.quote(d['z']), '--kto', shlex.quote(d['kto'] or '?'),
+                        '--versiya', shlex.quote(str(d['versiya'])), '--vremya', shlex.quote(vremya_s_datoj(d['t'])), d['sha']])
+        rc, vyvod = zapusk_vyvod('pakardev', kom, '')
+        posl = (vyvod or '').strip().split('\n')[-1][:160] if (vyvod or '').strip() else ''
+        if rc in (0, 5):      # 0 — записано или уже было; 5 — отказ по правилам (коммита нет, уже в main): повторять незачем
+            sost[kl] = teper
+        out.append(dict(z=d['z'], itog=('записано в очередь c1' if rc == 0 else f'не записано: {posl}' if rc == 5 else f'не дошло (код {rc})') + (f' — {posl}' if rc == 0 and posl else '')))
+    return out
+
+
+def sdachi_pass(c, Q, PV, teper):
+    """Вердикты PASS, которые ждут ведущего → сдачи для записи: dict(z, sha, kto, versiya, t). Чтение очереди — только SELECT. Сдача без 40-значного SHA в тексте (отчёт без коммита) — пропуск."""
+    out = []
+    for v in PV.verdikty(c, Q, teper):
+        if v['itog'] != 'PASS':
+            continue
+        ev = c.execute("SELECT id, kto, tekst FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (v['z'],)).fetchone()
+        sha = sha_iz_sdachi(ev['tekst']) if ev else ''
+        if sha:
+            out.append(dict(z=v['z'], sha=sha, kto=Q.kto_norm(ev['kto'] or ''), versiya=int(ev['id']), t=v['t']))
+    return out
+
+
+def pass_obhoda(zapusk_vyvod, sost, teper, suho=False):
+    """Для main: очередь — только чтение (router); любой сбой — строка ошибки, обход идёт дальше. → (строки, ошибка | None)."""
+    try:
+        import ochered_rabochih as Q
+        import priemka_verdikty as PV
+        if not Q.dostupna():
+            return [], None
+        return zapisat_passy(sdachi_pass(Q.otkryt_chtenie(), Q, PV, teper), zapusk_vyvod, sost, teper, suho=suho), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
+def avto_obhoda(res, zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False):
+    """Общая пачка директора за один обход. res — результат signal_sbornoj.sbornaya (res['avto'], res['put']); sost — состояние пинков (sost['sbornaya']['auto'] — действующий резерв).
+    Порядок: недорассказанное объявление прежнего резерва → новый резерв (если условие и c1 не собирает) → объявление. → ([dict(tekst, itog)], ошибка | None). Сбой — строка ошибки, обход идёт дальше."""
+    try:
+        return _avto(res, zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
+def _avto(res, zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho):
+    out = []
+    av = (res or {}).get('avto')
+    if not av:
+        return out
+    st = sost.setdefault('sbornaya', {})
+    au = st.get('auto')
+    if au and not au.get('gotovo'):
+        out += _obyavit(au, zapusk, stroki, ved, st, teper, sost, suho)      # резерв уже сделан, объявление не дошло — досылаем, нового резерва не делаем
+        return out
+    if not av['uslovie']:
+        return out
+    if av['zanyato']:
+        out.append(dict(tekst=f'общая пачка: условие есть (старше {SS.SB_AUTO_MIN} мин: {av["vse_starye"]}), но {av["zanyato"]} — не стартую', itog='ждём c1'))
+        return out
+    pachki = av['starye']
+    nomer = av['nomer']
+    z_spisok = [r['z'] or r['pachka'] for r in pachki]
+    if suho:
+        out.append(dict(tekst=f'общая пачка №{nomer}: {", ".join(z_spisok)}', itog='сухо: зарезервировал бы и объявил'))
+        return out
+    kom = ' '.join(['python3', AVTOSBORKA_PAKARDEV, 'rezerv', '--nomer', str(nomer)] + (['--tsv', shlex.quote(res['put'])] if res.get('put') else []) + [r['polnyj'] for r in pachki])
+    rc, vyvod = zapusk_vyvod('pakardev', kom, '')
+    if rc != 0:
+        posl = (vyvod or '').strip().split('\n')[-1][:160]
+        out.append(dict(tekst=f'общая пачка №{nomer}: резерв не сделан', itog=(f'отказ: {posl}' if rc == 5 else f'не дошло (код {rc})') + ' — повтор в следующий обход'))
+        return out
+    au = dict(nomer=nomer, z=z_spisok, sha=[r['polnyj'] for r in pachki], okna=sorted({r['okno'] for r in pachki if r.get('okno')}), t=teper, hod=False, dost=[], popytki={}, gotovo=False)
+    st['auto'] = au
+    st['auto_posl'] = nomer
+    out.append(dict(tekst=f'общая пачка №{nomer}: {", ".join(z_spisok)}', itog='зарезервировано под одним номером'))
+    out += _obyavit(au, zapusk, stroki, ved, st, teper, sost, suho)
+    return out
+
+
+def _obyavit(au, zapusk, stroki, ved, st, teper, sost, suho):
+    """ХОД (один раз) + все ведущие + окна-авторы (каждому доставлено один раз; до SS.SB_POPYTOK попыток). Когда всё доставлено или попытки исчерпаны — au['gotovo']."""
+    out = []
+    tx = SS.tekst_obshchej(au['nomer'], au['z'])
+    if not au['hod']:
+        it = O.pisat_direktoru([(f'sb-avto {au["nomer"]}', tx)], zapusk, sost, teper, raz_min=0)
+        au['hod'] = it[0][1] == 'записано в ХОД'
+        out.append(dict(tekst=tx, itog='ХОД: ' + it[0][1]))
+    pachki = [dict(okno=o) for o in au['okna']]
+    ostalos = 0
+    for kl, m, ok, podpis in SS.adresaty_obshchej(stroki, ved, pachki):
+        if kl in au['dost'] or au['popytki'].get(kl, 0) >= SS.SB_POPYTOK:
+            continue
+        au['popytki'][kl] = au['popytki'].get(kl, 0) + 1
+        dost, itog = SS._otpravit(zapusk, m, ok, '[общая пачка] ' + tx, True, suho)
+        if dost:
+            au['dost'].append(kl)
+        else:
+            ostalos += 1
+        out.append(dict(tekst=f'→ {podpis}', itog=itog))
+    au['gotovo'] = au['hod'] and ostalos == 0
+    return out
+
+
 def itog_tekstom(plan):
     s = [f'сборная: база {plan["baza"][:9]} → итог {plan["itog"][:9]}; {plan["reshenie"]["prichina"]}']
     for r in plan['vklyucheno']:
@@ -287,8 +516,13 @@ def plan_sborki(tekst, repo, baza, seichas_min, maks=MAKS_V_SBORNOJ, vse=False, 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='автосборка заливки c1 (Z180-f3-avtosborka-c1)')
-    ap.add_argument('komanda', choices=('plan', 'zapisat', 'krasnyj'), help='plan — посчитать и показать; zapisat — записать статусы (и ветку); krasnyj SHA… — пометить ci-krasnyj')
-    ap.add_argument('sha', nargs='*', help='для krasnyj: SHA пачек')
+    ap.add_argument('komanda', choices=('plan', 'zapisat', 'krasnyj', 'rezerv', 'dobavit'), help='plan — посчитать и показать; zapisat — записать статусы (и ветку); krasnyj SHA… — пометить ci-krasnyj; '
+                    'rezerv --nomer N SHA… — зарезервировать пачки под сборную N (zhdet → zhdet-N); dobavit — дописать сдачу после PASS')
+    ap.add_argument('sha', nargs='*', help='для krasnyj и rezerv: SHA пачек')
+    ap.add_argument('--z', default='', help='dobavit: ключ задачи (Z…)')
+    ap.add_argument('--kto', default='', help='dobavit: автор (окно)')
+    ap.add_argument('--versiya', default='', help='dobavit: версия сдачи (id события)')
+    ap.add_argument('--vremya', default='', help='dobavit: «ГГГГ-ММ-ДД ЧЧ:ММ» по Лондону (по умолчанию — сейчас)')
     ap.add_argument('--tsv', help='файл очереди c1 (по умолчанию — самый свежий из ~/remlab-logs)')
     ap.add_argument('--repo', default=PROEKT)
     ap.add_argument('--baza', default='origin/main')
@@ -309,6 +543,25 @@ def main(argv=None):
         seichas = int(h) * 60 + int(m)
     else:
         seichas = O.minuta_londona(time.time())
+    if a.komanda == 'rezerv':
+        try:
+            izm = rezervirovat(put, a.sha, a.nomer)
+        except Otkaz as e:
+            print(f'❗ отказ: {e}', file=sys.stderr)
+            print(f'❗ отказ: {e}')
+            return 5
+        print(json.dumps(dict(nomer=a.nomer, sha=[x[:9] for x in izm]), ensure_ascii=False))
+        return 0
+    if a.komanda == 'dobavit':
+        try:
+            sha = a.sha[0] if a.sha else ''
+            proverit_kommit(a.repo, a.baza, sha)
+            kak = dobavit_v_tsv(put, sha, a.kto, a.z, a.versiya, a.vremya or vremya_s_datoj(time.time()))
+        except Otkaz as e:
+            print(f'❗ отказ: {e}')
+            return 5
+        print(f'{kak}: {a.z}')
+        return 0
     if a.komanda == 'krasnyj':
         if not a.sha:
             print('krasnyj SHA…', file=sys.stderr)

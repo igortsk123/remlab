@@ -16,6 +16,10 @@
   снятие: уровень падает только после двух обходов подряд ниже (гистерезис: ≤3 ждущих и <15 мин → 0).
 Окно с ждущей пачкой при уровне ≥1 — «ждёт сборную»: лестница простоя (6/12/20) для него не идёт, пока пачка не v_main/konflikt.
 
+ОБЩАЯ ПАЧКА ДИРЕКТОРА (Z180-ochered-s56; Astra S52, владелец TG 1469): отдельное условие auto_batch — ровно «≥ SB_AUTO_N (6) РАЗНЫХ ждущих пачек, каждая СТАРШЕ SB_AUTO_MIN (60) мин» (60 мин — ещё нет, 61 — да; 5 старых + 20 свежих не запускают;
+одна пачка в двух строках — одна). Ранние пороги c1 (≥4 / ≥15 мин) остаются как были. В auto_batch не идут: `zhdet-N` (c1 уже расписал на сборную N), v-main, «ждёт приёмки/исправления», пачка без разобранного времени. Если c1 уже собирает (есть `v-sborke`) — не запускаем.
+Время пачки — «ЧЧ:ММ» (как у c1) или «ГГГГ-ММ-ДД ЧЧ:ММ» по Лондону (точный возраст за полночь и больше суток). Резервирование под одним номером, запись в файл c1 и объявление — avtosborka_c1.avto_obhoda; здесь — только условие, номер и тексты.
+
 ЧЕГО НЕТ. Не собирает, не пушит, не добавляет окон; --bez-pinkov и `--sbornaya-suho ФАЙЛ [ЧЧ:ММ]` показывают всё без отправки и без записи состояния. Тесты — tools/ops/tests/test_signal_sbornoj.py."""
 import copy
 import os
@@ -41,6 +45,9 @@ SB_STARYJ_MIN = 15              # файл c1 не обновлялся доль
 SB_VPERED_MIN = 5               # время пачки в файле впереди минуты обхода не больше чем на столько — гонка часов/округления, возраст 0
 SB_POLSUTOK_MIN = 12 * 60       # впереди больше 12 ч — это «вчера» через полночь (23:50 при «сейчас» 00:10 = 20 мин)
 SB_POPYTOK = 6                  # пинков одному окну на одну пачку, потом считаем «не дошло»
+SB_AUTO_N, SB_AUTO_MIN = 6, 60  # Z180-ochered-s56: общая пачка директора — ≥6 разных ждущих пачек, каждая СТАРШЕ 60 мин (строго: 60 — нет, 61 — да)
+SB_AUTO_MAKS = 6                # в одну общую пачку — не больше (то же, что avtosborka_c1.MAKS_V_SBORNOJ); старейшие первыми
+RE_DATA_VREMYA = re.compile(r'(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})')      # время с датой: «2026-12-31 20:15» (Лондон)
 SOSTOYANIYA = ('zhdet', 'v_sborke', 'konflikt', 'ci_krasnyj', 'v_main')
 SOSTOYANIYA_NE_CHITAT = ('zhdet_priemki', 'zhdet_ispravleniya')      # ещё без приёмки / вернули автору — в «ждут сборную» не считаем      # ci_krasnyj — красный CI: пачка сразу возвращается на разбор (строка ведущему автора)
 RE_VREMYA = re.compile(r'(\d{1,2}):(\d{2})')
@@ -84,10 +91,32 @@ def razbor_tsv(tekst):
         mz = RE_Z.search(p[2])
         m = RE_VREMYA.search(p[3])
         okna = [x for x in re.split(r'[/\s]+', p[1]) if x]
-        res['rows'].append(dict(pachka=(mz.group(1) if mz else p[0][:9]), okno=O.korotkoe(okna[0]) if okna else '', z=(mz.group(1) if mz else ''), sha=p[0][:9],
+        res['rows'].append(dict(polnyj=p[0], versiya=(p[5] if len(p) > 5 else ''), abs_t=epoha_londona(p[3]), pachka=(mz.group(1) if mz else p[0][:9]), okno=O.korotkoe(okna[0]) if okna else '', z=(mz.group(1) if mz else ''), sha=p[0][:9],
                                 t=(int(m.group(1)) * 60 + int(m.group(2))) if m else None, sost=baza, sborka=(mn.group(1) if mn else ''), prichina=''))
     res['est'] = res['est'] or bool(res['rows'] or res['oshibki'])
     return res
+
+
+def epoha_londona(tekst):
+    """«2026-12-31 20:15» (Лондон) → секунды Unix; без даты или не разобрано — None."""
+    m = RE_DATA_VREMYA.search(tekst or '')
+    if not m:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        g = [int(x) for x in m.groups()]
+        return datetime.datetime(g[0], g[1], g[2], g[3], g[4], tzinfo=ZoneInfo('Europe/London')).timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def vozrast_pachki_abs(teper, abs_t):
+    """Минут с приёма пачки по времени с датой. Впереди обхода ≤ SB_VPERED_MIN мин — 0 (гонка часов), дальше — None (время из будущего)."""
+    d = int((teper - abs_t) // 60)
+    if d >= 0:
+        return d
+    return 0 if d >= -SB_VPERED_MIN else None
 
 
 def vozrast_pachki(seichas, t):
@@ -174,6 +203,48 @@ def _soobshit(st, kluch, pachki, tekst_fn, zapusk, m, okno, zanyato_ok, suho, re
     res['adresaty'].append(dict(kto=kto, tekst=tx, itog=itog))
 
 
+def avto_pachki(rows, st=None):
+    """Z180-ochered-s56: условие общей пачки директора. rows — строки razbor_tsv с 'vozrast'; st — состояние сборной (счётчик номеров).
+    → dict(uslovie, starye [старейшие первыми, ≤SB_AUTO_MAKS при запуске], vse_starye (число), zanyato (текст про сборку c1 или ''), zapusk, nomer).
+    Берём пачки: статус `zhdet` БЕЗ номера (с номером c1 уже расписал сборную; у резерва директора тоже номер), не v-main (по первым 9 знакам SHA), возраст СТРОГО больше SB_AUTO_MIN, одна пачка (SHA) — один раз.
+    zanyato: хоть одна `v-sborke` — c1 уже собирает, общую пачку не стартуем. nomer — следующий за самым большим номером в файле и в счётчике состояния."""
+    st = st or {}
+    vmain = {r['sha'] for r in rows if r['sost'] == 'v_main'}
+    vidnye, starye = set(), []
+    for r in rows:
+        if r['sost'] != 'zhdet' or r['sborka'] or r['sha'] in vmain or r['sha'] in vidnye:
+            continue
+        vidnye.add(r['sha'])
+        if r['vozrast'] is not None and r['vozrast'] > SB_AUTO_MIN:
+            starye.append(r)
+    starye.sort(key=lambda r: -r['vozrast'])
+    nomera = [int(r['sborka']) for r in rows if str(r['sborka']).isdigit()] + [int(st.get('auto_posl', 0) or 0)]
+    sbornye = sorted({r['sborka'] or '?' for r in rows if r['sost'] == 'v_sborke'})
+    zanyato = ('c1 уже собирает сборную ' + ', '.join(sbornye)) if sbornye else ''
+    uslovie = len(starye) >= SB_AUTO_N
+    return dict(uslovie=uslovie, starye=starye[:SB_AUTO_MAKS], vse_starye=len(starye), zanyato=zanyato, zapusk=uslovie and not zanyato, nomer=max(nomera) + 1)
+
+
+def tekst_obshchej(nomer, z_spisok):
+    """Объявление: ХОД, ведущим и окнам-авторам (Astra S52)."""
+    return (f'Директор собирает общую пачку №{nomer}: {", ".join(z_spisok)}. Ответственный за вливание — c1 (собирает по номеру {nomer}). Повторно эти SHA не отправлять, пачки не дробить и не пересобирать. Конфликты сообщу отдельно.')
+
+
+def adresaty_obshchej(stroki, ved, pachki):
+    """Кому объявлять: все ведущие (из ved) и окна-авторы пачек, которые есть среди живых. → [(ключ, машина, окно, подпись)] без повторов, ведущие первыми."""
+    out, vidnye = [], set()
+    for n, (m, ok) in sorted((ved or {}).items(), key=lambda kv: str(kv[0])):
+        if (m, ok) not in vidnye:
+            vidnye.add((m, ok))
+            out.append((f'{m} {ok}', m, ok, f'ведущий №{n} {O.korotkoe(ok)}'))
+    avtory = {r['okno'] for r in pachki if r.get('okno')}
+    for s in stroki:
+        if O.korotkoe(s['okno']) in avtory and (s['mashina'], s['okno']) not in vidnye:
+            vidnye.add((s['mashina'], s['okno']))
+            out.append((f'{s["mashina"]} {s["okno"]}', s['mashina'], s['okno'], f'окно {O.korotkoe(s["okno"])}'))
+    return out
+
+
 def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fajl=None):
     """Один обход сигнала заливки. fajl — (текст вывода SB_KOM) для проб/тестов вместо чтения pakardev. Состояние — sost['sbornaya'] (пишется только без suho).
     → dict(stroki=[печать], dir=[(ключ, текст, raz_min)], adresaty=[dict(kto, tekst, itog)], ozhidayut={(машина, окно)}, uroven, ostalnoe…). Любая ошибка наверх — вызывающий ловит (sbornaya_obhoda)."""
@@ -209,8 +280,11 @@ def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fa
     seichas = O.minuta_londona(teper)
     rows = rez['rows']
     for r in rows:
-        r['vozrast'] = vozrast_pachki(seichas, r['t']) if r['t'] is not None else None
-        if r['t'] is not None and r['vozrast'] is None:
+        if r.get('abs_t') is not None:
+            r['vozrast'] = vozrast_pachki_abs(teper, r['abs_t'])
+        else:
+            r['vozrast'] = vozrast_pachki(seichas, r['t']) if r['t'] is not None else None
+        if (r['t'] is not None or r.get('abs_t') is not None) and r['vozrast'] is None:
             res['oshibki_formata'] += 1
             res['stroki'].append(f'сборная: время пачки {r["pachka"]} впереди обхода больше {SB_VPERED_MIN} мин — не разобрано, возраст не считаю')
     zhd = [r for r in rows if r['sost'] == 'zhdet']
@@ -219,6 +293,8 @@ def sbornaya(zapusk, zapusk_vyvod, stroki, ved, hod, sost, teper, suho=False, fa
     cik = [r for r in rows if r['sost'] == 'ci_krasnyj']
     vozr = max((r['vozrast'] for r in zhd if r['vozrast'] is not None), default=None)
     res['rows'] = rows
+    res['put'] = rez['put']
+    res['avto'] = avto_pachki(rows, st)
     # --- первый вид: сборка и конфликты (для «зависла» и «>30 мин»)
     sb_t, kf_t = st.setdefault('sborka_t', {}), st.setdefault('konf_t', {})
     for r in sbk:

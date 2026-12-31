@@ -2419,6 +2419,12 @@ def modul_sbornoj():
     return signal_sbornoj
 
 
+def modul_avtosborki():
+    """Z180-ochered-s56: общая пачка директора и запись сдачи после PASS — avtosborka_c1.py (он импортирует этот файл, поэтому — лениво)."""
+    import avtosborka_c1
+    return avtosborka_c1
+
+
 def modul_zhdet():
     """Z180-ochered-s22: автоматический zhdet по подтверждённому событию — модуль zhdet_po_sobytiyu.py (он сам импортирует этот файл, поэтому — лениво)."""
     import zhdet_po_sobytiyu
@@ -2800,6 +2806,16 @@ def main(argv=None):
         print('пинки не шлём (лимит недели, pinok-propusk.txt): ' + ', '.join(sorted(propusk)))
     sb_res, sb_osh = modul_sbornoj().sbornaya_obhoda(zapusk, zapusk_vyvod, [s for s in stroki if s['mashina'] not in propusk], ved, hod, sost, teper)      # Z180-f3-avtosbornaya: до лестницы — окна с ждущими пачками «ждут сборную», простой им не считается
     ozhid = sb_res['ozhidayut'] if sb_res else set()
+    av_rows, av_osh = modul_avtosborki().avto_obhoda(sb_res, zapusk, zapusk_vyvod, [s for s in stroki if s['mashina'] not in propusk], ved, hod, sost, teper)      # Z180-ochered-s56: ≥6 разных пачек старше 60 мин → резерв под одним номером, объявление в ХОД, ведущим и авторам
+    for r in av_rows:
+        print(f'общая пачка: {r["tekst"]} — {r["itog"]}')
+    if av_osh:
+        print(f'общая пачка: ОШИБКА {av_osh} — обход продолжается')
+    pa_rows, pa_osh = modul_avtosborki().pass_obhoda(zapusk_vyvod, sost, teper)      # Z180-ochered-s56: вердикт PASS ждёт ведущего → сдача (Z, версия, полный SHA, автор, время с датой) дописана в очередь c1
+    for r in pa_rows:
+        print(f'сдача в очередь c1: {r["z"]} — {r["itog"]}')
+    if pa_osh:
+        print(f'сдача в очередь c1: ОШИБКА {pa_osh} — обход продолжается')
     rows = lestnica([s for s in modul_sbornoj().ozhidayut_sbornuyu(stroki, ozhid, sost) if s['mashina'] not in propusk], ved, hod, zapusk, teper, sost, est_rezultat=rezultat_ocheredi_fn())
     zapisat_snimok(stroki, ved, hod or ucheniki_iz_hod(chitat_hod(zapusk_vyvod), ved))
     hk_rows = zavisshie_hooki(stroki, zapusk, zapusk_vyvod, sost, teper)
