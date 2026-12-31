@@ -796,6 +796,32 @@ def test_main_dostavit_defitsit_do_okna_vedushchego(vremennoe, monkeypatch, caps
     assert 'ДОСТАВКА → vedushchij' not in capsys.readouterr().out and len(zvali) == 1                # повтор не плодит
 
 
+def test_main_zapas_posle_zapisi_perechityvaetsya_iz_ocheredi_M9(vremennoe, monkeypatch, capsys):
+    """Мутант M9 «stroki_posle = stroki»: R считается по ВТОРОМУ чтению очереди после записи, а не по первому. Первое чтение — R=1, после записи очередь другая — R=6."""
+    b = brief(vremennoe)
+    podmena(monkeypatch, vremennoe, [kand(f'Z96{i}', napr='3', brief_raw=b) for i in range(5)])
+    monkeypatch.setattr(N, 'okna_napr', lambda ssh_run=None: {3: 8})
+    monkeypatch.setattr(N, 'zapas_napr', lambda ssh_run=None: None)
+    monkeypatch.setattr(N, 'dostupnye_napr', lambda stroki=None, ssh_run=None: N.gotovye_po_napr(stroki))      # счёт — по прочитанным строкам, а не по базе напрямую
+
+    def stroki(n):
+        return [{'z': f'Z{i}', 'sost': 'gotova', 'napr': 3} for i in range(n)]
+    chtenia = []
+
+    def stroki_ocheredi():
+        chtenia.append(1)
+        return stroki(1) if len(chtenia) == 1 else stroki(6)
+    monkeypatch.setattr(N, 'stroki_ocheredi', stroki_ocheredi)
+    zvali, zapusk = vedushchij(0)
+    import types
+    monkeypatch.setitem(sys.modules, 'obhod_rabochie', types.SimpleNamespace(vedushchie=lambda: {'3': ('common', 'common:remlab-c2')}, komanda_pinka=lambda o, t, zanyato_ok=False: f'{o}|{t}', ITOG_KOD={}))
+    monkeypatch.setitem(sys.modules, 'napr', types.SimpleNamespace(zapusk=lambda m, k, v, taimaut=60: (zapusk(m, k, v), '', '')))
+    assert N.main(['--zapisat', '--kontrol', '--dostavit']) == 0
+    out = capsys.readouterr().out
+    assert len(chtenia) >= 2 and 'ЗАПИСАНО: 5' in out
+    assert 'R=6 из W=8' in out + ' '.join(t for _m, t in zvali) and 'R=1 из W=8' not in out + ' '.join(t for _m, t in zvali)
+
+
 def test_main_okna_neizvestny_ostaetsya_po_pyat(vremennoe, monkeypatch, capsys):
     b = brief(vremennoe)
     podmena(monkeypatch, vremennoe, [kand(f'Z94{i}', napr='3', brief_raw=b) for i in range(7)])
