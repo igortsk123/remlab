@@ -1424,6 +1424,15 @@ def main(argv=None):
                 for x in random.sample(stroki, min(5, len(stroki))):
                     print(f'  {x["priemka"]} · основа {x["osnova"]} · принял {x["kem"] or "?"} · {x["verdikt"] or "без вердикта"}')
                 print('сухо: ничего не менялось')
+        elif kom == 'avtopriem':      # Z180-ochered-s46: автопринятие по PASS; без --primenit — сухо, --primenit только при включённом ключе
+            import avtopriem
+            return avtopriem.cli(c, a, kto)
+        elif kom == 'avtopriem-klyuch':      # on|off — включает/выключает директор
+            import avtopriem
+            if not kto or not a or a[0] not in ('on', 'off'):
+                raise OcheredError('avtopriem-klyuch on|off --kto КТО')
+            avtopriem.klyuch_postavit(a[0] == 'on')
+            print('автопринятие: ключ ' + ('ВКЛ' if a[0] == 'on' else 'выкл') + f' (поставил {kto_norm(kto)})')
         elif kom == 'okna':
             print(json.dumps({str(n): k for n, k in okna_po_napr(c).items()}))
         elif kom == 'metriki-vse':
