@@ -289,7 +289,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             s = by_okno[a['okno']]
             kto = O.korotkoe(s['okno'])
             napr = a['napr']
-            row = dict(okno=a['okno'], napr=napr, z=a['z'], itog='', hod=None, pusta=False, nazn=True)
+            row = dict(okno=a['okno'], napr=napr, z=a['z'], z_nazn=a['z'], itog='', hod=None, pusta=False, nazn=True)      # Z180-ochered-s33: z_nazn — назначенная Z; z потом обнуляется при отказе, а журналу нужна задача отказа
             rows.append(row)
             if a['z'] in zapret_pary_okna(sost, s, teper):      # Z180-ochered-s21: недоставка < 15 мин назад — эту пару не повторяем
                 row['itog'] = f'не выдаю: пара окно+{a["z"]} в запрете {O.PARA_ZAPRET_MIN} мин (недоставка)'

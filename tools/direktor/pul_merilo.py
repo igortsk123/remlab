@@ -7,7 +7,7 @@
   • дубли (одна Z двум окнам за круг), петли (одна пара окно+Z выдана ≥ 2 раз за окно мерила), вторые активные у окна (SQLite), назначения окну ведущего (цель — 0).
 ОТКАТ (пул сам пишет `off` в vydacha-pul.txt — та же одна команда, что у директора; журнал и закрепления в SQLite НЕ трогаются; выдача идёт по-старому):
   первый дубль, назначение ведущему, вторая активная у окна, петля — сразу; два круга подряд без единой выдачи при включённой выдаче направлений, назначенной работе и свободных окнах.
-Журнал — `~/.local/state/remlab/pul-zhurnal.jsonl` (PUL_ZHURNAL), по строке на круг: t, окон, с результатом, кандидатов, готовых, назначено, выдано, пары; запись «otkat» отсекает прежние круги (после повторного
+Журнал — `~/.local/state/remlab/pul-zhurnal.jsonl` (PUL_ZHURNAL), по строке на круг: t, окон, с результатом, кандидатов, готовых, назначено, выдано, пары, ПРИЧИНЫ (Z180-ochered-s33): otkazy=[{okno, z, prichina}] — каждое невыданное назначение, otsev=[{okno, prichina}] — окна вне выдачи; запись «otkat» отсекает прежние круги (после повторного
 включения счёт идёт заново, иначе старые круги откатили бы пул сразу).
 Не доказано кодом: «подходящая работа» = назначение расчёта raspredelit (если расчёт не нашёл работы окну, это не считается невыдачей)."""
 import json
@@ -25,6 +25,9 @@ KRUGOV = 6
 CHITAT_STROK = 400
 DOLYA_VYDACH = 0.9
 VOSEM = (8, 7)      # при ≥ 8 назначений за круг — не меньше 7 выдач
+ZHURNAL_PRICHINA = 200      # Z180-ochered-s33: длина причины в журнале (текст отказа vzyat_z — одна-две фразы)
+ZHURNAL_OTSEV = 60          # окон в отсеве за круг в журнале (журнал читают последние 400 строк)
+V_STROKE = 3                # «не выдано N: …» в строке мерила — первые три
 
 
 def put_zhurnala(put=None):
@@ -39,16 +42,35 @@ def vtorye_aktivnye(c):
     return [r[0] for r in c.execute("SELECT ispolnitel FROM zadachi WHERE sost='vzyata' AND ispolnitel IS NOT NULL AND COALESCE(zhdet_prichina,'')='' GROUP BY ispolnitel HAVING COUNT(*)>1")]
 
 
-def zapis_kruga(rows, stroki, ved, svodka, c, teper):
+def prichiny_kruga(rows, suho=False):
+    """Z180-ochered-s33: ПРИЧИНЫ круга — раньше журнал хранил только числа («назначено 2, выдано 0» без объяснения).
+    → (otkazy, otsev): otkazy — каждое НЕвыданное назначение расчёта [{okno, z, prichina}] (текст отказа vzyat_z: предел s17/s28, «для aN», автор, пауза s20, «уже взята», запрет пары, не дошла…);
+    otsev — окна, не ставшие кандидатами или не получившие назначения [{okno, prichina}] (простой < порога, ведущий, занят, пауза, «пул не назначил»). Выданные и «ответ не получен» — не отказ.
+    В сухом круге «сухо: выдал бы» — не отказ (в боевом — отказ: выдача направлений не включена тоже причина)."""
+    vyd = {id(r) for r in vydannye(rows)}
+    otkazy, otsev = [], []
+    for r in rows:
+        itog = str(r.get('itog') or '')
+        if r.get('nazn'):
+            if id(r) in vyd or (suho and itog.startswith('сухо:')):
+                continue
+            otkazy.append(dict(okno=r['okno'], z=r.get('z_nazn') or r.get('z'), prichina=itog[:ZHURNAL_PRICHINA]))
+        elif r.get('molch') and not r.get('z'):
+            otsev.append(dict(okno=r['okno'], prichina=itog[:ZHURNAL_PRICHINA]))
+    return otkazy, otsev[:ZHURNAL_OTSEV]
+
+
+def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False):
     """→ dict записи журнала по итогам круга."""
     nm_okon = {f'{s["mashina"]} {s["okno"]}' for s in stroki}
     okna_ved = {f'{m} {o}' for m, o in (ved or {}).values()}
     vyd = vydannye(rows)
     zs = Counter(r['z'] for r in vyd)
+    otkazy, otsev = prichiny_kruga(rows, suho)
     return dict(t=int(teper), okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
                 nazn=svodka.get('nazn', 0), vkl=bool(svodka.get('vkl')), vydano=len(vyd),
                 dubli=sorted(z for z, k in zs.items() if k > 1), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
-                pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd))
+                pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd), otkazy=otkazy, otsev=otsev)
 
 
 def chitat(teper, put=None, minut=OKNO_MIN, krugov=KRUGOV):
@@ -110,13 +132,16 @@ def proverka(zap, ran):
     if any(r['nazn'] >= VOSEM[0] and r['vydano'] < VOSEM[1] for r in vse):
         nenorma.append(f'при {VOSEM[0]}+ назначениях выдано меньше {VOSEM[1]}')
     m['nenorma'] = nenorma
+    m['otkazy'] = list(zap.get('otkazy') or [])      # Z180-ochered-s33: невыданные назначения ЭТОГО круга — в строку мерила
     return prich, m
 
 
 def stroka_merila(m, suho):
     dv = 'нет назначений' if m['dolya_vyd'] is None else f'{m["dolya_vyd"] * 100:.0f} %'
+    ok = m.get('otkazy') or []
+    prich = (f' · не выдано {len(ok)}: ' + '; '.join(f'{o["okno"]} {o["z"]} {o["prichina"][:90]}' for o in ok[:V_STROKE]) + (' …' if len(ok) > V_STROKE else '')) if ok else ''
     return (f'мерило пула{" (сухо — журнал не пишется)" if suho else ""}: {m["krugov"]} кр. за ≤{OKNO_MIN} мин · окон с объяснённым результатом {m["dolya_rez"] * 100:.0f} % · выдано {m["vydano"]} из {m["nazn"]} назначенных ({dv}) · '
-            f'дублей {m["dubli"]}, петель {m["petel"]}, вторых активных {m["vtoryh"]}, назначений ведущим {m["ved"]}' + (' · НИЖЕ НОРМЫ: ' + '; '.join(m['nenorma']) if m['nenorma'] else ''))
+            f'дублей {m["dubli"]}, петель {m["petel"]}, вторых активных {m["vtoryh"]}, назначений ведущим {m["ved"]}' + prich + (' · НИЖЕ НОРМЫ: ' + '; '.join(m['nenorma']) if m['nenorma'] else ''))
 
 
 def vykl_pul(put=None):
@@ -135,7 +160,7 @@ def vykl_pul(put=None):
 
 def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
     """Итоги круга для obhod: → [dict-строки] (мерило + при откате ❗ в ХОД). В боевом круге пишет журнал и при причине выключает пул."""
-    zap = zapis_kruga(rows, stroki, ved, svodka, c, teper)
+    zap = zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=suho)
     ran = chitat(teper, put)
     prich, m = proverka(zap, ran)
     itog = stroka_merila(m, suho)
