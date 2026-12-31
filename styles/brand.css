@@ -46,3 +46,18 @@
        мягче на креме (13:1), ближе к japandi-тону прежней темы. */
     --color-text-primary: var(--color-neutral-800);
 }
+
+/* Кабинеты (/lk, «Админ», /lab) — один цвет основной кнопки: rgb(167 101 70), белый текст 4,57:1 (решение владельца TG 1518,
+   план Астры 001 / Z2843; у brand-500 «прода» 176 106 74 было 4,19:1 — ниже порога 4,5). Значение записано ТОЛЬКО здесь:
+   в экранах и компонентах кабинетов цвет не подменяют (тест tests/unit/lk-brand.test.ts).
+   Включается меткой `data-celi44` (её ставят раскладки кабинетов, components/base/celi44.ts) через :root:has — так цвет
+   доходит и до окон, которые React Aria выносит в body. Остальной сайт (/try и др.) остаётся на brand-500 без изменений.
+   Наведение — brand-600 (154 90 61, 5,38:1), как и было. */
+:root {
+    --color-lk-accent: rgb(167 101 70);
+    --color-lk-accent_hover: var(--color-brand-600);
+}
+:root:has([data-celi44]) {
+    --color-bg-brand-solid: var(--color-lk-accent);
+    --color-bg-brand-solid_hover: var(--color-lk-accent_hover);
+}
