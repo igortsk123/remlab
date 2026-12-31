@@ -3,18 +3,18 @@ import { ApiDocs, PUBLIC_DOCS_HREF } from "@/components/partner-docs/ApiDocs";
 import { LkShell } from "@/components/lk/Shell";
 import { partnerSession } from "@/lib/lk/auth";
 import { lkKeys } from "@/lib/lk/keys";
-import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
+import { homeOfPartner, homeWithLang, permsOfPartner } from "@/lib/lk/menu-access";
 
 export const metadata = { title: "Инструкция для программиста · RemLab ЛК" };
 
 // «Инструкция для программиста» в кабинете (Z119, владелец TG 5188): пункт меню ЛК. Не вошёл — на открытую страницу `/partner/api`
 // (тот же текст без меню кабинета): ссылку из письма или чата открывает и программист партнёра без входа. Поэтому страница
 // не в группе `(kabinet)`: её каркас отправил бы на вход.
-export default async function LkApiDocsPage() {
+export default async function LkApiDocsPage({ searchParams }: { searchParams: Promise<{ lang?: string | string[] }> }) {
   const partner = await partnerSession();
   if (!partner) redirect(PUBLIC_DOCS_HREF);
   const perms = permsOfPartner(partner);
-  if (!perms.includes("docs.view")) redirect(homeOfPartner(partner));   // агенту без API документация не нужна
+  if (!perms.includes("docs.view")) redirect(homeWithLang(homeOfPartner(partner), (await searchParams)?.lang));   // агенту без API документация не нужна
   // «Примеры кода» (Z177-n55): ключи видит и создаёт администратор компании (`keys.company`); у остальных метка «ВАШ_КЛЮЧ» и без кнопки создания.
   const canKeys = perms.includes("keys.company");
   const keys = canKeys ? await lkKeys(partner.id) : null;

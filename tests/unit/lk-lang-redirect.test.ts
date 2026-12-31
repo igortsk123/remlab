@@ -40,12 +40,21 @@ describe("язык при уходе из кабинета на /try", () => {
     expect(homeOfPartner(p)).toBe("/try");
   });
 
-  it("шесть страниц кабинета читают ?lang= и отдают его в requireLkPerm", () => {
-    for (const f of ["istoriya", "klyuchi", "kompaniya", "limit", "otchet", "podpiska"]) {
+  it("семь страниц кабинета читают ?lang= и отдают его в requireLkPerm", () => {
+    for (const f of ["istoriya", "klyuchi", "kompaniya", "limit", "otchet", "podpiska", "zadaniya"]) {
       const src = readFileSync(`app/lk/(kabinet)/${f}/page.tsx`, "utf8");
       expect(src, f).toMatch(/searchParams: Promise<\{ lang\?: string \}>/);
       expect(src, f).toMatch(/const \{ lang \} = await searchParams;/);
       expect(src, f).toMatch(/requireLkPerm\(\[[^\]]*\], \{[^}]*\blang\b[^}]*\}\)/);
+    }
+  });
+
+  it("«Инструкция» и «Проверка подключения» (вне группы кабинета) тоже несут ?lang= при уходе на /try", () => {
+    for (const f of ["dokumentaciya", "api-proverka"]) {
+      const src = readFileSync(`app/lk/${f}/page.tsx`, "utf8");
+      expect(src, f).toMatch(/lang\?: string \| string\[\]/);
+      expect(src, f).toMatch(/redirect\(homeWithLang\(homeOfPartner\(\w+\), \(await searchParams\)\?\.lang\)\)/);
+      expect(src, f).not.toMatch(/redirect\(homeOfPartner\(/);
     }
   });
 });

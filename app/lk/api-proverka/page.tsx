@@ -6,7 +6,7 @@ import { lkApiProverkaOn } from "@/lib/lk/api-proverka-on";
 import { labOpenForAdmin } from "@/lib/lab/otkryt-adminu";
 import { proverkaModeOf, proverkaPartners } from "@/lib/lk/api-proverka";
 import { partnerSession } from "@/lib/lk/auth";
-import { homeOfPartner, permsOfPartner } from "@/lib/lk/menu-access";
+import { homeOfPartner, homeWithLang, permsOfPartner } from "@/lib/lk/menu-access";
 
 // «Проверка подключения» (Z177-n43, владелец 29.12 07:55) — ТОЛЬКО тест-сайт: без `LK_API_PROVERKA=1` страницы нет (404).
 // Администратор компании — от имени своей компании (каркас кабинета); бухгалтер и агент — на свой «дом» (как у «Подключение сайта»).
@@ -19,12 +19,12 @@ const pickOf = (v: string | string[] | undefined): string | undefined => (typeof
 export const metadata = { title: "Проверка подключения · RemLab ЛК" };
 export const dynamic = "force-dynamic";
 
-export default async function ApiProverkaPage({ searchParams }: { searchParams: Promise<{ p?: string | string[] }> }) {
+export default async function ApiProverkaPage({ searchParams }: { searchParams: Promise<{ p?: string | string[]; lang?: string | string[] }> }) {
   if (!lkApiProverkaOn()) notFound();
   const appUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
   const p = await partnerSession(true);
   if (p) {
-    if (p.staffRole !== "admin") redirect(homeOfPartner(p));
+    if (p.staffRole !== "admin") redirect(homeWithLang(homeOfPartner(p), (await searchParams)?.lang));
     return (
       <LkShell area="lk" account={{ name: p.name, hint: p.stopped ? "работа остановлена" : "кабинет партнёра", perms: permsOfPartner(p) }} exitAction="/lk/exit" readOnly={p.stopped} apiProverka>
         <ApiProverkaView appUrl={appUrl} company={{ id: p.id, name: p.name, mode: (await proverkaModeOf(p.id)) ?? undefined }} />
