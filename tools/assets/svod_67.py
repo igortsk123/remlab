@@ -214,7 +214,7 @@ def svod(koren, etalony=None, razdelenie=None):
     for n in range(1, VSEGO + 1):
         pid = "n%02d" % n
         if pid not in protokoly:
-            tovary[pid] = {"status": "NET_PROTOKOLA", "prichina": "протокола интегратора нет — товар остаётся в знаменателе", "istochnik": None}
+            tovary[pid] = {"status": "NET_PROTOKOLA", "prichina": "протокола интегратора нет — товар остаётся в знаменателе", "istochnik": None, "chast": chasti.get(pid)}
             continue
         rel, p, sha = protokoly[pid]
         st, pr = status_tovara(p)

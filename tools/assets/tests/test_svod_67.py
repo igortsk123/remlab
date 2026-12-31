@@ -259,3 +259,9 @@ def test_izmenenie_protokola_menyaet_hesh(tmp_path):
     h1 = S.svod(str(tmp_path))["vhody"]["sha256"]["n01"]
     polozhit(tmp_path, "n1", protokol("n1", izm_pravka()))
     assert S.svod(str(tmp_path))["vhody"]["sha256"]["n01"] != h1
+
+def test_q_po_chastyam_znamenatel_vklyuchaet_tovary_bez_protokola(tmp_path):
+    r = tmp_path / "r.tsv"
+    r.write_text("id\tchast\tsemya\tgruppy_zamechanij\tnazvanie\n" + "".join("n%02d\t%s\ta\tG\tx\n" % (i, "nastroika45" if i <= 45 else "proverka22") for i in range(1, 68)), encoding="utf-8")
+    s = S.svod(str(tmp_path), razdelenie=str(r))
+    assert s["Q_po_chastyam"]["nastroika45"]["iz"] == 45 and s["Q_po_chastyam"]["proverka22"]["iz"] == 22
