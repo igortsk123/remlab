@@ -68,9 +68,13 @@ def razreshenie(papka: str) -> tuple[str | None, str | None]:
     return real, None
 
 
-def vremya_izmeneniya(st: os.stat_result) -> float:
+def vremya_izmeneniya(st: os.stat_result, ctime_do: float | None = None) -> float:
     """Когда файл последний раз менялся: позже из mtime и ctime. mtime можно вернуть назад (cp -p, tar, touch) — ctime нет: файл, скопированный
-    на диск или изменённый уже ПОСЛЕ заливки с сохранённой старой mtime, не считается «тем, что лежит в Blob» (замечание приёмки Z2505, p18)."""
+    на диск или изменённый уже ПОСЛЕ заливки с сохранённой старой mtime, не считается «тем, что лежит в Blob» (замечание приёмки Z2505, p18).
+    `ctime_do` (флаг `--ctime-do`, по умолчанию нет): момент, когда папку целиком ПЕРЕНЕСЛИ на этот диск (mv между дисками ставит ctime всем файлам заново).
+    ctime не позже него — это перенос, а не правка: считаем по mtime; ctime позже — правка после переноса, файл остаётся."""
+    if ctime_do is not None and st.st_ctime <= ctime_do:
+        return st.st_mtime
     return max(st.st_mtime, st.st_ctime)
 
 
@@ -155,7 +159,7 @@ def log(zh: str, stroka: str) -> None:
         f.write(stroka + '\n')
 
 
-def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, float], zh: str, ostalos_b: float) -> dict:
+def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, float], zh: str, ostalos_b: float, ctime_do: float | None = None) -> dict:
     """Одна папка. Возвращает итог. В сухом режиме ничего не удаляет."""
     rezhim = 'удаление' if primenit else 'сухо'
     t0 = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())
@@ -215,7 +219,7 @@ def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, 
                 if nach is None:
                     ostavit('нет строки сверки (да, Cold)', p, st.st_size)
                     continue
-                if vremya_izmeneniya(st) > nach:
+                if vremya_izmeneniya(st, ctime_do) > nach:
                     ostavit('новее заливки по ' + ('mtime' if st.st_mtime > nach else 'ctime'), p, st.st_size)
                     continue
             if it['udaleno_b'] + st.st_size > ostalos_b:
@@ -255,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--sverka', default='sverka-blob.tsv')
     ap.add_argument('--data-zalivki', default=None, help='YYYY-MM-DD (UTC) — день заливки, нужен для проверки «новее заливки»')
     ap.add_argument('--zamena', action='append', default=[], help='А=Б: заменить префикс пути источника в TSV (можно несколько)')
+    ap.add_argument('--ctime-do', default=None, help='«YYYY-MM-DD HH:MM» (UTC): когда папку перенесли на этот диск; ctime не позже — перенос, не правка (по умолчанию ctime строгий, только по слову директора)')
     ap.add_argument('--vremennoe', action='store_true', help='временные папки (tp, tmp-n2-c4, sborka-*) без сверки — только по слову директора')
     ap.add_argument('--apply', action='store_true', help='удалять (по умолчанию сухо)')
     ap.add_argument('--limit-gb', type=float, default=LIMIT_GB_MAX, help='лимит за запуск, ГБ (не больше 20)')
@@ -266,6 +271,13 @@ def main(argv: list[str] | None = None) -> int:
     if a.apply and not a.data_zalivki and not a.vremennoe:
         print('udalit_cpu1: --apply без --data-zalivki отказывает (свежесть файлов не проверить)', file=sys.stderr)
         return 2
+    ctime_do = None
+    if a.ctime_do:
+        try:
+            ctime_do = datetime.strptime(a.ctime_do, '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc).timestamp()
+        except ValueError as e:
+            print(f'udalit_cpu1: --ctime-do "YYYY-MM-DD HH:MM": {e}', file=sys.stderr)
+            return 2
     zameny = list(ZAMENY_PO_UMOLCHANIYU)
     for z in a.zamena:
         if '=' not in z:
@@ -288,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     vsego_b = 0
     oshibok = 0
     for p in papki:
-        it = obrabotat(p, primenit=a.apply, vremennoe=a.vremennoe, sverka=sverka, zh=a.zhurnal, ostalos_b=ostalos)
+        it = obrabotat(p, primenit=a.apply, vremennoe=a.vremennoe, sverka=sverka, zh=a.zhurnal, ostalos_b=ostalos, ctime_do=ctime_do)
         print(f'{p}: {it["itog"]}')
         vsego_b += it['udaleno_b']
         ostalos -= it['udaleno_b']

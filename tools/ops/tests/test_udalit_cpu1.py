@@ -30,7 +30,7 @@ def mir(tmp_path, monkeypatch):
     monkeypatch.setattr(U, 'ZAPRESHCHENO', [str(t / 'k1' / 'zapret')])
     monkeypatch.setattr(U, 'ZAMENY_PO_UMOLCHANIYU', [])
     # файлы тестов создаются «сейчас», их ctime всегда новее заливки (27.12): для прежних тестов считаем только mtime; тесты про ctime возвращают настоящую функцию
-    monkeypatch.setattr(U, 'vremya_izmeneniya', lambda st: st.st_mtime)
+    monkeypatch.setattr(U, 'vremya_izmeneniya', lambda st, ctime_do=None: st.st_mtime)
     return t
 
 
@@ -285,3 +285,35 @@ def test_ctime_novee_zalivki_fail_ostayotsya(mir, monkeypatch, capsys):
     assert U.main([str(spisok), '--sverka', sv, '--zhurnal', str(mir / 'zh.log'), '--data-zalivki', dt.strftime('%Y-%m-%d'), '--apply']) == 0
     assert os.path.exists(kopiya)
     assert 'новее заливки по ctime' in capsys.readouterr().out
+
+
+def _zapusk_ctime(mir, monkeypatch, ctime_do_smeshenie):
+    """Файл: mtime — неделя до заливки, ctime — «сейчас». `--ctime-do` = сейчас + смещение (сек): плюс — перенос закончился ПОСЛЕ ctime, минус — файл правили после переноса."""
+    monkeypatch.setattr(U, 'vremya_izmeneniya', VREMYA_IZMENENIYA)
+    konec = int(time.time()) // 60 * 60 - 1800
+    dt = datetime.fromtimestamp(konec, timezone.utc)
+    p = mir / 'k1' / 'p1'
+    a = fail(str(p / 'a.txt'), vozrast=konec - 7 * 86400)
+    spisok = mir / 'spisok.txt'
+    spisok.write_text(str(p) + '\n', encoding='utf-8')
+    sv = tsv(mir, [(str(p), 'да', 'Cold', 0, dt.strftime('%H:%M'))])
+    perenos = datetime.fromtimestamp(time.time() + ctime_do_smeshenie, timezone.utc).strftime('%Y-%m-%d %H:%M')
+    rc = U.main([str(spisok), '--sverka', sv, '--zhurnal', str(mir / 'zh.log'), '--data-zalivki', dt.strftime('%Y-%m-%d'), '--ctime-do', perenos, '--apply'])
+    return rc, a
+
+
+def test_ctime_do_perenos_posle_ctime_fail_udalyaetsya_po_mtime(mir, monkeypatch):
+    rc, a = _zapusk_ctime(mir, monkeypatch, +3600)       # перенос закончился через час после ctime файла: ctime — перенос, mtime старая → удаляем
+    assert rc == 0 and not os.path.exists(a)
+
+
+def test_ctime_do_pravka_posle_perenosa_fail_ostayotsya(mir, monkeypatch, capsys):
+    rc, a = _zapusk_ctime(mir, monkeypatch, -3600)       # ctime позже момента переноса на час: правка после переноса → остаётся
+    assert rc == 0 and os.path.exists(a)
+    assert 'новее заливки по ctime' in capsys.readouterr().out
+
+
+def test_ctime_do_plohoj_format_otkaz(mir):
+    spisok = mir / 's.txt'
+    spisok.write_text(str(mir / 'k1') + '\n', encoding='utf-8')
+    assert U.main([str(spisok), '--ctime-do', '28.12.2026', '--zhurnal', str(mir / 'z.log')]) == 2
