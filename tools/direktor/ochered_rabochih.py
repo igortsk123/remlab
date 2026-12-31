@@ -1512,6 +1512,13 @@ def main(argv=None):
         elif kom == 'dostupnye':      # Z180-ochered-s54: R по направлениям (общее правило с пулом); --json — {"напр": R}
             r_ = dostupnye_po_napr(c, zhivye=zhivye_okna(c))
             print(json.dumps({str(n): k for n, k in r_.items()}) if '--json' in a else '\n'.join(f'напр {n}: R={k}' for n, k in r_.items()))
+        elif kom == 'zapas-stat':      # Z2371: запас на 3 ч по статистике окон и длительности за 24 ч; --json — {"напр": {okna, t_min, popytok, istochnik, w, r}}
+            import zapas_statistika as ZS
+            st_ = ZS.po_napr(c)
+            if '--json' in a:
+                print(json.dumps({str(n): d for n, d in st_.items()}, ensure_ascii=False))
+            else:
+                print('\n'.join(f'напр {n}: R={d["r"]} из норма={d["w"]} · окон {d["okna"]} · T {d["t_min"]} мин ({d["popytok"]} попыток, {d["istochnik"]})' for n, d in st_.items()) or 'окон в снимках нет')
         elif kom == 'metriki-vse':
             print('\n'.join(metriki_stroki(c, chas=float(_arg(a, '--chas', '1')))))
         elif kom == 'metriki':
