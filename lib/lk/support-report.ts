@@ -68,7 +68,7 @@ export async function adminChats(env: NodeJS.ProcessEnv = process.env): Promise<
 
 /** Короткий текст уведомления: компания, вызов, код, время, номер записи. Сам отчёт в чат не шлём (там нет места для проверки секретов и он длинный). */
 export function notifyText(id: number, company: { id: string; name: string }, b: ReportBody, mskAt: string): string {
-  return [`Отчёт из «Проверки API» №${id}`, `Компания: ${company.name} (${company.id})`, `${b.call.method} ${b.call.path} → ${b.status === 0 ? "нет ответа" : b.status}`, `Время: ${mskAt} (МСК)`].join("\n");
+  return [`Отчёт из «Проверки подключения» №${id}`, `Компания: ${company.name} (${company.id})`, `${b.call.method} ${b.call.path} → ${b.status === 0 ? "нет ответа" : b.status}`, `Время: ${mskAt} (МСК)`].join("\n");
 }
 
 /** Время для людей: по Москве, «30.12.2026 16:05». */

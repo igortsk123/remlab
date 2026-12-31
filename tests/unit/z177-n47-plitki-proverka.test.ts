@@ -102,7 +102,7 @@ describe("n47-3: мелочи «Проверки API»", () => {
   });
 
   it("окно «Отозвать ключ»: у служебного ключа — одна фраза про страницу, без «сайт» и «поставить на сайт»; у обычного — прежние", () => {
-    const sl = renderToStaticMarkup(createElement(RevokeForm, { target: { id: "0123456789abcdef", label: "Проверка API (тест-сайт)", service: true }, onClose: noop, onDone: noop }));
+    const sl = renderToStaticMarkup(createElement(RevokeForm, { target: { id: "0123456789abcdef", label: "Проверка подключения (тест-сайт)", service: true }, onClose: noop, onDone: noop }));
     expect(sl).toContain(SERVICE_KEY_REVOKE);
     expect(sl).toContain("Этот ключ нужен только странице «Проверка подключения». Он не стоит ни на каком сайте; при отзыве страница сама выпустит новый.");
     expect(sl).not.toContain("сайт с этим ключом");
