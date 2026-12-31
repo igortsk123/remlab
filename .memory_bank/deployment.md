@@ -3,7 +3,7 @@ tier: 1
 topic: deployment
 scope: Деплой/откат/сервер exit-fi
 tier2: "domain/deployment-details.md"
-updated: 2026-12-30
+updated: 2026-12-31
 importance: high
 source: manual
 status: working
@@ -43,5 +43,5 @@ nginx :80. Секреты — `/opt/remlab/.env`.
 ПДн только в базе; после деплоя `tools/security-smoke.sh`; `remlab-draft` выкатывает деплой (ADR-0278).
 
 ## Сторожа
-Каталог (ADR-0172), диск `cleanup.sh` (ADR-0005), `disk-watchdog.sh`, доступность `health-watch.sh` → Telegram. Правка сервера = бэкап + rollback. Бэкап вне сервера — Tier 2.
+Каталог (ADR-0172), диск `cleanup.sh` (ADR-0005), `disk-watchdog.sh`, доступность `health-watch.sh` → Telegram. Правка сервера = бэкап + rollback. Бэкап вне сервера (`remlab-backup`) — Tier 2.
 **Tier 2:** `domain/deployment-details.md` — конвейер, базы, Caddy, сторожа, DEV, защита `/test/` (`DERZHAT.txt`).

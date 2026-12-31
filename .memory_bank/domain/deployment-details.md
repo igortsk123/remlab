@@ -3,7 +3,7 @@ tier: 2
 topic: deployment-details
 scope: Деплой exit-fi — подробности конвейера, сторожа, история правок сервера
 tier1: "../deployment.md"
-updated: 2026-12-30
+updated: 2026-12-31
 importance: med
 source: manual
 last_verified: 2026-12-01
@@ -222,6 +222,12 @@ earlyoom (`/etc/default/earlyoom`, сверено 10.11): `-r 3600 -m 10,5 -s 10
   5 ночей Permission denied, тревога fail-streak владельцу не дошла (разбор r8: `~/remlab-logs/T-20261221-servis-bot/bekap-razbor-r8.md`).
   26.12 директор разово докачал 6 дампов (20, 22–26.12) root-ключом только на чтение (gzip -t ok). Постоянно: вариант А — пользователь
   `remlab-backup` + rrsync на проде, `SSH_KEY` в крон (Z138, ждёт владельца); до того — ручная докачка или откат скрипта (вариант Б).
+- **31.12 ночью (директор router, слово владельца ❓385 TG 5707):** пользователя `remlab-backup` на проде так и не было — pull FAIL 22–30.12
+  (9 ночей). `infra/server/backup-user/ustanovit.sh` падал на `useradd: invalid comment` (двоеточие в GECOS), успев создать группу →
+  повтор отказывал. Сделано: копия `/root/ustanovit-v2.sh` (комментарий без двоеточия), `otkat` → `vypolnit` (пользователь, authorized_keys
+  1 строка, проверка ок; откат — `/root/ustanovit-v2.sh otkat`). Крон pakardev `15 4` — с `SSH_KEY=/home/pakar/.ssh/remlab-backup-pull`
+  (в `~/.ssh/config` хост прода → `User root` без ключа; бэкап крона `~/remlab-logs/crontab-pakardev-bak-0101.txt`). Пул 00:56 — ok,
+  fail-streak снят. Исправление в репо (ASCII-комментарий, тест, ключ по умолчанию) — c7 (Z1739).
 
 ## DEV: диск (13.10; 20.10 — 292 ГБ; к 10.11 — 391 ГБ)
 20.10 диск растянут до 292 ГБ (по слову владельца, делал ведущий tamara), свободно ~62. До этого 94 % — `wave_guard`
