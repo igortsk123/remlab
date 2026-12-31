@@ -1404,6 +1404,7 @@ body.tr-nogoods #shot .pinlist .row{min-height:80px}body.tr-nogoods #shot .pinli
 body.tr-nogoods #shot .pinlist .row>.acts{padding-left:74px}
 body.tr-nogoods #shot .pinlist .row>.p{flex:0 0 40px}
 #shot .pinlist .row .tr-thph{background:var(--wash-2)}
+#shot .pinlist .row .tr-thico svg{width:48px;height:48px;display:block}   /* Z1930: плитка без фото — значок вида сверху */
 /* «СМЕНИТЬ СТИЛЬ» НА ТЕЛЕФОНЕ — КАК В /demo (T-20261109-35/2): там плашка только в «Фото» (TG 523), а в туре «Фото» нет — окно всегда
    в 3D, и без этого правила сменить стиль на телефоне было негде. Место и вид те же (правый верх у «×»); пометка «Форма комнаты
    приблизительная» на телефоне — строкой ниже, под верхним рядом, чтобы не наезжать на плашку.
@@ -12570,7 +12571,7 @@ function shotListHtml(s){
         return `<div class="row" style="cursor:default" data-k="${k}"${a.sid?` data-sid="${escHtml(a.sid)}"`:''}>`+
           // первые 10 строк — сразу, остальные — лениво; до загрузки — заглушка тона страницы (demo-21 п.5), загрузилась — белая плитка
           (a.img?`<img src="${a.img}" loading="${k<10?'eager':'lazy'}" alt="" onload="this.classList.add('ld')">`
-            :TRIAL()?trThPic(own):'<div class="noimg-sm">нет фото</div>')+   // тур: у предмета без фото товара — снимок его 3D-модели (T-40)
+            :TRIAL()?trThPic(own,a.role):'<div class="noimg-sm">нет фото</div>')+   // тур: у предмета без фото товара — снимок его 3D-модели (T-40)
           `<div class="t"><b>${itemName(a,a.role)}</b>`+
           // мягкое (demo-24) — без пометки, роль без номера слота (владелец и ведущий 23.10)
           // условная ткань (T-74/2) — с пометкой «у окна, вид условный», как в списке декора (`decorRows`)
@@ -12591,11 +12592,33 @@ function shotListHtml(s){
 // серая плитка того же размера; «В магазин» нет, цена — пустое место той же ширины
 const TR_TH=new Map();   // ключ модели (msid + размеры) → data URL миниатюры; одна модель — одна картинка на всю страницу
 function trThKey(s){ return s&&s.msid?[s.msid,Math.round(+s.w||0),Math.round(+s.d||0),Math.round(+s.h||0)].join('|'):''; }
-// картинка строки тура по предмету: готовый снимок модели, иначе плитка, которую `trThumbs` заменит снимком из сцены окна
-function trThPic(own){
-  const s=own?(own.sku&&own.sku.name?own.sku:skuOf(own))||{}:{}, ix=own?items.indexOf(own):-1, key=trThKey(s), u=key&&TR_TH.get(key);
-  return u?`<img class="tr-th ld" src="${u}" alt="">`
-    :`<div class="noimg-sm tr-thph"${ix>=0&&key?` data-th="${ix}" data-thk="${escHtml(key)}"`:''} aria-hidden="true"></div>`;
+// ИКОНКА РОЛИ ВМЕСТО ПУСТОЙ ПЛИТКИ (Z1930, №5 шаг 1): у ковра (procedural_plane) и шкафа без модели фото нет и снимка модели не будет — плитка
+// рисует тот же значок вида сверху, что и план (`trIconShapes`, одна логика на ВСЕ предметы без фото; вида нет среди рисунков — скруглённый прямоугольник в тон)
+// TRTHICO START
+const trThIconType=r=>{ const t=trTipRu(String(r==null?'':r).replace(/\s+\d+$/,'')).trim().toLowerCase(); return t==='ковер'?'ковёр':t; };
+function trThIconSvg(role){
+  const pal=TRI_DEF, esc=v=>String(v).replace(/"/g,'&quot;');
+  return '<svg viewBox="-0.58 -0.43 1.16 0.86" width="48" height="48" aria-hidden="true" focusable="false">'+trIconShapes(trThIconType(role),1,0.7,pal).map(([t,o])=>
+    '<'+t+' '+Object.entries(Object.assign({stroke:pal.line,'stroke-width':1,'vector-effect':'non-scaling-stroke'},o)).map(([k,v])=>k+'="'+esc(v)+'"').join(' ')+'/>').join('')+'</svg>';
+}
+const trThIconTip=en=>en?'No photo yet':'Фото пока нет';
+// кто получает значок сразу: у предмета нет ключа модели (ковёр, предмет без модели) или его нет в расстановке (декор) — снимок из сцены невозможен;
+// у остальных значок появляется, когда снимка нет после 3 опросов сцены (`trThumbs`)
+const trThNeedsIcon=(key,ix)=>!key||ix<0;
+// TRTHICO END
+// плитка без фото и без снимка модели: значок роли + подпись (подсказка и читалки экрана) на языке страницы
+function trThIconFill(e,role){
+  const t=trThIconTip(TR_EN());
+  e.classList.add('tr-thico'); e.setAttribute('title',t); e.setAttribute('role','img'); e.setAttribute('aria-label',t); e.removeAttribute('aria-hidden');
+  e.innerHTML=trThIconSvg(role);
+}
+// картинка строки тура по предмету: готовый снимок модели, иначе плитка, которую `trThumbs` заменит снимком из сцены окна;
+// нет ключа модели (ковёр, предмет без модели) — снимка не будет никогда, значок роли сразу
+function trThPic(own,role){
+  const s=own?(own.sku&&own.sku.name?own.sku:skuOf(own))||{}:{}, ix=own?items.indexOf(own):-1, key=trThKey(s), u=key&&TR_TH.get(key), rl=role||(own&&own.role)||'';
+  if(u)return `<img class="tr-th ld" src="${u}" alt="">`;
+  if(trThNeedsIcon(key,ix)){const t=trThIconTip(TR_EN()); return `<div class="noimg-sm tr-thph tr-thico" title="${t}" role="img" aria-label="${t}">${trThIconSvg(rl)}</div>`;}
+  return `<div class="noimg-sm tr-thph" data-th="${ix}" data-thk="${escHtml(key)}" data-role="${escHtml(rl)}" aria-hidden="true"></div>`;
 }
 function trRowHtml(a,k,own){
   const EN=LANG==='en', s=own?(own.sku&&own.sku.name?own.sku:skuOf(own))||{}:{};
@@ -12603,7 +12626,7 @@ function trRowHtml(a,k,own){
   // цвет/материал на языке страницы (`colour_ru`/`colour_en`), роль не повторяем; нечего сказать — строки нет
   const name=itemName(a,a.role);
   const sub=[String((EN?s.colour_en:s.colour_ru)||'').trim(),(a.qty||1)>1?a.qty+(EN?' pcs':' шт.'):''].filter(Boolean).join(' · ');
-  return `<div class="row" style="cursor:default" data-k="${k}">${trThPic(own)}`+
+  return `<div class="row" style="cursor:default" data-k="${k}">${trThPic(own,a.role)}`+
     `<div class="t"><b>${escHtml(name)}</b>${sub?`<span>${escHtml(sub)}</span>`:''}`+
     swatchRow(own?s:null,a.role)+`</div><div class="p"></div>`+
     `<span class="acts">${own?`<button class="lnk" data-rep="${k}">Заменить</button>`:''}</span></div>`;
@@ -12622,6 +12645,7 @@ function trThumbs(again){
         const im=document.createElement('img'); im.className='tr-th ld'; im.alt=''; im.src=u; e.replaceWith(im); });
     }catch(e){}
   }
+  if(_trThN>=3)document.querySelectorAll('#shot .pinlist .tr-thph[data-th]:not(.tr-thico)').forEach(e=>trThIconFill(e,e.dataset.role));   // снимка так и нет — значок; придёт позже — replaceWith заменит его
   if(document.querySelector('#shot .pinlist .tr-thph[data-th]')&&++_trThN<40)_trThT=setTimeout(()=>trThumbs(true),1500);
 }
 // строка списка → её товар и место: предмет расстановки или декор варианта (по названию товара, как «Заменить»)
