@@ -317,3 +317,152 @@ def test_ctime_do_plohoj_format_otkaz(mir):
     spisok = mir / 's.txt'
     spisok.write_text(str(mir / 'k1') + '\n', encoding='utf-8')
     assert U.main([str(spisok), '--ctime-do', '28.12.2026', '--zhurnal', str(mir / 'z.log')]) == 2
+
+
+# ---------------- Z2762: раздел В таблицы Z2567 (--spisok полных имён, ЗАПРЕТ d1-3x/d1-3y6, --uslovnye) ----------------
+
+@pytest.fixture
+def mirv(mir, monkeypatch):
+    """Раздел В на подставных папках: родитель — tmp, условная — v2; RAZDEL_V сбрасывается после теста."""
+    monkeypatch.setattr(U, 'RODITELI_V', (str(mir),))
+    monkeypatch.setattr(U, 'RAZDEL_V', [])
+    monkeypatch.setattr(U, 'USLOVNYE', [str(mir / 'v2')])
+    return mir
+
+
+def spisok_v(mir, *imena, imya='razdel-v.txt'):
+    p = mir / imya
+    p.write_text('\n'.join(imena) + '\n', encoding='utf-8')
+    return str(p)
+
+
+def test_razdel_v_polnoe_imya_iz_spisok_udalyaetsya_s_vremennoe_ostalnoe_otkaz(mirv, capsys):
+    a = fail(str(mirv / 'v1' / 'a.txt'))
+    b = fail(str(mirv / 'v3' / 'b.txt'))                   # v3 нет в списке — отказ «вне списка корней»
+    sp = spisok_v(mirv, str(mirv / 'v1'))
+    assert zapusk(mirv, [str(mirv / 'v1'), str(mirv / 'v3')], None, '--spisok', sp, '--vremennoe', '--apply') == 1
+    out = capsys.readouterr().out
+    assert not os.path.exists(a) and os.path.exists(b)
+    assert 'v3: ОТКАЗ: вне списка корней' in out
+
+
+def test_razdel_v_bez_vremennoe_otkaz_i_bez_spisok_otkaz(mirv, capsys):
+    a = fail(str(mirv / 'v1' / 'a.txt'))
+    sp = spisok_v(mirv, str(mirv / 'v1'))
+    zapusk(mirv, [str(mirv / 'v1')], None, '--spisok', sp)                    # раздел В без --vremennoe (сверки нет) — отказ
+    assert 'нужен флаг --vremennoe' in capsys.readouterr().out
+    zapusk(mirv, [str(mirv / 'v1')], None, '--vremennoe')                      # без --spisok папка вне корней — отказ
+    assert 'вне списка корней' in capsys.readouterr().out
+    assert os.path.exists(a)
+
+
+def test_razdel_v_suhoj_po_umolchaniyu_nichego_ne_udalyaet(mirv, capsys):
+    a = fail(str(mirv / 'v1' / 'a.txt'), 5000)
+    sp = spisok_v(mirv, str(mirv / 'v1'))
+    assert zapusk(mirv, [str(mirv / 'v1')], None, '--spisok', sp, '--vremennoe') == 0
+    assert os.path.exists(a)
+    assert 'удалил бы 1 файлов' in capsys.readouterr().out
+
+
+def test_razdel_v_stop_slova_i_simlinki_ostayutsya(mirv):
+    a = fail(str(mirv / 'v1' / 'a.txt'))
+    h = fail(str(mirv / 'v1' / 'hunyuan' / 'x.glb'))
+    cel = fail(str(mirv / 'tcel' / 'c.txt'))
+    os.symlink(str(mirv / 'tcel'), str(mirv / 'v1' / 'node_modules'))
+    sp = spisok_v(mirv, str(mirv / 'v1'))
+    zapusk(mirv, [str(mirv / 'v1')], None, '--spisok', sp, '--vremennoe', '--apply')
+    assert not os.path.exists(a)
+    assert os.path.exists(h) and os.path.exists(cel) and os.path.islink(mirv / 'v1' / 'node_modules')
+
+
+@pytest.mark.parametrize('stroka', [
+    '%T/v*',                   # маска в абсолютном пути (других изъянов нет — ловит только проверка масок)
+    '%T/v{1,2}',               # скобки в абсолютном пути
+    '%T/v?',                   # ? в абсолютном пути
+    'v*',                      # маска
+    '{v1,v2}',                 # скобки
+    '~/v1',                    # тильда
+    '$HOME/v1',                # переменная
+    'v1',                      # не абсолютный
+    '%T/v1/sub',               # вложенная папка, не прямо под родителем
+    '%T/v1/',                  # хвостовой /
+    '%T/../etc',               # ..
+    '/etc',                    # не под разрешённым родителем
+])
+def test_razdel_v_spisok_tolko_polnye_imena_bez_masok(mirv, capsys, stroka):
+    sp = spisok_v(mirv, stroka.replace('%T', str(mirv)))
+    spisok = mirv / 'spisok.txt'
+    spisok.write_text(str(mirv / 'v1') + '\n', encoding='utf-8')
+    assert U.main([str(spisok), '--spisok', sp, '--vremennoe', '--zhurnal', str(mirv / 'zh.log')]) == 2
+    assert '--spisok' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('papka', ['/mnt/d1-3x', '/mnt/d1-3y6'])
+def test_zapret_d1_3x_i_3y6_v_spiske_otkaz_pri_lyubom_flage(tmp_path, capsys, papka):
+    sp = tmp_path / 'sp.txt'
+    sp.write_text(papka + '\n', encoding='utf-8')
+    spisok = tmp_path / 'spisok.txt'
+    spisok.write_text(papka + '\n', encoding='utf-8')
+    for dop in ([], ['--uslovnye'], ['--vremennoe', '--uslovnye'], ['--vremennoe', '--uslovnye', '--apply']):
+        assert U.main([str(spisok), '--spisok', str(sp), '--zhurnal', str(tmp_path / 'zh.log'), *dop]) == 2
+        assert 'запрещённая папка' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('papka', ['/mnt/d1-3x', '/mnt/d1-3y6', '/mnt/d1-3x/sub'])
+def test_zapret_d1_3x_otkaz_i_esli_papka_uzhe_v_razdele_v(monkeypatch, papka):
+    monkeypatch.setattr(U, 'RAZDEL_V', [papka])           # даже если попала в список в обход main
+    real, otkaz = U.razreshenie(papka)
+    assert real is None and 'запрещённый путь' in otkaz
+
+
+@pytest.mark.parametrize('papka', ['/mnt/d1-3x', '/mnt/d1-3y6'])
+def test_zapret_d1_3x_v_obrabotat_napryamuyu_s_flagami(tmp_path, monkeypatch, papka):
+    # настоящий список ZAPRESHCHENO (без фикстуры mir, которая его подменяет): отказ до любого обхода папки, даже если она есть на диске
+    monkeypatch.setattr(U, 'RAZDEL_V', [papka])
+    it = U.obrabotat(papka, primenit=False, vremennoe=True, sverka={}, zh=str(tmp_path / 'zh.log'), ostalos_b=1e12, uslovnye=True)
+    assert it['itog'].startswith('ОТКАЗ') and 'запрещённый путь' in it['itog']
+
+
+def test_uslovnye_po_umolchaniyu_otkaz_dazhe_s_apply(mirv, capsys):
+    a = fail(str(mirv / 'v2' / 'a.txt'))
+    sp = spisok_v(mirv, str(mirv / 'v2'))
+    assert zapusk(mirv, [str(mirv / 'v2')], None, '--spisok', sp, '--vremennoe', '--apply') == 1
+    assert 'условная папка раздела В' in capsys.readouterr().out
+    assert os.path.exists(a)
+
+
+def test_uslovnye_s_flagom_udalyayutsya_a_bezopasnye_i_tak(mirv):
+    a = fail(str(mirv / 'v2' / 'a.txt'))
+    b = fail(str(mirv / 'v1' / 'b.txt'))
+    sp = spisok_v(mirv, str(mirv / 'v1'), str(mirv / 'v2'))
+    assert zapusk(mirv, [str(mirv / 'v1'), str(mirv / 'v2')], None, '--spisok', sp, '--vremennoe', '--uslovnye', '--apply') == 0
+    assert not os.path.exists(a) and not os.path.exists(b)
+
+
+def test_dva_fajla_spisok_i_sbros_mezhdu_zapuskami(mirv, capsys):
+    a = fail(str(mirv / 'v1' / 'a.txt'))
+    b = fail(str(mirv / 'v2' / 'b.txt'))
+    s1, s2 = spisok_v(mirv, str(mirv / 'v1'), imya='s1.txt'), spisok_v(mirv, str(mirv / 'v2'), imya='s2.txt')
+    assert zapusk(mirv, [str(mirv / 'v1'), str(mirv / 'v2')], None, '--spisok', s1, '--spisok', s2, '--vremennoe', '--uslovnye') == 0
+    assert 'удалил бы 1 файлов' in capsys.readouterr().out
+    assert zapusk(mirv, [str(mirv / 'v1')], None, '--vremennoe') == 0                 # список прошлого запуска не помнится
+    assert 'вне списка корней' in capsys.readouterr().out
+    assert os.path.exists(a) and os.path.exists(b)
+
+
+def test_raznye_papki_vne_razdela_v_kak_ran_she_korni_i_vremennye_ne_izmenilis(mirv):
+    a = fail(str(mirv / 'k1' / 'p1' / 'a.txt'))
+    assert zapusk(mirv, [str(mirv / 'k1' / 'p1')], None, '--apply') == 0               # обычный корень — по-прежнему по сверке Blob
+    assert not os.path.exists(a)
+
+
+def test_faily_spiskov_v_repo_28_bezopasnyh_4_uslovnyh_bez_zapreta_i_peresecheniy():
+    d = os.path.dirname(_P)
+    bez = U.zagruzit_spisok_v(os.path.join(d, 'udalit_cpu1_razdel_v_bezopasnye.txt'))
+    usl = U.zagruzit_spisok_v(os.path.join(d, 'udalit_cpu1_razdel_v_uslovnye.txt'))
+    assert len(bez) == 28 and len(set(bez)) == 28
+    assert sorted(usl) == sorted(U.USLOVNYE) and len(usl) == 4
+    assert not set(bez) & set(usl)
+    for z in ('/mnt/d1-3x', '/mnt/d1-3y6'):
+        assert z in U.ZAPRESHCHENO and z not in bez and z not in usl
+    assert all(os.path.dirname(p) in U.RODITELI_V for p in bez + usl)

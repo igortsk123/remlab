@@ -20,6 +20,10 @@
   5. каждый шаг — в журнал (по умолчанию /home/remlab/udalit-cpu1.log): папка, файлов, МБ, что оставлено и почему.
   6. `--apply` — только явным флагом, лимит за запуск 20 ГБ (ниже — `--limit-gb`, выше нельзя). Без `--data-zalivki` `--apply` отказывает
      (для файлов без `--vremennoe` без даты свежесть не проверить).
+Раздел В таблицы Z2567 (Z2762): папки вне корней — только по --spisok ФАЙЛ (можно несколько): ПОЛНЫЕ имена прямо под /home/remlab или /mnt, без масок и «..»;
+для них нужен --vremennoe (в Blob их нет). ЗАПРЕТ при любых флагах и списках: /mnt/d1-3x (9 веток только в нём) и /mnt/d1-3y6 (правка в тесте) — ошибка
+при чтении списка и отказ в obrabotat. «Условные» (d1-n91z, d1-prk-wt3, d1-3y5, d1-3y7: коммиты живут только в /mnt/d1-3x) — отказ, пока нет --uslovnye.
+Списки раздела В: tools/ops/udalit_cpu1_razdel_v_bezopasnye.txt (28) и udalit_cpu1_razdel_v_uslovnye.txt (4).
 НЕ запускать на pakardev. Только стандартная библиотека."""
 from __future__ import annotations
 
@@ -32,7 +36,13 @@ from datetime import datetime, timezone
 # корни, под которыми разрешено удалять (владелец/директор 31.12.2026, Z2455)
 KORNI = ['/mnt/perenos-c3', '/mnt/arhiv-pakardev/remlab-logs', '/mnt/arhiv-cpu1']
 VREMENNYE = ['/home/remlab/tp', '/home/remlab/tmp-n2-c4', '/home/remlab/sborka-c5e', '/home/remlab/sborka-c5g']
-ZAPRESHCHENO = ['/home/remlab/a2/n41k', '/home/remlab/a2/blender', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs']
+ZAPRESHCHENO = ['/home/remlab/a2/n41k', '/home/remlab/a2/blender', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs',
+               '/mnt/d1-3x', '/mnt/d1-3y6']      # Z2762: главный репозиторий копий d1 (9 веток только в нём) и копия с незакоммиченной правкой — отказ при любых флагах и списках
+# Z2762, раздел В таблицы Z2567: явный список ПОЛНЫХ имён папок (флаг --spisok, не корни целиком); пока пуст — наполняется из файла в main().
+RAZDEL_V: list[str] = []
+RODITELI_V = ('/home/remlab', '/mnt')    # раздел В лежит только прямо под этими папками
+# условные папки раздела В: их коммиты живут только в /mnt/d1-3x — удаляются лишь с флагом --uslovnye
+USLOVNYE = ['/home/remlab/d1-n91z', '/home/remlab/d1-prk-wt3', '/mnt/d1-3y5', '/mnt/d1-3y7']
 ZAMENY_PO_UMOLCHANIYU = [('/home/remlab/arhiv-pakardev', '/mnt/arhiv-pakardev')]
 STOP_SLOVA = ('hunyuan', 'salad', 'vladelec')
 LIMIT_GB_MAX = 20.0
@@ -61,7 +71,7 @@ def razreshenie(papka: str) -> tuple[str | None, str | None]:
     for z in ZAPRESHCHENO:
         if real == z or pod(real, z):
             return None, f'запрещённый путь {z}'
-    if not any(pod(real, k) for k in korni_vse()):
+    if not any(pod(real, k) for k in korni_vse()) and real not in RAZDEL_V:
         return None, 'вне списка корней (удаление запрещено)'
     if not os.path.isdir(real):
         return None, 'не папка или нет такой'
@@ -79,7 +89,29 @@ def vremya_izmeneniya(st: os.stat_result, ctime_do: float | None = None) -> floa
 
 
 def vremennoe_li(real: str) -> bool:
-    return any(pod(real, k) for k in VREMENNYE)
+    return any(pod(real, k) for k in VREMENNYE) or real in RAZDEL_V     # раздел В — тоже без сверки Blob (их там нет), поэтому нужен --vremennoe
+
+
+def zagruzit_spisok_v(put: str) -> list[str]:
+    """Файл --spisok: полные имена папок раздела В, по одной на строку (пустые и #… пропускаются). Только полные пути: без масок, без «..», без хвостового /,
+    прямо под /home/remlab или /mnt; запрещённые (ZAPRESHCHENO) в списке — ошибка ValueError (отказ при любом флаге, не молчаливый пропуск)."""
+    res: list[str] = []
+    with open(put, encoding='utf-8') as f:
+        for n, st in enumerate(f, 1):
+            t = st.strip()
+            if not t or t.startswith('#'):
+                continue
+            if any(c in t for c in ('*', '?', '[', ']', '{', '}', '~', '$')):
+                raise ValueError(f'{put}:{n}: маски и подстановки в именах запрещены: {t!r}')
+            if not t.startswith('/') or t != os.path.normpath(t) or '..' in t.split('/'):
+                raise ValueError(f'{put}:{n}: нужно полное нормальное имя без «..» и хвостового /: {t!r}')
+            if os.path.dirname(t) not in RODITELI_V:
+                raise ValueError(f'{put}:{n}: папка раздела В — прямо под /home/remlab или /mnt: {t!r}')
+            for z in ZAPRESHCHENO:
+                if t == z or pod(t, z):
+                    raise ValueError(f'{put}:{n}: запрещённая папка {z} в списке: {t!r}')
+            res.append(t)
+    return res
 
 
 def razobrat_sverku(tsv: str, data: str | None, zameny: list[tuple[str, str]]) -> dict[str, float]:
@@ -159,7 +191,7 @@ def log(zh: str, stroka: str) -> None:
         f.write(stroka + '\n')
 
 
-def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, float], zh: str, ostalos_b: float, ctime_do: float | None = None) -> dict:
+def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, float], zh: str, ostalos_b: float, ctime_do: float | None = None, uslovnye: bool = False) -> dict:
     """Одна папка. Возвращает итог. В сухом режиме ничего не удаляет."""
     rezhim = 'удаление' if primenit else 'сухо'
     t0 = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime())
@@ -168,6 +200,10 @@ def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, 
     if otkaz:
         it['itog'] = 'ОТКАЗ: ' + otkaz
         log(zh, f'{t0} UTC\t{rezhim}\t{papka}\tОТКАЗ\t{otkaz}')
+        return it
+    if any(real == u or pod(real, u) for u in USLOVNYE) and not uslovnye:
+        it['itog'] = 'ОТКАЗ: условная папка раздела В (коммиты только в /mnt/d1-3x) — нужен флаг --uslovnye'
+        log(zh, f'{t0} UTC\t{rezhim}\t{papka}\tОТКАЗ\t{it["itog"]}')
         return it
     if vremennoe_li(real) and not vremennoe:
         it['itog'] = 'ОТКАЗ: временная папка — нужен флаг --vremennoe (слово директора)'
@@ -261,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--zamena', action='append', default=[], help='А=Б: заменить префикс пути источника в TSV (можно несколько)')
     ap.add_argument('--ctime-do', default=None, help='«YYYY-MM-DD HH:MM» (UTC): когда папку перенесли на этот диск; ctime не позже — перенос, не правка (по умолчанию ctime строгий, только по слову директора)')
     ap.add_argument('--vremennoe', action='store_true', help='временные папки (tp, tmp-n2-c4, sborka-*) без сверки — только по слову директора')
+    ap.add_argument('--spisok', action='append', default=[], dest='spisok_v', help='файл с полными именами папок раздела В (можно несколько): только они разрешены сверх корней; нужен ещё --vremennoe')
+    ap.add_argument('--uslovnye', action='store_true', help='разрешить условные папки раздела В (d1-n91z, d1-prk-wt3, d1-3y5, d1-3y7 — коммиты только в /mnt/d1-3x); по умолчанию отказ')
     ap.add_argument('--apply', action='store_true', help='удалять (по умолчанию сухо)')
     ap.add_argument('--limit-gb', type=float, default=LIMIT_GB_MAX, help='лимит за запуск, ГБ (не больше 20)')
     ap.add_argument('--zhurnal', default=ZHURNAL)
@@ -278,6 +316,14 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             print(f'udalit_cpu1: --ctime-do "YYYY-MM-DD HH:MM": {e}', file=sys.stderr)
             return 2
+    razdel_v: list[str] = []
+    for fv in a.spisok_v:
+        try:
+            razdel_v += zagruzit_spisok_v(fv)
+        except (OSError, ValueError) as e:
+            print(f'udalit_cpu1: --spisok: {e}', file=sys.stderr)
+            return 2
+    RAZDEL_V[:] = razdel_v
     zameny = list(ZAMENY_PO_UMOLCHANIYU)
     for z in a.zamena:
         if '=' not in z:
@@ -300,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     vsego_b = 0
     oshibok = 0
     for p in papki:
-        it = obrabotat(p, primenit=a.apply, vremennoe=a.vremennoe, sverka=sverka, zh=a.zhurnal, ostalos_b=ostalos, ctime_do=ctime_do)
+        it = obrabotat(p, primenit=a.apply, vremennoe=a.vremennoe, sverka=sverka, zh=a.zhurnal, ostalos_b=ostalos, ctime_do=ctime_do, uslovnye=a.uslovnye)
         print(f'{p}: {it["itog"]}')
         vsego_b += it['udaleno_b']
         ostalos -= it['udaleno_b']

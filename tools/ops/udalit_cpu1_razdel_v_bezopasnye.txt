@@ -1,0 +1,31 @@
+# Z2762 · раздел В таблицы Z2567 (сухой прогон Z2675, r4): БЕЗОПАСНЫЕ 28 папок — нет уникальных коммитов, процессов, незакоммиченных правок.
+# Полные пути, без масок, строка = папка (сама папка разрешена, не вложенные). Запускать с --spisok этим файлом и --vremennoe (в Blob их нет, сверки нет).
+# Слово владельца/хозяина копий на удаление нужно отдельно (кроме c5e, c5g, wt4 — слово директора 15:06). Без --apply — только сухо.
+/home/remlab/a6-stend
+/home/remlab/a6-stend3p
+/home/remlab/a6-stend3r
+/home/remlab/a6-stend3s
+/home/remlab/a6-stend3t
+/home/remlab/c5-main
+/home/remlab/c5q1
+/home/remlab/c5q12
+/home/remlab/c5q39
+/home/remlab/c5q46
+/home/remlab/d1-prk-wt2
+/home/remlab/d1-prk-wt4
+/home/remlab/sborka-c5e
+/home/remlab/sborka-c5f
+/home/remlab/sborka-c5g
+/home/remlab/sborka-c5h
+/home/remlab/sborka-c5i
+/home/remlab/sborka-c5j
+/home/remlab/sborka-c5k
+/home/remlab/sborka-c5l
+/home/remlab/sborka-c5m
+/home/remlab/sborka-c5n
+/home/remlab/sborka-c5o
+/home/remlab/sborka-c5p
+/home/remlab/sborka-c5q
+/home/remlab/sborka-c5r
+/mnt/d1-3y3
+/mnt/d1-n56
