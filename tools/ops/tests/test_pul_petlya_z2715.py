@@ -120,6 +120,49 @@ def test_vozvrat_priemki_na_dorabotku_tomu_zhe_oknu_zakonen(c):
     assert 'p21' not in Q.proverivshie_okna(c, 'Z2640-priemka', T0 + 21 * MIN)
 
 
+def test_perenaznachena_proverka_tozhe_zakryvaet_paru(c):
+    # выживший мутант p21: статус «perenaznachena» (проверка отпущена/не дошла до окна) — как «zakryta»: этой версии тому же окну повторно не выдаём
+    sdana(c, 'Z2640', 'p3')
+    assert Q.vzyat_priemku(c, 'p21', teper=T0 + 5 * MIN)
+    assert Q.priemka_otpustit(c, 'Z2640', 'p21', 'нет признаков работы', teper=T0 + 20 * MIN)
+    ver = Q._versiya_sdachi(c, 'Z2640')[0]
+    assert c.execute("SELECT status FROM priemka_proverka WHERE z='Z2640' AND versiya=?", (ver,)).fetchone()[0] == 'perenaznachena'
+    assert Q.proverivshie_versii(c, 'Z2640', ver) == {'p21'}
+    assert Q.vzyat_priemku(c, 'p21', teper=T0 + 21 * MIN) is None      # тому же окну — нет
+    assert Q.vzyat_priemku(c, 'p7', teper=T0 + 22 * MIN)               # другому — да (версия свободна)
+
+
+# ───── живой круг: vydacha_pula_obhoda целиком (расчёт пула + мерило) ─────
+VED7 = {'3': ('common', 'common:remlab-c2'), '7': ('algor', 'work:remlab-a5')}
+LIM7 = ''.join(f'{m:<9} 10 %, сброс 6 января · данные 30 среда, 11:13 | рабочих окон 5, в ходе 0 | ОЗУ своб 3 ГБ\n' for m in ('algor', 'common', 'router', 'pakardev'))
+
+
+def zhivoj_krug(stroki, t):
+    zv = lambda m, k, v='': (0, LIM7)  # noqa: E731
+    zp = lambda m, k, v='': 0  # noqa: E731
+    return VP.vydacha_pula_obhoda(stroki, VED7, {}, '[07:05] c2 → директору: готово\n', zp, zv, {}, t, suho=False)
+
+
+def test_zhivoj_krug_para_posle_verdikta_ne_vydaetsya_pul_ne_vyklyuchaetsya(c, mir, monkeypatch):
+    monkeypatch.setattr(R, 'chitat_konfig', lambda put=None: (R.proverit_konfig({}), ''))
+    (mir / 'napr.txt').write_text('3\n', encoding='utf-8')
+    sdana(c, 'Z2640', 'p3')
+    Q.vzyat_priemku(c, 'p21', teper=T0 + 5 * MIN)
+    Q.priemka_verdikt(c, 'Z2640', 'p21', 'CHANGES', SHA, dict(PUNKTY), prichina='правки', teper=T0 + 9 * MIN)
+    s3_priemka(c, 'Z2640', t=T0 + 15 * MIN)      # обход завёл «Z2640-priemka» с тем же именем — раньше именно так пул три раза выключался
+    p21 = dict(mashina='pakardev', okno='work:remlab-p21', vid='prostoj', minuty=12, last='', z='Z177', napravlenie='3', vedN='3')
+    p7 = dict(mashina='pakardev', okno='work:remlab-p7', vid='prostoj', minuty=12, last='', z='Z177', napravlenie='3', vedN='3')
+    for k in range(4):      # четыре круга подряд (12 мин ≥ шаг обхода), свободно только p21
+        rows, err = zhivoj_krug([p21], T0 + (16 + 5 * k) * MIN)
+        assert err is None and rows is not None
+        assert vydano(rows) == {}, vydano(rows)      # пара (p21, Z2640-priemka) не выдаётся
+        assert not [x for x in rows if x.get('hod')]      # и мерило не видит петли: ❗ нет
+        assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'      # пул не выключен
+    rows, err = zhivoj_krug([p21, p7], T0 + 40 * MIN)
+    assert err is None and 'pakardev work:remlab-p7' in vydano(rows) and 'pakardev work:remlab-p21' not in vydano(rows)      # другому окну выдаёт
+    assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'
+
+
 # ───── Z2458/Z2494 p17 («не p17» в тексте, потом освободила) ─────
 def test_z2458_z2494_p17_osvobodila_ne_poluchaet_povtorno(c):
     for z in ('Z2458', 'Z2494'):
@@ -145,11 +188,11 @@ def test_z2666_r4_petlya_idet_v_karantin_60_min(c, mir):
     assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'
     assert Q.vzyat_z(c, 'r4', 'Z2666', teper=T0 + 6 * MIN) is None
     assert vydano(krug_pula(c, [stroka_okna('work:remlab-r4')], T0 + 30 * MIN)) == {}
-    assert Q.vzyat_z(c, 'r4', 'Z2666', teper=T0 + 5 * MIN + 61 * MIN)      # через 60 мин карантин снят
+    assert 'r4' not in Q.proverivshie_okna(c, 'Z2666', T0 + 5 * MIN + 61 * MIN)      # через 60 мин карантин снят (дальше окну без Фигмы отказывает уже правило Фигмы Z2414, не карантин)
 
 
-def test_z2666_poluchaet_c6_posle_r4(c):
-    Q.dobavit(c, 'Z2666', 7, kto='dir', prioritet=1, tekst='НУЖНА ФИГМА · M4 (6:2)', teper=T0)
+def test_z2666_poluchaet_c6_posle_r4(c):      # обычная Z без Фигмы (с Фигмой r4 её не берёт вовсе — правило Z2414): освободила r4 — следующее окно берёт без помех
+    Q.dobavit(c, 'Z2666', 7, kto='dir', prioritet=1, tekst='M4 (6:2) переделка', teper=T0)
     Q.vzyat_z(c, 'r4', 'Z2666', teper=T0 + 10)
     Q.osvobodit(c, 'Z2666', 'r4', 'НУЖНА ФИГМА', teper=T0 + 60)
     r = Q.vzyat_z(c, 'c6', 'Z2666', teper=T0 + 2 * MIN)
@@ -186,6 +229,18 @@ def test_karantin_ne_vydaet_ni_v_kruge_ni_v_vzyat_priemku_i_snimaetsya_cherez_60
     assert Q.karantin_chitat(T0 + 60 * MIN + 1) == {('p21', 'Z2700-priemka')}      # Z2640-priemka истёк ровно через 60 мин
     assert Q.karantin_chitat(T0 + 91 * MIN + 1) == set()
     assert Q.vzyat_z(c, 'p21', 'Z2640-priemka', teper=T0 + 61 * MIN)      # через 60 мин — снова можно
+
+
+def test_posle_karantina_zhurnal_sbroshen_staraya_petlya_ne_lovitsya_snova(c, mir):
+    # выживший мутант p21: после карантина журнал мерила сброшен (запись otkat). Окно мерила — 30 мин: без сброса те же две выдачи ловили бы пару в КАЖДОМ следующем круге (❗ и новый карантин каждые 5 мин)
+    zhurnal_krug(c, 'p21', 'Z2640-priemka', T0)
+    zhurnal_krug(c, 'p21', 'Z2640-priemka', T0 + 5 * MIN)      # петля → карантин, журнал сброшен
+    zapisej = (mir / 'pul-zhurnal.jsonl').read_text(encoding='utf-8').count('\n')
+    r = zhurnal_krug(c, 'p3', 'Z2700', T0 + 10 * MIN)      # через 5 мин другое окно получает другую Z (пара p21 в карантине и не выдана)
+    assert not [x for x in r if x.get('hod')]
+    assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'
+    assert json.loads((mir / 'pul-karantin.json').read_text(encoding='utf-8')) == {'p21 Z2640-priemka': T0 + 65 * MIN}      # срок карантина не продлён заново
+    assert zapisej >= 3      # журнал: два круга + запись отката
 
 
 def test_karantin_ne_navsegda_staryj_zapis_vybrasyvaetsya(c, mir):
