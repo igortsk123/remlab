@@ -51,16 +51,20 @@ def test_ravno_gotovyh_i_prostaivayushchih_eto_zapas_granica_ge():
 
 
 def test_granica_porogov_5_i_10_minut():
+    # Z180-ochered-s54: окно, дошедшее до порога до следующего круга пула (krug_vpered_min=1), берётся в текущий — граница на минуту раньше
     assert kto_poluchil(gotovye(5), okna(3, 5)) == 3      # запас: 5 мин — получает
-    assert kto_poluchil(gotovye(5), okna(3, 4)) == 0      # запас: 4 мин — нет
-    assert kto_poluchil(gotovye(2), okna(3, 9)) == 0      # без запаса: 9 мин — нет
-    assert kto_poluchil(gotovye(2), okna(3, 10)) == 3     # без запаса: прежние 10 мин — да
+    assert kto_poluchil(gotovye(5), okna(3, 4)) == 3      # запас: 4 мин + 1 до круга = порог 5 — получает в этом круге
+    assert kto_poluchil(gotovye(5), okna(3, 3)) == 0      # запас: 3 мин — нет
+    assert kto_poluchil(gotovye(2), okna(3, 8)) == 0      # без запаса: 8 мин — нет
+    assert kto_poluchil(gotovye(2), okna(3, 9)) == 3      # без запаса: 9 + 1 = прежние 10 мин — да
+    assert kto_poluchil(gotovye(2), okna(3, 10)) == 3
 
 
 def test_prostoj_min_ne_ponizhaetsya_zapasom_vyshe_nego():
     konf = R.proverit_konfig({'prostoj_min': 3})
     assert kto_poluchil(gotovye(5), okna(3, 3), konf) == 3      # порог при запасе не поднимается выше prostoj_min
-    assert kto_poluchil(gotovye(5), okna(3, 2), konf) == 0
+    assert kto_poluchil(gotovye(5), okna(3, 2), konf) == 3      # 2 мин + 1 до круга = порог 3 (s54)
+    assert kto_poluchil(gotovye(5), okna(3, 1), konf) == 0
 
 
 def test_okna_ne_prostaivayushchie_i_vedushchego_ne_schitayutsya():

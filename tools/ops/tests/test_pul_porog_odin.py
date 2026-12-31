@@ -151,10 +151,10 @@ def test_okna_mashiny_v_propuske_ne_schitayutsya_prostaivayushchimi(c):
 def test_mutant_vernut_konstantu_10_ubit(c):
     """мутант: пул не передаёт порог в vydacha_prichina (прежние 10) — граница запаса 6 мин должна различать оригинал и мутанта."""
     src = open(VP.__file__, encoding='utf-8').read()
-    assert src.count(', karta_d, porog=porog)') == 1
+    assert src.count(', karta_d, porog=porog, vpered=') == 1
     mut = types.ModuleType('vydacha_pula_mut')
     mut.__file__ = VP.__file__
-    exec(compile(src.replace(', karta_d, porog=porog)', ', karta_d)'), VP.__file__, 'exec'), mut.__dict__)
+    exec(compile(src.replace(', karta_d, porog=porog, vpered=', ', karta_d, vpered='), VP.__file__, 'exec'), mut.__dict__)
     gotovye(c, 3)
     gody, _otsev = mut.okna_pula(okna(2, 6), VED7, {}, HOD, {}, T, c, Q, (), KONF, karta=karta(2))
     assert gody == []      # мутант отсеивает 6-минутные окна как раньше

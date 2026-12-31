@@ -1007,10 +1007,8 @@ def main(argv=None):
         if stroki is None or zhiv is None:
             print('КОНТРОЛЬ: очередь недоступна — не считаю')
             return rc
-        gotovo = dict(dostupnye_napr(stroki) or gotovye_po_napr(stroki))      # s54: R — доступные к выдаче, как у пула
-        for k in pol:
-            if k['z'] in ok:
-                gotovo[int(k['napr'])] += 1
+        stroki_posle = stroki_ocheredi() if ok else stroki      # после записи запас ПЕРЕЧИТЫВАЕМ из очереди: счёт по базе уже включает записанное (прибавлять вручную — считать дважды)
+        gotovo = dict(dostupnye_napr(stroki_posle) or gotovye_po_napr(stroki_posle))      # s54: R — доступные к выдаче, как у пула
         ne_legli = {}
         for k in pol:
             if k['z'] not in ok:
