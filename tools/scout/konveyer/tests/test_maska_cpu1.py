@@ -43,7 +43,7 @@ def _fetch(fotki, by_url=None):
     return lambda url: by_url[url]
 
 
-def _otvet_na(tar, otp=OTP, itog='ok', razmer=None, tolko=None, rc=0):
+def _otvet_na(tar, otp=OTP, itog='ok', razmer=None, tolko=None, rc=0, png_razmer=None):
     """Что напечатал бы узел по пачке: строки `CPU1 {json}`."""
     strok = [MC.PREFIKS + json.dumps({'tip': 'otpechatok', 'otpechatok': otp})]
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
@@ -56,7 +56,7 @@ def _otvet_na(tar, otp=OTP, itog='ok', razmer=None, tolko=None, rc=0):
             if itog == 'ok':
                 w, h = razmer or (w, h)
                 b = io.BytesIO()
-                Image.new('L', (w, h), 255).save(b, 'PNG')
+                Image.new('L', png_razmer or (w, h), 255).save(b, 'PNG')
                 d.update(w=w, h=h, png=base64.b64encode(b.getvalue()).decode())
             strok.append(MC.PREFIKS + json.dumps(d))
     return rc, 'шум ssh\n' + '\n'.join(strok) + '\n'
@@ -162,7 +162,9 @@ def test_chuzhoj_razmer_i_chuzhoj_sha_maska_ne_prinimaetsya(tmp_path):
     z = _zapusk(calls, razmer=(5, 5))                                          # узел вернул маску 5×5 вместо 8×6
     gotovye, _ = MC.podgotovit(jobs, _fetch(fotki), _pr(tmp_path), zapusk=z)
     assert gotovye == [] and MC.MASKI == {}
-    vyvod = _otvet_na(MC.paket_tar(fotki))[1] + MC.PREFIKS + json.dumps({'tip': 'maska', 'sha256': 'f' * 64, 'itog': 'ok', 'otpechatok': OTP, 'w': 8, 'h': 6, 'png': ''}) + '\n'
+    gotovye, _ = MC.podgotovit(jobs, _fetch(fotki), _pr(tmp_path), zapusk=_zapusk([], png_razmer=(5, 5)))     # заявлено 8×6, а сам PNG 5×5 — тоже отказ кадра
+    assert gotovye == [] and MC.MASKI == {}
+    vyvod =_otvet_na(MC.paket_tar(fotki))[1] + MC.PREFIKS + json.dumps({'tip': 'maska', 'sha256': 'f' * 64, 'itog': 'ok', 'otpechatok': OTP, 'w': 8, 'h': 6, 'png': ''}) + '\n'
     gotovo, otkazy, vsya = MC.prinyat(MC.razobrat(vyvod), {sha0: (8, 6), sha1: (8, 6)}, _pr(tmp_path))
     assert set(gotovo) == {sha0, sha1} and vsya == '' and 'f' * 64 not in gotovo   # маска под хешем, которого не слали, не принята
 
