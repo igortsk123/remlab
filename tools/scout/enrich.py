@@ -258,6 +258,9 @@ VISION_FIELDS = ('styles', 'style_strength', 'materials', 'primary_color', 'shap
                  'specific', 'pack_qty')       # число предметов видно на фото, а не в тексте
 
 
+import role_guard as RG  # noqa: E402  (Z1730)
+
+
 def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool = False) -> None:
     """Запись обогащения одной пачкой: payload + качество + версии.
 
@@ -283,6 +286,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             # T2: явная пара (текст-ответ + vision-ответ из ОДНОГО пакета) — слияние не
             # зависит от того, был ли товар обогащён текстом когда-то раньше
             it, r0, base, mv = row
+            base = RG.guard(r0, base)             # Z1730: роль каталога против ответа модели (рубильник rules/role-feed-guard.json)
             merged = dict(base)
             for fld in VISION_FIELDS:
                 if fld in mv:
@@ -292,7 +296,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             m = merged
         elif vision:
             it, r0, m = row
-            base = dict(old.get(f'{it["mid"]}:{it["eid"]}') or m)
+            base = RG.guard(r0, dict(old.get(f'{it["mid"]}:{it["eid"]}') or m))
             merged = dict(base)
             for fld in VISION_FIELDS:
                 if fld in m:
@@ -302,6 +306,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             m = merged
         else:
             it, r0, m = row
+            m = RG.guard(r0, m)
             payload = json.dumps({'rules': r0, 'model': m, 'flags': flags(r0)}, ensure_ascii=False)
         payload = payload.replace("'", "''")
         vals.append(f"({it['mid']},'{it['eid']}','{payload}'::jsonb,{quality(r0, m)})")
