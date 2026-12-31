@@ -1,0 +1,30 @@
+{
+  "_opisanie": "Реестр 22 основных экранов кабинета (Z3049, план Астры п. 136). Источник: otvet.md § 1.3 и § 2.4; макеты — maket-vse/vozdukh/<папка>, md5 на 31.12 20:43 по Лондону.",
+  "ekranov": 22,
+  "sostoyaniy_vsego": 239,
+  "roli": ["owner", "company_admin", "accountant", "realtor", "manager", "programmer", "private"],
+  "ekrany": [
+    { "n": 1, "id": "m4", "nazvanie": "M4 Магазины, товары, фиды", "adres": "/admin/magaziny", "dop_adresa": ["/admin/magaziny/[shop]", "/admin/magaziny/[shop]/tovar/[id]", "/admin/magaziny/[shop]/fid/[feed]"], "roli": ["owner"], "maket": "m4", "maket_md5": "bc807678", "sostoyaniy": 10 },
+    { "n": 2, "id": "m9b", "nazvanie": "M9b Подключение сайта", "adres": "/lk/klyuchi", "dop_adresa": [], "roli": ["owner", "company_admin", "programmer"], "maket": "m9b", "maket_md5": "263b9b60", "sostoyaniy": 8 },
+    { "n": 3, "id": "m12b", "nazvanie": "M12b Разметка стилей", "adres": "/lab/razmetka-stilej", "dop_adresa": [], "roli": ["owner"], "maket": "m12b", "maket_md5": "61f51eb7", "sostoyaniy": 7 },
+    { "n": 4, "id": "m1", "nazvanie": "M1 Обзор партнёров и справка", "adres": "/admin", "dop_adresa": [], "roli": ["owner"], "maket": "m1", "maket_md5": "54d845f6", "sostoyaniy": 8 },
+    { "n": 5, "id": "m9e", "nazvanie": "M9e Воронка", "adres": "/lk/otchet", "dop_adresa": [], "roli": ["owner", "company_admin", "accountant"], "maket": "m9e", "maket_md5": "1acdb000", "sostoyaniy": 4 },
+    { "n": 6, "id": "m9d", "nazvanie": "M9d Ссылки покупателей, компания", "adres": "/lk/ssylki-pokupatelej", "dop_adresa": ["/lk/kompaniya"], "roli": ["owner", "company_admin", "realtor", "manager", "private"], "maket": "m9d", "maket_md5": "7e03b825", "sostoyaniy": 10 },
+    { "n": 7, "id": "m2", "nazvanie": "M2 Партнёры, подписки, счета", "adres": "/admin/partners", "dop_adresa": ["/admin/partners/[id]", "/admin/podpiski", "/admin/scheta"], "roli": ["owner"], "maket": "m2", "maket_md5": "5863546e", "sostoyaniy": 22 },
+    { "n": 8, "id": "q70", "nazvanie": "q70 Проверка мешей", "adres": "/lab/mesh-check", "dop_adresa": ["/lab/mesh-audit"], "roli": ["owner"], "maket": "q70", "maket_md5": "87b0ca7e", "sostoyaniy": 8 },
+    { "n": 9, "id": "m9a", "nazvanie": "M9a Комиссии и доход по ссылкам", "adres": "/admin/komissii", "dop_adresa": ["/lk/dohod"], "roli": ["owner", "company_admin", "accountant", "realtor", "private"], "maket": "m9a", "maket_md5": "f1264c1e", "sostoyaniy": 7 },
+    { "n": 10, "id": "m12a", "nazvanie": "M12a Экзамен планов", "adres": "/lab/ekzamen-planov", "dop_adresa": [], "roli": ["owner"], "maket": "m12a", "maket_md5": "1c092a36", "sostoyaniy": 6 },
+    { "n": 11, "id": "m13", "nazvanie": "M13 Система", "adres": "/admin", "dop_adresa": [], "roli": ["owner"], "maket": "m13", "maket_md5": "694ff7bf", "sostoyaniy": 6, "zamechanie": "блок страницы обзора, отдельного адреса нет" },
+    { "n": 12, "id": "m14", "nazvanie": "M14 Отложенные товары и анкета", "adres": "/admin/magaziny/[shop]/tovar/[id]", "dop_adresa": [], "roli": ["owner"], "maket": "m14", "maket_md5": "54e2085a", "sostoyaniy": 11, "zamechanie": "карточки M4" },
+    { "n": 13, "id": "m3", "nazvanie": "M3 Загрузки, журнал, ссылки", "adres": "/admin/uploads", "dop_adresa": ["/admin/uploads/[id]", "/admin/journal", "/admin/ssylki-pokupatelej"], "roli": ["owner"], "maket": "m3", "maket_md5": "31092de2", "sostoyaniy": 17 },
+    { "n": 14, "id": "m5", "nazvanie": "M5 Разделы проверки", "adres": "/lab", "dop_adresa": ["/lab/mesh-check", "/lab/cutout-check", "/lab/z44-nekorrektnye"], "roli": ["owner"], "maket": "m5", "maket_md5": "49f876ce", "sostoyaniy": 12 },
+    { "n": 15, "id": "m6", "nazvanie": "M6 Лимит, история, задания, отчёт", "adres": "/lk/limit", "dop_adresa": ["/lk/istoriya", "/lk/zadaniya", "/lk/otchet"], "roli": ["owner", "company_admin", "accountant", "realtor", "programmer"], "maket": "m6", "maket_md5": "665382db", "sostoyaniy": 18 },
+    { "n": 16, "id": "m7", "nazvanie": "M7 Подписка, инструкция, проверка", "adres": "/lk/podpiska", "dop_adresa": ["/lk/dokumentaciya", "/lk/api-proverka"], "roli": ["owner", "company_admin", "accountant", "programmer"], "maket": "m7", "maket_md5": "241fb0d3", "sostoyaniy": 13 },
+    { "n": 17, "id": "m8", "nazvanie": "M8 Группы товаров и правила", "adres": "/admin/gruppy-tovarov", "dop_adresa": ["/admin/pravila-grupp"], "roli": ["owner"], "maket": "m8", "maket_md5": "3b7b9abd", "sostoyaniy": 12 },
+    { "n": 18, "id": "m9c", "nazvanie": "M9c Сертификат покупателю", "adres": "/lk/kompaniya", "dop_adresa": ["/admin/partners/[id]"], "roli": ["owner", "company_admin"], "maket": "m9c", "maket_md5": "7c7e371a", "sostoyaniy": 13 },
+    { "n": 19, "id": "m10", "nazvanie": "M10 Ошибки и переходы", "adres": "/", "dop_adresa": [], "roli": ["owner", "company_admin", "accountant", "realtor", "manager", "programmer", "private"], "maket": "m10", "maket_md5": "5dc1d16e", "sostoyaniy": 13, "zamechanie": "общая рамка, свой адрес не нужен" },
+    { "n": 20, "id": "vozvrat", "nazvanie": "Возврат остатка", "adres": "/lk/vozvrat-ostatka", "dop_adresa": [], "roli": ["owner", "company_admin", "accountant"], "maket": "vozvrat", "maket_md5": "85b42057", "sostoyaniy": 10 },
+    { "n": 21, "id": "akt", "nazvanie": "Месячный акт", "adres": "/lk/mesyachnyj-akt", "dop_adresa": [], "roli": ["owner", "company_admin", "accountant"], "maket": "akt", "maket_md5": "87880111", "sostoyaniy": 12 },
+    { "n": 22, "id": "vhod", "nazvanie": "Вход в Админ", "adres": "/admin/vhod", "dop_adresa": [], "roli": ["owner"], "maket": "vhod", "maket_md5": "52e1006b", "sostoyaniy": 12 }
+  ]
+}
