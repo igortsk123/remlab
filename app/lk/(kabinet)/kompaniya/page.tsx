@@ -3,7 +3,8 @@ import { CompanyView } from "@/components/lk/CompanyView";
 
 export const metadata = { title: "Компания · RemLab ЛК" };
 
-export default async function CompanyPage() {
-  await requireLkPerm(["company.manage", "staff.manage"]);
+export default async function CompanyPage({ searchParams }: { searchParams: Promise<{ lang?: string }> }) {
+  const { lang } = await searchParams;
+  await requireLkPerm(["company.manage", "staff.manage"], { lang });
   return <CompanyView />;
 }
