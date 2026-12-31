@@ -1448,7 +1448,13 @@ def aktivnye_okna(Q, c, kto):
         return None
 
 
-def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb=None, karta=None, porog=VYDACHA_MIN):
+def dostig_poroga(minuty, porog, vpered=0):
+    """Z180-ochered-s54: единое сравнение простоя с порогом (источник — raspredelenie_okon.dostig_poroga); пул и сторож берут минуты из ОДНОЙ метки s['minuty']."""
+    import raspredelenie_okon as _R
+    return _R.dostig_poroga(minuty, porog, vpered)
+
+
+def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb=None, karta=None, porog=VYDACHA_MIN, vpered=0):
     """Z180-ochered-s21: почему окну сейчас НЕ выдаём → (причина | None, [блокирующие Z]); None — окно кандидат на выдачу. Порядок: ведущий (по роли карты или по реестру) · машина propusk · вид окна ·
     простой < порога · занятость по SQLite (активная задача без «жду» — блокирует; ХОД её не подменяет; 15-мин замок и пауза «уже взята» — только если очередь не прочиталась) · «ЖДУ … до ЧЧ:ММ» в ХОД."""
     kto = korotkoe(s['okno'])
@@ -1460,7 +1466,7 @@ def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_g
     vid, prim = vid_dlya_vydachi(s, mesto_gb)
     if vid != 'prostoj':
         return f'vid={vid} — {VID_TXT.get(vid, "не простой")}' + (f' ({prim})' if prim else ''), []
-    if s['minuty'] is None or s['minuty'] < porog:      # Z180-ochered-s45: порог приходит от пула (porog_prostoya), по умолчанию прежние VYDACHA_MIN
+    if not dostig_poroga(s['minuty'], porog, vpered):      # Z180-ochered-s54: единое сравнение, vpered — «дойдёт до порога раньше следующего круга». Z180-ochered-s45: порог приходит от пула (porog_prostoya), по умолчанию прежние VYDACHA_MIN
         return f'простой {"не измерен" if s["minuty"] is None else str(s["minuty"]) + " мин"} — меньше порога {porog} мин', []
     k = f'vyd {s["mashina"]} {s["okno"]}'
     akt = aktivnye_okna(Q, c, kto)
@@ -1964,7 +1970,7 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
         okna.setdefault(Q.kto_norm(korotkoe(s['okno'])), s)
     rows, derzhim = [], set()
     for kto, s in okna.items():
-        if s['vid'] != 'prostoj' or s['minuty'] is None or s['minuty'] < porog or kto in vedushchie or s['mashina'] in propusk:
+        if s['vid'] != 'prostoj' or not dostig_poroga(s['minuty'], porog) or kto in vedushchie or s['mashina'] in propusk:
             if _pinok_derzhitsya(Q, c, kto, sost, PSZ + kto) and kto not in vedushchie and s['mashina'] not in propusk:
                 derzhim.add(PSZ + kto)      # Z180-ochered-s41: ответ ТЕКСТОМ двигает экран и простой становится < порога — состояние пинка не стираем, пока в очереди нет действия окна
             continue

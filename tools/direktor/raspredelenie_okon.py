@@ -46,7 +46,7 @@ def poryadok_vydachi(r, sdvig=0):
     затем «для этого окна» (адресная) раньше безадресной; затем по номеру в очереди. Задача с адресом чужому окну по-прежнему не отдаётся (vydat пропускает её дальше)."""
     return (prior_r(r, sdvig), 1 if PRIEMKA_Z.search(str(r.get('z') or '')) else 0, 0 if r.get('tolko_okno') else 1, r.get('id') or 0)
 
-UMOLCHANIE = dict(priemka_sdvig=0, priemka_bez_dobavki=False, minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, prostoj_min_pri_zapase=5, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
+UMOLCHANIE = dict(priemka_sdvig=0, priemka_bez_dobavki=False, minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, prostoj_min_pri_zapase=5, krug_vpered_min=1, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
 
 
 def kto_norm(s):
@@ -77,7 +77,7 @@ def proverit_konfig(d):
     if not isinstance(d, dict):
         raise ValueError('корень конфига — не словарь')
     k = json.loads(json.dumps(UMOLCHANIE))
-    nezn = set(d) - {'priemka_sdvig', 'priemka_bez_dobavki', 'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'prostoj_min_pri_zapase', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
+    nezn = set(d) - {'priemka_sdvig', 'priemka_bez_dobavki', 'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'prostoj_min_pri_zapase', 'krug_vpered_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
     if nezn:
         raise ValueError('неизвестные ключи: ' + ', '.join(sorted(map(str, nezn))))
     if 'minimum' in d:
@@ -88,7 +88,7 @@ def proverit_konfig(d):
         k['priemka_bez_dobavki'] = d['priemka_bez_dobavki']
     if 'priemka_sdvig' in d:      # Z180-ochered-s34: на сколько ступеней приёмка считается слабее по срочности (0 — как у сданной задачи; 1 — p1 приёмки ≈ p2 обычной)
         k['priemka_sdvig'] = int(_chislo(d['priemka_sdvig'], 0, 5, 'priemka_sdvig'))
-    for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120), ('prostoj_min_pri_zapase', 0, 120)):
+    for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120), ('prostoj_min_pri_zapase', 0, 120), ('krug_vpered_min', 0, 120)):
         if nm in d:
             k[nm] = _chislo(d[nm], lo, hi, nm)
     if 'iskljucheniya' in d:
@@ -239,11 +239,17 @@ def mashina_godna(r, konf):
     return ''
 
 
+def dostig_poroga(minuty, porog, vpered=0):
+    """Z180-ochered-s54: ЕДИНОЕ сравнение «окно простаивает не меньше порога» — для пула (vydacha_prichina, svobodnye) и сторожа (prostoj_s_zadachej); минуты берутся из ОДНОЙ метки — s['minuty'] строки обхода.
+    vpered — на сколько минут окно «дойдёт до порога раньше следующего круга» (круг пула раз в period_min): такое окно берём в ТЕКУЩИЙ круг, а не ждём следующий. Пул передаёт konf['krug_vpered_min'], сторож — 0."""
+    return minuty is not None and minuty + max(0, vpered) >= porog
+
+
 def porog_prostoya(stroki, zadachi, ved, konf, propusk=()):
     """Z180-ochered-s42: порог простоя окна. Готовых к выдаче задач ≥ числа простаивающих окон (запас) → порог prostoj_min_pri_zapase (не выше prostoj_min), иначе prostoj_min."""
     okna_ved = {(m, o) for m, o in (ved or {}).values()}
     prost = sum(1 for s in stroki if s.get('vid') == 'prostoj' and (s['mashina'], s['okno']) not in okna_ved and s['mashina'] not in propusk)
-    gotovo = sum(1 for r in zadachi if r.get('sost') in GOTOVYE)
+    gotovo = sum(1 for r in zadachi if r.get('sost') in GOTOVYE and not r.get('nedostupna'))      # s54: R — только реально выдаваемые (otkrytye ставит nedostupna: приёмка, адресат не жив)
     if prost and gotovo >= prost:
         return min(konf['prostoj_min'], konf.get('prostoj_min_pri_zapase', konf['prostoj_min']))
     return konf['prostoj_min']
@@ -266,7 +272,7 @@ def svobodnye(stroki, zadachi, ved, resursy, konf, propusk=(), zanyato=()):
             otsev.append((nm, 'окно ведущего'))
         elif s['mashina'] in propusk:
             otsev.append((nm, 'машина в пропуске'))
-        elif s.get('vid') != 'prostoj' or s.get('minuty') is None or s['minuty'] < porog:
+        elif s.get('vid') != 'prostoj' or not dostig_poroga(s.get('minuty'), porog, konf.get('krug_vpered_min', 0)):
             otsev.append((nm, 'не простаивает ≥ порога'))
         elif kto in vzyaty:
             otsev.append((nm, f'за окном активная взятая задача очереди {", ".join(vzyaty[kto])} (без «жду»)'))

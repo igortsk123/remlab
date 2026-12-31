@@ -67,10 +67,29 @@ def test_net_zapasa_prostoj_6_otsev_menshe_porog_10_v_stroke_primenennyj_porog(c
     assert gody == [] and all('простой 6 мин — меньше порога 10 мин' in p for p in prichiny(otsev))
 
 
-def test_zapas_prostoj_4_otsev_s_porogom_5_v_stroke(c):
+def test_zapas_prostoj_3_otsev_s_porogom_5_v_stroke(c):
+    gotovye(c, 3)
+    gody, otsev = pul(c, okna(2, 3))
+    assert gody == [] and all('простой 3 мин — меньше порога 5 мин' in p for p in prichiny(otsev))
+
+
+def test_s54_prostoj_4_pri_poroge_5_beretsya_v_tekushchij_krug(c):
+    """Z180-ochered-s54 (дополнение директора 12:14): окно, которое дойдёт до порога раньше следующего круга (круг раз в 5 мин), берём в ТЕКУЩИЙ круг, а не ждём следующий."""
     gotovye(c, 3)
     gody, otsev = pul(c, okna(2, 4))
-    assert gody == [] and all('простой 4 мин — меньше порога 5 мин' in p for p in prichiny(otsev))
+    assert [s['okno'] for s in gody] == ['work:remlab-a11', 'work:remlab-a12'] and otsev == []
+    g0, o0 = pul(c, okna(2, 4), R.proverit_konfig({'krug_vpered_min': 0}))      # выключено — прежнее поведение: 4 < 5, отсев
+    assert g0 == [] and all('простой 4 мин — меньше порога 5 мин' in p for p in prichiny(o0))
+
+
+def test_s54_edinoe_sravnenie_poroga_u_puly_i_storozha():
+    """Одна функция dostig_poroga и одна метка минут: пул даёт vpered из конфига, сторож — 0 (его порог не смягчается)."""
+    assert R.dostig_poroga(5, 5) and not R.dostig_poroga(4, 5) and R.dostig_poroga(4, 5, 1) and not R.dostig_poroga(3, 5, 1) and not R.dostig_poroga(None, 5, 9)
+    assert O.dostig_poroga(4, 5, 1) is True and O.dostig_poroga(4, 5) is False
+    assert R.proverit_konfig({})['krug_vpered_min'] == 1
+    for plohoe in (-1, 121, 'один', True):
+        with pytest.raises(ValueError):
+            R.proverit_konfig({'krug_vpered_min': plohoe})
 
 
 def test_granicy_zapas_5_i_bez_zapasa_10(c):
@@ -78,7 +97,7 @@ def test_granicy_zapas_5_i_bez_zapasa_10(c):
     assert len(pul(c, okna(2, 5))[0]) == 2      # запас: ровно 5 мин — кандидат
     c2 = Q.otkryt(os.environ['OCHERED_DB'] + '.2')
     gotovye(c2, 1)
-    assert pul(c2, okna(2, 9))[0] == []      # без запаса: 9 мин — отсев
+    assert pul(c2, okna(2, 8))[0] == []      # без запаса: 8 мин — отсев (9 уже берётся в текущий круг: s54, вперёд на 1 мин)
     assert len(pul(c2, okna(2, 10))[0]) == 2      # без запаса: ровно 10 — кандидат
 
 
@@ -91,7 +110,7 @@ def test_prostoj_min_iz_konfiga_a_ne_zashitye_10(c):
     gotovye(c, 1)
     konf = R.proverit_konfig({'prostoj_min': 7})
     assert len(pul(c, okna(2, 7), konf)[0]) == 2      # порог пула 7 (config), а не 10
-    gody, otsev = pul(c, okna(2, 6), konf)
+    gody, otsev = pul(c, okna(2, 5), konf)
     assert gody == [] and all('меньше порога 7 мин' in p for p in prichiny(otsev))
 
 

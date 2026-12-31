@@ -189,6 +189,9 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
             r['vmesto'], r['tolko_okno'] = r['tolko_okno'], None      # Z180-ochered-s31: приёмка «для aN», aN занят/не жив/не свободен — любому не автору, в ХОД «вместо aN»
         if r['sost'] == 'vozvrashchena' and not r['tolko_okno']:      # Z180-ochered-s32: возвращённую сперва автору (расчёт отдаёт её только ему, пока не истёк срок)
             r['tolko_okno'] = Q.vozvrat_chuzhomu(c, r, '-', teper)
+    zh = None if zhivye is None else {Q.kto_norm(x) for x in zhivye}
+    for r in rows:      # Z180-ochered-s54: R пула — ТО ЖЕ правило «можно выдать», что у наполнителя (Q.prichina_nedostupna): помечаем, расчёт порога считает только не помеченные
+        r['nedostupna'] = Q.prichina_nedostupna(c, r, teper, zh) if r['sost'] != 'vzyata' else None
     rows = [r for r in rows if r['sost'] == 'vzyata' or not Q.zhdet_srok(c, r, teper)]      # Z180-ochered-s29: готовая с внешним сроком в будущем — не в расчёт (ни выдача, ни «нужно окно»)
     pvkl = PZ.vkl_priemki() if pvkl is None else pvkl
     if not pvkl or not Q._tablica_est(c):
@@ -200,7 +203,7 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
             continue
         ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (x['z'],)).fetchone()
         rows.append(dict(id=10 ** 9 + int(x['versiya']), z=x['z'] + '-priemka', napr=x['napr'], prioritet=x['prioritet'], sost='vzyata' if x['proveryayushchij'] else 'gotova', ispolnitel=x['proveryayushchij'] or '',
-                         sozd_t=x['sdana_t'], tekst='', ne_okno=Q.kto_norm(ev['kto']) if ev and ev['kto'] else None, s5=x))
+                         sozd_t=x['sdana_t'], tekst='', ne_okno=Q.kto_norm(ev['kto']) if ev and ev['kto'] else None, s5=x, nedostupna='приёмка'))
     return rows
 
 
@@ -240,12 +243,13 @@ def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mes
     karta_d = karta_f or {}
     nomera = {str(x) for x in ved}
     try:      # Z180-ochered-s45: порог простоя ОДИН — тот же, что у расчёта (запас готовых → prostoj_min_pri_zapase, иначе prostoj_min); очередь не прочиталась — прежние 10
-        porog = R.porog_prostoya(stroki, otkrytye(c, teper=int(teper)), ved, konf, propusk)
+        zh_ = {Q.kto_norm(O.korotkoe(s['okno'])) for s in stroki if s.get('vid') != 'zakryt'}      # Z180-ochered-s54: живые окна — адресат вне их = недоступен (общее правило R)
+        porog = R.porog_prostoya(stroki, otkrytye(c, teper=int(teper), zhivye=zh_), ved, konf, propusk)
     except Exception:      # noqa: BLE001
         porog = O.VYDACHA_MIN
     for s in stroki:
         nm = f'{s["mashina"]} {s["okno"]}'
-        pr, blok = O.vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d, porog=porog)
+        pr, blok = O.vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d, porog=porog, vpered=konf.get('krug_vpered_min', 0))
         if pr:
             otsev.append((nm, 'не выдаю: ' + pr + (' · блокирует ' + ', '.join(blok) if blok else '')))
             continue

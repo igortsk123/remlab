@@ -430,6 +430,51 @@ def zhdet_srok(c, r, teper=None):
     return PAUZA_METKA + pz if pz else None
 
 
+def prichina_nedostupna(c, r, teper=None, zhivye=None):
+    """Z180-ochered-s54: ОДНО правило «задачу сейчас реально можно выдать» — для запаса наполнителя (R) и для порога пула. → причина, почему НЕТ (строка), или None — можно выдать.
+    Не выдаётся: не готова/возвращена · приёмка (имя …-priemka[N] или задача приёмки) · пауза или внешний срок «жду» (zhdet_srok) · «для aN», где aN не жив (zhivye известны и его в них нет) ·
+    возвращённая автору, которого нет среди живых окон. Зависимости: в очереди поля «зависит от» нет — незакрытые зависимости держит наполнитель до записи (ne_gotovy), в R они не попадают.
+    zhivye — множество коротких имён живых окон (a3, c7) или None (неизвестно: адресата недоступным не считаем)."""
+    if r['sost'] not in ('gotova', 'vozvrashchena'):
+        return 'не готова'
+    if PRIEMKA_RE.search(str(r['z'])) or zadacha_priemki(c, r['z']):
+        return 'приёмка'
+    srok = zhdet_srok(c, r, teper)
+    if srok:
+        return ('пауза: ' + srok[len(PAUZA_METKA):]) if srok.startswith(PAUZA_METKA) else f'ждёт срок {srok}'
+    ad = adresat_zadachi(r.get('tekst'))
+    ad = ad if ad and not _adres_snyat(c, r['z'], ad) else None
+    if not ad:
+        ad = vozvrat_chuzhomu(c, r, '-', teper)      # возвращённую сперва автору
+    if ad and zhivye is not None and ad not in zhivye:
+        return f'адресат {ad} недоступен'
+    return None
+
+
+def dostupnye_r(c, teper=None, zhivye=None, napr=None):
+    """Z180-ochered-s54: [строки очереди] — независимые готовые задачи, которые реально можно выдать (prichina_nedostupna is None). R направления = их число."""
+    zh = None if zhivye is None else {kto_norm(x) for x in zhivye}
+    return [r for r in (dict(x) for x in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') ORDER BY id"))
+            if (napr is None or r['napr'] == int(napr)) and prichina_nedostupna(c, r, teper, zh) is None]
+
+
+def dostupnye_po_napr(c, teper=None, zhivye=None):
+    """Z180-ochered-s54: {напр: R} по всем направлениям (нули — тоже)."""
+    res = {n: 0 for n in NAPR}
+    for r in dostupnye_r(c, teper, zhivye):
+        if r['napr'] in res:
+            res[r['napr']] += 1
+    return res
+
+
+def zhivye_okna(c):
+    """Z180-ochered-s54: короткие имена окон, не закрытых по последнему снимку обхода (snimki: vid<>'zakryt'); снимков нет — None (неизвестно)."""
+    t = c.execute('SELECT MAX(t) FROM snimki').fetchone()[0]
+    if t is None:
+        return None
+    return {kto_norm(r[0]) for r in c.execute("SELECT okno FROM snimki WHERE t=? AND vid<>'zakryt'", (t,))}
+
+
 def zadachi_zhdut_srok(c, teper=None):
     """Z180-ochered-s29: [(Z, направление, 'ЧЧ:ММ')] готовых/возвращённых задач, которые ждут внешний срок (для строк «ждёт срок ЧЧ:ММ: Z…»)."""
     res = []
@@ -1464,6 +1509,9 @@ def main(argv=None):
             print('автопринятие: ключ ' + ('ВКЛ' if a[0] == 'on' else 'выкл') + f' (поставил {kto_norm(kto)})')
         elif kom == 'okna':
             print(json.dumps({str(n): k for n, k in okna_po_napr(c).items()}))
+        elif kom == 'dostupnye':      # Z180-ochered-s54: R по направлениям (общее правило с пулом); --json — {"напр": R}
+            r_ = dostupnye_po_napr(c, zhivye=zhivye_okna(c))
+            print(json.dumps({str(n): k for n, k in r_.items()}) if '--json' in a else '\n'.join(f'напр {n}: R={k}' for n, k in r_.items()))
         elif kom == 'metriki-vse':
             print('\n'.join(metriki_stroki(c, chas=float(_arg(a, '--chas', '1')))))
         elif kom == 'metriki':

@@ -292,6 +292,8 @@ PUSTO_VED_MIN, PUSTO_DIR_MIN, POVTOR_MIN, SUTKI = 10, 20, 30, 86400
 # Z180-ochered-s6: запас готовых шагов у ведущего. Готовых в очереди направления < числа его рабочих окон = дефицит: ≥10 мин — служебное поручение ведущему «разметь N шагов»
 # (одно на направление, обновляется при смене N или раз в 30 мин, не плодится), ≥15 мин — одна строка директору с причиной; план-поручение без шагов ≥30 мин — просрочка.
 DEF_VED_MIN, DEF_DIR_MIN, BEZ_SHAGOV_MIN, PO_BEZ_OKON = 10, 15, 30, 5      # PO_BEZ_OKON — прежний лимит --po 5, пока число окон неизвестно
+DEF_ZAM_MIN, CELEVOJ_K = 20, 2
+DEF_UROVNI = (0, 10, 15, 20)      # пороги сигналов дефицита, мин (= 0, DEF_VED_MIN, DEF_DIR_MIN, DEF_ZAM_MIN)      # Z180-ochered-s54: через 20 мин — заместитель/передача планирования; целевой запас = 2×W
 RE_GOTOV_TXT = re.compile(r'(?i)(?<![\w])готов\s+к\s+работе(?![\w])')
 RE_GOTOV_YACH = re.compile(r'(?i)(?<![\w])(?:готов|✓|✔|да)(?![\w])')
 RE_OTRICANIE = re.compile(r'(?i)(?<![\w])(?:не|нет|ещё|еще|пока|почти|будет)(?![\w])')
@@ -665,6 +667,21 @@ def gotovye_po_napr(stroki):
     return res
 
 
+def dostupnye_napr(stroki=None, ssh_run=None):
+    """Z180-ochered-s54: R по направлениям — ТО ЖЕ правило «можно выдать», что у пула (Q.prichina_nedostupna): без приёмок, пауз/сроков «жду», недоступных адресатов.
+    На router — по базе; с других машин — `ochered-rabochih dostupnye --json`. Старый CLI без команды / нет связи → прежний счёт по строкам очереди (gotovye_po_napr), он считает больше."""
+    try:
+        if Q.dostupna():
+            c = Q.otkryt_chtenie()
+            return Q.dostupnye_po_napr(c, zhivye=Q.zhivye_okna(c))
+        rc, out = (ssh_run or ssh)(['dostupnye', '--json'])
+        if rc == 0:
+            return {n: int(json.loads(out).get(str(n), 0)) for n in Q.NAPR}
+    except Exception:  # noqa: BLE001
+        pass
+    return gotovye_po_napr(stroki) if stroki is not None else None
+
+
 def okna_napr(ssh_run=None):
     """{напр: число рабочих окон} из снимков обхода (на router — база, с других машин — `ochered-rabochih okna`); None — не прочиталось (старый CLI без `okna`, нет связи): тогда лимит прежний."""
     try:
@@ -678,12 +695,17 @@ def okna_napr(ssh_run=None):
 
 def defitsit(gotovo, okna):
     """{напр: {'d': нехватка, 'okna', 'gotovo'}} — только где окон известно и готовых в очереди меньше, чем окон (запас меньше числа окон)."""
-    return {n: dict(d=o - gotovo.get(n, 0), okna=o, gotovo=gotovo.get(n, 0)) for n, o in sorted((okna or {}).items()) if o > 0 and gotovo.get(n, 0) < o}
+    return {n: dict(d=norma_w(o) - gotovo.get(n, 0), okna=o, gotovo=gotovo.get(n, 0), w=norma_w(o)) for n, o in sorted((okna or {}).items()) if o > 0 and gotovo.get(n, 0) < norma_w(o)}
+
+
+def norma_w(o):
+    """Z180-ochered-s54: минимальный запас W направления при o окнах (сейчас = числу окон; Z2371 заменит статистикой «окон × 3 ч ÷ средняя длительность»). Целевой запас — 2×W (CELEVOJ_K)."""
+    return int(o)
 
 
 def limity_po_defitsitu(gotovo, okna):
-    """{напр: сколько класть} вместо фиксированных 5: окна − готовые (≥0) для каждого направления, где окна известны."""
-    return {n: max(0, o - gotovo.get(n, 0)) for n, o in sorted((okna or {}).items()) if o > 0}
+    """{напр: сколько класть} вместо фиксированных 5: до целевого запаса 2×W (≥0) для каждого направления, где окна известны; gotovo — R (доступные к выдаче)."""
+    return {n: max(0, CELEVOJ_K * norma_w(o) - gotovo.get(n, 0)) for n, o in sorted((okna or {}).items()) if o > 0}
 
 
 def prichiny_defitsita(defz, ne_legli, plany_itog):
@@ -792,6 +814,27 @@ def plany_itogi(stat, kand, zhiv):
     return res
 
 
+def dostavleno(itog):
+    """Z180-ochered-s54: итог доставки (строка из dostavit) = тревога дошла: ввод принят окном ведущего / строка записана в ХОД. «Сухо», «НЕ доставлена», «не определён» — нет."""
+    t = str(itog)
+    return t.startswith('доставлена') or (t.startswith('строка в ХОД') and 'сухо' not in t)
+
+
+def podtverdit(sost, itogi, teper):
+    """Z180-ochered-s54: после доставки записывает в состояние `podtv`-ключи ТОЛЬКО доставленных тревог (недоставленная повторится в следующий прогон). Ошибка записи ХОД (строка kuda='hod') — доставка директору не засчитана.
+    → список записанных ключей."""
+    hod_oshibka = any(d.get('kuda') == 'hod' for d, _i in itogi)
+    zapisano = []
+    for d, itog in itogi:
+        kl = d.get('podtv') or []
+        if not kl or not dostavleno(itog) or (hod_oshibka and d.get('kuda') == 'direktor'):
+            continue
+        for k in ([kl] if isinstance(kl, str) else kl):
+            sost[k] = teper
+            zapisano.append(k)
+    return zapisano
+
+
 def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False, defitsit_=None, prichiny_=None):
     """Контроль наполнения (Z180-f3, TG 1088). Кодом, без модели. → [{'kuda': 'vedushchij'|'direktor'|'info', 'napr', 'kl', 'tekst'}]; `sost` — словарь состояния (napolnenie.json).
     ne_legli — {напр: [Z]} готовые пункты, которые прошли все ворота, но в очередь не легли; v_ocheredi — {напр: готовых в очереди}; svobodnye — {напр: свободных окон} (None — неизвестно = свободны).
@@ -824,20 +867,29 @@ def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), pl
         else:
             s.pop(kp, None)
     for n in Q.NAPR:
-        dd, kd, kz = (defitsit_ or {}).get(n), f'defz:{n}', f'zapas:{n}'
+        dd, kd = (defitsit_ or {}).get(n), f'defz:{n}'
         if not dd:
             s.pop(kd, None)
-            s.pop(kz, None)
+            s.pop(f'zapas:{n}', None)
+            for ur in DEF_UROVNI:
+                s.pop(f'zs:{n}:{ur}', None)      # условие пропало — счёт и «уже доставлено» сброшены
             continue
         vozr = int((teper - float(s.setdefault(kd, teper))) // 60)
-        opis = f'готовых шагов в очереди {dd["gotovo"]} при {dd["okna"]} окнах'
-        if vozr >= DEF_VED_MIN:
-            prev = s.get(kz) if isinstance(s.get(kz), dict) else {}
-            if prev.get('d') != dd['d'] or teper - float(prev.get('t', 0)) >= POVTOR_MIN * 60:
-                s[kz] = {'d': dd['d'], 't': teper}
-                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': kz, 'tekst': f'служебное: разметь {dd["d"]} независимых шагов плана «готов» — {opis}, дефицит {vozr} мин; окна без готовой задачи простаивают'})
-        if vozr >= DEF_DIR_MIN and raz(f'defdir:{n}', POVTOR_MIN * 60):
-            out.append({'kuda': 'direktor', 'napr': n, 'kl': f'defdir:{n}', 'tekst': f'❗ запас готовых шагов направления {n}: {opis}, дефицит {vozr} мин; причина: {(prichiny_ or {}).get(n) or "не определена"}'})
+        w = dd.get('w', dd['okna'])
+        opis = f'доступных к выдаче шагов R={dd["gotovo"]} из W={w} ({dd["okna"]} окон), нужно до {CELEVOJ_K * w}'
+        sv = (svobodnye or {}).get(n) if isinstance(svobodnye, dict) else None
+        prich = (prichiny_ or {}).get(n) or 'не определена'
+        # Z180-ochered-s54: R<W → ведущему СРАЗУ; 10 мин — подтверждение и срок плана; 15 мин — директору (направление, простаивающие окна, дефицит, причина); 20 мин — заместитель/передача планирования.
+        # Состояние «доставлено» (zs:N:уровень) пишет podtverdit ПОСЛЕ успешной доставки — не доставили, тревога повторится в следующий прогон.
+        urovni = ((0, 'vedushchij', f'запас R<W: {opis}. Положи {dd["d"]} независимых шагов плана «готов» (без приёмок, пауз и ожиданий) — окна без задачи простаивают'),
+                  (DEF_VED_MIN, 'vedushchij', f'запас не пополнен уже {vozr} мин ({opis}). Подтверди строкой в ХОД «№{n}: беру, N шагов к ЧЧ:ММ» и положи шаги'),
+                  (DEF_DIR_MIN, 'direktor', f'❗ запас направления {n} не пополнен {vozr} мин: {opis}; дефицит {dd["d"]}; простаивающих окон: {sv if sv is not None else "неизвестно"}; причина: {prich}'),
+                  (DEF_ZAM_MIN, 'direktor', f'❗❗ направление {n}: ведущий не пополнил запас {vozr} мин ({opis}; причина: {prich}) — назначь заместителя или передай планирование направления {n} другому ведущему/директору'))
+        for kuda in ('vedushchij', 'direktor'):      # адресату — одна тревога: самый высокий достигнутый, ещё не доставленный уровень (контроль простоял — лавину из 0/10 не шлём); нижние уровни засчитываются вместе с ним
+            due = [(ur, tekst) for ur, k, tekst in urovni if k == kuda and vozr >= ur and f'zs:{n}:{ur}' not in s]
+            if due:
+                ur, tekst = due[-1]
+                out.append({'kuda': kuda, 'napr': n, 'kl': f'zs:{n}:{ur}', 'podtv': [f'zs:{n}:{u}' for u, _t in due], 'tekst': tekst})
     for z0, d in sorted((plany_itog or {}).items()):
         n = int(d['napr']) if str(d.get('napr', '')).isdigit() else 0
         if d.get('vsego') == 0 and (d.get('vozrast_min') or 0) >= BEZ_SHAGOV_MIN and raz(f'bs:{z0}', 4 * 3600):
@@ -930,7 +982,7 @@ def main(argv=None):
     stroki = stroki_ocheredi()
     okna = okna_napr() if stroki is not None else None
     if po is None:
-        po = limity_po_defitsitu(gotovye_po_napr(stroki), okna) if okna else PO_BEZ_OKON
+        po = limity_po_defitsitu(dostupnye_napr(stroki) or gotovye_po_napr(stroki), okna) if okna else PO_BEZ_OKON
     pol, ots = otobrat(kand, zhivye=zhiv, vzyatye=vz, zakrytye=zk, napr_reestr=nr, napr_filtr=napr, po=po, paneli=pan, snyatye=snyat or frozenset(), prinyatye=prinyatye_z(stroki) | frozenset(k['z'] for k in kand if k.get('zakryta')))
     kontrol_nuzhen = '--kontrol' in a or '--zapisat' in a
     if '--json' in a:
@@ -941,7 +993,7 @@ def main(argv=None):
         if dyra:
             print(f'❗ панели окон не учтены ({dyra}) — «кто сейчас ведёт» только по ХОД за 6 ч')
         if isinstance(po, dict):
-            print('ЛИМИТ по дефициту запаса (окон − готовых): ' + ', '.join(f'напр {n}: до {k}' for n, k in sorted(po.items())) + f'; без данных о окнах — до {PO_BEZ_OKON}')
+            print('ЛИМИТ по дефициту запаса (до 2×W − доступные R): ' + ', '.join(f'напр {n}: до {k}' for n, k in sorted(po.items())) + f'; без данных о окнах — до {PO_BEZ_OKON}')
         print(tablica(pol, ots, bez_z))
     ok, bad, rc = [], [], 0
     if '--zapisat' in a:
@@ -955,7 +1007,7 @@ def main(argv=None):
         if stroki is None or zhiv is None:
             print('КОНТРОЛЬ: очередь недоступна — не считаю')
             return rc
-        gotovo = gotovye_po_napr(stroki)
+        gotovo = dict(dostupnye_napr(stroki) or gotovye_po_napr(stroki))      # s54: R — доступные к выдаче, как у пула
         for k in pol:
             if k['z'] in ok:
                 gotovo[int(k['napr'])] += 1
@@ -986,8 +1038,14 @@ def main(argv=None):
         if not dei:
             print('КОНТРОЛЬ: тревог нет')
         if '--dostavit' in a:
-            for d, itog in dostavit(dei, suho=suho):
+            itogi = dostavit(dei, suho=suho)
+            for d, itog in itogi:
                 print(f'ДОСТАВКА → {d["kuda"]} · напр {d["napr"] or "—"} · {itog}')
+            if not suho and podtverdit(sost, itogi, time.time()):      # Z180-ochered-s54: «доставлено» пишем ТОЛЬКО после доставки
+                try:
+                    pisat_sostoyanie(sost)
+                except OSError as e:
+                    print(f'❗ состояние доставки не записано: {e}')
     return rc
 
 
