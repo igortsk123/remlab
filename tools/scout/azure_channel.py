@@ -95,9 +95,24 @@ def _err_body(e: urllib.error.HTTPError) -> str:
         return ''
 
 
-def chat(messages: list, timeout: int = 240, tries: int = 6, sleep=None, **extra) -> dict:
+def zhurnal_vkl(r: dict | None = None) -> bool:
+    """Z2786: журнал КАЖДОЙ отправки (включая повторы) — рубильник `zhurnal_otpravok` в rules/enrich-azure.json, по умолчанию ВЫКЛ (ключа нет = выкл).
+    Почему выкл: включённый журнал пишет оценку расхода за запросы, ушедшие и не получившие ответа (таймаут), — счёт дня `spent_today('azure')` растёт, потолок срабатывает раньше,
+    а Azure за оборванный клиентом запрос может и не списывать (не измерено). Это меняет учёт, поэтому включает только директор."""
+    return (r if r is not None else rules()).get('zhurnal_otpravok') is True
+
+
+def _ushlo(e: BaseException) -> bool:
+    """Запрос мог дойти до Azure, ответа нет (таймаут, обрыв после отправки) — такой расход мы не видим. Отказ до отправки (нет соединения, DNS) — не ушло."""
+    pr = getattr(e, 'reason', e)
+    return isinstance(pr, (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)) or type(pr).__name__ == 'RemoteDisconnected'
+
+
+def chat(messages: list, timeout: int = 240, tries: int = 6, sleep=None, zhurnal=None, **extra) -> dict:
     """Один вызов канала с повтором на 429/5xx. Рубильник здесь НЕ проверяется — его смотрит вызывающий (`enabled()`); проба директора идёт мимо него осознанно.
-    sleep — пауза между повторами (None → time.sleep на момент вызова; в тестах подменяется)."""
+    sleep — пауза между повторами (None → time.sleep на момент вызова; в тестах подменяется).
+    zhurnal (Z2786) — необязательный обратный вызов `zhurnal(povtor=N, ishod='429'|'taimaut'|'set', ushlo=bool)` на КАЖДУЮ неудавшуюся отправку (N — номер попытки с 0; в теле запроса не участвует).
+    None (по умолчанию) — поведение прежнее; кто его включает и когда — `zhurnal_vkl()`."""
     sleep = sleep or time.sleep
     r = rules()
     endpoint, key = _env('AZURE_OPENAI_ENDPOINT'), _env('AZURE_OPENAI_API_KEY')
@@ -119,11 +134,16 @@ def chat(messages: list, timeout: int = 240, tries: int = 6, sleep=None, **extra
                                  f'создать развёртывание с этим именем (код ответа 404)') from None
             if e.code in (401, 403):
                 raise AzureFatal(f'Azure: доступ отклонён (код {e.code}) — проверь ключ и права на аккаунт') from None
+            if e.code in RETRY_CODES and zhurnal:
+                zhurnal(povtor=attempt, ishod=str(e.code), ushlo=False)      # сервер ответил отказом: токены не считал
             if e.code in RETRY_CODES and attempt < tries - 1:
                 sleep(min(60, 5 * 2 ** attempt))
                 continue
             raise AzureError(f'Azure: код ответа {e.code}' + (f' ({txt[:120]})' if e.code not in RETRY_CODES and txt else '')) from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
+            if zhurnal:
+                _tm = isinstance(getattr(e, 'reason', e), TimeoutError)
+                zhurnal(povtor=attempt, ishod='taimaut' if _tm else ('obryv' if _ushlo(e) else 'set'), ushlo=_ushlo(e))
             if attempt < tries - 1:
                 sleep(min(60, 5 * 2 ** attempt))
                 continue

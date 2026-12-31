@@ -950,3 +950,108 @@ def test_run_sync_pechataet_propusk_foto_a_ne_net_otveta(monkeypatch, paket, cap
     E.run_sync(_tovary("a", "b", "c"))
     out = capsys.readouterr().out
     assert "ПРОПУСК ФОТО: 1:b — нет адреса фото" in out and "НЕТ ОТВЕТА: 1:c" in out and "НЕТ ОТВЕТА: 1:b" not in out and "ПРОПУСК ФОТО: 1:c" not in out
+
+
+# ── Z2786 (Z2291 п.2): журнал КАЖДОЙ отправки, включая повторы (рубильник zhurnal_otpravok, по умолчанию ВЫКЛ) ─────────────────────────
+GOTOVOE = {'model': 'gpt-5.6-luna', 'messages': [{'role': 'user', 'content': 'GOTOVOE'}]}
+
+
+def otpravki(uchet):
+    return [r for r in uchet.zhurnal() if str(r.get('note', '')).startswith('otpravka')]
+
+
+def test_zhurnal_otpravok_v_pravilakh_repo_vyklyuchen():
+    r = json.loads((SCOUT / 'rules' / 'enrich-azure.json').read_text(encoding='utf-8'))
+    assert r.get('zhurnal_otpravok', False) is False and AZ.zhurnal_vkl(r) is False and AZ.zhurnal_vkl({}) is False
+
+
+def test_zhurnal_vykl_taimauty_ne_pishutsya_kak_ranshe(uchet):
+    uchet.otvety[:] = [TimeoutError(), TimeoutError(), OTVET]
+    assert E.ask_azure({}, E.MODEL, True, body=GOTOVOE)['role'] == 'диван'
+    rows = uchet.zhurnal()
+    assert len(rows) == 1 and 'povtor' not in rows[0] and rows[0]['note'] == 'ask+vision' and len(uchet.zaprosy) == 3      # три отправки, одна строка расхода — как до правки
+
+
+def test_zhurnal_vkl_taimaut_pishetsya_s_nomerom_povtora_i_otsenkoj(uchet):
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [TimeoutError(), urllib.error.URLError(TimeoutError()), OTVET]
+    assert E.ask_azure({}, E.MODEL, True, body=GOTOVOE)['role'] == 'диван'
+    ot = otpravki(uchet)
+    assert [(r['povtor'], r['ishod']) for r in ot] == [(0, 'taimaut'), (1, 'taimaut')]
+    assert all(r['channel'] == 'azure' and r['n'] == 1 and r['est_usd'] == pytest.approx(TIPOVOJ_ZAPROS, abs=1e-6) for r in ot)      # ушло, ответа нет — платить могли
+    uspekh = [r for r in uchet.zhurnal() if r['note'] == 'ask+vision']
+    assert len(uspekh) == 1 and uspekh[0]['povtor'] == 2      # успех — после двух неудавшихся
+
+
+def test_zhurnal_vkl_pervaya_otpravka_udalas_povtor_nol(uchet):
+    uchet.pravila(zhurnal_otpravok=True)
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    rows = uchet.zhurnal()
+    assert len(rows) == 1 and rows[0]['povtor'] == 0 and otpravki(uchet) == []
+
+
+def test_zhurnal_vkl_429_pishetsya_no_bez_deneg(uchet):
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [oshibka(429), oshibka(503), OTVET]
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    ot = otpravki(uchet)
+    assert [(r['povtor'], r['ishod'], r['est_usd']) for r in ot] == [(0, '429', 0.0), (1, '503', 0.0)]      # сервер ответил отказом — токены не считал
+
+
+def test_zhurnal_vkl_net_soedineniya_ne_ushlo_bez_deneg(uchet):
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [urllib.error.URLError(ConnectionRefusedError()), OTVET]
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    (r,) = otpravki(uchet)
+    assert r['ishod'] == 'set' and r['est_usd'] == 0.0 and r['povtor'] == 0
+
+
+def test_zhurnal_vkl_obryv_posle_otpravki_schitaetsya_ushedshim(uchet):
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [ConnectionResetError(), OTVET]
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    (r,) = otpravki(uchet)
+    assert r['ishod'] == 'obryv' and r['est_usd'] == pytest.approx(TIPOVOJ_ZAPROS, abs=1e-6)
+
+
+def test_zhurnal_vkl_vse_shest_popytok_bez_otveta_shest_strok(uchet, capsys):
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [TimeoutError()]
+    assert E.ask_azure({}, E.MODEL, True, body=GOTOVOE) is None
+    ot = otpravki(uchet)
+    assert [r['povtor'] for r in ot] == [0, 1, 2, 3, 4, 5] and len(uchet.zaprosy) == 6      # шесть отправок — шесть строк (раньше: ноль)
+    assert sum(r['est_usd'] for r in ot) == pytest.approx(6 * TIPOVOJ_ZAPROS, abs=1e-5)
+    assert [r for r in uchet.zhurnal() if r['note'] == 'ask+vision'] == []      # строки об успешном ответе нет
+
+
+def test_zhurnal_vkl_menyaet_schyot_dnya_a_vykl_net(uchet):
+    uchet.otvety[:] = [TimeoutError(), TimeoutError(), OTVET]
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    bez = OB.spent_today('azure')
+    uchet.pravila(zhurnal_otpravok=True)
+    uchet.otvety[:] = [TimeoutError(), TimeoutError(), OTVET]
+    E.ask_azure({}, E.MODEL, True, body=GOTOVOE)
+    vsego = OB.spent_today('azure')
+    assert vsego - bez == pytest.approx(bez + 2 * TIPOVOJ_ZAPROS, abs=3e-4)      # spent_today округляет до 4 знаков      # второй прогон = то же, что первый, плюс две неудавшиеся отправки — ради этого рубильник выкл по умолчанию
+
+
+def test_chat_zhurnal_po_umolchaniyu_net_telo_zaprosa_bez_lishnego(az):
+    az.otvety[:] = [TimeoutError(), OTVET]
+    AZ.chat(MSG)
+    assert len(az.zaprosy) == 2 and b'zhurnal' not in az.zaprosy[0].data      # обратный вызов в тело запроса не попадает
+
+
+def test_chat_zhurnal_obratnyj_vyzov_na_kazhduyu_neudachu(az):
+    az.otvety[:] = [oshibka(429), TimeoutError(), OTVET]
+    sobytiya = []
+    AZ.chat(MSG, zhurnal=lambda **kw: sobytiya.append(kw))
+    assert sobytiya == [{'povtor': 0, 'ishod': '429', 'ushlo': False}, {'povtor': 1, 'ishod': 'taimaut', 'ushlo': True}]
+    assert b'zhurnal' not in az.zaprosy[0].data
+
+
+def test_chat_zhurnal_404_i_401_ne_pishutsya_oni_ne_povtor(az):
+    az.otvety[:] = [oshibka(401)]
+    sobytiya = []
+    with pytest.raises(AZ.AzureFatal):
+        AZ.chat(MSG, zhurnal=lambda **kw: sobytiya.append(kw))
+    assert sobytiya == []

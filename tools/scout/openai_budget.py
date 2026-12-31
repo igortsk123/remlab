@@ -86,7 +86,23 @@ def estimate_request(model: str, batch: bool = False, channel: str | None = None
     return float(m.get('fallback_per_request_usd') or c.get('fallback_per_request_usd') or 0.10)
 
 
-def log_spend(model: str, usage: dict | None, n_req: int = 1, note: str = '', batch: bool = False, channel: str | None = None) -> None:
+def log_otpravka(model: str, povtor: int, ishod: str, ushlo: bool, channel: str | None = 'azure') -> None:
+    """Z2786: строка журнала расхода на КАЖДУЮ неудавшуюся отправку канала (429/5xx, таймаут, обрыв) — поле `povtor` = номер попытки с 0, `ishod` — что случилось.
+    Ушло и ответа нет (таймаут/обрыв) — `est_usd` по оценке запроса (платить могли); сервер ответил отказом (429/5xx) или запрос не ушёл — `est_usd` 0: строка только для учёта числа отправок.
+    Вызывает `enrich.ask_azure`, ТОЛЬКО когда включён `rules/enrich-azure.json:zhurnal_otpravok` (по умолчанию выкл — иначе счёт дня растёт)."""
+    try:
+        est = round(estimate_request(model, False, channel), 6) if ushlo else 0.0
+        row = {'ts': time.strftime('%Y-%m-%d %H:%M'), 'model': model, 'n': 1, 'batch': False, 'prompt_tokens': 0, 'completion_tokens': 0,
+               'cost_usd': None, 'est_usd': est, 'note': f'otpravka {ishod}', 'povtor': int(povtor), 'ishod': ishod}
+        if channel:
+            row['channel'] = channel
+        with open(SPEND_LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    except Exception as e:  # noqa: BLE001 — учёт не роняет платный вызов, но и не молчит
+        print(f'WARN:openai_spend_log: отправка не записана в {SPEND_LOG} — {type(e).__name__}: {e}', file=sys.stderr, flush=True)
+
+
+def log_spend(model: str, usage: dict | None, n_req: int = 1, note: str = '', batch: bool = False, channel: str | None = None, povtor: int | None = None) -> None:
     try:
         u = usage or {}
         pt = int(u.get('prompt_tokens') or u.get('input_tokens') or 0)
@@ -97,6 +113,8 @@ def log_spend(model: str, usage: dict | None, n_req: int = 1, note: str = '', ba
                'prompt_tokens': pt, 'completion_tokens': ct, 'cost_usd': cost, 'est_usd': est, 'note': note}
         if channel:
             row['channel'] = channel      # строки канала Azure — отдельный счёт и потолок (не в $5 OpenAI)
+        if povtor is not None:
+            row['povtor'] = int(povtor)      # Z2786: успешная отправка после N неудавшихся (только при включённом журнале отправок)
         with open(SPEND_LOG, 'a', encoding='utf-8') as f:
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
     except Exception as e:  # noqa: BLE001 — учёт не роняет платный вызов, но и не молчит

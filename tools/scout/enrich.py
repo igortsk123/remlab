@@ -330,12 +330,14 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
     """)
 
 
-from openai_budget import log_spend as _log_spend, allow as _budget_allow, report as spend_report  # noqa: E402
+from openai_budget import log_spend as _log_spend, log_otpravka as _log_otpravka, allow as _budget_allow, report as spend_report  # noqa: E402
 import paid_control as _PC  # noqa: E402 — ключ партии против повторной платной отправки (Z475, рубильник duplicate_key)
 
 
-def log_spend(model, usage, n_req=1, note='', batch=False, channel=None):
-    if channel:
+def log_spend(model, usage, n_req=1, note='', batch=False, channel=None, povtor=None):
+    if channel and povtor is not None:
+        _log_spend(model, usage, n_req, note, batch, channel=channel, povtor=povtor)      # Z2786: журнал отправок включён — в строке номер попытки
+    elif channel:
         _log_spend(model, usage, n_req, note, batch, channel=channel)      # канал Azure — свой счёт (openai_budget, Z1646)
     else:
         _log_spend(model, usage, n_req, note, batch)
@@ -355,14 +357,23 @@ def ask_azure(it: dict, model: str = MODEL, vision: bool = False, usage_out: lis
             # Z1685: «по фото» без фото не спрашиваем (и не платим): нет адреса или фото не скачалось — это ПРОПУСК товара, а не ошибка канала; run_sync печатает «ПРОПУСК ФОТО», запускатель не считает его в % ошибок
             FOTO_PROPUSK[f'{it.get("mid")}:{it.get("eid")}'] = 'нет адреса фото' if not it.get('img') else 'фото не скачалось (битая ссылка)'
             return None
+    # Z2786: журнал КАЖДОЙ отправки (рубильник `zhurnal_otpravok`, по умолчанию ВЫКЛ → zh=None, всё как раньше): таймаут/обрыв/429 пишутся строкой с номером попытки, успех — с числом неудавшихся до него
+    zh, nevyshlo = None, []
+    if AZ.zhurnal_vkl():
+        def zh(povtor, ishod, ushlo):
+            nevyshlo.append(ishod)
+            _log_otpravka(model, povtor, ishod, ushlo, 'azure')
     try:
-        r = AZ.chat(body['messages'], **{k: v for k, v in body.items() if k not in ('model', 'messages')})
+        kw = {k: v for k, v in body.items() if k not in ('model', 'messages')}
+        if zh:
+            kw['zhurnal'] = zh
+        r = AZ.chat(body['messages'], **kw)
     except AZ.AzureFatal:
         raise
     except AZ.AzureError as e:
         print(f'enrich: {it.get("mid")}:{it.get("eid")} — {e}', file=sys.stderr, flush=True)
         return None
-    log_spend(model, r.get('usage'), 1, 'ask' + ('+vision' if vision else ''), channel='azure')
+    log_spend(model, r.get('usage'), 1, 'ask' + ('+vision' if vision else ''), channel='azure', povtor=len(nevyshlo) if zh else None)
     if usage_out is not None:
         usage_out.append(r.get('usage'))
     msg = r['choices'][0]['message']
