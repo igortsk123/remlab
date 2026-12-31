@@ -88,6 +88,8 @@ BRIF = re.compile(r'\[рабочий ([^\]]*)\] (Z\d+)')
 OT_VEDUSHCHEGO = re.compile(r'\bот\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])')      # «[рабочий a4 №7 от a5]» → a5
 HOD_CMD = 'tail -n 1500 ~/remlab-logs/T-20261225-proverka/hod.txt'
 HOD_STROKA = re.compile(r'^\[?\d{1,2}:\d{2}\]?\s+(?:№\d+\s*·\s*)?(?:№\d\s+)?(?P<ved>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<lnn>\d))?\s*→\s*(?P<rest>.*)$')      # «19:00 c2 → a8, a14», «[19:43] c1 №4 → …», «[19:56] №5 r12 → …», «[19:54] №90 · c4 → …»; слева может быть и рабочее окно
+# Z180-ochered-s27: автор строки ХОД = первое слово после необязательных «ХОД» и «рабочий/ведущий» (бриф «[рабочий d1 algor] Z177-q44» — автор d1, а не слово «рабочий»); общий для всех проверок ниже
+RE_AVTOR_HOD = re.compile(r'\W*(?:ХОД\W+)?(?:(?:рабочий|ведущий)\W+)?([\w-]+)', re.I)
 HOD_DLYA = re.compile(r'^(?:[A-Z][a-z]{2}\s+\d{1,2}\.\d{1,2}\s+)?\[?\d{1,2}:\d{2}\]?\s+\[?(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№\d)?\s+для\s+(?P<ved>[a-z]\d{1,2})(?![\w-])')      # Z180-n30: «19:42 a9 №7 для a5 Z264 готово» — рабочий пишет «для» своего ведущего
 HOD_CEL = re.compile(r'\s*(?:(?P<w>[a-z]\d{1,2}(?:w\d{1,2})?)(?:\s*№(?P<nn>\d))?(?:\s*\([^()]*\))?|(?:директору|ведущим|ведущему|владельцу|хозяевам|всем))(?![\w-])\s*(?:,|и(?=\s))?')      # список после стрелки: окна и адресные слова через запятую/«и»; на первом постороннем слове — стоп
 
@@ -1031,7 +1033,7 @@ def okno_pisalo_posle(hod_tekst, kto, teper, minut):
         m = HOD_VREMYA.match(ln.strip())
         if not m or (seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440 > minut:
             continue
-        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', ln.strip()[m.end():])
+        avtor = RE_AVTOR_HOD.match(ln.strip()[m.end():])
         if avtor and avtor.group(1).lower() == kto.lower():
             return True
     return False
@@ -1089,7 +1091,7 @@ def hod_pro_okno(hod_tekst, imya, teper, minut=VYDACHA_HOD_MIN, ne_ranshe_min=No
             aktivnye.append({z.upper() for z in HOD_Z.findall(ln)})
             continue
         tek = ln.strip()[m.end():]
-        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        avtor = RE_AVTOR_HOD.match(tek)
         if aktivnye and avtor and avtor.group(1).lower() == imya.lower() and HOD_SDAL.search(tek):
             zs = {z.upper() for z in HOD_Z.findall(tek)}
             aktivnye = [a for a in aktivnye if not (a and zs & a) and a]
@@ -1110,7 +1112,7 @@ def zhdu_do(hod_tekst, imya, teper, potolok=ZHDU_POTOLOK_MIN):
         if not m:
             continue
         tek = ln.strip()[m.end():]
-        avtor = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        avtor = RE_AVTOR_HOD.match(tek)
         if not (avtor and avtor.group(1).lower() == imya.lower()):
             continue
         t = int(m.group(1)) * 60 + int(m.group(2))
@@ -1171,7 +1173,7 @@ def vydacha_v_hod(hod_tekst, kto, ved, teper, chasov=VYDACHA_HOD_CHAS):
     mm = re.search(r'направления\s+([1-7])\b', last[1])
     if mm:
         return mm.group(1)
-    av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', last[1])
+    av = RE_AVTOR_HOD.match(last[1])
     if av:
         for n, (_, ok) in ved.items():
             if korotkoe(ok) == av.group(1).lower():
@@ -1667,7 +1669,7 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
         if RE_Z_POMOSHCH.search(tek):
             continue
         pary = [(mm.group(1), mm.group(2), 'выдана') for mm in RE_Z_VYDACHA.finditer(tek)]
-        av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        av = RE_AVTOR_HOD.match(tek)
         mz = RE_Z_VZYAL.search(tek)
         if av and mz and av.group(1) not in vedushchie_okna and mz.start() - av.end() <= 60:
             pary.append((av.group(1), mz.group(1), 'взята'))
@@ -1799,7 +1801,7 @@ def avtosdat(hod_tekst, teper, Q, c, minut=AVTOSDAT_MIN, suho=False):
         if vozr > minut:
             continue
         tek = ln[m.end():]
-        av = re.match(r'\W*(?:ХОД\s+)?([\w-]+)', tek)
+        av = RE_AVTOR_HOD.match(tek)
         zs = z_u_slova_sdachi(tek)
         if not zs:      # есть Z — значит есть и слово: автор строки найден
             continue
