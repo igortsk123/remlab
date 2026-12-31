@@ -1381,7 +1381,7 @@ OKNA_YAML = '~/.local/state/remlab/okna.yaml'      # Z180-ochered-s21 (Astra 30.
 MESTO_GB_MIN = 1.0      # «ПРОСТОЙ ИЗ-ЗА МЕСТА» не причина, если на машине свободно ≥ 1 ГБ (устаревшая ошибка в панели)
 MESTO_DF_CMD = "df -Pk \"$HOME\" /tmp 2>/dev/null | awk 'NR>1{print $4}' | sort -n | head -1"
 PARA_ZAPRET_MIN = 15      # недоставка (rc≠0): пара окно+Z не выдаётся 15 мин (само окно может взять другую задачу)
-OKNA_POLYA = {'mashina': 'mashina', 'машина': 'mashina', 'okno': 'okno', 'окно': 'okno', 'rol': 'rol', 'роль': 'rol', 'napr': 'napr', 'направление': 'napr', 'rodnoe_napr': 'napr', 'родное_направление': 'napr'}
+OKNA_POLYA = {'mashina': 'mashina', 'машина': 'mashina', 'okno': 'okno', 'окно': 'okno', 'rol': 'rol', 'роль': 'rol', 'napr': 'napr', 'направление': 'napr', 'rodnoe_napr': 'napr', 'родное_направление': 'napr', 'figma': 'figma', 'фигма': 'figma'}      # Z2834: figma: да — окно с записью в Фигму (raspredelenie_okon.okna_s_figmoj)
 ROLI_VED = ('vedushchij', 'vedushchaya', 'ведущий', 'ведущая', 'lead', 'veduschij')
 
 
@@ -1406,6 +1406,8 @@ def okna_yaml_iz_teksta(tx):
             rol = 'vedushchij' if cur.get('rol', '').lower() in ROLI_VED else 'rabochij'
             n = cur.get('napr', '')
             karta[(cur['mashina'], korotkoe(cur['okno']))] = dict(rol=rol, napr=n if re.fullmatch(r'[1-9]', n) else '')
+            if 'figma' in cur:      # Z2834: ключ есть только у записей с полем figma (прежние сравнения dict(rol, napr) не ломаются)
+                karta[(cur['mashina'], korotkoe(cur['okno']))]['figma'] = cur['figma'].strip().lower() in ('da', 'да', 'yes', 'true', '1', 'y')
 
     for ln in tx.splitlines():
         st = ln.split('#', 1)[0].strip()
@@ -1824,6 +1826,15 @@ def s5_vedet_okno(c, z, okno_n):
         return False
 
 
+def _osvobodila_sama(c, z, okno_n, teper, minut):
+    """Z2834: у Z за последние minut мин (окно строк ХОД стража) есть событие osvobozhdena ЭТОГО окна (само освободило, либо ведущий: «была у <окно>; …») — выданная ему Z вернулась в очередь, и строка «выдана <окно>» устарела; новый исполнитель — не дубль.
+    Нет события (окно сдало/держит) — False: настоящий дубль остаётся дублем."""
+    try:
+        return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND (kto=? OR tekst LIKE ?) AND t>=? LIMIT 1", (z, okno_n, 'была у ' + okno_n + ';%', int(teper) - int(minut) * 60)).fetchone() is not None
+    except Exception:      # noqa: BLE001 — нет таблицы/колонки в старой схеме: страж работает как раньше
+        return False
+
+
 def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
     """Z180-f2-nomera (Z419: a5 выдала a5w1 мимо очереди, а в очереди Z419 — у a4 №5): строка ХОД за час «ВЫДАЧА <окно> Z…» или «<окно> … ВЗЯЛ Z…» (автор — не окно ведущего), а эта Z в очереди
     у ДРУГОГО окна (взята/на приёмке) либо лежит готовой в очереди другого направления (направление окна — hod). → [(ключ, строка для ХОД)]: ведущим обоих направлений, один раз.
@@ -1864,6 +1875,8 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
             ispoln = Q.kto_norm(r['ispolnitel'])
             nr = str(hod.get(okno_n) or hod.get(okno) or '')
             if s5_vedet_okno(c, z, okno_n):      # Z180-ochered-s35: это проверка сдачи через s5 у этого окна, старая s3-строка с тем же именем — не второй хозяин
+                continue
+            if kak == 'выдана' and _osvobodila_sama(c, z, okno_n, teper, minut):      # Z2834 (Z2428 19:45–19:47): выдана p12 → p12 освободила → взяла p3 — это не вторая хозяйка
                 continue
             if r['sost'] in ('vzyata', 'na_priemke') and ispoln and ispoln != okno_n:
                 pochemu = f'в очереди она {"на приёмке" if r["sost"] == "na_priemke" else "взята"} окном {ispoln} (направление {r["napr"]})'

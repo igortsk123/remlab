@@ -640,7 +640,7 @@ def chuzhoj_adres(c, r, kto):
 
 
 class FigmaError(OcheredError):
-    """Z2414: задача «нужна Фигма» (или «для c5/c6», или приёмка такой основы) — только окнам с Фигмой: все pakardev (pN) и c5, c6; router и остальным common нельзя (правило — raspredelenie_okon.okno_figma, один источник)."""
+    """Z2414: задача «нужна Фигма» (или «для c5/c6», или приёмка такой основы) — только окнам из явного списка с Фигмой (Z2834: okna.yaml figma: да, запасной p3 p5 p13 p14 p16 p19 c5 c6); остальным нельзя (правило — raspredelenie_okon.okno_figma, один источник)."""
 
 
 def _raspredelenie():
@@ -666,10 +666,26 @@ def figma_zadacha(c, z, tekst=None):
     return figma_zadacha(c, PRIEMKA_RE.sub('', z)) if PRIEMKA_RE.search(z) else False
 
 
-def figma_chuzhoe(c, z, kto, tekst=None):
-    """Z2414: задача z — «фигма», а у окна kto нет Фигмы (router, common кроме c5, c6) → ему её не отдаём (vzyat, vzyat_z, vzyat_priemku, пул)."""
+BEZ_FIGMY_CHASOV = 24      # Z2834: сколько часов окно, освободившее Фигма-задачу с причиной «нет записи в Фигму», считается «без Фигмы» (потом — как прежде, по списку)
+NET_FIGMY_RE = re.compile(r'(?=.*фигм)(?=.*(?:нет\s|не\s+(?:могу|подключ|доступ|вижу|работ)|нельзя|без\s|недоступ|отсутств|коннектор|запис))', re.I | re.S)      # «нет записи в Фигму», «Фигма не подключена», «нельзя писать в Фигму»
+
+
+def bez_figmy(c, kto, teper=None):
+    """Z2834: окно kto само сказало, что записи в Фигму у него нет (освободило Фигма-задачу с такой причиной, событие bez_figmy) за последние BEZ_FIGMY_CHASOV ч → True: ни пул, ни vzyat, vzyat_z, vzyat_priemku Фигму ему не отдают."""
+    t = int(teper if teper is not None else time.time())
+    return c.execute("SELECT 1 FROM sobytiya WHERE dejstvie='bez_figmy' AND kto=? AND t>? LIMIT 1", (kto_norm(kto), t - BEZ_FIGMY_CHASOV * 3600)).fetchone() is not None
+
+
+def okno_s_figmoj(c, kto, teper=None):
+    """Z2834: у окна есть запись в Фигму — оно в явном списке (raspredelenie_okon.okno_figma: okna.yaml figma: да или запасной список) И не объявило «без Фигмы» (bez_figmy). Одно место решения для пула, vzyat, vzyat_z, vzyat_priemku."""
     R = _raspredelenie()
-    return bool(R) and not R.okno_figma(kto) and figma_zadacha(c, z, tekst)
+    return bool(R) and R.okno_figma(kto) and not bez_figmy(c, kto, teper)
+
+
+def figma_chuzhoe(c, z, kto, tekst=None):
+    """Z2414/Z2834: задача z — «фигма», а у окна kto нет записи в Фигму (не в списке окон с Фигмой, либо само сказало «нет записи в Фигму») → ему её не отдаём (vzyat, vzyat_z, vzyat_priemku, пул)."""
+    R = _raspredelenie()
+    return bool(R) and not okno_s_figmoj(c, kto) and figma_zadacha(c, z, tekst)
 
 
 def pometit_figma(c, rows):
@@ -1274,6 +1290,8 @@ def osvobodit(c, z, kto, prichina='', teper=None, zhdet=False):
             prichina = f'жду: {staroe}' + (f' (освобождена: {prichina})' if prichina else '')
         c.execute("UPDATE zadachi SET sost='gotova', ispolnitel=NULL, shag_t=?, shag='освобождена', zhdet_prichina=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'osvobozhdena', f'была у {r["ispolnitel"]}; {prichina}'.strip('; '))
+        if r['ispolnitel'] and NET_FIGMY_RE.search(prichina) and figma_zadacha(c, z, r['tekst']):      # Z2834: Фигма-задачу вернули из-за отсутствия записи в Фигму — окно (прежний исполнитель) становится «без Фигмы»
+            _log(c, t, z, r['napr'], kto_norm(r['ispolnitel']), 'bez_figmy', prichina)
 
 
 def razbudit(c, z, kto, prichina='', teper=None):

@@ -1,5 +1,5 @@
 """Z2414 (доработка по CR c7, живой мутант Q14): весь круг выдачи пула (vydacha_pula_obhoda, как в test_vydacha_pula_prichiny) с одной задачей «НУЖНА ФИГМА».
-Свободные окна router или c7 (common без Фигмы) → выдачи нет, в журнале отказов причина «нужна Фигма»; окно pakardev (p8) или c5 → выдана.
+Свободные окна router или c7 (common без Фигмы) → выдачи нет, в журнале отказов причина «нужна Фигма»; окно pakardev (p3) или c5 → выдана.
 Падает, если убрать из vydacha_pula.py вызов Q.pometit_figma(c, zad): без пометки задача уходит любому окну. Настоящая очередь (SQLite во временной папке) и настоящий пул,
 подставные — ssh/tmux и время. Живое ~/.local не трогается."""
 import json
@@ -84,7 +84,7 @@ def test_krug_figma_zadacha_okna_bez_figmy_vydachi_net_prichina_v_zhurnale(mir, 
     assert otsev and all(R.FIGMA_PRICHINA in p for p in otsev), otsev      # причина «нужна Фигма (окну router/common нельзя)» у каждого окна без Фигмы
 
 
-@pytest.mark.parametrize('imya,mashina', [('p8', 'pakardev'), ('c5', 'common')])
+@pytest.mark.parametrize('imya,mashina', [('p3', 'pakardev'), ('c5', 'common')])
 def test_krug_figma_zadacha_okno_s_figmoj_poluchaet(mir, imya, mashina):
     c = figma_zadacha()
     krug([okno_s(imya, mashina)])
@@ -96,6 +96,6 @@ def test_krug_figma_zadacha_okno_s_figmoj_poluchaet(mir, imya, mashina):
 
 def test_krug_figma_zadacha_router_i_okno_s_figmoj_beryot_tolko_okno_s_figmoj(mir):
     c = figma_zadacha()
-    krug([okno_s('r4', 'router'), okno_s('c7', 'common'), okno_s('p8', 'pakardev')])
+    krug([okno_s('r4', 'router'), okno_s('c7', 'common'), okno_s('p3', 'pakardev')])
     sost, ispolnitel = sostoyanie(c)
-    assert sost == 'vzyata' and ispolnitel == 'p8'
+    assert sost == 'vzyata' and ispolnitel == 'p3'

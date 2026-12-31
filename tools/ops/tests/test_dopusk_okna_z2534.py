@@ -130,11 +130,11 @@ def test_zanyata_drugim_odin_otvet(c):
 
 
 def test_figma_priemka_odin_otvet(c):
-    sdana(c, 'Z900', kto='p8', tekst='НУЖНА ФИГМА · залить M7')
-    o = otvety(c, 'Z900', ['r4', 'c1', 'p9', 'c5', 'p8'])
+    sdana(c, 'Z900', kto='p3', tekst='НУЖНА ФИГМА · залить M7')
+    o = otvety(c, 'Z900', ['r4', 'c1', 'p5', 'c5', 'p3'])
     assert o['r4'][:3] == (False, False, 'figma') and o['c1'][:3] == (False, False, 'figma')
-    assert o['p9'][:2] == (True, True) and o['c5'][:2] == (True, True)
-    assert o['p8'][:3] == (False, False, 'avtor')
+    assert o['p5'][:2] == (True, True) and o['c5'][:2] == (True, True)
+    assert o['p3'][:3] == (False, False, 'avtor')
 
 
 def test_napr_i_z_otbor_priemka_vybrat(c):

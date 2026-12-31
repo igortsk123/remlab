@@ -54,8 +54,30 @@ def kto_norm(s):
     return k[7:] if k.startswith('remlab-') else k
 
 
-FIGMA_OKNA = frozenset({'c5', 'c6'})      # Z2414 (поправка директора 14:51): окна common с Фигма-коннектором; вместе со ВСЕМИ окнами pakardev (FIGMA_PAKARDEV_RE) — единственное место списка, править только здесь
-FIGMA_PAKARDEV_RE = re.compile(r'p\d{1,2}(?:w\d{1,2})?')      # окна pakardev p1–p22: подключение claude.ai Figma учётки pakardev. Нет Фигмы: router (r3 r4 r5 r12 r13 r14), остальные common; algor — не включено (рабочих там нет)
+FIGMA_ZAPASNOJ = frozenset({'p3', 'p5', 'p13', 'p14', 'p16', 'p19', 'c5', 'c6'})      # Z2834 (слово директора 19:55): ЗАПАСНОЙ явный список окон с записью в Фигму, если в okna.yaml нет ни одного поля figma; p4 p6 p12 и остальные — без; ведущие не входят. Главный список — поле figma: да в okna.yaml (obhod_rabochie.okna_yaml) — единственное место, править там
+FIGMA_OKNA = FIGMA_ZAPASNOJ      # прежнее имя (figma_priznak, тесты)
+_FIGMA_KESH = {}      # (путь, mtime_ns) → множество окон из okna.yaml: файл читаем только когда он сменился
+
+
+def okna_s_figmoj():
+    """Z2834: множество коротких имён окон с записью в Фигму: окна с figma: да из okna.yaml, если поле есть хотя бы у одной записи; иначе FIGMA_ZAPASNOJ (файла нет, не читается, поля нет нигде)."""
+    try:
+        import obhod_rabochie as O
+    except ImportError:
+        return FIGMA_ZAPASNOJ
+    p = os.path.expanduser(os.environ.get('OKNA_YAML_FILE') or O.OKNA_YAML)
+    try:
+        kl = (p, os.stat(p).st_mtime_ns)
+    except OSError:
+        return FIGMA_ZAPASNOJ
+    if kl not in _FIGMA_KESH:
+        karta = O.okna_yaml(p)
+        est = [v for v in (karta or {}).values() if v.get('figma') is not None]
+        _FIGMA_KESH.clear()
+        _FIGMA_KESH[kl] = frozenset(ok for (_m, ok), v in karta.items() if v.get('figma')) if est else FIGMA_ZAPASNOJ
+    return _FIGMA_KESH[kl]
+
+
 FIGMA_ZONA = 100      # знаков с начала текста, где ищется «НУЖНА ФИГМА» (адрес «для cN · …» стоит в начале; слова в середине длинного описания, например в тексте самой Z2414, признаком не служат)
 FIGMA_RE = re.compile(r'нужна\s+фигма', re.I)
 FIGMA_PRICHINA = 'нужна Фигма (окну router/common нельзя)'      # журнал отсева пула: «не выдаю: нужна Фигма (окну router/common нельзя)»
@@ -63,14 +85,13 @@ FIGMA_OTKAZ = 'нужна Фигма: окну router/common нельзя'      
 
 
 def okno_figma(kto):
-    """Z2414: у окна есть Фигма — любое окно pakardev (pN) или common:c5, c6."""
-    k = kto_norm(kto)
-    return k in FIGMA_OKNA or bool(FIGMA_PAKARDEV_RE.fullmatch(k))
+    """Z2414/Z2834: у окна есть запись в Фигму — оно в явном списке (okna_s_figmoj: okna.yaml figma: да, иначе запасной список). Pakardev целиком больше не считается: p4, p6, p12 — без Фигмы."""
+    return kto_norm(kto) in okna_s_figmoj()
 
 
 def figma_priznak(tekst, adres=None):
     """Z2414: задача «фигма» — «НУЖНА ФИГМА» (любой регистр) в начале текста ИЛИ адрес «для c5» / «для c6» (adres — уже разобранный адресат, ochered_rabochih.adresat_zadachi)."""
-    return bool(FIGMA_RE.search(str(tekst or '')[:FIGMA_ZONA])) or bool(adres and kto_norm(adres) in FIGMA_OKNA)
+    return bool(FIGMA_RE.search(str(tekst or '')[:FIGMA_ZONA])) or bool(adres and kto_norm(adres).startswith('c') and okno_figma(adres))
 
 
 def razreshennye_okna(zz):
