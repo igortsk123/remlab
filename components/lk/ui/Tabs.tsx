@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactElement, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Tab, TabList, TabPanel, Tabs as BaseTabs } from "@/components/application/tabs/tabs";
 
 // К9 «Вкладки» общего набора кабинета (план Астры, задача 010, О1): одни вкладки на все экраны ЛК и Админа (M4 «Характеристики · Путь в 3D · Стили · Наличие» и др.).
@@ -99,11 +99,15 @@ export function Tabs(p: TabsProps): ReactElement {
     const [inner, setInner] = useState<string | null>(() => restoreActive(p.items, null));
     const active = controlled ? restoreActive(p.items, p.selectedId) : restoreActive(p.items, inner);
 
+    // Набор вкладок для зависимости эффекта: массив из пропсов каждый раз новый, а читать хранилище заново нужно, лишь когда сменился состав или id.
+    const itemsKey = p.items.map((i) => (i.disabled ? `${i.id}!` : i.id)).join("|");
+
     useEffect(() => {
         if (controlled) return;
         const saved = restoreActive(p.items, readActive(p.storage === undefined ? browserStorage() : p.storage, p.id));
         setInner(saved);
-    }, [p.id, controlled]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- состав задан `itemsKey`, хранилище — подмена для теста, на ходу не меняется
+    }, [p.id, controlled, itemsKey]);
 
     const pick = (key: string | number): void => {
         const id = String(key);
