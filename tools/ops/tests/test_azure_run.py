@@ -440,7 +440,8 @@ def test_dostavka_vezyot_spisok_logs_i_komanda_ego_vidit(mir, monkeypatch, tmp_p
     assert ig.returncode == 0, "в репо список логов должен быть в .gitignore — иначе снимок копии на cpu1 видит его новым файлом"
 
 
-def test_dostavka_bez_papki_logov_bez_spiska(mir):
+def test_dostavka_bez_papki_logov_bez_spiska(mir, monkeypatch):
+    monkeypatch.delenv('DERZHAT_KODOM_SPISOK', raising=False)    # под na-azure обёртка сама выставляет переменную; тест проверяет только «без папки логов — без списка»
     rep, kor, scratch = mir
     k = A.dostavit('okno1')
     assert not (Path(k) / A.SPISOK_LOGS).exists()
