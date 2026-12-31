@@ -45,6 +45,13 @@ describe("тексты консоли «Проверка API»", () => {
     for (const p of ["401.", "402", "403.", "404", "409.", "422", "429.", "5xx", "timeout", "network", "other"]) expect(ids.some((i) => i.startsWith(p)), p).toBe(true);
   });
 
+  it("имя «Проверка API» не показывается людям: в RU и EN нет «Проверка API» и «API check»", () => {   // Z177-q134
+    for (const t of vse) {
+      expect(t.ru, t.gde).not.toMatch(/Проверк[аиеуой]+ API/i);
+      expect(t.en, t.gde).not.toMatch(/API check/i);
+    }
+  });
+
   it("podstavit подставляет известные значения и оставляет неизвестные на виду", () => {
     expect(podstavit("Подождите {n} с — {x}", { n: 20 })).toBe("Подождите 20 с — {x}");
     expect(podstavit("без подстановок")).toBe("без подстановок");
@@ -53,6 +60,8 @@ describe("тексты консоли «Проверка API»", () => {
     expect(tekst("title", "en")).toBe("Connection check");
     expect(tekst("title", "ru")).toBe("Проверка подключения");
     for (const l of ["ru", "en"] as const) expect(tekst("title", l), l).toBe(tekst("screen.title", l));   // Z177-q120: заголовок словаря = пункт меню и заголовок экрана
+    expect(tekst("err.page_off", "ru")).toBe("Проверка подключения на этом сайте выключена.");   // Z177-q134 (a8): имя экрана и в сообщении «выключена»
+    expect(tekst("err.page_off", "en")).toBe("Connection check is switched off on this site.");
     expect(tekst("all.step.skipped.dep", "ru", { n: 3 })).toBe("Пропущено: сначала нужно исправить шаг 3");
   });
 });

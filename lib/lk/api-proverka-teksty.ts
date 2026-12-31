@@ -149,7 +149,7 @@ export const TEKSTY = {
   "empty.no_recent": { ru: "Недавних планировок нет.", en: "No recent plans." },
   "empty.no_company": { ru: "Выберите компанию, от имени которой проверяем.", en: "Choose the company to check on behalf of." },
   "empty.timeline": { ru: "Здесь появятся этапы по мере прихода ответа.", en: "The stages will appear here as the answer arrives." },
-  "err.page_off": { ru: "Проверка API на этом сайте выключена.", en: "API check is switched off on this site." },
+  "err.page_off": { ru: "Проверка подключения на этом сайте выключена.", en: "Connection check is switched off on this site." },
   "err.read_only": { ru: "На рабочем сайте здесь можно только смотреть: отправка и продление тратят настоящие планировки. Отправить тестовую планировку можно на тест-сайте.", en: "On the live site you can only look here: sending and extending spend real plans. You can send a test plan on the test site." },
   "err.stopped": { ru: "Работа компании остановлена: смотреть можно, отправлять нельзя.", en: "The company is stopped: you can look, but not send." },
   "err.session": { ru: "Вход истёк — войдите в кабинет снова.", en: "Your session has expired — sign in again." },
