@@ -1,6 +1,6 @@
 import { AGENT_GATE } from "@/components/trial/agent-text";
 import l from "@/components/trial/landing.module.css";
-import type { TrialLang } from "@/lib/trial/i18n";
+import { withLang, type TrialLang } from "@/lib/trial/i18n";
 
 const VID = {
   login: { id: "try-login-required", title: AGENT_GATE.loginTitle, text: AGENT_GATE.loginText },
@@ -29,7 +29,7 @@ export function AgentGate({ lang, kind }: { lang: TrialLang; kind: keyof typeof 
         <h1>{v.title[lang]}</h1>
         <p className={l.lead}>{v.text[lang]}</p>
         {login ? (
-          <a className={`${l.btn} ${l.btnPrimary} ${l.build}`} href={`/lk/vhod?next=${encodeURIComponent("/try")}`} data-testid="try-login-button">{AGENT_GATE.loginButton[lang]}</a>
+          <a className={`${l.btn} ${l.btnPrimary} ${l.build}`} href={`/lk/vhod?next=${encodeURIComponent(withLang("/try", lang))}`} data-testid="try-login-button">{AGENT_GATE.loginButton[lang]}</a>
         ) : null}
       </div>
     </section>

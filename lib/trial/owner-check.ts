@@ -11,9 +11,9 @@ const O_RE = /^[A-Za-z0-9_-]{32,128}$/;
 export const okEditKey = (k: unknown): k is string => typeof k === "string" && K_RE.test(k);
 export const okOwnerKey = (o: unknown): o is string => typeof o === "string" && O_RE.test(o);
 
-/** Адрес страницы проверки: ключ владельца обязателен, ключ правки (для тура и картинки листа) — если есть. */
-export const checkHref = (id: string, o: string, k?: string | null): string =>
-  `/try/${encodeURIComponent(id)}/check?o=${o}${okEditKey(k) ? `&k=${k}` : ""}`;
+/** Адрес страницы проверки: ключ владельца обязателен, ключ правки (для тура и картинки листа) — если есть; `lang` — язык, чтобы EN не терялся (Z2629, находка 3 аудита Z2605). */
+export const checkHref = (id: string, o: string, k?: string | null, lang?: TrialLang): string =>
+  `/try/${encodeURIComponent(id)}/check?o=${o}${okEditKey(k) ? `&k=${k}` : ""}${lang ? `&lang=${lang}` : ""}`;
 
 // ── Страница итога Э4 (план try-skvoznoy-02, С1; макет remlab-logs/try-E4-maket/E4-A.html): всё — по ключу владельца `o` (ADR-0418) ──
 /** Лист человека для страницы итога: исходный файл-картинка или превью (`app/api/trial/[id]/sheet`). */
@@ -34,7 +34,7 @@ export const ownerOpeningEditHref = (id: string, o: string): string => `/api/tri
 /** Заголовок плана в просмотрщике вместо `name` агента (у агента — английское описание квартиры; директор 29.11), файл плана не меняется. */
 export const planTitle = (lang: TrialLang): string => (lang === "en" ? "Apartment plan" : "План квартиры");
 /** «Отправить» → снова загрузка (Э1) с тем же ключом владельца. */
-export const startHref = (o: string): string => `/try?lang=ru&o=${o}`;
+export const startHref = (o: string, lang: TrialLang = "ru"): string => `/try?lang=${lang}&o=${o}`;
 
 const PLAIN: Record<EtazhiBlock["verdict"], string> = {
   ready: "Прочитано, проверка прошла",

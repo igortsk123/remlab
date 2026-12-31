@@ -173,9 +173,9 @@ export function OwnerCheck({ id, o, k, lang = "ru" }: { id: string; o: string; k
     try {
       const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mark: "learn", comment }) });
       if (!res.ok) throw new Error(String(res.status));
-      window.location.assign(startHref(o));
+      window.location.assign(startHref(o, lang));
     } catch { setErr("Не сохранилось — нажмите ещё раз."); setBusy(false); }
-  }, [url, comment, o]);
+  }, [url, comment, o, lang]);
   const closeZoom = useCallback(() => setZoom(false), []);
 
   if (load.kind === "loading") return <div className={c.wrapCheck}><p role="status">Загружаю…</p></div>;
