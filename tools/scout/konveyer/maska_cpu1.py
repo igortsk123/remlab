@@ -96,15 +96,29 @@ def paket_tar(kadry: dict[str, bytes]) -> bytes:
 
 def zapusk_cpu1(tar: bytes, p: dict) -> tuple[int, str]:
     """Пачка на cpu1 через `tools/ops/azure_run.py --azure` (то же, что `na-azure`), tar — в stdin; → (код, stdout). 125/126 — cpu1 недоступна/отказ (на pakardev не считаем)."""
+    ops = os.path.join(REPO, 'tools', 'ops')
+    if ops not in sys.path:
+        sys.path.append(ops)
+    import azure_run as AR
     okno = os.environ.get('REMLAB_OKNO') or os.path.basename(REPO)
     t = int(p['timeout_shaga_min']) * 60
-    argv = [sys.executable, '-B', os.path.join(REPO, 'tools', 'ops', 'azure_run.py'), '--azure', '--okno', okno, '--', 'timeout', '-k', '10s', f'{t}s',
-            PY_CPU1, '-B', 'tools/scout/konveyer/maska_cpu1.py', 'uzel', '--protsessov', str(p['protsessov']), '--potoki', str(p['potoki'])]
     try:
-        r = subprocess.run(argv, input=tar, stdout=subprocess.PIPE, cwd=REPO, check=False, timeout=t + 120)       # stderr — в журнал ночи как есть (azure_run: …)
+        kor = AR.dostavit(okno, REPO)                  # копия кода на cpu1 по SHA; отказ окна/папки — Otkaz (126), cpu1 не ответила — RuntimeError (125)
+    except AR.Otkaz as x:
+        print(f'maska_cpu1: azure_run отказал — {x}', file=sys.stderr)
+        return 126, ''
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as x:
+        print(f'maska_cpu1: cpu1 недоступна — {x}', file=sys.stderr)
+        return 125, ''
+    # tar идёт в stdin самой команды: через `azure_run --azure` нельзя — его подготовительные ssh съедают stdin
+    cmd = f'timeout -k 10s {t}s {PY_CPU1} -B tools/scout/konveyer/maska_cpu1.py uzel --protsessov {int(p["protsessov"])} --potoki {int(p["potoki"])}'
+    try:
+        r = subprocess.run(AR.CPU1 + [AR.komanda_cpu1(cmd, kor)], input=tar, stdout=subprocess.PIPE, check=False, timeout=t + 120)    # stderr — в журнал ночи как есть
+        return r.returncode, r.stdout.decode('utf-8', 'replace')
     except (OSError, subprocess.TimeoutExpired):
         return 125, ''
-    return r.returncode, r.stdout.decode('utf-8', 'replace')
+    finally:
+        AR.snyat_kopiyu(okno, kor)                     # диск cpu1 не копит копии (Z2298)
 
 
 def razobrat(vyvod: str) -> list[dict]:
