@@ -1779,6 +1779,128 @@ def zhdut_zrya_obhoda(hod_tekst, teper, ved=None):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+PROSTOJ_ZADACHA_MIN = 15      # Z180-ochered-s37: окно простаивает ≥ 15 мин с ВЗЯТОЙ задачей без «жду» — пинок «сделай / sdat / osvobodit»
+PROSTOJ_OTVET_MIN = 30      # …и 30 мин после пинка ни sdana / osvobozhdena / vzyata / priemka-verdikt — обход освобождает задачу сам
+PSZ = 'psz '      # состояние: ключ на окно, значение {t: время пинка, z: [(Z, 'vzyata'|'priemka')]}; снимается, когда окно перестало быть «простой + взятая»
+PSZ_T = 'pszt '      # время последнего пинка окну — не чаще PINOK_MIN, и после освобождения тоже
+PSZ_OTVET = ('sdana', 'osvobozhdena', 'vzyata', 'priemka-verdikt')      # события очереди, которые считаются ответом окна на пинок
+PSZ_PRICHINA = 'простой с задачей'
+
+
+def tekst_prostoya_s_zadachej(kto, zs, minut):
+    spisok = ', '.join(zs)
+    z1 = zs[0]
+    return (f'[ИИ-директор, автопинок] У тебя взята {spisok}, а окно стоит {minut} мин без шага. Сделай одно из трёх: работаешь — одна строка шага в ХОД «шаг {z1} · что делаешь»; '
+            f'закончила — `ochered-rabochih sdat {z1} --kto {kto} "результат"`; не твоя или не сделаешь — `ochered-rabochih osvobodit {z1} --kto {kto}`; ждёшь внешнего — `zhdet {z1} --kto {kto} "причина"`. '
+            f'Нет ответа {PROSTOJ_OTVET_MIN} мин — обход освободит задачу сам (причина «{PSZ_PRICHINA}»), она вернётся в готовые.')
+
+
+def _derzhit_okno(Q, c, kto):
+    """Что «взято» окном: [(Z, 'vzyata')] — vzyata без «жду»; [(Z, 'priemka')] — активная проверка сдачи (priemka_proverka, s5). «Жду» взятой не считается."""
+    zs = []
+    for r in c.execute("SELECT z, shag_t FROM zadachi WHERE sost='vzyata' AND ispolnitel=? AND COALESCE(zhdet_prichina,'')='' ORDER BY id", (kto,)).fetchall():
+        e = c.execute('SELECT t FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1', (r['z'],)).fetchone()      # взятие, шаг, пометка — любое событие задачи: свежую (только что выданную) не будим
+        zs.append((r['z'], 'vzyata', int(e['t']) if e else int(r['shag_t'] or 0)))
+    zs += [(p['z'], 'priemka', int(p['priznak_t'] or 0)) for p in Q.priemka_aktivnye(c) if Q.kto_norm(p['kto']) == kto and p['z'] not in {x[0] for x in zs}]
+    return zs
+
+
+def _otvet_posle(Q, c, kto, t0):
+    """Было ли у окна kto событие-ответ в очереди строго после t0."""
+    for e in c.execute('SELECT kto, dejstvie FROM sobytiya WHERE t>? AND dejstvie IN (%s)' % ','.join('?' * len(PSZ_OTVET)), (int(t0),) + PSZ_OTVET):
+        if Q.kto_norm(e['kto']) == kto:
+            return True
+    return False
+
+
+def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, propusk=(), porog=PROSTOJ_ZADACHA_MIN, otvet=PROSTOJ_OTVET_MIN, pinok_min=PINOK_MIN):
+    """Z180-ochered-s37 (директор 05:50; окна c6 18 мин и c7 20 мин стояли с взятой задачей без «жду»: пул «вторую не выдаём», напоминания нет).
+    «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (15) мин с такой задачей → один пинок «сделай / sdat / osvobodit»
+    (не чаще pinok_min мин; ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / vzyata / priemka-verdikt окна
+    и без работы после пинка — Q.osvobodit(«простой с задачей») → готова; активную проверку закрывает Q.priemka_otpustit. Окна, чьи взятые все в «жду», не трогаются.
+    suho — очередь только на чтение, окну и в состояние не пишет. → [dict(okno, z=[Z…], napr, minuty, itog, osvobozhdeno, hod)]."""
+    vedushchie = {Q.kto_norm(korotkoe(v[1])) for v in (ved or {}).values() if v and len(v) > 1}
+    okna = {}
+    for s in stroki:
+        okna.setdefault(Q.kto_norm(korotkoe(s['okno'])), s)
+    rows, derzhim = [], set()
+    for kto, s in okna.items():
+        if s['vid'] != 'prostoj' or s['minuty'] is None or s['minuty'] < porog or kto in vedushchie or s['mashina'] in propusk:
+            continue
+        zs = _derzhit_okno(Q, c, kto)
+        if not zs:
+            continue
+        stoit = min(s['minuty'], (teper - min(t for _z, _v, t in zs)) / 60)      # простой С ЗАДАЧЕЙ: не дольше, чем она у окна без событий (только что выданная задача окну не «простой»)
+        if stoit < porog:
+            continue
+        klyuch = PSZ + kto
+        derzhim.add(klyuch)
+        nomera = [z for z, _v, _t in zs]
+        napr = ''
+        r0 = c.execute('SELECT napr FROM zadachi WHERE z=?', (nomera[0],)).fetchone()
+        if r0:
+            napr = str(r0['napr'])
+        row = dict(okno=kto, z=nomera, napr=napr, minuty=s['minuty'], itog='', osvobozhdeno=False, hod='')
+        zap = sost.get(klyuch)
+        if isinstance(zap, dict) and zap.get('t'):
+            proshlo = (teper - zap['t']) / 60
+            if proshlo < otvet:
+                row['itog'] = f'пинок {int(proshlo)} мин назад — ждём ответа'
+            elif s['minuty'] * 60 < teper - zap['t'] - 60 or _otvet_posle(Q, c, kto, zap['t']):
+                row['itog'] = 'окно ответило после пинка'      # работало (экран двигался) или написало в очередь
+                derzhim.discard(klyuch)
+            else:
+                otv = int(proshlo)
+                itogi = []
+                for z, vid, _t in zs:
+                    pr = f'{PSZ_PRICHINA}: окно {kto} {s["minuty"]} мин без шага, пинок {otv} мин назад без ответа'
+                    if suho:
+                        itogi.append(f'{z} — сухо: освободил бы')
+                        continue
+                    try:
+                        if vid == 'priemka':
+                            Q.priemka_otpustit(c, z, kto, pr, teper=int(teper))
+                        else:
+                            Q.osvobodit(c, z, 'obhod', pr, teper=int(teper))
+                        itogi.append(f'{z} — освобождена' + (' (проверка закрыта)' if vid == 'priemka' else ''))
+                        row['osvobozhdeno'] = True
+                    except Exception as e:      # noqa: BLE001
+                        itogi.append(f'{z} — ОШИБКА {type(e).__name__}: {e}'[:160])
+                row['itog'] = '; '.join(itogi)
+                if row['osvobozhdeno']:
+                    row['hod'] = f'❗ окно {kto} стояло {s["minuty"]} мин с взятой {", ".join(nomera)} и не ответило на пинок {otv} мин — задача освобождена кодом («{PSZ_PRICHINA}»), вернулась в готовые'
+                    derzhim.discard(klyuch)
+        elif teper - float(sost.get(PSZ_T + kto, 0) or 0) < pinok_min * 60:
+            row['itog'] = f'пинали меньше {pinok_min} мин назад'
+        elif suho or zapusk is None:
+            row['itog'] = 'сухо: написал бы окну'
+        else:
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_prostoya_s_zadachej(kto, nomera, s['minuty'])), '')
+            if rc == 0:
+                sost[klyuch] = dict(t=teper, z=[list(x[:2]) for x in zs])
+                sost[PSZ_T + kto] = teper
+                row['itog'] = 'пинок отправлен'
+            else:
+                row['itog'] = f'не дошло (код {rc})'
+                derzhim.discard(klyuch)
+        rows.append(row)
+    if not suho:
+        for k in [k for k in sost if isinstance(k, str) and k.startswith(PSZ) and k not in derzhim and k[len(PSZ):] in okna]:      # окно видно и уже не «простой + взятая» (или ответило / освобождено)
+            del sost[k]
+    return rows
+
+
+def prostoj_s_zadachej_obhoda(stroki, ved, zapusk, sost, teper, suho=False, propusk=()):
+    """Обёртка для main: очередь — только на router; любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return prostoj_s_zadachej(stroki, ved, teper, Q, (Q.otkryt_chtenie() if suho else Q.otkryt()), sost, zapusk=zapusk, suho=suho, propusk=propusk), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
 AVTOSDAT_MIN = 60      # Z180-f3-avtosdat: строки ХОД «СДАЛ Z…» за последний час
 SDAT_SLOVO = re.compile(r'\b(?:СДАЛ[АИ]?|СДАН[АОЫ]?)\b', re.I)
 SDAT_NE = re.compile(r'(?i)\bне\s+(?:\S+\s+)?$')      # «не сдал», «не полностью сдано» — не сдача
@@ -2311,6 +2433,10 @@ def main(argv=None):
         print('возврат зависших (сухо): ' + ('ОШИБКА ' + vz_osh if vz_osh else ('нет' if not vz_rows else f'{len(vz_rows)}')))
         for r in vz_rows:
             print(f'  {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
+        ps_rows, ps_osh = prostoj_s_zadachej_obhoda(stroki, ved, None, {}, teper, suho=True, propusk=propuskaemye_mashiny())      # Z180-ochered-s37: проба, очередь только на чтение
+        print('простой с задачей (сухо): ' + ('ОШИБКА ' + ps_osh if ps_osh else ('нет' if not ps_rows else f'{len(ps_rows)}')))
+        for r in ps_rows:
+            print(f'  {r["okno"]} {", ".join(r["z"])} (№{r["napr"]}) — {r["itog"]}')
         vb_rows, vb_osh = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, None, {}, teper, suho=True, propusk=propuskaemye_mashiny())      # Z180-ochered-s18: проба, окну не пишет, очередь только на чтение
         print('взятые без работы (сухо): ' + ('ОШИБКА ' + vb_osh if vb_osh else modul_vzyatoj().schetchik(vb_rows)))
         for r in vb_rows:
@@ -2359,6 +2485,11 @@ def main(argv=None):
             print(f'взятые (сухо): {zh_schet}')
         if zh_oshibka:
             print(f'zhdet по событию: проба не удалась — {zh_oshibka}')
+        ps_rows, ps_oshibka = prostoj_s_zadachej_obhoda(stroki, ved, None, copy.deepcopy(sostoyanie_pinkov()), teper, suho=True, propusk=propuskaemye_mashiny())      # Z180-ochered-s37: проба, ничего не шлёт и не освобождает
+        for r in ps_rows:
+            print(f'простой с задачей (сухо): {r["okno"]} {", ".join(r["z"])} (№{r["napr"]}) — {r["itog"]}')
+        if ps_oshibka:
+            print(f'простой с задачей: проба не удалась — {ps_oshibka}')
         pomnit_vedushchih(stroki, ved, hod, teper)
         itogi = [(s, adresat(s, ved, hod), 'не пинали (--bez-pinkov)') for s in spisok]
         pechat(stroki, oshibki, itogi, du=du)
@@ -2400,6 +2531,13 @@ def main(argv=None):
         print(f'взятые: {zh_schet}')
     if zh_oshibka:
         print(f'zhdet по событию: ОШИБКА {zh_oshibka} — обход продолжается')
+    ps_rows, ps_oshibka = prostoj_s_zadachej_obhoda(stroki, ved, zapusk, sost, teper, propusk=propusk)      # Z180-ochered-s37: простой ≥15 мин с взятой задачей без «жду» → пинок; 30 мин без ответа → osvobodit кодом (ДО выдачи этого круга)
+    for r in ps_rows:
+        print(f'простой с задачей: {r["okno"]} {", ".join(r["z"])} (№{r["napr"]}) — {r["itog"]}')
+        if r.get('hod'):
+            dir_itogi += pisat_direktoru([(f'psz-hod {r["okno"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    if ps_oshibka:
+        print(f'простой с задачей: ОШИБКА {ps_oshibka} — обход продолжается')
     vb_rows, vb_oshibka = modul_vzyatoj().vzyata_obhoda(stroki, ved, hod_tekst, zapusk, sost, teper, propusk=propusk)      # Z180-ochered-s18: взятая без строки окна в ХОД ≥ 60 мин → окну «пометь ждёт или сдай»; очередь только на чтение
     for r in vb_rows:
         print(f'взятая без работы: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')
