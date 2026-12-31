@@ -1,7 +1,8 @@
 // Z177-q24 (владелец TG 1169/1170, макет n56ю «/lab внутри Админа»): страницы конвейера /lab/mesh-audit, /lab/mesh-check, /lab/cutout-check — внутри рамки «Админ»
 // (меню слева, группа «Каталог»; на телефоне — шапка и полоса «Каталог») ТОЛЬКО для вошедшего админа на тест-сайте с LAB_OPEN_FOR_ADMIN=1.
 // По ключу проверяющего (без админа), на проде и без входа — прежний вид без меню. Функции страниц не меняются: меняется только рамка вокруг.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import React, { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,7 @@ import { LkShell } from "@/components/lk/Shell";
 import { LAB_RAMKA_CSS, LAB_RAMKA_STRIP, LabRamka } from "@/components/lab/LabRamka";
 import { LAB_KOREN_V_RAMKE, LabKoren, LabRamkaFlag } from "@/components/lab/LabKoren";
 import { SiteChrome } from "@/components/SiteChrome";
+import { auditToCheckHref } from "@/lib/mesh-audit/check-href";
 
 (globalThis as { React?: unknown }).React = React; // JSX компонентов в vitest — классический (React.createElement)
 const read = (p: string) => readFileSync(p, "utf8");
@@ -171,5 +173,48 @@ describe("меню и полоса телефона", () => {
     vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
     admin.on = true;
     expect(isValidElement(await LabRamka({ children: null }))).toBe(true);
+  });
+});
+
+// Z3034 (план Астры №121, О9): маршруты проверок /lab зафиксированы — какие адреса действуют и что рамка «Админ» одна на страницу (не двойная).
+const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : [join(dir, e.name)]));
+const layoutsUnder = (dir: string): string[] => filesUnder(dir).filter((f) => f.endsWith("/layout.tsx"));
+const WITH_RAMKA = ["cutout-check", "mesh-audit", "mesh-check"]; // страницы с рамкой (mesh-audit — только переход на mesh-check)
+
+describe("маршруты /lab: действующие адреса и единственная рамка (Z3034)", () => {
+  it("действуют ровно пять адресов под /lab (плюс сама /lab) — новый без решения не появится", () => {
+    const dirs = readdirSync("app/lab", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+    expect(dirs).toEqual(["cutout-check", "mesh-audit", "mesh-check", "mesh-review", "z44-nekorrektnye"]);
+    expect(existsSync("app/lab/page.tsx")).toBe(true);
+    for (const d of dirs) expect(existsSync(`app/lab/${d}/page.tsx`), d).toBe(true);
+  });
+  it("раскладка с рамкой — только у трёх страниц; вложенных раскладок и раскладки самой /lab нет", () => {
+    expect(layoutsUnder("app/lab").sort()).toEqual(WITH_RAMKA.map((s) => `app/lab/${s}/layout.tsx`));
+  });
+  it("в каждой раскладке рамка одна: один импорт, один тег <LabRamka>, дети внутри", () => {
+    for (const s of WITH_RAMKA) {
+      const src = read(`app/lab/${s}/layout.tsx`);
+      expect(src.match(/<LabRamka>/g), s).toHaveLength(1);
+      expect(src.match(/<\/LabRamka>/g), s).toHaveLength(1);
+      expect(src.match(/import \{ LabRamka \}/g), s).toHaveLength(1);
+      expect(src, s).toContain("<LabRamka>{children}</LabRamka>");
+    }
+  });
+  it("рамку не ставит ни одна страница /lab и ни одна раскладка вне /lab — двойной рамки нет; каркас рисует один LabRamka", () => {
+    for (const f of filesUnder("app/lab").filter((x) => !x.endsWith("/layout.tsx") && /\.tsx?$/.test(x))) expect(read(f), f).not.toMatch(/LabRamka|LkShell/);
+    for (const f of layoutsUnder("app").filter((x) => !x.startsWith("app/lab/"))) expect(read(f), f).not.toContain("<LabRamka");
+    expect(read("components/lab/LabRamka.tsx").match(/<LkShell/g)).toHaveLength(1);
+  });
+  it("старый адрес /lab/mesh-audit только переводит на /lab/mesh-check, номер страницы сохраняется", () => {
+    expect(read("app/lab/mesh-audit/page.tsx")).toContain("redirect(auditToCheckHref(page))");
+    expect(auditToCheckHref("3")).toMatch(/^\/lab\/mesh-check\?s=[^&]+&p=3$/);
+    expect(auditToCheckHref("1")).not.toContain("&p=");
+    expect(auditToCheckHref(undefined)).toMatch(/^\/lab\/mesh-check\?s=[^&]+$/);
+    expect(auditToCheckHref("0")).toBe(auditToCheckHref(undefined)); // кривое значение — первая страница
+  });
+  it("адреса /lab в меню «Каталог» — действующие страницы с рамкой", () => {
+    const hrefs = adminSectionsFor({ labOpen: true }).find((s) => s.title === "Каталог")!.items.map((i) => i.href).filter((h) => h.startsWith("/lab/")).sort();
+    expect(hrefs).toEqual(["/lab/cutout-check", "/lab/mesh-check"]);
+    for (const h of hrefs) expect(WITH_RAMKA).toContain(h.slice("/lab/".length));
   });
 });
