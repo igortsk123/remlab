@@ -8,6 +8,7 @@
 Состояния: gotova → vzyata → na_priemke → prinyata | vozvrashchena (→ снова можно взять); gotova → snyata (snyat: ложная/устаревшая, пока не взята). Следующую задачу рабочий берёт сразу после сдачи, сданная ждёт приёмки;
 пока ведущий недоступен, очередь работает без него. Две задачи на направление — целевой запас, не обязательный минимум (работу не придумываем).
 Журнал — таблица sobytiya; снимки состояния окон от обхода — snimki (для мер часовой сводки: metriki)."""
+import datetime
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import sqlite3
 import sys
 import time
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 DB = '/home/common/.local/share/remlab/ochered-rabochih.sqlite'      # абсолютный: у pakar/igortsk на router не должно быть своей пустой базы
 HOST = 'router'
@@ -202,13 +204,60 @@ def vzyato_okna(c, kto):
             if not eto_priemka(c, x['z'])]
 
 
-def _predel_vzyatyh(c, kto, z):
-    """Z180-ochered-s17: окно с VZYATO_PREDEL_OKNA взятыми (включая ждущие) новую не берёт; задача-приёмка (пул) предел не проверяет. Вызывать внутри транзакции, до UPDATE."""
+VNESH_SROK_MIN = 30      # Z180-ochered-s28: «до ЧЧ:ММ» — внешнее ожидание, только если срок не ближе стольких минут от сейчас
+_VNESH_RE = re.compile(r'стенд|слов\w*\s+(?:директор|владельц)|жд[её]т\s+сборк|влив\w*\s+[cс]1', re.I)      # «стенд…», «слово директора|владельца», «ждёт сборку», «влив c1»
+_DO_RE = re.compile(r'(?<![\w:])до\s+(\d{1,2}):(\d{2})(?!\d)', re.I)
+
+
+def vneshnee_zhdet(prichina, t_zhdet=None, teper=None):
+    """Z180-ochered-s28: ожидание НЕ зависит от окна (стенд, срок по часам, слово директора/владельца, сборка/влив c1) — такая «жду» в предел VZYATO_PREDEL_OKNA не входит.
+    Внешнее, если причина: содержит «стенд» / «слово директора|владельца» / «ждёт сборку» / «влив c1»; ИЛИ «до ЧЧ:ММ» (Лондон), и ближайшее такое время после пометки «жду» (t_zhdet)
+    наступит не раньше чем через VNESH_SROK_MIN мин от teper. Ошибка разбора срока («до 25:99») = внешнее. Пустая причина = не внешнее."""
+    p = str(prichina or '')
+    if _VNESH_RE.search(p):
+        return True
+    m = _DO_RE.search(p)
+    if not m:
+        return False
+    try:
+        ch, mi = int(m.group(1)), int(m.group(2))
+        now = int(teper if teper is not None else time.time())
+        base = int(t_zhdet if t_zhdet is not None else now)
+        d = datetime.datetime.fromtimestamp(base, ZoneInfo('Europe/London')).replace(hour=ch, minute=mi, second=0, microsecond=0)
+        if d.timestamp() <= base:
+            d = d + datetime.timedelta(days=1)
+        return d.timestamp() - now >= VNESH_SROK_MIN * 60
+    except Exception:      # ошибка разбора срока (в т.ч. «до 25:99»: replace(hour=25) → ValueError) — считаем внешним: лучше пустить окно, чем зря держать за пределом
+        return True
+
+
+def vzyato_okna_vnesh(c, kto, teper=None):
+    """Z180-ochered-s28: [(z, ждёт?, внешнее?)] взятых окном задач (кроме приёмок), как vzyato_okna + признак внешнего ожидания (по причине «жду» и времени последней пометки)."""
+    rows = []
+    for x in c.execute("SELECT z, zhdet_prichina, shag_t FROM zadachi WHERE ispolnitel=? AND sost='vzyata' ORDER BY id", (kto_norm(kto),)).fetchall():
+        if eto_priemka(c, x['z']):
+            continue
+        zh = bool(x['zhdet_prichina'])
+        vn = False
+        if zh:
+            e = c.execute("SELECT t FROM sobytiya WHERE z=? AND dejstvie='zhdet' ORDER BY id DESC LIMIT 1", (x['z'],)).fetchone()
+            vn = vneshnee_zhdet(x['zhdet_prichina'], e['t'] if e else x['shag_t'], teper)
+        rows.append((x['z'], zh, vn))
+    return rows
+
+
+def _predel_vzyatyh(c, kto, z, teper=None):
+    """Z180-ochered-s17: окно с VZYATO_PREDEL_OKNA взятыми (включая ждущие) новую не берёт; задача-приёмка (пул) предел не проверяет. Вызывать внутри транзакции, до UPDATE.
+    Z180-ochered-s28: внешнее ожидание (vneshnee_zhdet) в счёт предела не идёт; отказ называет оба числа — сколько взято всего и сколько в счёте."""
     if eto_priemka(c, z):
         return
-    vz = vzyato_okna(c, kto)
-    if len(vz) >= VZYATO_PREDEL_OKNA:
-        raise PredelVzyatyhError(f'{kto}: у окна уже {len(vz)} взятых (из них ждут {sum(1 for _, zh in vz if zh)}), предел {VZYATO_PREDEL_OKNA} — сдай, освободи (osvobodit) или верни лишние')
+    vz = vzyato_okna_vnesh(c, kto, teper)
+    schet = sum(1 for _, _, vn in vz if not vn)
+    if schet >= VZYATO_PREDEL_OKNA:
+        vn = sum(1 for _, _, v in vz if v)
+        raise PredelVzyatyhError(f'{kto}: у окна уже {len(vz)} взятых (из них ждут {sum(1 for _, zh, _ in vz if zh)}'
+                                 + (f', внешнее ожидание {vn} в предел не входит; в счёте предела {schet}' if vn else '')
+                                 + f'), предел {VZYATO_PREDEL_OKNA} — сдай, освободи (osvobodit) или верни лишние')
 
 
 # Z180-ochered-s20 (директор 20:55, Z177-q74: окно d1 взяла и освободила одну задачу 12 раз за 5 с — «не моя, для a14», и тут же снова брала): три правила КОДОМ в vzyat.
@@ -287,7 +336,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             r = next((x for x in kand if mozhno(x)), None)
             if not r:
                 return None
-            _predel_vzyatyh(c, kto, r['z'])      # Z180-ochered-s17: предел взятых на окно — после выбора задачи, до UPDATE
+            _predel_vzyatyh(c, kto, r['z'], t)      # Z180-ochered-s17: предел взятых на окно — после выбора задачи, до UPDATE
             n = _vzyat_stroku(c, kto, r['id'], t)
             if n != 1:
                 return None
@@ -324,7 +373,7 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
         if chuzhoj_adres(c, r, kto):
             return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
-        _predel_vzyatyh(c, kto, r['z'])
+        _predel_vzyatyh(c, kto, r['z'], t)
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
