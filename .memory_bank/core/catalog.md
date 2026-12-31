@@ -8,14 +8,14 @@ importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-24
+last_verified: 2026-12-31
 review_after: 2027-01-09
 ---
 
 # Каталог — Tier 1 сводка
 
 **Состав (02.12):** 17 153 в наличии из 24 149, 7 магазинов (ВсеИнструменты НЕ подключён — ADR-0240); БД `remlab-devdb`.
-**Цикл:** crontab `40 10 * * *` UTC + `@reboot`; солвер — крон по пн; `refresh_daily.sh` — шаги
+**Цикл:** crontab `40 10 * * *` UTC (старт 10:40, идёт 6–9 ч, конец 16:00–19:35 UTC; ночью не идёт, Z2693) + `@reboot`; солвер — крон по пн; `refresh_daily.sh` — шаги
 `ok|warn|FAIL|skipped`, статус на прод, дайджест `alert.sh`, прод-сторож (ADR-0172, [[deployment]]).
 
 **Источник истины (ADR-0171, `tools/scout/load3.py`):** ФИД — ключ `(merchant_id, id)`, название, ссылка,
