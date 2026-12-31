@@ -203,6 +203,56 @@ def sobrat_novye(koren: str, tmp: str) -> tuple[str | None, int, dict]:
     return tar, len(vzyali), propusk
 
 
+ZAMOK_S = 900                                    # ждать замок базы до 15 мин; не дождались — «жду: Azure — база занята», код 125 у azure_run (Z3366)
+ZAMOK_FAJL = 'podgotovka.lock'                  # файл-замок в папке базы (не в репо); flock на дескрипторе 9 живёт до выхода из команды
+SBOJ_BUNDLE_RX = re.compile(r'prerequisite commits|did not send all necessary|not connected|bad object|did not receive expected object|missing (?:blob|tree|commit)|index-pack failed', re.I)
+
+
+def zamok_cmd(B: str) -> str:
+    """Начало удалённой команды: взять замок базы (B уже в кавычках, как `$B`). Не дождались — код 7. Все, кто пишет refs/worktrees базы (подготовка и снятие копий), идут через него."""
+    return f'exec 9>"{B}/{ZAMOK_FAJL}"; flock -w {ZAMOK_S} 9 || {{ echo ZAMOK; exit 7; }}; '
+
+
+def _postroit_bundle(koren: str, tmp: str, ud: str, transport, refs: dict, sha: str, glav: str | None, zerkalo: str, polnyj: bool, n: int):
+    """Пакет объектов для cpu1: от `^zerkalo` (только новое) или полный (polnyj / mirror нет на pakardev). → (путь|None, выход_полный, prer)."""
+    vyhod_nuzhna = polnyj or zerkalo == '-' or _git_kod(koren, 'cat-file', '-e', zerkalo + '^{commit}') != 0
+    prer = [] if vyhod_nuzhna else [f'^{zerkalo}']
+    ostalos = int(_git(koren, 'rev-list', '--count', sha, *prer).decode().strip() or 0) + (int(_git(koren, 'rev-list', '--count', glav, *prer).decode().strip() or 0) if glav else 0)
+    bundle = None
+    if ostalos:
+        for r, h in refs.items():
+            _git(koren, 'update-ref', r, h)
+        try:
+            bundle = os.path.join(tmp, 'kod.bundle' if n == 0 else f'kod{n}.bundle')
+            _git(koren, 'bundle', 'create', bundle, *refs, *prer)
+        finally:
+            for r in refs:
+                _git_kod(koren, 'update-ref', '-d', r)
+        transport.put(bundle, f'{ud}/{os.path.basename(bundle)}')
+    return bundle, vyhod_nuzhna, prer
+
+
+def _komanda_kopii(okno: str, job: str, sha: str, glav: str | None, ud: str, bundle: str | None, refs: dict, koren: str, prer: list, zerkalo: str, popytka: int) -> str:
+    """ОДНА удалённая команда под замком базы: (при пакете от ^mirror) сверить MIRROR → fetch → worktree add → ссылки → сдвинуть refs/mirror/main ТОЛЬКО вперёд (потомок текущего).
+    Коды: 6 — MIRROR уже другой (в выводе `MIRROR_SDVINUL <новый>`), 7 — замок не взят за ZAMOK_S с."""
+    D, B = _q(put_zadaniya(okno, job)), _q(_p(BAZA))
+    s = f'set -e; B={B}; {zamok_cmd("$B")}'
+    if popytka:                                      # прошлая попытка могла оставить полу-копию: убрать до повтора
+        s += f'git -C "$B" worktree remove --force {D} 2>/dev/null || true; git -C "$B" worktree prune; '
+    if prer:                                         # пакет построен от ^zerkalo: тот же mirror должен быть в базе сейчас, под замком, и объект на месте
+        s += (f'cur=$(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -); [ "$cur" = {_q(zerkalo)} ] || {{ echo "MIRROR_SDVINUL $cur"; exit 6; }}; '
+              f'git -C "$B" cat-file -e {_q(zerkalo)}^{{commit}} 2>/dev/null || {{ echo "MIRROR_SDVINUL -"; exit 6; }}; ')
+    if bundle:
+        est = {x.split()[1] for x in _git(koren, 'bundle', 'list-heads', bundle).decode().splitlines() if len(x.split()) > 1}
+        specs = [f'{r}:refs/jobs/{okno}/{job}/{r.rsplit("/", 1)[1]}' for r in refs if r in est]
+        s += f'git -C "$B" fetch -q {_q(ud + "/" + os.path.basename(bundle))} ' + ' '.join(_q(x) for x in specs) + '; '
+    s += f'git -C "$B" worktree add -q --detach {D} {sha}; git -C "$B" update-ref refs/jobs/{okno}/{job}/code {sha}; '
+    if glav:                                         # mirror — только вперёд: нет его, или он предок нашего origin/main; иначе не трогаем (другое окно с другим main)
+        s += (f'cur=$(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -); '
+              f'if [ "$cur" = - ] || git -C "$B" merge-base --is-ancestor "$cur" {glav}; then git -C "$B" update-ref refs/mirror/main {glav}; fi; ')
+    return s + 'echo ok'
+
+
 def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', transport=None, proba: bool = False, kto: str = '') -> dict:
     proverit_imya(okno, 'окно')
     proverit_imya(job, 'job-id')
@@ -229,7 +279,7 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
         ud = _p(VHOD, f'{okno}__{job}__{sha[:12]}__{secrets.token_hex(3)}')       # уникальный каталог входа: чужое не перезапишешь
         try:
             rc, out = transport.run(
-                f'set -e; B={_q(_p(BAZA))}; [ -d "$B" ] || git init --bare -q "$B"; mkdir -p {_q(_p(JOBS, okno))} {_q(_p(REESTR))} {_q(_p(VHOD))} {_q(ud)}; '
+                f'set -e; B={_q(_p(BAZA))}; [ -d "$B" ] || {{ git init --bare -q "$B"; git -C "$B" config gc.auto 0; }}; mkdir -p {_q(_p(JOBS, okno))} {_q(_p(REESTR))} {_q(_p(VHOD))} {_q(ud)}; '
                 f'[ ! -e {_q(put_zadaniya(okno, job))} ] || {{ echo EXISTS; exit 3; }}; '
                 f'free=$(df --output=avail -BG {_q(KOREN)} | tail -1 | tr -dc 0-9); [ "${{free:-0}}" -ge {MIN_SVOBODNO_GB} ] || {{ echo "DISK $free"; exit 4; }}; '
                 f'echo "MIRROR $(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -)"')
@@ -242,20 +292,8 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
             zerkalo = next((x.split()[1] for x in out.splitlines() if x.startswith('MIRROR ')), '-')
             ukaz = f'refs/jobs/{okno}/{job}/{secrets.token_hex(3)}'                  # локальные временные ссылки: уникальные, снимаем в finally
             refs = {f'{ukaz}/code': sha, **({f'{ukaz}/main': glav} if glav else {})}
-            vyhod_nuzhna = zerkalo == '-' or _git_kod(koren, 'cat-file', '-e', zerkalo + '^{commit}') != 0
-            prer = [] if vyhod_nuzhna else [f'^{zerkalo}']
-            ostalos = int(_git(koren, 'rev-list', '--count', sha, *prer).decode().strip() or 0) + (int(_git(koren, 'rev-list', '--count', glav, *prer).decode().strip() or 0) if glav else 0)
-            bundle = None
-            if ostalos:
-                for r, h in refs.items():
-                    _git(koren, 'update-ref', r, h)
-                try:
-                    bundle = os.path.join(tmp, 'kod.bundle')
-                    _git(koren, 'bundle', 'create', bundle, *refs, *prer)
-                finally:
-                    for r in refs:
-                        _git_kod(koren, 'update-ref', '-d', r)
-                transport.put(bundle, f'{ud}/kod.bundle')
+            bundle, vyhod_nuzhna, prer = _postroit_bundle(koren, tmp, ud, transport, refs, sha, glav, zerkalo, False, 0)
+            if bundle:
                 plan['bundle_bajt'] = os.path.getsize(bundle)
             plan['bundle_polnyj'] = bool(bundle) and vyhod_nuzhna
             if patch:
@@ -270,17 +308,31 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
                 json.dump({'okno': okno, 'job': job, 'sha': sha, 'put': plan['put'], 'sozdano': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'kto': kto}, f, ensure_ascii=False)
                 f.write('\n')
             transport.put(zapis, f'{ud}/reestr.json')
-            D, B = _q(plan['put']), _q(_p(BAZA))
-            fetch = ''
-            if bundle:
-                est = {x.split()[1] for x in _git(koren, 'bundle', 'list-heads', bundle).decode().splitlines() if len(x.split()) > 1}
-                specs = [f'{r}:refs/jobs/{okno}/{job}/{r.rsplit("/", 1)[1]}' for r in refs if r in est]
-                fetch = f'git -C {B} fetch -q {_q(ud + "/kod.bundle")} ' + ' '.join(_q(s) for s in specs) + '; '
-            mirror = f'git -C {B} update-ref refs/mirror/main {glav}; ' if glav else ''
-            rc, out = transport.run(f'set -e; {fetch}git -C {B} worktree add -q --detach {D} {sha}; git -C {B} update-ref refs/jobs/{okno}/{job}/code {sha}; {mirror}echo ok')
-            if rc != 0:
-                transport.run(f'rm -rf -- {_q(ud)}')
-                raise Oshibka('копия не создана: ' + out.strip()[-300:])
+            # Весь ряд «проверить MIRROR → fetch → worktree add → сдвинуть MIRROR» — под одним замком базы; MIRROR, от которого построен bundle, сверяется ВНУТРИ замка.
+            # Сдвинули (rc 6) → один пересбор от нового MIRROR; «не connected / bad object / did not send» → ОДИН повтор полным пакетом; второй сбой — Oshibka (Z3366).
+            popytka, peresobrano, polnyj = 0, False, vyhod_nuzhna
+            while True:
+                rc, out = transport.run(_komanda_kopii(okno, job, sha, glav, ud, bundle, refs, koren, prer, zerkalo, popytka), timeout=ZAMOK_S + 120)
+                if rc == 0:
+                    break
+                tekst = out.strip()
+                if rc == 7:
+                    transport.run(f'rm -rf -- {_q(ud)}')
+                    raise Oshibka(f'жду: Azure — база занята (замок {ZAMOK_S} с не дождались): копия не создана')
+                novyj = next((x.split()[1] for x in tekst.splitlines() if x.startswith('MIRROR_SDVINUL ')), None) if rc == 6 else None
+                if rc == 6 and novyj is not None and not peresobrano and not polnyj:
+                    peresobrano, zerkalo = True, novyj                 # mirror сдвинули другим окном: перестроить от нового
+                elif not polnyj and (rc == 6 or SBOJ_BUNDLE_RX.search(tekst)):
+                    zerkalo, polnyj = '-', True                        # один повтор полным пакетом
+                else:
+                    transport.run(f'rm -rf -- {_q(ud)}')
+                    raise Oshibka('копия не создана: ' + tekst[-300:])
+                popytka += 1
+                bundle, vyhod_nuzhna, prer = _postroit_bundle(koren, tmp, ud, transport, refs, sha, glav, zerkalo, polnyj, popytka)
+                plan['bundle_bajt'] = os.path.getsize(bundle) if bundle else plan.get('bundle_bajt', 0)
+                plan['bundle_polnyj'] = bool(bundle) and vyhod_nuzhna
+            plan['popytok'] = popytka + 1
+            D = _q(plan['put'])
             nalozhit = ''
             if patch:
                 nalozhit += f'git -C {D} apply --binary --whitespace=nowarn {_q(ud + "/pravki.patch")}; '
@@ -315,11 +367,13 @@ def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False, baza: s
     zan = '' if _posle_sboya else (f'busy=$(for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || true; case "$c" in {dp}|{dp}/*) echo x;; esac; done | wc -l); '
                                    '[ "${busy:-0}" = 0 ] || { echo "ZANYATO $busy"; exit 5; }; ')
     rc, out = transport.run(
-        f'set -e; {reg}{zan}'
+        f'set -e; B={B}; {zamok_cmd("$B")}{reg}{zan}'
         f'git -C {B} worktree remove --force {D}; '
         f'for r in $(git -C {B} for-each-ref --format="%(refname)" refs/jobs/{okno}/{job}/); do git -C {B} update-ref -d "$r"; done; '
         + (f'git -C {B} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null || true; ' if bez_reestra else '')   # у старого диспетчера ссылка — сам refs/jobs/<окно>/<job>
         + f'rm -f -- {R}; echo ok')
+    if rc == 7 and not _posle_sboya:
+        raise Oshibka(f'жду: Azure — база занята (замок {ZAMOK_S} с не дождались), копия {okno}/{job} не снята — снимет штатная уборка')
     if rc == 3:
         raise Oshibka(f'{okno}/{job} нет в ' + ('базе ' + str(baza) if bez_reestra else 'реестре') + ' — чужое или уже снято, не трогаю')
     if rc == 5:
