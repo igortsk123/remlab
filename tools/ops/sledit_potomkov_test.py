@@ -28,7 +28,7 @@ def check(name, ok, info=''):
         print(f'FAIL {name} {info}')
 
 
-def proc(pid, argv, start_s=0, rol='рабочий', okno='p5', cgroup='0::/user.slice/x.scope', comm=None):
+def proc(pid, argv, start_s=0, rol='рабочий', okno='p5', cgroup='0::/user.slice/x.scope', comm=None, pane=''):
     d = os.path.join(PROC, str(pid))
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, 'cmdline'), 'wb') as f:
@@ -39,7 +39,7 @@ def proc(pid, argv, start_s=0, rol='рабочий', okno='p5', cgroup='0::/user
     with open(os.path.join(d, 'cgroup'), 'w', encoding='utf-8') as f:
         f.write(cgroup + '\n')
     with open(os.path.join(d, 'environ'), 'wb') as f:
-        e = ([f'REMLAB_ROLE={rol}'] if rol else []) + ([f'REMLAB_OKNO={okno}'] if okno else []) + ['HOME=/x']
+        e = ([f'REMLAB_ROLE={rol}'] if rol else []) + ([f'REMLAB_OKNO={okno}'] if okno else []) + ([f'TMUX_PANE={pane}'] if pane else []) + ['HOME=/x']
         f.write(b'\0'.join(x.encode() for x in e) + b'\0')
 
 
@@ -60,21 +60,25 @@ proc(111, ['bash', '-c', 'bash ~/remlab-logs/na-azure pytest a.py'], start_s=990
 proc(112, ['/bin/sleep', '500'], start_s=100)
 proc(113, ['python3', '-c', 'import execnet; execnet.run()'], start_s=990)         # xdist-исполнитель
 proc(114, ['python3', 'tools/ops/sledit_potomkov.py', '--tsikl', '15'], start_s=100)  # сам наблюдатель
+proc(115, ['/bin/bash', '-c', 'echo готово pytest'], start_s=990)                  # оболочка с текстом: слово в тексте — не тест
+proc(116, ['python3', 'tools/slow2.py'], start_s=800, okno='', pane='%7')           # окно без REMLAB_OKNO — имя по TMUX_PANE
+proc(117, ['python3', '/x/z3074_mut.py'], start_s=990)                              # скрипт мутантов по имени
 
-sn = S.snimki(PROC)
-check('снимки: рабочие по окружению и по cgroup, не-рабочий (108) исключён', sorted(s['pid'] for s in sn) == sorted([101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114]), str(sorted(s['pid'] for s in sn)))
-check('окно: из REMLAB_OKNO и из имени scope', {s['pid']: s['okno'] for s in sn}[102] == 'p6' and {s['pid']: s['okno'] for s in sn}[110] == 'r13')
+sn = S.snimki(PROC, okna={'%7': 'p77'})
+check('снимки: рабочие по окружению и по cgroup, не-рабочий (108) исключён', sorted(s['pid'] for s in sn) == sorted([101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117]), str(sorted(s['pid'] for s in sn)))
+check('окно: из REMLAB_OKNO, из имени scope и по TMUX_PANE', {s['pid']: s['okno'] for s in sn}[102] == 'p6' and {s['pid']: s['okno'] for s in sn}[110] == 'r13' and {s['pid']: s['okno'] for s in sn}[116] == 'p77')
 ev = {e['pid']: e for e in S.reshit(sn, TIKI, 1000.0, 60)}
 check('тяжёлое: pytest -n 2, vitest, мутанты, execnet', all(ev.get(p, {}).get('vid') == 'tyazheloe' for p in (101, 102, 109, 113)), str({p: ev.get(p, {}).get('vid') for p in (101, 102, 109, 113)}))
 check('исключены: claude, ssh, azure_run, na-azure, sleep, сам наблюдатель', not any(p in ev for p in (103, 104, 105, 111, 112, 114)), str([p for p in (103, 104, 105, 111, 112, 114) if p in ev]))
 check('лёгкий свежий python (106) не событие; python старше 60 с (107) и 110 — «долгое»', 106 not in ev and ev.get(107, {}).get('vid') == 'dolgoe' and ev.get(110, {}).get('vid') == 'dolgoe', str({p: ev.get(p, {}).get('vid') for p in (106, 107, 110)}))
+check('оболочка с текстом pytest (115) — не событие; мутанты по имени _mut.py (117) — тяжёлое; 116 — долгое в окне p77', 115 not in ev and ev.get(117, {}).get('vid') == 'tyazheloe' and ev.get(116, {}).get('vid') == 'dolgoe' and ev[116]['okno'] == 'p77', str({p: ev.get(p) for p in (115, 116, 117)}))
 check('предел 200: python 107 живёт 200 с — не больше', 107 not in {e['pid'] for e in S.reshit(sn, TIKI, 1000.0, 200)})
 check('причина и команда заполнены', all(e['prichina'] and e['komanda'] and e['okno'] for e in ev.values()))
 
 # ---- наблюдатель: только запись ----
 poslano = []
 t = [0.0]
-nab = S.Nablyudatel(ZH, snimki_fn=lambda: S.snimki(PROC), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], proc=PROC)
+nab = S.Nablyudatel(ZH, snimki_fn=lambda: S.snimki(PROC, okna={'%7': 'p77'}), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], proc=PROC)
 e1 = nab.prohod(TIKI, 1000.0)
 check('режим по умолчанию: события записаны, сигналов НЕТ', len(e1) == len(ev) and poslano == [], f'{len(e1)} {poslano}')
 zs = [json.loads(x) for x in open(ZH, encoding='utf-8')]
@@ -86,23 +90,23 @@ check('повторный проход: тот же процесс второй 
 os.remove(ZH)
 poslano.clear()
 t[0] = 0.0
-nab = S.Nablyudatel(ZH, ostanovit=True, snimki_fn=lambda: S.snimki(PROC), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], ozhidanie_s=20, proc=PROC)
+nab = S.Nablyudatel(ZH, ostanovit=True, snimki_fn=lambda: S.snimki(PROC, okna={'%7': 'p77'}), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], ozhidanie_s=20, proc=PROC)
 nab.prohod(TIKI, 1000.0)
-check('--ostanovit: SIGTERM только «тяжёлому» (101,102,109,113), «долгому» — нет', sorted(p for p, s in poslano if s == signal.SIGTERM) == [101, 102, 109, 113] and all(s == signal.SIGTERM for _, s in poslano), str(poslano))
+check('--ostanovit: SIGTERM только «тяжёлому» (101,102,109,113,117), «долгому» — нет', sorted(p for p, s in poslano if s == signal.SIGTERM) == [101, 102, 109, 113, 117] and all(s == signal.SIGTERM for _, s in poslano), str(poslano))
 t[0] = 10.0
 nab.prohod(TIKI, 1000.0)
-check('через 10 с (ожидание 20) — SIGKILL ещё нет', all(s == signal.SIGTERM for _, s in poslano) and len(poslano) == 4)
+check('через 10 с (ожидание 20) — SIGKILL ещё нет', all(s == signal.SIGTERM for _, s in poslano) and len(poslano) == 5)
 t[0] = 25.0
 nab.prohod(TIKI, 1000.0)
-check('через 25 с процесс жив → один SIGKILL каждому из четырёх', sorted(p for p, s in poslano if s == signal.SIGKILL) == [101, 102, 109, 113], str(poslano))
+check('через 25 с процесс жив → один SIGKILL каждому из пяти', sorted(p for p, s in poslano if s == signal.SIGKILL) == [101, 102, 109, 113, 117], str(poslano))
 t[0] = 60.0
 nab.prohod(TIKI, 1000.0)
-check('SIGKILL один раз', sum(1 for _, s in poslano if s == signal.SIGKILL) == 4)
+check('SIGKILL один раз', sum(1 for _, s in poslano if s == signal.SIGKILL) == 5)
 # процесс умер после SIGTERM — SIGKILL не нужен; процесс с тем же pid, но новым стартом — не наш «тот же»
 poslano.clear()
 os.remove(ZH)
 t[0] = 0.0
-nab = S.Nablyudatel(ZH, ostanovit=True, snimki_fn=lambda: [s for s in S.snimki(PROC) if s['pid'] == 101], ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], ozhidanie_s=20, proc=PROC)
+nab = S.Nablyudatel(ZH, ostanovit=True, snimki_fn=lambda: [s for s in S.snimki(PROC, okna={'%7': 'p77'}) if s['pid'] == 101], ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: t[0], ozhidanie_s=20, proc=PROC)
 nab.prohod(TIKI, 1000.0)
 proc(101, ['/home/pakar/venvs/scout/bin/python', '-m', 'pytest', 'b.py'], start_s=995)      # тот же pid, другой запуск
 t[0] = 30.0
@@ -111,11 +115,11 @@ check('тот же pid с новым стартом — это новый про
 # --ostanovit-dolgoe
 poslano.clear()
 os.remove(ZH)
-nab = S.Nablyudatel(ZH, ostanovit_dolgoe=True, snimki_fn=lambda: S.snimki(PROC), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: 0.0, proc=PROC)
+nab = S.Nablyudatel(ZH, ostanovit_dolgoe=True, snimki_fn=lambda: S.snimki(PROC, okna={'%7': 'p77'}), ubit=lambda pid, sig: poslano.append((pid, sig)), teper=lambda: 0.0, proc=PROC)
 nab.prohod(TIKI, 1000.0)
-check('--ostanovit-dolgoe: SIGTERM только «долгому» (107, 110)', sorted(p for p, _ in poslano) == [107, 110], str(poslano))
+check('--ostanovit-dolgoe: SIGTERM только «долгому» (107, 110, 116)', sorted(p for p, _ in poslano) == [107, 110, 116], str(poslano))
 # нет доступа к процессу при сигнале — не падаем
-nab = S.Nablyudatel(os.path.join(TMP, 'z2.jsonl'), ostanovit=True, snimki_fn=lambda: S.snimki(PROC), ubit=lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()), teper=lambda: 0.0, proc=PROC)
+nab = S.Nablyudatel(os.path.join(TMP, 'z2.jsonl'), ostanovit=True, snimki_fn=lambda: S.snimki(PROC, okna={'%7': 'p77'}), ubit=lambda pid, sig: (_ for _ in ()).throw(ProcessLookupError()), teper=lambda: 0.0, proc=PROC)
 check('сигнал в исчезнувший процесс не роняет наблюдателя', len(nab.prohod(TIKI, 1000.0)) > 0)
 # настоящий /proc: свой процесс читается, обычный python теста не рабочий → не в снимках
 s_self = S.chitat_proc(os.getpid())

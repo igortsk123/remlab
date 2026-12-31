@@ -54,7 +54,7 @@ OTKAZ = [
     'bash -c "cd x && pytest a.py"', 'env FOO=1 timeout 60 pytest a.py', 'timeout 100 nice -n 5 /home/pakar/venvs/scout/bin/python3 -m pytest a.py',
     'cd tools && git status && pytest a.py',
     'bash tools/ops/mutanty.sh', 'bash ~/remlab-logs/T-1/mutanty-s53.sh', 'python3 tools/scout/check_mutants.py', 'timeout 120 python3 -B mutants.py',
-    'bash -c "bash mutanty-zapusk.sh"', 'pnpm lint', 'pnpm exec eslint .', 'npx eslint app',
+    'bash -c "bash mutanty-zapusk.sh"', 'python3 /x/z3074_mut.py', 'python3 -I mut53.py', 'pnpm lint', 'pnpm exec eslint .', 'npx eslint app',
 ]
 for c in OTKAZ:
     kod, err = hook(c)
@@ -62,7 +62,7 @@ for c in OTKAZ:
 
 PUSKAT = [
     'git status', 'git diff --stat', 'ls -la', 'grep -rn pytest tools | head', 'echo pytest',
-    'python3 -c "print(1)"', 'python3 tools/x.py', 'pnpm install', 'node --check app.js', 'cat mutanty.sh', 'grep mutanty notes.md', 'echo "bash mutanty.sh"',
+    'python3 -c "print(1)"', 'python3 tools/x.py', 'pnpm install', 'node --check app.js', 'cat mutanty.sh', 'cat z3074_mut.py', 'echo mut.txt', 'grep mutanty notes.md', 'echo "bash mutanty.sh"',
     'bash ~/remlab-logs/na-azure pytest a.py -q', 'bash ~/remlab-logs/na-azure pnpm typecheck', 'NA_AZURE_T=1800 bash ~/remlab-logs/na-azure python scripts/x.py',
     'bash ~/remlab-logs/na-azure bash mutanty-s53.sh',
     'python3 -B /home/pakar/igor/remlab/tools/ops/azure_run.py --azure --okno p7 -- pytest a.py',

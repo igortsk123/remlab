@@ -2,7 +2,7 @@
 """Z2265 · уровень 3 ворот «тесты работников — только Azure cpu1» (план Астры T-20261231-testy-azure/astra-1/otvet.md §3): наблюдатель за потомками рабочих окон.
 
 Что смотрит: процессы этого пользователя, которые принадлежат рабочему окну — в окружении `REMLAB_ROLE=рабочий` (его наследуют все потомки claude окна) ИЛИ в cgroup-области
-`remlab-workers.slice` (окна под `okno-predel`; имя окна — из `remlab-okno-<метка>-<время>.scope`, иначе `REMLAB_OKNO`). Окружение читается из /proc/<pid>/environ (только свои процессы).
+`remlab-workers.slice` (окна под `okno-predel`; имя окна — из `remlab-okno-<метка>-<время>.scope`, иначе `REMLAB_OKNO`, иначе по `TMUX_PANE` процесса — имя окна tmux). Окружение читается из /proc/<pid>/environ (только свои процессы).
 Что находит:
   • «тяжёлое» — известный тестовый/сборочный процесс (pytest, vitest, playwright, tsc, next build, xdist-исполнители, мутанты…) по ТОМУ ЖЕ разбору, что у диспетчера (`azure_run.dlya_r`) + запасные слова;
   • «долгое» — любой python/node работника дольше `--predel` секунд (по умолчанию 60: лёгкая проверка ≤30 с по слову директора 13:24 + запас) — лёгкое не должно жить минутами.
@@ -33,6 +33,7 @@ for _p in (HERE, os.path.join(ROOT, 'tools', 'hooks')):
 
 ROL = 'рабочий'
 IGNOR = {'claude', 'ssh', 'scp', 'sftp', 'rsync', 'tmux', 'sshd', 'sleep'}
+OBOLOCHKI = {'bash', 'sh', 'zsh', 'dash'}      # оболочка с командой в -c: тяжёлое считаем по её потомку, а не по тексту команды
 SVOI_RX = re.compile(r'na-azure|azure_run\.py|okno-predel|sledit_potomkov')
 ZAPASNYE_RX = re.compile(r'(^|[\s/])(pytest|vitest|playwright|jest|tsc)(\s|$)|-m\s+pytest|execnet|xdist|next\s+build|mutant[a-z0-9_.-]*\.(sh|py|mjs)', re.I)
 DOLGIE_RX = re.compile(r'^(python3?(\.\d+)?|node)$')
@@ -62,16 +63,25 @@ def chitat_proc(pid: int, proc: str = '/proc') -> dict | None:
         with open(f'{proc}/{pid}/environ', 'rb') as f:
             for x in f.read().split(b'\0'):
                 k, _, v = x.decode('utf-8', 'replace').partition('=')
-                if k in ('REMLAB_ROLE', 'REMLAB_OKNO'):
+                if k in ('REMLAB_ROLE', 'REMLAB_OKNO', 'TMUX_PANE'):
                     env[k] = v
     except OSError:
         pass
     m = SCOPE_RX.search(cg)
     rabochij = env.get('REMLAB_ROLE') == ROL or 'remlab-workers.slice' in cg
-    return {'pid': pid, 'argv': argv, 'start': start, 'comm': comm, 'rol': ROL if rabochij else '', 'okno': (m.group(1) if m else env.get('REMLAB_OKNO', '')) or '?', 'cgroup': cg.strip()}
+    return {'pid': pid, 'argv': argv, 'start': start, 'comm': comm, 'rol': ROL if rabochij else '', 'okno': (m.group(1) if m else env.get('REMLAB_OKNO', '')), 'pane': env.get('TMUX_PANE', ''), 'cgroup': cg.strip()}
 
 
-def snimki(proc: str = '/proc') -> list[dict]:
+def okna_tmux() -> dict:
+    """{pane_id: имя окна tmux} одним вызовом: у окон, начатых без REMLAB_OKNO, имя берётся по TMUX_PANE процесса. Нет tmux — пусто."""
+    try:
+        r = subprocess.run(['tmux', 'list-panes', '-a', '-F', '#{pane_id} #{window_name}'], capture_output=True, text=True, timeout=5)
+        return {ln.split(' ', 1)[0]: ln.split(' ', 1)[1] for ln in r.stdout.splitlines() if ' ' in ln}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def snimki(proc: str = '/proc', okna: dict | None = None) -> list[dict]:
     out = []
     mine = os.getpid()
     for n in os.listdir(proc):
@@ -79,6 +89,10 @@ def snimki(proc: str = '/proc') -> list[dict]:
             s = chitat_proc(int(n), proc)
             if s and s['rol']:
                 out.append(s)
+    if okna is None:
+        okna = okna_tmux() if proc == '/proc' and any(not s['okno'] for s in out) else {}
+    for s in out:
+        s['okno'] = s['okno'] or okna.get(s['pane'], '') or '?'
     return out
 
 
@@ -105,7 +119,7 @@ def vid(s: dict) -> tuple[str, str]:
             return 'tyazheloe', r
     except Exception:  # noqa: BLE001
         pass
-    if ZAPASNYE_RX.search(tekst):
+    if imya not in OBOLOCHKI and ZAPASNYE_RX.search(tekst):
         return 'tyazheloe', 'тестовый процесс (запасной разбор по слову в командной строке)'
     return '', ''
 

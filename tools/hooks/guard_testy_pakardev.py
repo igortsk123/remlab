@@ -33,7 +33,7 @@ ROL = 'рабочий'
 OBERTKI = {'nice', 'timeout', 'env', 'time', 'command', 'exec', 'stdbuf', 'ionice'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash'}
 INTERPRETATORY_RX = re.compile(r'^(python3?(\.\d+)?|node|tsx|bun)$')
-MUTANTY_RX = re.compile(r'mutant[a-z0-9_.-]*\.(sh|py|mjs|cjs|js|ts)$', re.I)
+MUTANTY_RX = re.compile(r'(mutant[a-z0-9_.-]*|(^|[_-])mut\d*)\.(sh|py|mjs|cjs|js|ts)$', re.I)
 SVOI = ('na-azure', 'azure_run.py', 'r')
 MAKS = 300
 
