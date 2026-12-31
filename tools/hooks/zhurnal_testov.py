@@ -6,7 +6,8 @@
   PreToolUse           → строка etap=zapusk (kod=null): команда ТЯЖЁЛАЯ по тому же разбору, что у диспетчера (`azure_run.klass` == tyazheloe) и идёт на pakardev;
   PostToolUse          → строка etap=konec (kod из ответа инструмента, иначе 0);
   PostToolUseFailure   → строка etap=konec (kod из ответа, иначе 1).
-Пара строк связана полем `id` (tool_use_id). Команды через `na-azure` / `azure_run.py` / `r` не пишутся: их пишет сам `na-azure` (gde=cpu1).
+Пара строк связана полем `id` (tool_use_id). Не пишутся только команды, где КАЖДЫЙ кусок с тяжёлыми словами начинается командой `na-azure` / `azure_run.py` / `r` (их пишет сам `na-azure`, gde=cpu1);
+слово в тексте (`echo na-azure; pytest x`, `-m "… r …"; pytest`, имя файла test_azure_run.py) своим запуском не считается.
 Журнал — тот же, что у `na-azure`: `~/remlab-logs/na-azure-zhurnal.jsonl` (или $NA_AZURE_ZHURNAL); поля те же: t (Лондон), okno, kopiya, gde, kod, sek, mashina, komanda ≤300 знаков.
 Здесь gde=pakardev; окно — $REMLAB_OKNO, иначе имя tmux-окна по $TMUX_PANE, иначе имя папки копии.
 Тест: python3 tools/hooks/zhurnal_testov_test.py
@@ -14,6 +15,7 @@
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -25,8 +27,64 @@ sys.path.insert(0, os.path.join(ROOT, 'tools', 'ops'))
 
 # быстрый отсев: команда без этих слов тяжёлой быть не может — разбор диспетчера не зовём (хук идёт на КАЖДУЮ Bash-команду)
 SLOVA_RX = re.compile(r'pytest|vitest|playwright|\btsc\b|\bnext\b|\bpnpm\b|\bnpm\b|\bnpx\b|\bpython3?(\.\d+)?\b|\bnode\b|\bjest\b|\beslint\b|mutant|docker|pip3?\b|\.venv|venvs|\btsx\b|bash\b|\bsh\b')
-SVOI_RX = re.compile(r'na-azure|azure_run|(^|[\s;&|(])r\s')
+SVOI = ('na-azure', 'azure_run.py', 'r')      # свои пускатели: их запуск пишет сам na-azure (gde=cpu1)
+OBERTKI = {'nice', 'timeout', 'env', 'time', 'command', 'exec', 'bash', 'sh'}
 MAKS = 300
+
+
+def segmenty(cmd: str) -> list[str]:
+    """Делит команду на куски по `;` `&&` `||` `|` `&` и переводу строки вне кавычек (Z2264, замечание p13: слово в тексте — не запуск)."""
+    out, cur, q, i = [], [], '', 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if q:
+            cur.append(ch)
+            if ch == '\\' and q == '"' and i + 1 < len(cmd):
+                i += 1
+                cur.append(cmd[i])
+            elif ch == q:
+                q = ''
+        elif ch in '\'"':
+            q = ch
+            cur.append(ch)
+        elif ch in ';&|\n':
+            out.append(''.join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    out.append(''.join(cur))
+    return [s.strip() for s in out if s.strip()]
+
+
+def svoj_pusk(seg: str) -> bool:
+    """Кусок начинается КОМАНДОЙ na-azure / azure_run.py / r (после VAR=…, nice, timeout, env, time, bash/sh без -c, python3 azure_run.py)."""
+    try:
+        tok = shlex.split(seg)
+    except ValueError:
+        tok = seg.split()
+    i = 0
+    while i < len(tok):
+        t = tok[i]
+        if re.match(r'^[A-Za-z_][A-Za-z0-9_]*=', t):
+            i += 1
+        elif os.path.basename(t) in OBERTKI:
+            i += 1
+            while i < len(tok) and (tok[i].startswith('-') or re.match(r'^[\d.]+[smhd]?$', tok[i])):
+                if tok[i] == '-c':
+                    return False
+                i += 1
+        elif re.match(r'^python3?(\.\d+)?$', os.path.basename(t)):
+            return i + 1 < len(tok) and os.path.basename(tok[i + 1]) == 'azure_run.py'
+        else:
+            return os.path.basename(t) in SVOI
+    return False
+
+
+def vse_cherez_svoi(cmd: str) -> bool:
+    """Все куски, где есть слова тяжёлых проверок, идут через свой пускатель (и такие куски есть) — тогда запись делает na-azure, не хук."""
+    seg = [s for s in segmenty(cmd) if SLOVA_RX.search(s) or svoj_pusk(s)]
+    return bool(seg) and all(svoj_pusk(s) for s in seg)
 
 
 def zhurnal_put() -> str:
@@ -54,11 +112,11 @@ def okno_imya(kopiya: str) -> str:
 
 def tyazheloe(cmd: str, cwd: str) -> bool:
     """Та же классификация, что у диспетчера `r`: один источник «что тяжёлое»."""
-    if not cmd.strip() or SVOI_RX.search(cmd) or not SLOVA_RX.search(cmd):
+    if not cmd.strip() or not SLOVA_RX.search(cmd) or vse_cherez_svoi(cmd):
         return False
     import azure_run  # noqa: E402  (импорт после быстрого отсева — хук не должен тормозить обычные команды)
     kl, _ = azure_run.klass(cmd, azure_run.koren_git(cwd))
-    return kl == 'tyazheloe'
+    return kl in ('tyazheloe', 'smeshannoe')      # смешанное (git commit; pytest) диспетчер отверг бы, но в обычном Bash оно идёт на pakardev целиком — тяжёлая часть пишется
 
 
 def kod_otveta(resp, po_umolchaniyu: int):

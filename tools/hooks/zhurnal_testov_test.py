@@ -72,6 +72,23 @@ for name, cmd in (('git status', 'git status --short'), ('ls', 'ls -la'), ('grep
     rc, rows = run(bash(cmd))
     check(f'не пишется: {name}', rc == 0 and rows == [], (rc, rows))
 
+# Z2264, замечание p13: слово «na-azure» / «azure_run» / одиночная «r» в ТЕКСТЕ — не свой запуск, тяжёлое локальное пишется
+for name, cmd in (('имя теста azure_run', 'pytest tools/ops/tests/test_azure_run.py -q'), ('echo na-azure; pytest', 'echo na-azure; pytest x.py'),
+                  ('commit с r в тексте; pytest', 'git commit -m "правка r и na-azure" ; pytest a.py'), ('na-azure и следом локальный pytest', 'na-azure pytest a.py && pytest b.py'),
+                  ('r.txt в конвейере', 'cat r.txt | pytest a.py')):
+    rc, rows = run(bash(cmd))
+    check(f'слово в тексте не прячет тяжёлое: {name}', rc == 0 and len(rows) == 1, (rc, rows))
+for name, cmd in (('nice+timeout+na-azure', 'nice -n 19 timeout 60 na-azure pytest x.py'), ('VAR= na-azure', 'REMLAB_OKNO=p13 NA_AZURE_T=1800 bash ~/remlab-logs/na-azure pytest x.py -q'),
+                  ('na-azure в двух кусках', 'na-azure pytest a.py && na-azure pytest b.py'), ('cd; na-azure', 'cd /x && na-azure pnpm typecheck'), ('r без кавычек', 'r pytest x.py')):
+    rc, rows = run(bash(cmd))
+    check(f'через свой пускатель не пишется: {name}', rc == 0 and rows == [], (rc, rows))
+
+sys.path.insert(0, HERE)
+import zhurnal_testov as ZT  # noqa: E402
+assert [s for s in ZT.segmenty('a "x; y" ; b && c | d\ne')] == ['a "x; y"', 'b', 'c', 'd', 'e']
+STARYJ_RX = ZT.re.compile(r'na-azure|azure_run|(^|[\s;&|(])r\s')      # мутант: прежняя проверка «слово встретилось где угодно»
+for cmd in ('pytest tools/ops/tests/test_azure_run.py -q', 'echo na-azure; pytest x.py', 'git commit -m "правка r и na-azure" ; pytest a.py'):
+    check(f'мутант (прежняя проверка) прячет тяжёлое: {cmd}', STARYJ_RX.search(cmd) is not None and ZT.tyazheloe(cmd, ROOT) is True and ZT.vse_cherez_svoi(cmd) is False, cmd)
 rc, rows = run({'hook_event_name': 'PreToolUse', 'tool_name': 'Edit', 'tool_input': {'command': 'pytest'}, 'cwd': ROOT})
 check('не Bash — не пишется', rc == 0 and rows == [], (rc, rows))
 rc, rows = run(bash('pytest x.py', 'Stop'))
