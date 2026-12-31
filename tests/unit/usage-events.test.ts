@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentIn, buyerIn, buyerTrackOn, recordAgent, recordBuyer } from "@/lib/usage/buyer";
 import { dedupOf, usageEvent, usageStats } from "@/lib/usage/emit";
-import { EVENTS, MAX_ROWS_PER_VISIT } from "@/lib/usage/events";
+import { AGENT_EV, BUYER_EV, EVENTS, MAX_ROWS_PER_VISIT, type UsageEventName } from "@/lib/usage/events";
 import { purgeUsage } from "@/lib/usage/retention";
 import { editKeyHash } from "@/lib/trial/edit-key";
 import { MemoryUsageStore, type JobInfo } from "@/lib/usage/store";
@@ -304,5 +304,85 @@ describe("маяк beacon.js (в песочнице без браузера)", (
     expect(r.sent).toEqual([]);
     r.api.copied();
     expect(r.sent).toEqual([{ url: "/api/usage/agent", body: { job: JOB, k: KEY, ev: "copied" } }]);
+  });
+});
+
+// О6 · 076 плана Астры: словарь событий зафиксирован — у каждого события есть назначение и известно, кто его пишет.
+// Новое событие в `EVENTS` без строки здесь, строка про несуществующее событие, лишнее имя в вызове `usageEvent`/`accessEvent` — тест красный.
+type Writer = { how: "usageEvent"; file: string } | { how: "BUYER_EV" | "AGENT_EV" } | { how: "audit"; file: string; marker: string } | { how: "нет" };
+const DICT: Record<UsageEventName, { group: string; why: string; by: Writer }> = {
+  "tour.published": { group: "агент", why: "тур стал доступен покупателю по ссылке: подтверждение или готовность", by: { how: "usageEvent", file: "lib/trial/agent-events.ts" } },
+  "tour.link_copied": { group: "агент", why: "менеджер скопировал ссылку для покупателя", by: { how: "AGENT_EV" } },
+  "tour.revoked": { group: "агент", why: "ссылка снята партнёром или истекла; отчёт читает «опубликован = есть published и нет более позднего revoked»", by: { how: "нет" } },
+  "agent.open_editor": { group: "агент", why: "менеджер открыл редактор тура", by: { how: "AGENT_EV" } },
+  "edit.saved": { group: "агент", why: "правка тура сохранена, число комнат", by: { how: "нет" } },
+  "buyer.open": { group: "покупатель", why: "открыл тур, начало визита, язык страницы", by: { how: "BUYER_EV" } },
+  "buyer.pulse": { group: "покупатель", why: "активные секунды визита, одна строка на визит", by: { how: "BUYER_EV" } },
+  "buyer.room_view": { group: "покупатель", why: "смотрел комнату, один раз на комнату за визит", by: { how: "BUYER_EV" } },
+  "buyer.view_3d": { group: "покупатель", why: "включил 3D-вид", by: { how: "BUYER_EV" } },
+  "buyer.photo_view": { group: "покупатель", why: "открыл фото по кнопке", by: { how: "BUYER_EV" } },
+  "product.open": { group: "покупатель", why: "открыл карточку товара", by: { how: "BUYER_EV" } },
+  "product.replace": { group: "покупатель", why: "заменил товар на другой", by: { how: "BUYER_EV" } },
+  "shop.click": { group: "покупатель", why: "перешёл в магазин, только домен; из этих строк считается комиссия", by: { how: "BUYER_EV" } },
+  "login.success": { group: "доступ", why: "успешный вход сотрудника компании", by: { how: "audit", file: "lib/lk/company.ts", marker: "login.success" } },
+  "staff.created": { group: "доступ", why: "добавлен сотрудник; в журнал пишется как lk.staff.add", by: { how: "audit", file: "lib/lk/company.ts", marker: "lk.staff.add" } },
+  "staff.changed": { group: "доступ", why: "права или данные сотрудника изменены; в журнал пишется как lk.staff.change", by: { how: "audit", file: "lib/lk/company.ts", marker: "lk.staff.change" } },
+  "staff.disabled": { group: "доступ", why: "сотрудник отключён", by: { how: "нет" } },
+  "api_key.created": { group: "доступ", why: "выпущен ключ доступа", by: { how: "audit", file: "lib/lk/keys.ts", marker: "api_key.created" } },
+  "api_key.revoked": { group: "доступ", why: "ключ отозван", by: { how: "audit", file: "lib/lk/keys.ts", marker: "api_key.revoked" } },
+  "perm_code.revoked": { group: "доступ", why: "постоянный код отозван", by: { how: "audit", file: "lib/access/staff.ts", marker: "perm_code.revoked" } },
+  "intake.rejected": { group: "приём", why: "заявка отклонена до создания задания; причина — короткий код", by: { how: "usageEvent", file: "lib/partner-api/prinyat.ts" } },
+  "render.queued": { group: "фото", why: "фото поставлено в очередь", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+  "render.started": { group: "фото", why: "фото взято в работу", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+  "render.ready": { group: "фото", why: "фото готово", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+  "render.invalidated": { group: "фото", why: "готовое фото устарело после правки тура", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+  "render.failed": { group: "фото", why: "фото не получилось, причина в detail", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+};
+const GROUPS = new Set(["агент", "покупатель", "доступ", "приём", "фото"]);
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(path.join(process.cwd(), dir), { withFileTypes: true }).flatMap((d) => {
+    const rel = `${dir}/${d.name}`;
+    if (d.isDirectory()) return d.name === "node_modules" || d.name === ".next" ? [] : sourceFiles(rel);
+    return /\.tsx?$/.test(d.name) ? [rel] : [];
+  });
+const readSrc = (rel: string) => readFileSync(path.join(process.cwd(), rel), "utf8");
+const CALL = /(?:usageEvent|accessEvent)\(\s*["']([a-z_.0-9]+)["']/g;
+
+describe("словарь событий: у каждого — назначение и известный пишущий", () => {
+  it("строки словаря и `EVENTS` совпадают имя в имя; группа из пяти известных, назначение — настоящая фраза", () => {
+    expect(Object.keys(DICT).sort()).toEqual(Object.keys(EVENTS).sort());
+    for (const [name, d] of Object.entries(DICT)) {
+      expect(GROUPS.has(d.group), name).toBe(true);
+      expect(d.why.trim().split(/\s+/).length, name).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("кто пишет: файл содержит имя события; через маяк — событие есть в `BUYER_EV`/`AGENT_EV`; «нет» — никто не вызывает запись с этим именем", () => {
+    const files = [...sourceFiles("lib"), ...sourceFiles("app")].filter((f) => f !== "lib/usage/events.ts");
+    for (const [name, d] of Object.entries(DICT)) {
+      const by = d.by;
+      if (by.how === "usageEvent") expect(readSrc(by.file), `${name} ← ${by.file}`).toContain(`"${name}"`);
+      else if (by.how === "audit") expect(readSrc(by.file), `${name} ← ${by.file}`).toContain(by.marker);
+      else if (by.how === "BUYER_EV") expect(Object.values(BUYER_EV), name).toContain(name);
+      else if (by.how === "AGENT_EV") expect(Object.values(AGENT_EV), name).toContain(name);
+      else {
+        const callers = files.filter((f) => [...readSrc(f).matchAll(CALL)].some((m) => m[1] === name));
+        expect(callers, `${name}: запись подключили — поменяйте строку словаря`).toEqual([]);
+      }
+    }
+  });
+
+  it("в коде нет вызова `usageEvent`/`accessEvent` с именем вне словаря (кроме старого синонима `job.rejected`)", () => {
+    const known = new Set<string>([...Object.keys(EVENTS), "job.rejected", "login.success", "api_key.created", "api_key.revoked", "perm_code.revoked"]);
+    const found: string[] = [];
+    for (const f of [...sourceFiles("lib"), ...sourceFiles("app")]) {
+      if (f === "lib/usage/events.ts") continue;
+      for (const m of readSrc(f).matchAll(CALL)) if (!known.has(m[1]!)) found.push(`${f}: ${m[1]}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("ключи маяка ведут только на события словаря", () => {
+    for (const n of [...Object.values(BUYER_EV), ...Object.values(AGENT_EV)]) expect(Object.hasOwn(EVENTS, n), n).toBe(true);
   });
 });
