@@ -147,6 +147,43 @@ def test_obshchee_uslovie_s_s49():
     assert O.okno_v_propuske('algor', 'work:remlab-a2', {'algor'}, None, {('algor', 'a2')}) is False
 
 
+# ---- сломанные списки (CR p15): не прочитать — как раньше, очередь не падает и не отказывает ------------------------------------------------------------------------
+
+def test_slomannyj_pinok_propusk_ne_otkazyvaet_vzyat(mir):
+    c = Q.otkryt()
+    gotovye(c, 'Z700')
+    assert Q.mashina_okna_v_propuske('a15') == 'algor'      # исправный файл — отказ
+    propusk_file(mir).write_bytes(b'algor \xff\xfe\x80 \xc3\x28\n')      # не UTF-8: чтение падает UnicodeDecodeError (не OSError) — доходит до except
+    assert Q.mashina_okna_v_propuske('a15') is None
+    assert Q.vzyat(c, 'a15', napr=1)['z'] == 'Z700'      # vzyat не отказывает
+
+
+def test_slomannyj_okna_yaml_ne_otkazyvaet_vzyat(mir):
+    c = Q.otkryt()
+    gotovye(c, 'Z700', 'Z701')
+    (mir / 'okna.yaml').write_bytes(b'okna:\n  - mashina: algor\n    okno: a15\n    \xff\xfe\x80\xc3\x28\n')
+    assert Q.mashina_okna_v_propuske('a15') is None
+    assert Q.vzyat(c, 'a15', napr=1)['z'] == 'Z700'
+    assert Q.vzyat_z(c, 'a9', 'Z701')['z'] == 'Z701'      # и по имени задачи
+
+
+def test_lyuboe_isklyuchenie_pri_chtenii_spiskov_daet_none(mir, monkeypatch):
+    import obhod_rabochie as O
+    c = Q.otkryt()
+    gotovye(c, 'Z700')
+
+    def slomano(*a, **k):
+        raise RuntimeError('список не прочитался')
+    with monkeypatch.context() as m:
+        m.setattr(O, "okna_yaml", slomano)
+        assert Q.mashina_okna_v_propuske("a15") is None
+        assert Q.vzyat(c, "a15", napr=1)["z"] == "Z700"
+    assert Q.mashina_okna_v_propuske('a15') == 'algor'      # вне подмены — снова исправно (подмена не протекла)
+    with monkeypatch.context() as m:
+        m.setattr(O, 'propuskaemye_mashiny', slomano)
+        assert Q.mashina_okna_v_propuske('a15') is None
+
+
 # ---- CLI -----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 def test_cli_vzyat_otkaz_kod_4_i_tekst(capsys):
