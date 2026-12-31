@@ -4,7 +4,7 @@
 Что считает (после каждого боевого круга vydacha_pula; сухой круг журнал не пишет, откат не делает — только печатает, что сделал бы):
   • окон с объяснённым результатом — каждое окно круга имеет строку в итогах (цель 100 %);
   • выдано из назначенных расчётом (цель ≥ 90 %); при ≥ 8 назначениях за круг — выдано ≥ 7;
-  • дубли (одна Z двум окнам за круг), петли (одна пара окно+Z выдана ≥ 2 раз за окно мерила), вторые активные у окна (SQLite), назначения окну ведущего (цель — 0).
+  • дубли (одна Z двум окнам за круг), петли (одна пара окно+Z выдана ≥ 2 раз за окно мерила; повторная выдача после возврата задачи на доработку — vozvrashchena между выдачами — НЕ петля, Z2288), вторые активные у окна (SQLite), назначения окну ведущего (цель — 0).
 ОТКАТ (пул сам пишет `off` в vydacha-pul.txt — та же одна команда, что у директора; журнал и закрепления в SQLite НЕ трогаются; выдача идёт по-старому):
   первый дубль, назначение ведущему, вторая активная у окна, петля — сразу; два круга подряд без единой выдачи при включённой выдаче направлений, назначенной работе и свободных окнах.
 Журнал — `~/.local/state/remlab/pul-zhurnal.jsonl` (PUL_ZHURNAL), по строке на круг: t, окон, с результатом, кандидатов, готовых, назначено, выдано, пары, ПРИЧИНЫ (Z180-ochered-s33): otkazy=[{okno, z, prichina}] — каждое невыданное назначение, otsev=[{okno, prichina}] — окна вне выдачи; запись «otkat» отсекает прежние круги (после повторного
@@ -12,6 +12,7 @@
 Не доказано кодом: «подходящая работа» = назначение расчёта raspredelit (если расчёт не нашёл работы окну, это не считается невыдачей)."""
 import json
 import os
+import sqlite3
 import sys
 import time
 from collections import Counter
@@ -60,8 +61,18 @@ def prichiny_kruga(rows, suho=False):
     return otkazy, otsev[:ZHURNAL_OTSEV]
 
 
-def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False):
-    """→ dict записи журнала по итогам круга."""
+def vozvrashchennye(c, ot, teper):
+    """Z2288: задачи, возвращённые на доработку (событие vozvrashchena) за (ot, teper]: законная повторная выдача тому же окну — не петля. Нет базы/таблицы — []."""
+    if c is None:
+        return []
+    try:
+        return sorted({r[0] for r in c.execute("SELECT z FROM sobytiya WHERE dejstvie='vozvrashchena' AND t>? AND t<=?", (int(ot), int(teper)))})
+    except sqlite3.Error:
+        return []
+
+
+def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False, ot=None):
+    """→ dict записи журнала по итогам круга. ot — время прошлого круга журнала (None — окно мерила назад): возвраты на доработку считаются с него (Z2288)."""
     nm_okon = {f'{s["mashina"]} {s["okno"]}' for s in stroki}
     okna_ved = {f'{m} {o}' for m, o in (ved or {}).values()}
     vyd = vydannye(rows)
@@ -70,7 +81,8 @@ def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False):
     return dict(t=int(teper), okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
                 nazn=svodka.get('nazn', 0), vkl=bool(svodka.get('vkl')), vydano=len(vyd),
                 dubli=sorted(z for z, k in zs.items() if k > 1), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
-                pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd), otkazy=otkazy, otsev=otsev)
+                pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd), otkazy=otkazy, otsev=otsev,
+                vozvr=vozvrashchennye(c, int(teper) - OKNO_MIN * 60 if ot is None else ot, teper))
 
 
 def chitat(teper, put=None, minut=OKNO_MIN, krugov=KRUGOV):
@@ -112,8 +124,18 @@ def proverka(zap, ran):
         prich.append('выдача окну ведущего: ' + ', '.join(zap['ved']))
     if zap['vtoraya']:
         prich.append('у окна две активные задачи: ' + ', '.join(zap['vtoraya']))
-    cnt = Counter(p for r in vse for p in r.get('pary', []))
-    petli = sorted(p for p, k in cnt.items() if k >= 2)
+    # Z2288: пара (окно, Z), выданная ≥ 2 раз, — петля, КРОМЕ повторной выдачи после возврата Z на доработку (vozvrashchena между двумя выдачами); возвраты — поле vozvr круга
+    vidana, povtor = {}, set()
+    for r in vse:
+        vozv = set(r.get('vozvr') or [])
+        for p in vidana:
+            if p.rsplit(' ', 1)[-1] in vozv:
+                vidana[p] = False
+        for p in r.get('pary', []):
+            if vidana.get(p):
+                povtor.add(p)
+            vidana[p] = True
+    petli = sorted(povtor)
     if petli:
         prich.append('петля (пара окно+Z выдана повторно): ' + ', '.join(petli[:3]))
     if len(vse) >= 2 and all(r.get('vkl') and r.get('nazn', 0) > 0 and r.get('vydano', 0) == 0 for r in vse[-2:]):
@@ -160,8 +182,8 @@ def vykl_pul(put=None):
 
 def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
     """Итоги круга для obhod: → [dict-строки] (мерило + при откате ❗ в ХОД). В боевом круге пишет журнал и при причине выключает пул."""
-    zap = zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=suho)
     ran = chitat(teper, put)
+    zap = zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=suho, ot=ran[-1]['t'] if ran else None)
     prich, m = proverka(zap, ran)
     itog = stroka_merila(m, suho)
     out = [dict(okno='пул: мерило', napr='?', z=None, itog=itog, hod=None, pusta=False)]
