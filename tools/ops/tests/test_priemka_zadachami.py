@@ -581,12 +581,12 @@ def test_metka_cheloveskaya_priemka_ne_snimaetsya_i_ne_schitaetsya(c):
     assert Q._zadacha(c, 'Z700-priemka')['sost'] == 'gotova'
 
 
-def test_metka_zadacha_s_imenem_priemka_sdannaya_poluchaet_svoyu_priemku(c):
-    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0 - 3600)      # человеческая, сдана → по ней приёмка «Z700-priemka-priemka»
+def test_metka_zadacha_s_imenem_priemka_sdannaya_ne_poluchaet_svoyu_priemku(c):
+    Q.dobavit(c, 'Z700-priemka', 3, kto='dir', teper=T0 - 3600)      # Z180-ochered-s36: человеческая «-priemka» сдана → приёмки приёмки нет (вердикт принимает ведущий)
     Q.vzyat_z(c, 'a5', 'Z700-priemka', teper=T0 - 1800)
     Q.sdat(c, 'Z700-priemka', 'a5', 'SHA', teper=T0)
     PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
-    assert 'Z700-priemka-priemka' in nazv(c)
+    assert 'Z700-priemka-priemka' not in nazv(c)
 
 
 def test_snyat_ne_udalsya_stroka_oshibki(c, monkeypatch):

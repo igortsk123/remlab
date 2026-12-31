@@ -193,6 +193,11 @@ def zadacha_priemki(c, z):
     return bool(r and PRIEMKA_TEKST_RE.match(str(r['tekst'] or '')))
 
 
+def imya_priemki(z):
+    """Z180-ochered-s36: любая задача с именем «<Z>-priemka[N]» (обхода или человека, и «…-priemka-priemka») — приёмка; своей приёмки ей не нужно: вердикт принимает ведущий."""
+    return bool(PRIEMKA_RE.search(str(z or '')))
+
+
 def avtor_priemki(c, z):
     """Для задачи приёмки «<Z>-priemka[N]» — окно, СДАВШЕЕ <Z> (ему свою приёмку брать нельзя): последняя «sdana» основной задачи, случившаяся до создания приёмки (журнал не стирается:
     после vernut/osvobodit поле ispolnitel пусто, а автор остаётся); нет такого события — последняя «sdana» вообще, потом ispolnitel. Для остальных задач и если автора не видно — None."""
@@ -894,7 +899,7 @@ def priemka_ochered(c, napr=None, tolko_zanyatye=False):
     zakryty = {(p['z'], p['versiya']) for p in c.execute("SELECT z, versiya FROM priemka_proverka WHERE status='zakryta'")} if est else set()      # вердикт дан — версия ждёт решения ведущего (prinyat/vernut), не хвост проверки
     out = []
     for r in c.execute("SELECT * FROM zadachi WHERE sost='na_priemke' ORDER BY id").fetchall():
-        if eto_priemka(c, r['z']) or (napr is not None and str(r['napr']) != str(napr)):
+        if imya_priemki(r['z']) or (napr is not None and str(r['napr']) != str(napr)):      # s36: и человеческая приёмка проверки s5 не порождает
             continue
         ver, t = _versiya_sdachi(c, r['z'])
         if ver is None or (r['z'], ver) in zakryty or _est_priemka_s3_novee(c, r['z'], ver, tolko_zanyatye):

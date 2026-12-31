@@ -52,8 +52,8 @@ def nuzhnye(c, Q, teper, minut=PRIEMKA_MIN, maks_chasov=PRIEMKA_MAX_H):
     out = []
     for r in c.execute("SELECT * FROM zadachi WHERE sost='na_priemke' ORDER BY id").fetchall():
         z = r['z']
-        if Q.eto_priemka(c, z):
-            continue      # приёмка приёмки не бывает
+        if Q.imya_priemki(z):
+            continue      # приёмка приёмки не бывает (s36: по имени — и созданная человеком, не только обходом)
         ev = c.execute("SELECT t, kto, tekst FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
         if not ev:
             continue

@@ -109,9 +109,7 @@ def test_prinyatye_gotovye_i_priemki_s3_ne_predmet(c):
     Q.dobavit(c, 'Z902-priemka', 3, kto=PZ.KTO, teper=T0 - 3600)                  # задача-приёмка s3 (создана обходом) сама не проверяется
     Q.vzyat_z(c, 'a2', 'Z902-priemka', teper=T0 - 1800)
     Q.sdat(c, 'Z902-priemka', 'a2', 'вердикт', teper=T0)
-    sdana(c, 'Z903-priemka', kto='a2')                                             # а человеческая задача с похожим именем (не от обхода) — предмет приёмки
-    assert [x['z'] for x in Q.priemka_ochered(c)] == ['Z903-priemka']
-    Q.prinyat(c, 'Z903-priemka', 'r13', teper=T0 + 10)
+    sdana(c, 'Z903-priemka', kto='a2')                                             # Z180-ochered-s36: и человеческая «-priemka» — не предмет (вердикт принимает ведущий)
     assert Q.priemka_ochered(c) == [] and Q.vzyat_priemku(c, 'b1', teper=T0 + 600) is None
 
 
