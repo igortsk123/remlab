@@ -8,7 +8,7 @@ export type Vals = Record<string, string | number>;
 
 /** Короткие тексты по ключам (шапка, ключ, этапы, кнопки, предупреждения, «Проверить всё», отчёт, пустые и ошибочные состояния). */
 export const TEKSTY = {
-  "title": { ru: "Проверка API", en: "API check" },
+  "title": { ru: "Проверка подключения", en: "Connection check" },
   "lead": { ru: "Проверьте, что ваш сайт сможет отправлять нам планировки: вставьте ключ, нажмите запрос и смотрите, как приходит ответ.", en: "Check that your site can send us floor plans: paste a key, run a request and watch how the answer arrives." },
   "env.test": { ru: "Тест-сайт · тестовые планировки, настоящие деньги не тратятся", en: "Test site · test plans, no real money is spent" },
   "env.live": { ru: "Рабочий API · компания «{name}» · планировки списываются по-настоящему", en: "Live API · company “{name}” · plans are really deducted" },

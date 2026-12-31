@@ -50,8 +50,9 @@ describe("тексты консоли «Проверка API»", () => {
     expect(podstavit("без подстановок")).toBe("без подстановок");
     expect(tekst("stage.waiting", "ru", { "mm:ss": "01:05" })).toBe("Ждём 01:05");   // ключ с двоеточием (a8, nit q14)
     expect(tekst("stage.waiting", "en", { "mm:ss": "00:09" })).toBe("Waiting 00:09");
-    expect(tekst("title", "en")).toBe("API check");
-    expect(tekst("title", "ru")).toBe("Проверка API");
+    expect(tekst("title", "en")).toBe("Connection check");
+    expect(tekst("title", "ru")).toBe("Проверка подключения");
+    for (const l of ["ru", "en"] as const) expect(tekst("title", l), l).toBe(tekst("screen.title", l));   // Z177-q120: заголовок словаря = пункт меню и заголовок экрана
     expect(tekst("all.step.skipped.dep", "ru", { n: 3 })).toBe("Пропущено: сначала нужно исправить шаг 3");
   });
 });
