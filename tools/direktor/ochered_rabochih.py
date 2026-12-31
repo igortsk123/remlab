@@ -179,7 +179,8 @@ def eto_priemka(c, z):
     return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND kto=? LIMIT 1", (str(z), KTO_PRIEMKI)).fetchone() is not None
 
 
-PRIEMKA_TEKST_RE = re.compile(r'^\s*\[приёмка\]', re.I)
+PRIEMKA_TEKST_RE = re.compile(r'^\s*(?:\[приёмка\]|приёмка\s+Z\d)', re.I)      # s38: и «приёмка Z1803 для a16 (не автор): …» — так заводят вручную
+NAZVANA_Z_RE = re.compile(r'приёмк[аиу]\s+(Z\d+(?:-\w+)*)', re.I)      # s38: Z, названная в тексте приёмки
 
 
 def zadacha_priemki(c, z):
@@ -212,6 +213,16 @@ def avtor_priemki(c, z):
         return kto_norm(ev['kto'])
     r = c.execute('SELECT ispolnitel FROM zadachi WHERE z=?', (osn,)).fetchone()
     return kto_norm(r['ispolnitel']) if r and r['ispolnitel'] else None
+
+
+def avtory_priemki(c, z):
+    """Z180-ochered-s38: окна, которым приёмку брать нельзя, — сдавший <Z> по имени (avtor_priemki) И сдавший Z, названную в тексте («приёмка Z1803 для a16»:
+    Z1807-priemka завёл r12 вручную, Z1807 сдал c7, Z1803 — r12; выдавалась r12). Не приёмка — пустое множество."""
+    a = avtor_priemki(c, z)
+    r = c.execute('SELECT tekst FROM zadachi WHERE z=?', (str(z),)).fetchone() if zadacha_priemki(c, z) else None
+    m = NAZVANA_Z_RE.search(str(r['tekst'] or '')) if r else None
+    ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (m.group(1),)).fetchone() if m else None
+    return ({a} if a else set()) | ({kto_norm(ev['kto'])} if ev and ev['kto'] else set())
 
 
 METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
@@ -285,7 +296,7 @@ PETLYA_N = 3               # (2) столько и больше освобожд
 PETLYA_OKNO_S = 300        #     …за 5 мин → отказ «петля» и пауза
 PETLYA_PAUZA_MIN = 10
 PETLYA_ZHURNAL_MIN = 30    # событие «petlya» (его читает обход — строка ведущему) — не чаще раза в 30 мин на окно
-ADRES_RE = re.compile(r'^\s*(?:\[приёмка\]\s*)?(?:бриф\s+)?для\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])', re.I)      # (3) «для a14 …», «бриф для a14 …» в НАЧАЛЕ текста; --kto у dobavit — автор, не адрес
+ADRES_RE = re.compile(r'^\s*(?:\[приёмка\]\s*)?(?:приёмка\s+Z\d+(?:-\w+)*\s+)?(?:бриф\s+)?для\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])', re.I)      # (3) «для a14 …», «бриф для a14 …» в НАЧАЛЕ текста; --kto у dobavit — автор, не адрес
 
 
 def adresat_zadachi(tekst):
@@ -447,7 +458,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             def mozhno(x):
                 if vozvrat_chuzhomu(c, x, kto, t):      # s32: возвращённая — сперва автору
                     return False
-                if avtor_priemki(c, x['z']) == kto:      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
+                if kto in avtory_priemki(c, x['z']):      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3; s38 — и названную в тексте)
                     return False
                 if x['z'] in sama:
                     return False
@@ -493,7 +504,7 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
         r = _zadacha(c, z)
         if r['sost'] not in ('gotova', 'vozvrashchena'):
             return None
-        if avtor_priemki(c, r['z']) == kto:
+        if kto in avtory_priemki(c, r['z']):
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
         if vozvrat_chuzhomu(c, r, kto, t):
             return None      # Z180-ochered-s32: возвращённая — сперва автору (остаётся возвращённой)

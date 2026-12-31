@@ -214,7 +214,8 @@ def tekst_priemki(s, x, teper):
 
 def Q_avtor(c, z):
     import ochered_rabochih as Q
-    return Q.avtor_priemki(c, z)
+    s = Q.avtory_priemki(c, z)      # Z180-ochered-s38: авторы по имени и названной в тексте Z; один — строкой, как прежде (vybrat понимает оба)
+    return next(iter(s)) if len(s) == 1 else (s or None)
 
 
 def resursy_mashin(zapusk_vyvod):

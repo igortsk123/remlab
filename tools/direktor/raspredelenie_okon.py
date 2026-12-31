@@ -319,7 +319,7 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None):
         """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3).
         chuzhoe — ведущий разрешил исполнителя из другого направления (s7): без этого окно с другим родным направлением задачу не получает."""
-        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) != ne) and (not tolko_okno or kto_norm(o['kto']) == tolko_okno)]      # s25: «для aN» — только окну aN
+        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (not tolko_okno or kto_norm(o['kto']) == tolko_okno)]      # s25: «для aN» — только окну aN
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
