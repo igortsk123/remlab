@@ -183,6 +183,8 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
         r['vmesto'] = None
         if r['tolko_okno'] and Q.zadacha_priemki(c, r['z']) and (Q.adresat_zanyat(c, r['tolko_okno']) or (zhivye is not None and r['tolko_okno'] not in zhivye)):
             r['vmesto'], r['tolko_okno'] = r['tolko_okno'], None      # Z180-ochered-s31: приёмка «для aN», aN занят/не жив/не свободен — любому не автору, в ХОД «вместо aN»
+        if r['sost'] == 'vozvrashchena' and not r['tolko_okno']:      # Z180-ochered-s32: возвращённую сперва автору (расчёт отдаёт её только ему, пока не истёк срок)
+            r['tolko_okno'] = Q.vozvrat_chuzhomu(c, r, '-', teper)
     rows = [r for r in rows if r['sost'] == 'vzyata' or not Q.zhdet_srok(c, r, teper)]      # Z180-ochered-s29: готовая с внешним сроком в будущем — не в расчёт (ни выдача, ни «нужно окно»)
     pvkl = PZ.vkl_priemki() if pvkl is None else pvkl
     if not pvkl or not Q._tablica_est(c):

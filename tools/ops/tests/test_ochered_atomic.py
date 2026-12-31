@@ -416,7 +416,7 @@ def test_vozvrashchennaya_beryotsya_po_prioritetu_prichina_vidna():
     Q.sdat(c, 'Z10', 'a9', 'сделал')
     Q.vernut(c, 'Z10', 'c2', 'нет теста на границу')
     Q.dobavit(c, 'Z11', 3, kto='c2', prioritet=5)      # позже по id, тот же приоритет
-    r = Q.vzyat(c, 'a1', napr=3)
+    r = Q.vzyat(c, 'a1', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)      # s32: чужое окно — после срока автора
     assert r['z'] == 'Z10' and r['sost'] == 'vzyata' and r['vozvrat'] == 'нет теста на границу' and r['ispolnitel'] == 'a1'
     assert _zad(c, 'Z11')['sost'] == 'gotova'
 
@@ -430,7 +430,7 @@ def test_vozvrashchennaya_ne_obgonyaet_zadachu_s_bolshim_prioritetom():
     Q.dobavit(c, 'Z12', 3, kto='c2', prioritet=1)
     assert Q.vzyat(c, 'a1', napr=3)['z'] == 'Z12'      # приоритет 1 первым, возвращённая идёт следом
     Q.sdat(c, 'Z12', 'a1', 'ок')
-    r = Q.vzyat(c, 'a1', napr=3)
+    r = Q.vzyat(c, 'a1', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     assert r['z'] == 'Z10' and r['vozvrat'] == 'переделать'
 
 
@@ -499,7 +499,7 @@ def test_vozvrat_vidna_do_sdachi_a_sdat_obnulyaet():
     Q.vzyat(c, 'a1', napr=3)
     Q.sdat(c, 'Z1', 'a1', 'v1')
     Q.vernut(c, 'Z1', 'c2', 'переделай')
-    r = Q.vzyat(c, 'a2', napr=3)
+    r = Q.vzyat(c, 'a2', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     assert r['vozvrat'] == 'переделай' and r['rezultat'] == 'v1'      # рабочий видит причину, пока работает
     assert _zad(c, 'Z1')['vozvrat'] == 'переделай'
     Q.sdat(c, 'Z1', 'a2', 'v2')
@@ -514,11 +514,11 @@ def test_prinyat_obnulyaet_vozvrat_i_vernut_pishet_novyj():
     Q.vzyat(c, 'a1', napr=3)
     Q.sdat(c, 'Z1', 'a1', 'v1')
     Q.vernut(c, 'Z1', 'c2', 'первая причина')
-    Q.vzyat(c, 'a2', napr=3)
+    Q.vzyat(c, 'a2', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     Q.sdat(c, 'Z1', 'a2', 'v2')
     Q.vernut(c, 'Z1', 'c2', 'вторая причина')      # повторный возврат — новая причина, не старая
     assert _zad(c, 'Z1')['vozvrat'] == 'вторая причина'
-    assert Q.vzyat(c, 'a3', napr=3)['vozvrat'] == 'вторая причина'
+    assert Q.vzyat(c, 'a3', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)['vozvrat'] == 'вторая причина'
     Q.sdat(c, 'Z1', 'a3', 'v3')
     Q.prinyat(c, 'Z1', 'c2')
     z = _zad(c, 'Z1')
@@ -531,7 +531,7 @@ def test_prinyat_bez_vozvrata_vozvrat_pust_i_prezhnyaya_sdacha_tozhe_obnulyaet()
     Q.vzyat(c, 'a1', napr=3)
     Q.sdat(c, 'Z1', 'a1', 'v1')
     Q.vernut(c, 'Z1', 'c2', 'причина')
-    Q.vzyat(c, 'a2', napr=3)
+    Q.vzyat(c, 'a2', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     Q.osvobodit(c, 'Z1', 'c2', 'окно упало')
     assert _zad(c, 'Z1')['vozvrat'] == 'причина'      # освобождение причину возврата не трогает: задача вернётся в работу с ней
     Q.sdat(c, 'Z1', 'a2', 'доделал')      # сдача прежнего исполнителя (пересадка) тоже обнуляет
@@ -547,7 +547,7 @@ def test_isklyuchenie_v_log_pri_sdache_ne_obnulyaet_vozvrat(monkeypatch):
     Q.vzyat(c, 'a1', napr=3)
     Q.sdat(c, 'Z1', 'a1', 'v1')
     Q.vernut(c, 'Z1', 'c2', 'причина')
-    Q.vzyat(c, 'a2', napr=3)
+    Q.vzyat(c, 'a2', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     do = _snimok(c, 'Z1')
     orig = Q._log
     monkeypatch.setattr(Q, '_log', _boom)

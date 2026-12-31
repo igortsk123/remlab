@@ -413,7 +413,11 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             kand = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id", (int(napr),)).fetchall()
             sama = {x['z'] for x in c.execute("SELECT DISTINCT z FROM sobytiya WHERE dejstvie='osvobozhdena' AND kto=? AND t>=?", (kto, t - SVOYA_OSVOB_MIN * 60))}      # (1)
 
+            kand = sorted(kand, key=lambda x: 0 if x['sost'] == 'vozvrashchena' and _byvshij(c, x['z']) == kto else 1)      # Z180-ochered-s32: возвращённую сперва её автору, раньше прочих (порядок прочих прежний)
+
             def mozhno(x):
+                if vozvrat_chuzhomu(c, x, kto, t):      # s32: возвращённая — сперва автору
+                    return False
                 if avtor_priemki(c, x['z']) == kto:      # свою сданную задачу на приёмку не берёт (Z180-ochered-s3)
                     return False
                 if x['z'] in sama:
@@ -462,6 +466,8 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
             return None
         if avtor_priemki(c, r['z']) == kto:
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
+        if vozvrat_chuzhomu(c, r, kto, t):
+            return None      # Z180-ochered-s32: возвращённая — сперва автору (остаётся возвращённой)
         vm = kto_norm(vmesto) if vmesto else adres_vmesto(c, r, kto)      # s31: пул сам решил «вместо aN» (адресат не жив/занят) либо адресат занят в очереди
         if not vm and chuzhoj_adres(c, r, kto):
             return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
@@ -510,12 +516,34 @@ def zhdet(c, z, kto, prichina, teper=None):
         _log(c, t, z, r['napr'], kto, 'zhdet', prichina)
 
 
+VOZVRAT_AVTORU_MIN = 30      # Z180-ochered-s32: возвращённую задачу столько минут держим для её автора, потом — любому из направления
+
+
 def _byvshij(c, z):
-    """Кого освободили последним (если задачу после этого никто не взял): из журнала «была у a5; …»."""
+    """Кого освободили последним (если задачу после этого никто не взял): из журнала «была у a5; …».
+    Z180-ochered-s32: после возврата приёмщиком (vernut; ispolnitel пуст) — тот, кто её СДАЛ последним (событие sdana): автор возврата."""
     r = c.execute("SELECT dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (z,)).fetchone()
     if r and r['dejstvie'] == 'osvobozhdena' and (r['tekst'] or '').startswith('была у '):
         return kto_norm((r['tekst'] or '')[7:].split(';')[0])
+    if r and r['dejstvie'] == 'vozvrashchena':
+        s = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+        return kto_norm(s['kto']) if s and s['kto'] else None
     return None
+
+
+def vozvrat_chuzhomu(c, r, kto, teper=None):
+    """Z180-ochered-s32: r — возвращённая задача (sost='vozvrashchena'), с возврата прошло < VOZVRAT_AVTORU_MIN мин, её автор ≠ kto → 'aN' (чужому окну пока не отдаём: сперва автору); иначе None.
+    Один источник правила для vzyat, vzyat_z, пула (otkrytye) и круга выдачи."""
+    if r['sost'] != 'vozvrashchena':
+        return None
+    ev = c.execute("SELECT t, dejstvie FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+    if not ev or ev['dejstvie'] != 'vozvrashchena':
+        return None
+    now = int(teper if teper is not None else time.time())
+    if now - int(ev['t'] or 0) >= VOZVRAT_AVTORU_MIN * 60:
+        return None
+    a = _byvshij(c, r['z'])
+    return a if a and a != kto_norm(kto) else None
 
 
 def sdat(c, z, kto, rezultat, teper=None):
@@ -524,7 +552,7 @@ def sdat(c, z, kto, rezultat, teper=None):
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         r0 = _zadacha(c, z)
-        vosstanov = r0['sost'] == 'gotova' and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto)      # освободили, но он всё же доделал: без промежуточной «взята» (индекс окна не помешает)
+        vosstanov = r0['sost'] in ('gotova', 'vozvrashchena') and kto_norm(kto) and _byvshij(c, z) == kto_norm(kto)      # s32: и возвращённую (vernut) прежний исполнитель сдаёт сам      # освободили, но он всё же доделал: без промежуточной «взята» (индекс окна не помешает)
         r = r0 if vosstanov else _svoya(c, z, kto, 'vzyata')
         c.execute("UPDATE zadachi SET sost='na_priemke', ispolnitel=COALESCE(?, ispolnitel), rezultat=?, shag_t=?, shag='сдана', zhdet_prichina=NULL, vozvrat=NULL WHERE id=?", (kto_norm(kto) if vosstanov else None, rezultat, t, r['id']))
         _log(c, t, z, r['napr'], kto, 'sdana', rezultat)

@@ -2138,7 +2138,7 @@ def test_n36b_vozvrashchennaya_zadacha_vydaetsya_s_prichinoj(tmp_path):
     Q.vzyat(c, 'a9', napr=3)
     Q.sdat(c, 'Z500', 'a9', 'сделал')
     Q.vernut(c, 'Z500', 'c2', 'нет теста на границу')
-    rows, calls, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a1', mins=12)], HOD_TIHIJ, c=c, vkl={'3'})
+    rows, calls, _, _ = _vyd(tmp_path, [stroka('algor', 'work:remlab-a9', mins=12)], HOD_TIHIJ, c=c, vkl={'3'})
     assert rows[0]['itog'] == 'выдана' and 'возвращена: нет теста на границу' in calls[0][1]
 
 

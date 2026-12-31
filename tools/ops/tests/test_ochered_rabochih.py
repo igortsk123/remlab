@@ -7,6 +7,8 @@ import sys
 import threading
 
 import pytest
+import time
+
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
 import ochered_rabochih as Q  # noqa: E402
@@ -104,7 +106,7 @@ def test_vernut_zadacha_snova_gotova_dlya_lyubogo_s_prichinoj():
     Q.vernut(c, 'Z300', 'c1', 'нет теста на границу')
     r = Q.spisok(c)[0]
     assert r['sost'] == 'vozvrashchena' and r['ispolnitel'] is None and r['vozvrat'] == 'нет теста на границу'
-    r2 = Q.vzyat(c, 'a9', napr=3)
+    r2 = Q.vzyat(c, 'a9', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     assert r2['z'] == 'Z300' and r2['ispolnitel'] == 'a9' and r2['zhdet_prichina'] is None and r2['vozvrat'] == 'нет теста на границу'      # причина возврата дошла до взявшего
 
 
@@ -241,12 +243,12 @@ def test_vzyat_vozvrashchennuyu_otdaet_prichinu_vozvrata_v_otvete_i_cli(capsys):
     Q.vzyat(c, 'a8', napr=3)
     Q.sdat(c, 'Z300', 'a8', 'сделал')
     Q.vernut(c, 'Z300', 'c1', 'нет теста на границу')
-    assert Q.vzyat(c, 'a9', napr=3)['vozvrat'] == 'нет теста на границу'
+    assert Q.vzyat(c, 'a9', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)['vozvrat'] == 'нет теста на границу'
     c2 = Q.otkryt()
     Q.sdat(c2, 'Z300', 'a9', 'второй заход')
     Q.vernut(c2, 'Z300', 'c1', 'опять без теста')
     capsys.readouterr()
-    assert Q.main(['vzyat', '--kto', 'a7', '--napr', '3']) == 0 and 'возвращена: опять без теста' in capsys.readouterr().out
+    assert Q.main(['vzyat', '--kto', 'a9', '--napr', '3']) == 0 and 'возвращена: опять без теста' in capsys.readouterr().out
 
 
 def test_shag_sdat_zhdet_bez_kto_otkaz_chuzhaya_zadacha_otkaz_i_ispolnitel_ne_prinimaet_svoyu():
@@ -367,7 +369,7 @@ def test_sdacha_byvshego_ispolnitelya_posle_osvobodit_ne_propadaet():
     r = Q.spisok(c)[0]
     assert r['sost'] == 'na_priemke' and r['ispolnitel'] == 'a5' and r['rezultat'] == 'ветка r5/z300 SHA abc'
     Q.vernut(c, 'Z300', 'c1', 'доделай')
-    Q.vzyat(c, 'a6', napr=3)
+    Q.vzyat(c, 'a6', napr=3, teper=int(time.time()) + (Q.VOZVRAT_AVTORU_MIN + 1) * 60)
     Q.osvobodit(c, 'Z300', 'c2')
     Q.vzyat(c, 'a7', napr=3)      # теперь взял другой — старый a6 сдать не может
     with pytest.raises(Q.OcheredError):

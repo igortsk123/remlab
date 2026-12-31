@@ -1436,7 +1436,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
         vkl_n = bool(razresheno) and not suho and ('all' in razresheno or napr in razresheno)
         gotovye = [r for r in Q.spisok(c, napr=napr) if r['sost'] in ('gotova', 'vozvrashchena')]
         bany = zapret_pary(sost, s['mashina'], s['okno'], teper)
-        chuzhie = {r['z']: a for r in gotovye for a in [Q.chuzhoj_adres(c, r, kto)] if a}      # Z180-ochered-s25: «для aN» — чужому окну не выдаём
+        chuzhie = {r['z']: a for r in gotovye for a in [Q.chuzhoj_adres(c, r, kto) or Q.vozvrat_chuzhomu(c, r, kto, int(teper))] if a}      # Z180-ochered-s25: «для aN» — чужому окну не выдаём
         srochnye = {r['z']: sr for r in gotovye for sr in [Q.zhdet_srok(c, r, int(teper))] if sr}      # Z180-ochered-s29: внешний срок в будущем — до срока не выдаём
         dostupnye = [r for r in gotovye if r['z'] not in bany and r['z'] not in chuzhie and r['z'] not in srochnye]
         zhdut_ad = ', '.join([f'для {a}, ждёт адресата: {z}' for z, a in list(chuzhie.items())[:4]] + [f'ждёт срок {sr}: {z}' for z, sr in list(srochnye.items())[:4]])

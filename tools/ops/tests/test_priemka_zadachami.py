@@ -554,9 +554,9 @@ def test_D2_avtor_posle_osvobozhdeniya_i_novoj_sdachi_drugim_oknom(c):
     sdana(c, 'Z900', kto='a5', napr=3)
     PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'}, okna=OKNA50)
     Q.vernut(c, 'Z900', 'r13', 'правь', teper=T0 + 21 * MIN)
-    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 22 * MIN)
-    Q.sdat(c, 'Z900', 'a6', 'SHA 2', teper=T0 + 40 * MIN)
-    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'all'}, okna=OKNA50)
+    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 22 * MIN + Q.VOZVRAT_AVTORU_MIN * 60)      # s32: чужому окну — после срока автора
+    Q.sdat(c, 'Z900', 'a6', 'SHA 2', teper=T0 + 40 * MIN + Q.VOZVRAT_AVTORU_MIN * 60)
+    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN + Q.VOZVRAT_AVTORU_MIN * 60, vkl={'all'}, okna=OKNA50)
     assert Q.avtor_priemki(c, 'Z900-priemka') == 'a5'      # старая приёмка — сдача a5
     assert Q.avtor_priemki(c, 'Z900-priemka2') == 'a6'     # новая — сдача a6
     assert Q.vzyat_z(c, 'a6', 'Z900-priemka2', teper=T0 + 61 * MIN) is None

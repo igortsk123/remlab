@@ -74,10 +74,11 @@ def test_avtor_svoyu_ne_beryot(c):
 def test_soispolnitel_tozhe_ne_beryot(c):
     sdana(c, 'Z900', kto='a5')
     Q.vernut(c, 'Z900', 'r13', 'доработать', teper=T0 + 60)
-    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 120)
-    Q.sdat(c, 'Z900', 'a6', 'доработано', teper=T0 + 180)
-    assert Q.vzyat_priemku(c, 'a5', teper=T0 + 600) is None and Q.vzyat_priemku(c, 'a6', teper=T0 + 600) is None
-    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600)['z'] == 'Z900'
+    sdvig = Q.VOZVRAT_AVTORU_MIN * 60      # s32: чужому окну возвращённую — после срока автора
+    Q.vzyat_z(c, 'a6', 'Z900', teper=T0 + 120 + sdvig)
+    Q.sdat(c, 'Z900', 'a6', 'доработано', teper=T0 + 180 + sdvig)
+    assert Q.vzyat_priemku(c, 'a5', teper=T0 + 600 + sdvig) is None and Q.vzyat_priemku(c, 'a6', teper=T0 + 600 + sdvig) is None
+    assert Q.vzyat_priemku(c, 'b1', teper=T0 + 600 + sdvig)['z'] == 'Z900'
 
 
 def test_odin_proveryayushchij_na_sdachu(c):
