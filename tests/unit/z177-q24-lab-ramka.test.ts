@@ -25,6 +25,7 @@ import { LkShell } from "@/components/lk/Shell";
 import { LAB_RAMKA_CSS, LAB_RAMKA_STRIP, LabRamka } from "@/components/lab/LabRamka";
 import { LAB_KOREN_V_RAMKE, LabKoren, LabRamkaFlag } from "@/components/lab/LabKoren";
 import { SiteChrome } from "@/components/SiteChrome";
+import MeshReviewPage from "@/app/lab/mesh-review/page";
 import { auditToCheckHref } from "@/lib/mesh-audit/check-href";
 
 (globalThis as { React?: unknown }).React = React; // JSX компонентов в vitest — классический (React.createElement)
@@ -99,9 +100,9 @@ describe("рамка страниц /lab (LabRamka)", () => {
     nav.path = "/admin/partners";
     expect(renderToStaticMarkup(createElement(SiteChrome, null, createElement("header", null, "ш")))).toBe("");
   });
-  it("у каждой из трёх страниц своя раскладка с рамкой; /lab, mesh-review, z44 — без неё", () => {
-    for (const s of STRANICY) expect(read(`app/lab/${s}/layout.tsx`), s).toContain("<LabRamka>{children}</LabRamka>");
-    for (const s of ["app/lab/layout.tsx", "app/lab/mesh-review/layout.tsx", "app/lab/z44-nekorrektnye/layout.tsx"]) expect(existsSync(s), s).toBe(false);
+  it("у каждой из трёх страниц и у mesh-review (Z3184) своя раскладка с рамкой; /lab и z44 — без неё", () => {
+    for (const s of [...STRANICY, "mesh-review"]) expect(read(`app/lab/${s}/layout.tsx`), s).toContain("<LabRamka>{children}</LabRamka>");
+    for (const s of ["app/lab/layout.tsx", "app/lab/z44-nekorrektnye/layout.tsx"]) expect(existsSync(s), s).toBe(false);
   });
   it("пропсы каркаса — одно место на Админ и /lab", () => {
     expect(read("app/admin/(kabinet)/layout.tsx")).toContain("{...adminRamka()}");
@@ -179,7 +180,7 @@ describe("меню и полоса телефона", () => {
 // Z3034 (план Астры №121, О9): маршруты проверок /lab зафиксированы — какие адреса действуют и что рамка «Админ» одна на страницу (не двойная).
 const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : [join(dir, e.name)]));
 const layoutsUnder = (dir: string): string[] => filesUnder(dir).filter((f) => f.endsWith("/layout.tsx"));
-const WITH_RAMKA = ["cutout-check", "mesh-audit", "mesh-check"]; // страницы с рамкой (mesh-audit — только переход на mesh-check)
+const WITH_RAMKA = ["cutout-check", "mesh-audit", "mesh-check", "mesh-review"]; // страницы с рамкой (mesh-audit — только переход на mesh-check; mesh-review — Z3184)
 
 describe("маршруты /lab: действующие адреса и единственная рамка (Z3034)", () => {
   it("действуют ровно пять адресов под /lab (плюс сама /lab) — новый без решения не появится", () => {
@@ -188,7 +189,7 @@ describe("маршруты /lab: действующие адреса и един
     expect(existsSync("app/lab/page.tsx")).toBe(true);
     for (const d of dirs) expect(existsSync(`app/lab/${d}/page.tsx`), d).toBe(true);
   });
-  it("раскладка с рамкой — только у трёх страниц; вложенных раскладок и раскладки самой /lab нет", () => {
+  it("раскладка с рамкой — только у четырёх страниц; вложенных раскладок и раскладки самой /lab нет", () => {
     expect(layoutsUnder("app/lab").sort()).toEqual(WITH_RAMKA.map((s) => `app/lab/${s}/layout.tsx`));
   });
   it("в каждой раскладке рамка одна: один импорт, один тег <LabRamka>, дети внутри", () => {
@@ -216,5 +217,46 @@ describe("маршруты /lab: действующие адреса и един
     const hrefs = adminSectionsFor({ labOpen: true }).find((s) => s.title === "Каталог")!.items.map((i) => i.href).filter((h) => h.startsWith("/lab/")).sort();
     expect(hrefs).toEqual(["/lab/cutout-check", "/lab/mesh-check"]);
     for (const h of hrefs) expect(WITH_RAMKA).toContain(h.slice("/lab/".length));
+  });
+});
+
+// Z3184 (план Астры №123, О9): рамка проверки ориентаций /lab/mesh-review — страница остаётся рабочей, а рамка «Админ» на ней одна.
+describe("рамка проверки ориентаций /lab/mesh-review (Z3184)", () => {
+  const page = () => createElement(MeshReviewPage);
+  const mains = (html: string) => html.match(/<main[ >]/g)?.length ?? 0;
+  const sideMenus = (html: string) => html.match(/aria-label="Разделы кабинета"/g)?.length ?? 0;
+
+  it("страница рисует корень через LabKoren, своего <main> под рамкой нет; сама страница рамку не ставит", () => {
+    const src = read("app/lab/mesh-review/page.tsx");
+    expect(src).toContain('<LabKoren className="mx-auto max-w-5xl px-4">');
+    expect(src).not.toContain("<main");
+    expect(src).not.toMatch(/LabRamka|LkShell/);
+  });
+  it("без админа (код проверяющего, прод) — прежний вид: один <main> с прежними классами, без меню, страница на месте", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    const html = renderToStaticMarkup(await LabRamka({ children: page() }));
+    expect(html).toContain('<main class="mx-auto max-w-5xl px-4">');
+    expect(mains(html)).toBe(1);
+    expect(sideMenus(html)).toBe(0);
+    expect(html).toContain("Загрузка…");
+  });
+  it("вошедший админ на тест-сайте — внутри каркаса «Админ»: меню одно, <main> один (каркаса), страница на месте, корень помечен для стиля", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    admin.on = true;
+    nav.path = "/lab/mesh-review";
+    const html = renderToStaticMarkup(await LabRamka({ children: page() }));
+    expect(sideMenus(html)).toBe(1);
+    expect(mains(html)).toBe(1);
+    expect(html).toContain("data-lab-koren");
+    expect(html).not.toContain("mx-auto max-w-5xl px-4");
+    expect(html).toContain("Загрузка…");
+  });
+  it("двойная рамка видна: вложенная рамка даёт два меню и два <main> — проверка выше на такое красная", async () => {
+    vi.stubEnv("LAB_OPEN_FOR_ADMIN", "1");
+    admin.on = true;
+    nav.path = "/lab/mesh-review";
+    const dvojnaya = renderToStaticMarkup(await LabRamka({ children: await LabRamka({ children: page() }) }));
+    expect(sideMenus(dvojnaya)).toBe(2);
+    expect(mains(dvojnaya)).toBe(2);
   });
 });
