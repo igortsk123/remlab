@@ -5,7 +5,7 @@
 пусты. Этот скрипт запускают ТАМ, где каталог есть (pakardev): по предметам тура — файл `{msid: "img/<16hex>.jpg"}`; путь к нему воркеру — env `TRIAL_MSID_TILES`
 (`trial_bundle.msid_tiles_file`). В снимок попадает плитка, только если её файл уже лежит в папке витрины (`flat215_demo.OUT/img`).
 
-  python3 msid_tiles_snapshot.py --tour-json m4-data.json --out msid-tiles.json [--img-dir <папка>] [--dry]
+  python3 msid_tiles_snapshot.py --tour-json m4-data.json --out msid-tiles.json [--img-dir <родитель img/>] [--dry]
 
 Только чтение каталога и папки витрины; пишет один файл `--out` (права 644, секретов нет). `--dry` — только счёт."""
 from __future__ import annotations
@@ -58,7 +58,7 @@ def main(argv: list | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--tour-json', required=True, help='JSON с ключом variants (данные тура)')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--img-dir', default=None)
+    ap.add_argument('--img-dir', default=None, help='папка, в которой лежит img/ (родитель плиток; по умолчанию flat215_demo.OUT), а не сама img/')
     ap.add_argument('--dry', action='store_true')
     a = ap.parse_args(argv)
     import catalog_media as CM
