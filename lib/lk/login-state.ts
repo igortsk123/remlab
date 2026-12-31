@@ -13,6 +13,8 @@ export const TOO_MANY_FALLBACK_SEC = 60;
 export type LoginStep = "phone" | "code" | "bot" | "perm";
 /** Способ входа: код из Телеграма или постоянный код. */
 export type LoginWay = "tg" | "perm";
+/** Какой запрос в пути: запрос кода или проверка кода. */
+export type LoginRequest = "request" | "check";
 export type LoginErrorKey = "emptyPhone" | "badPhone" | "emptyCode" | "badCode" | "wrong" | "wrongTg" | "server";
 
 /** Тексты ошибок поля — те же слова, что в форме (правка слов — здесь, не в экране). Экран не выдаёт, подключён ли телефон. */
@@ -49,8 +51,12 @@ export type LoginEvent =
   | { type: "need-bot" }
   | { type: "bot-off" }
   | { type: "resend"; now: number }
-  /** Ответ сервера не 200. `retryAfterSec` и `locked` — поля ответа; `way` — каким способом вводили код (для текста 401). */
-  | { type: "failed"; status: number; now: number; retryAfterSec?: number; locked?: boolean; way?: LoginWay | null }
+  /**
+   * Ответ сервера не 200. `retryAfterSec` и `locked` — поля ответа; `way` — каким способом вводили код (для текста 401).
+   * `during` — какой запрос был в пути: `request` — запрос кода (кнопка на шаге телефона и «повторить» на шаге кода: в форме это одна функция `requestCode`),
+   * `check` — проверка введённого кода (шаг кода и шаг постоянного кода). Без `during` 400 читается как общий сбой.
+   */
+  | { type: "failed"; status: number; now: number; retryAfterSec?: number; locked?: boolean; way?: LoginWay | null; during?: LoginRequest }
   | { type: "network-error" }
   /** Прошла секунда (повтор) или проверка часов (блокировка). */
   | { type: "tick"; now: number }
@@ -90,7 +96,8 @@ export function reduceLogin(s: LoginState, e: LoginEvent): LoginState {
         const sec = Math.max(1, Number(e.retryAfterSec) || (e.locked ? LOCK_FALLBACK_SEC : TOO_MANY_FALLBACK_SEC));
         return { ...s, waiting: false, error: null, blockedUntil: e.now + sec * 1000 };
       }
-      if (e.status === 400) return { ...s, waiting: false, error: "badPhone" };
+      // 400 «плохой телефон» бывает только у запроса кода (как в форме: `status === 400` → badPhone в `requestCode`); у проверки кода 400 — общий сбой.
+      if (e.status === 400) return { ...s, waiting: false, error: e.during === "request" ? "badPhone" : "server" };
       if (e.status === 401) return { ...s, waiting: false, error: e.way === "tg" ? "wrongTg" : "wrong" };
       return { ...s, waiting: false, error: "server" };
     }

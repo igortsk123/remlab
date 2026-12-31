@@ -75,7 +75,9 @@ describe("вход: шесть видов экрана", () => {
     expect(tg.waiting).toBe(false);
     expect(loginView(reduceLogin(sent, { type: "failed", status: 500, now: T0 }), T0)).toMatchObject({ error: "server" });
     expect(loginView(reduceLogin(sent, { type: "network-error" }), T0)).toMatchObject({ error: "server" });
-    expect(loginView(reduceLogin(sent, { type: "failed", status: 400, now: T0 }), T0)).toMatchObject({ error: "badPhone" });
+    // 400: «плохой телефон» — только у запроса кода; у проверки кода (шаг кода, шаг постоянного кода) — «Не получилось», как в форме
+    expect(loginView(reduceLogin(sent, { type: "failed", status: 400, now: T0, during: "check", way: "tg" }), T0)).toMatchObject({ error: "server", message: LOGIN_ERRORS.server });
+    expect(loginView(reduceLogin(sent, { type: "failed", status: 400, now: T0 }), T0)).toMatchObject({ error: "server" });
     expect(LOGIN_ERRORS.wrong).not.toMatch(/подключ|не найден|нет такого/i);
   });
 
@@ -97,6 +99,73 @@ describe("вход: шесть видов экрана", () => {
     expect(open.blockedUntil).toBeNull();
     expect(loginView(open, T0 + 120_000)).toEqual({ view: "phone" });
     expect(reduceLogin(open, { type: "submit-phone", phoneText: OK_PHONE, now: T0 + 120_000 }).waiting).toBe(true);
+  });
+});
+
+describe("вход: ответ 400 по запросу", () => {
+  it("шаг телефона: запрос кода получил 400 — «проверьте номер»", () => {
+    const s = run([{ type: "submit-phone", phoneText: OK_PHONE, now: T0 }, { type: "failed", status: 400, now: T0, during: "request" }]);
+    expect(loginView(s, T0)).toMatchObject({ view: "error", step: "phone", error: "badPhone", message: LOGIN_ERRORS.badPhone });
+    expect(s.waiting).toBe(false);
+  });
+  it("шаг кода: «повторить» — тот же запрос кода, 400 даёт «проверьте номер» (в форме это та же `requestCode`)", () => {
+    let s = atCode();
+    for (let i = 0; i < RESEND_SEC; i++) s = reduceLogin(s, { type: "tick", now: T0 });
+    s = run([{ type: "resend", now: T0 }, { type: "failed", status: 400, now: T0, during: "request" }], s);
+    expect(loginView(s, T0)).toMatchObject({ view: "error", step: "code", error: "badPhone" });
+  });
+  it("шаг кода: проверка кода получила 400 — «Не получилось», не «проверьте номер»", () => {
+    const s = run([{ type: "submit-code", code: "123456", now: T0 }, { type: "failed", status: 400, now: T0, during: "check", way: "tg" }], atCode());
+    expect(loginView(s, T0)).toMatchObject({ view: "error", step: "code", error: "server", message: LOGIN_ERRORS.server });
+  });
+  it("шаг постоянного кода: проверка кода получила 400 — «Не получилось»", () => {
+    const perm = run([{ type: "submit-phone", phoneText: OK_PHONE, now: T0 }, { type: "bot-off" }]);
+    const s = run([{ type: "submit-code", code: "123456", now: T0 }, { type: "failed", status: 400, now: T0, during: "check", way: "perm" }], perm);
+    expect(loginView(s, T0)).toMatchObject({ view: "error", step: "perm", error: "server", message: LOGIN_ERRORS.server });
+  });
+});
+
+describe("вход: границы времени", () => {
+  const blockedAt = (until: number): LoginState => ({ step: "phone", waiting: false, error: null, resendIn: 0, blockedUntil: until });
+  it("ровно в срок вход открыт: в момент blockedUntil блокировки нет, запрос уходит, часы снимают закрытие", () => {
+    const s = blockedAt(T0 + 5000);
+    expect(loginView(s, T0 + 4999).view).toBe("blocked");
+    expect(loginView(s, T0 + 5000)).toEqual({ view: "phone" });
+    expect(reduceLogin(s, { type: "submit-phone", phoneText: OK_PHONE, now: T0 + 5000 }).waiting).toBe(true);
+    expect(reduceLogin(s, { type: "submit-phone", phoneText: OK_PHONE, now: T0 + 4999 })).toBe(s);
+    expect(reduceLogin(s, { type: "submit-code", code: "123456", now: T0 + 5000 }).waiting).toBe(true);
+    expect(reduceLogin(s, { type: "tick", now: T0 + 5000 }).blockedUntil).toBeNull();
+    expect(reduceLogin(s, { type: "tick", now: T0 + 4999 }).blockedUntil).toBe(T0 + 5000);
+  });
+  it("«повторить» тоже открыт ровно в срок", () => {
+    const s: LoginState = { step: "code", waiting: false, error: null, resendIn: 0, blockedUntil: T0 + 5000 };
+    expect(reduceLogin(s, { type: "resend", now: T0 + 4999 })).toBe(s);
+    expect(reduceLogin(s, { type: "resend", now: T0 + 5000 }).waiting).toBe(true);
+  });
+  it("секунд до открытия — вверх: 1 мс = 1 с, 1001 мс = 2 с, 59 001 мс = 60 с, 60 000 мс = 60 с", () => {
+    const left = (ms: number) => loginView(blockedAt(T0 + ms), T0);
+    expect(left(1)).toEqual({ view: "blocked", secondsLeft: 1 });
+    expect(left(1000)).toEqual({ view: "blocked", secondsLeft: 1 });
+    expect(left(1001)).toEqual({ view: "blocked", secondsLeft: 2 });
+    expect(left(1500)).toEqual({ view: "blocked", secondsLeft: 2 });
+    expect(left(59_001)).toEqual({ view: "blocked", secondsLeft: 60 });
+    expect(left(60_000)).toEqual({ view: "blocked", secondsLeft: 60 });
+  });
+});
+
+describe("вход: код с пробелами", () => {
+  it("пробелы по краям — не часть кода: «123456 » и « 123456» принимаются", () => {
+    for (const code of ["123456 ", " 123456", "\t123456\n"]) {
+      expect(reduceLogin(atCode(), { type: "submit-code", code, now: T0 }).waiting).toBe(true);
+    }
+  });
+  it("пробел внутри — не код: «12345 6» и «123 456» дают «6 цифр»", () => {
+    for (const code of ["12345 6", "123 456"]) {
+      expect(loginView(reduceLogin(atCode(), { type: "submit-code", code, now: T0 }), T0)).toMatchObject({ view: "error", error: "badCode" });
+    }
+  });
+  it("только пробелы — пустое поле", () => {
+    expect(loginView(reduceLogin(atCode(), { type: "submit-code", code: "   ", now: T0 }), T0)).toMatchObject({ view: "error", error: "emptyCode" });
   });
 });
 
