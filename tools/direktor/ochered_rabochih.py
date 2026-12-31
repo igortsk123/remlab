@@ -412,7 +412,8 @@ def _predel_vzyatyh(c, kto, z, teper=None):
 
 
 # Z180-ochered-s20 (директор 20:55, Z177-q74: окно d1 взяла и освободила одну задачу 12 раз за 5 с — «не моя, для a14», и тут же снова брала): три правила КОДОМ в vzyat.
-SVOYA_OSVOB_MIN = 60       # (1) Z, которую окно само освободило, оно не берёт 60 мин
+OSVOB_ZAPRET_MIN = 60      # (1) Z, которую окно само освободило, ему не выдаётся 60 мин (Z3365; конфиг пула — osvob_zapret_min в raspredelenie-okon.yaml, 0 — запрет выключен)
+SVOYA_OSVOB_MIN = OSVOB_ZAPRET_MIN      # прежнее имя (vzyat до Z3365 считал «свою освобождённую» сам); решение теперь одно — dopusk_okna → 'sama'
 PETLYA_N = 3               # (2) столько и больше освобождений ОДНИМ окном…
 PETLYA_OKNO_S = 300        #     …за 5 мин → отказ «петля» и пауза
 PETLYA_PAUZA_MIN = 10
@@ -725,6 +726,14 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
         return False, 'vozvrat'
     if z in set(st.get('sama') or ()):
         return False, 'sama'
+    if st.get('osvob_min') is None and 'osvob_min' not in kesh:      # Z3365: срок запрета — из конфига пула (раз на круг/вызов); пул и vzyat его не знают по-разному
+        kesh['osvob_min'] = osvob_zapret_min_konf()
+    nazad = osvob_nazad(c, z, kto, t, st['osvob_min'] if st.get('osvob_min') is not None else kesh['osvob_min'])
+    if nazad is not None:      # Z3365: ОДНО условие для vzyat и пула — окно само освободило эту Z менее OSVOB_ZAPRET_MIN мин назад → другому окну; ручной выдаче (vzyat_z не от пула) — только предупреждение (prichiny)
+        if st.get('prichiny') is not None:
+            st['prichiny'][(kto, z)] = nazad
+        if st.get('osvob_zapret', rezhim in ('vzyat', 'pul')):
+            return False, 'sama'
     if figma_chuzhoe(c, z, kto, zad.get('tekst')):
         return False, 'figma'
     if not (st.get('vmesto') or zad.get('vmesto')) and chuzhoj_adres(c, zad, kto):
@@ -737,6 +746,33 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
         except PredelVzyatyhError:
             return False, 'predel'
     return True, ''
+
+
+def osvob_nazad(c, z, kto, t, minuty=None):
+    """Z3365 (слово директора 21:58; p18 отпустила Z3201 в 21:46, круг пула 21:50 выдал её той же p18): → сколько минут назад (целых, ≥ 0) окно kto САМО освободило задачу z, если это было за последние
+    minuty мин (по умолчанию OSVOB_ZAPRET_MIN); иначе None. Считается только `osvobozhdena` с kto=это окно (когда задачу у окна забрал обход/директор/ведущий, окно не виновато — как в proverivshie_okna);
+    освобождение с причиной «жду …» (osvobodit --zhdet, выдача-ПАУЗА) не считается: задача остаётся у окна в ожидании. minuty ≤ 0 — запрет выключен."""
+    kto = kto_norm(kto)
+    m = OSVOB_ZAPRET_MIN if minuty is None else minuty
+    if not kto or not m or m <= 0:
+        return None
+    for e in c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND kto=? AND t>? AND t<=? ORDER BY id DESC", (str(z), kto, t - m * 60, t)):
+        tx = str(e['tekst'] or '')
+        prichina = tx.split('; ', 1)[1] if tx.startswith('была у ') and '; ' in tx else tx      # текст события: «была у <окно>; <причина>» (osvobodit)
+        if PAUZA_ZHDU_RE.match(prichina):
+            continue
+        return max(0, int(t - e['t']) // 60)
+    return None
+
+
+def osvob_zapret_min_konf():
+    """Z3365: срок запрета «окну не выдавать Z, которую оно само освободило» из конфига пула (osvob_zapret_min); нет модуля/файла/конфиг не принят — OSVOB_ZAPRET_MIN (запрет не слабее)."""
+    R = _raspredelenie()
+    try:
+        konf, _p = R.chitat_konfig() if R is not None else (None, '')
+    except Exception:
+        konf = None
+    return konf.get('osvob_zapret_min', OSVOB_ZAPRET_MIN) if konf else OSVOB_ZAPRET_MIN
 
 
 def _petlya_pauza(c, kto, t):
@@ -825,12 +861,10 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             if svoi:
                 raise UzheVzyataError(f'{kto}: уже взята {svoi[0]["z"]} — сначала сдай её (sdat) или пометь ожидание (zhdet)')
             kand = c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') AND napr=? ORDER BY prioritet, id", (int(napr),)).fetchall()
-            sama = {x['z'] for x in c.execute("SELECT DISTINCT z FROM sobytiya WHERE dejstvie='osvobozhdena' AND kto=? AND t>=?", (kto, t - SVOYA_OSVOB_MIN * 60))}      # (1)
-
             kand = sorted(kand, key=lambda x: 0 if x['sost'] == 'vozvrashchena' and _byvshij(c, x['z']) == kto else 1)      # Z180-ochered-s32: возвращённую сперва её автору, раньше прочих (порядок прочих прежний)
 
             figma_propushena = []
-            st_dopusk = dict(teper=t, rezhim='vzyat', sama=sama, predel=False)      # один dict на вызов — кеш списка ведущих общий
+            st_dopusk = dict(teper=t, rezhim='vzyat', predel=False)      # (1) «своя освобождённая» — внутри dopusk_okna (Z3365: одно условие с пулом)      # один dict на вызов — кеш списка ведущих общий
 
             def mozhno(x):      # Z2534: решение — единая dopusk_okna (автор/«не pN», возврат, своя освобождённая, срок, Фигма, чужой адрес); предел s17 проверяется ниже, после выбора
                 ok, kod = dopusk_okna(c, x, kto, st_dopusk)
@@ -879,7 +913,8 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
         r = _zadacha(c, z)
         if r['sost'] not in ('gotova', 'vozvrashchena'):
             return None
-        ok, kod = dopusk_okna(c, r, kto, dict(teper=t, rezhim='vzyat_z', vmesto=vmesto, predel=False))      # Z2534: одно решение с пулом и vzyat (автор/«не pN», возврат, Фигма, чужой адрес, срок)
+        prichiny = {}
+        ok, kod = dopusk_okna(c, r, kto, dict(teper=t, rezhim='vzyat_z', vmesto=vmesto, predel=False, prichiny=prichiny, osvob_zapret=metka == METKA_VYDACHA))      # Z2534: одно решение с пулом и vzyat (автор/«не pN», возврат, Фигма, чужой адрес, срок); Z3365: «сама освободила» — отказ только выдаче кодом (метка пула), ручной — предупреждение
         if not ok:
             if kod == 'figma':
                 raise FigmaError(f'{kto}: {_raspredelenie().FIGMA_OTKAZ} ({r["z"]})')      # Z2414: чужому окну — отказ, задача остаётся готовой
@@ -893,7 +928,10 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
             _log(c, t, r['z'], r['napr'], kto, 'vmesto', f'вместо {vm}')
         if metka != METKA_VYDACHA and eto_vedushchij(kto):      # Z180-ochered-s39: ведущий взял по имени — след для строки в ХОД (рабочему — нет)
             _log(c, t, r['z'], r['napr'], kto, VEDUSHCHIJ_VZYAL, f'ведущий {kto} взял по имени {r["z"]}')
-    return dict(_zadacha(c, r['z']))
+    res = dict(_zadacha(c, r['z']))
+    if (kto, r['z']) in prichiny:      # Z3365: ручная выдача не блокируется — строка-предупреждение (её видно в ответе vzyat_z)
+        res['preduprezhdenie'] = f'{r["z"]} освобождена этим окном {prichiny[(kto, r["z"])]} мин назад — выдано вручную, пул так не выдаёт'
+    return res
 
 
 def _svoya(c, z, kto, sost):

@@ -321,6 +321,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
         zhivye_kruga = {Q.kto_norm(O.korotkoe(s['okno'])) for s in gody}      # s31: «жив и свободен» = окно в списке кандидатов круга
+        sama_okno = {}      # Z3365: {(окно, Z): минут назад} — Z, которую окно само освободило < osvob_zapret_min мин назад: другому окну (причина — в строках журнала круга)
         isklyucheno = set()      # Z2534: пары (окно, Z), не удавшиеся В ЭТОМ КРУГЕ (взята другим, лимит проверяющих…): расчёт повторяется без них — окно получает следующую совместимую Z в том же круге
 
         def raschet(kand):
@@ -332,7 +333,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             kesh = {}
 
             def dopusk(zz, kto_, naznacheno=()):
-                return Q.dopusk_okna(c, zz, kto_, dict(teper=int(teper), rezhim='pul', naznacheno=naznacheno, isklyucheno=isklyucheno, kesh=kesh, predel=False))      # предел взятых s17 — не отсев в расчёте: его причину («предел 3…») окно видит в строке отказа vzyat_z
+                return Q.dopusk_okna(c, zz, kto_, dict(teper=int(teper), rezhim='pul', naznacheno=naznacheno, isklyucheno=isklyucheno, kesh=kesh, predel=False, osvob_min=konf.get('osvob_zapret_min'), prichiny=sama_okno))      # предел взятых s17 — не отсев в расчёте: его причину («предел 3…») окно видит в строке отказа vzyat_z
             return zad_, vmesto_, s5_, R.raspredelit(zad_, kand, ved, resursy, konf, propusk=propusk, dopusk=dopusk)
         zad, vmesto_z, s5_po_imeni, plan = raschet(gody)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
@@ -413,6 +414,11 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             svodka['nazn'] += len(naznacheniya)
             if not naznacheniya:
                 break
+        gotovye_z = {r['z'] for r in zad if r['sost'] in R.GOTOVYE}
+        for (kto_s, z_s), nazad in sorted(sama_okno.items()):      # Z3365: окно-кандидат круга и Z, которую оно само освободило: строка с причиной (один раз), задача остаётся готовой — её возьмёт другое окно
+            s_ = next((s for s in gody if R.kto_norm(s['okno']) == kto_s), None)
+            if s_ is not None and z_s in gotovye_z:
+                rows.append(dict(okno=f'{s_["mashina"]} {s_["okno"]}', napr=s_.get('napravlenie') or '?', z=None, itog=f'не выдаю: {z_s} освобождена этим окном {nazad} мин назад — другому окну', hod=None, pusta=False, molch=True))
         for nm, pr in plan['otsev']:
             rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False, molch=True))
         for nm, pr in otsev_ad:

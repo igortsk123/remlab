@@ -46,7 +46,7 @@ def poryadok_vydachi(r, sdvig=0):
     затем «для этого окна» (адресная) раньше безадресной; затем по номеру в очереди. Задача с адресом чужому окну по-прежнему не отдаётся (vydat пропускает её дальше)."""
     return (prior_r(r, sdvig), 1 if PRIEMKA_Z.search(str(r.get('z') or '')) else 0, 0 if r.get('tolko_okno') else 1, r.get('id') or 0)
 
-UMOLCHANIE = dict(priemka_sdvig=0, priemka_bez_dobavki=False, minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, prostoj_min_pri_zapase=5, krug_vpered_min=1, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
+UMOLCHANIE = dict(priemka_sdvig=0, priemka_bez_dobavki=False, minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, prostoj_min_pri_zapase=5, krug_vpered_min=1, osvob_zapret_min=60, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
 
 
 def kto_norm(s):
@@ -105,7 +105,7 @@ def proverit_konfig(d):
     if not isinstance(d, dict):
         raise ValueError('корень конфига — не словарь')
     k = json.loads(json.dumps(UMOLCHANIE))
-    nezn = set(d) - {'priemka_sdvig', 'priemka_bez_dobavki', 'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'prostoj_min_pri_zapase', 'krug_vpered_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
+    nezn = set(d) - {'priemka_sdvig', 'priemka_bez_dobavki', 'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'prostoj_min_pri_zapase', 'krug_vpered_min', 'osvob_zapret_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
     if nezn:
         raise ValueError('неизвестные ключи: ' + ', '.join(sorted(map(str, nezn))))
     if 'minimum' in d:
@@ -116,7 +116,7 @@ def proverit_konfig(d):
         k['priemka_bez_dobavki'] = d['priemka_bez_dobavki']
     if 'priemka_sdvig' in d:      # Z180-ochered-s34: на сколько ступеней приёмка считается слабее по срочности (0 — как у сданной задачи; 1 — p1 приёмки ≈ p2 обычной)
         k['priemka_sdvig'] = int(_chislo(d['priemka_sdvig'], 0, 5, 'priemka_sdvig'))
-    for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120), ('prostoj_min_pri_zapase', 0, 120), ('krug_vpered_min', 0, 120)):
+    for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120), ('prostoj_min_pri_zapase', 0, 120), ('krug_vpered_min', 0, 120), ('osvob_zapret_min', 0, 1440)):      # Z3365: osvob_zapret_min — сколько минут окну не выдаётся Z, которую оно само освободило (по умолчанию 60; 0 — запрет выключен)
         if nm in d:
             k[nm] = _chislo(d[nm], lo, hi, nm)
     if 'iskljucheniya' in d:
