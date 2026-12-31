@@ -36,6 +36,7 @@ PO_UMOLCHANIYU = {
     'zapazdyvanie_dolya': 0.10,           # +10 % на запаздывание счёта
     'sutki_myagko': 75, 'sutki_zhestko': 110, 'chas': 10,
     'gpt_sutki': 20,
+    'sutki_gpu': 30,                      # Z151-s1: видеокарты за сутки, долл. (владелец: «видеокарты 30 в сутки»); исполняет сторож в Z151-s2, число правит владелец кнопкой бота
     'potolki': {'gpu': 750, 'gpu_a100': 600, 'gpu_a10': 150, 'cpu': 300, 'gpt': 450, 'docint': 30, 'blob': 120, 'kopii': 40,
                 'acr': 30, 'ochered': 20, 'monitor': 80, 'sejf': 5, 'funkcii': 10, 'postgres': 60, 'ci': 80, 'diski': 125},
     'parallel': {'gpu': 2, 'a100': 1, 'a10': 1, 'vm': 4, 'vcpu': 80, 'ci_ca': 4, 'ci_vm': 1},
@@ -51,11 +52,13 @@ PO_UMOLCHANIYU = {
 # (совет 25.12, шаг 4: «порог без исполнения — исполнять или убрать с экрана»). Исполнили — вычеркнуть отсюда; структурный тест держит список честным.
 # balans_avariya_dnej — «авария, если кредита хватит меньше N дней»: расчёта «хватит» нет (есть только «баланс не обновляли» — balans_blok_dnej);
 # potolki.diski — диски отдельным потолком не считаются (их расход идёт в «Прочее» экрана «Что запущено» без потолка).
-NE_ISPOLNYAETSYA = frozenset({'balans_avariya_dnej', 'potolki.diski'})
+# sutki_gpu — Z151-s1: ключ и коридор уже в файле, сторож его ещё не исполняет и на экране бота его нет (так честно, пока нет исполнения); Z151-s2 исполняет в сторожe,
+# вычёркивает ключ отсюда и добавляет пункт и кнопку «Видеокарты за сутки» (готовая правка экрана и тестов бота — z151/s2-ekran-i-testy-bota.patch).
+NE_ISPOLNYAETSYA = frozenset({'balans_avariya_dnej', 'potolki.diski', 'sutki_gpu'})
 
 # Коридор (§3а, защита 4): выше — только правкой кода по слову владельца. Ниже нуля и ноль — нельзя.
 KORIDOR = {'mesyac': 2000, 'blok_novyh': 2000, 'avariya': 2000, 'rezerv': 2000, 'zapazdyvanie_dolya': 1, 'sutki_myagko': 150,
-           'sutki_zhestko': 150, 'chas': 50, 'gpt_sutki': 100, 'balans_blok_dnej': 30, 'balans_avariya_dnej': 30,
+           'sutki_zhestko': 150, 'chas': 50, 'gpt_sutki': 100, 'sutki_gpu': 100, 'balans_blok_dnej': 30, 'balans_avariya_dnej': 30,
            'storozh_puls_s': 600, 'schet_molchit_min': 240, 'ceny_maks_ch': 72, 'srok_stop_dnej': 30}
 KORIDOR_VLOZH = {'potolki': 2000, 'parallel': 100, 'zhizn_ch': 24, 'ci_ca_maks': 16, 'spot_maks': 10}
 # Необязательные ключи (файл годен и без них; есть — проверяются по коридору). kurs_gbp — доллары за фунт для экрана «Сервисы» бота (счёт Azure приходит в

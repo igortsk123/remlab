@@ -252,6 +252,20 @@ def test_dva_na_poslednij_dollar(gotov, tmp_path):
     assert sorted(res) == ['отказал бы', 'разрешил бы']
 
 
+def test_porogi_sutki_gpu_z151_s1():
+    """Z151-s1 (владелец: «видеокарты 30 долл. в сутки»): ключ sutki_gpu — по умолчанию 30, коридор (0, 100], ключ обязателен (набор ключей строгий),
+    не число / true / 0 / выше коридора — негоден; свободный от sutki_myagko (видеокарты — свой предел, а не часть общего)."""
+    assert P.PO_UMOLCHANIYU['sutki_gpu'] == 30 and P.KORIDOR['sutki_gpu'] == 100
+    assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=100)) == [] and P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=0.5)) == []
+    for plokho in (0, -1, 100.01, 101, True, '30', None):
+        assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=plokho)), plokho
+    bez = {k: v for k, v in P.PO_UMOLCHANIYU.items() if k != 'sutki_gpu'}
+    assert any('sutki_gpu' in o for o in P.proverit(bez))                                     # файл без ключа негоден: молча по умолчанию не считаем
+    assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=90, sutki_myagko=75)) == []            # предел видеокарт не привязан к общему суточному
+    assert P.otpechatok(P.PO_UMOLCHANIYU) != P.otpechatok(dict(P.PO_UMOLCHANIYU, sutki_gpu=31))
+    assert 'sutki_gpu' in P.NE_ISPOLNYAETSYA                                                   # до Z151-s2 не исполняется и не на экране; s2 вычёркивает (структурный тест держит честно)
+
+
 def test_porogi_koridor():
     assert P.proverit(P.PO_UMOLCHANIYU) == []
     for kl, v in [('mesyac', 2500), ('sutki_zhestko', 0), ('chas', True)]:
