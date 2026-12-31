@@ -97,8 +97,10 @@ describe("анкета: границы и мусор", () => {
   });
   it("число вопросов ограничено, текст ошибки ≤200 и не пустой", () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ vopros: `q${i}`, otvet: "да" }));
-    expect(ok({ ...rezultat, otvety: many(ANKETA_MAKS_VOPROSOV) })).toBe(true);
-    expect(ok({ ...rezultat, otvety: many(ANKETA_MAKS_VOPROSOV + 1) })).toBe(false);
+    expect(ANKETA_MAKS_VOPROSOV).toBe(60);
+    expect(ok({ ...rezultat, otvety: many(60) })).toBe(true);
+    expect(ok({ ...rezultat, otvety: many(61) })).toBe(false);
+    expect(ok({ ...spor, raznoglasiya: Array.from({ length: 61 }, (_, i) => ({ vopros: `r${i}`, a: "да", b: "нет" })) })).toBe(false);
     expect(ok({ ...oshibka, tekst: "я".repeat(201) })).toBe(false);
     expect(ok({ ...oshibka, tekst: "  " })).toBe(false);
   });
