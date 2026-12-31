@@ -312,7 +312,8 @@ def test_cpu1_nedostupen_nastoyashchij_ssh_125(mir, monkeypatch, capsys):
     assert not called and 'НЕ возвращается' in capsys.readouterr().err
 
 
-def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd):
+def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd, monkeypatch):
+    monkeypatch.setenv('NA_AZURE_OSTAVIT', '1')                                         # здесь копию читаем после запуска (Z2298: иначе она снимается)
     rep, kor, scratch = mir
     (rep / 'tools').mkdir()
     (rep / 'tools' / 't.txt').write_text('t\n')
@@ -329,6 +330,80 @@ def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd):
     err = capfd.readouterr().err
     assert 'остались процессы' in err and 'sleep 4' in err
     assert A.na_cpu1('timeout 1 sleep 3 & wait $!', 'o3', str(rep)) == 124 and 'остались' not in capfd.readouterr().err
+
+
+# ── Z2298: копия этого запуска снимается с cpu1 сразу после команды ─────────────────────────────────────────────────────────────────────
+
+def _est_kopii(kor, okno):
+    d = kor / 'jobs' / okno
+    return list(d.iterdir()) if d.exists() else []
+
+
+def _chisto(kor, okno):
+    """после запуска: ни папки job, ни записи реестра, ни ссылки refs/jobs, ни worktree в базе."""
+    baza = kor / 'jobs-baza.git'
+    return (not _est_kopii(kor, okno) and not list((kor / 'jobs' / '.reestr').iterdir())
+            and _git(baza, 'for-each-ref', 'refs/jobs/') == '' and '\n' not in _git(baza, 'worktree', 'list'))
+
+
+def test_na_cpu1_snimaet_kopiyu_pri_lyubom_kode(mir):
+    rep, kor, scratch = mir
+    assert A.na_cpu1('true', 'o1', str(rep)) == 0 and _chisto(kor, 'o1')
+    assert A.na_cpu1('exit 3', 'o1', str(rep)) == 3 and _chisto(kor, 'o1')               # код команды не теряется
+    assert A.na_cpu1('timeout 1 sleep 3 & wait $!', 'o1', str(rep)) == 124 and _chisto(kor, 'o1')
+
+
+def test_na_cpu1_ostavit_po_slovu(mir, monkeypatch, capfd):
+    rep, kor, scratch = mir
+    monkeypatch.setenv('NA_AZURE_OSTAVIT', '1')
+    assert A.na_cpu1('echo hi', 'o1', str(rep)) == 0
+    assert len(_est_kopii(kor, 'o1')) == 1 and len(list((kor / 'jobs' / '.reestr').iterdir())) == 1
+    assert 'оставлена' in capfd.readouterr().err
+    monkeypatch.setenv('NA_AZURE_OSTAVIT', '0')                                          # только «1» оставляет
+    assert A.na_cpu1('echo hi', 'o2', str(rep)) == 0 and not _est_kopii(kor, 'o2')
+
+
+def test_na_cpu1_snimaet_tolko_svoyu_kopiyu(mir):
+    rep, kor, scratch = mir
+    chuzhaya = A.dostavit('chuzhoe', str(rep))                                           # другое окно, лежит на cpu1
+    assert A.na_cpu1('true', 'o1', str(rep)) == 0
+    assert os.path.isdir(chuzhaya) and len(list((kor / 'jobs' / '.reestr').iterdir())) == 1
+
+
+def test_na_cpu1_sboj_snyatiya_ne_menyaet_kod(mir, monkeypatch, capfd):
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A.Z, 'ochistit', lambda *a, **kw: (_ for _ in ()).throw(A.Z.Oshibka('нет связи')))
+    monkeypatch.setattr(A, 'OTKAZY', str(scratch.parent / 'otk.log'))
+    assert A.na_cpu1('exit 7', 'o1', str(rep)) == 7
+    err = capfd.readouterr().err
+    assert 'не снята' in err and 'нет связи' in err
+
+
+def test_na_cpu1_zanyato_processami_ne_snimaet_no_ne_oshibka(mir, monkeypatch, capfd):
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A, 'OTKAZY', str(scratch.parent / 'otk.log'))
+    assert A.na_cpu1('nohup sleep 4 >/dev/null 2>&1 &', 'o3', str(rep)) == 0              # фоновый «сервер» живёт в копии
+    err = capfd.readouterr().err
+    assert 'не снята' in err and 'работают процессы' in err and len(_est_kopii(kor, 'o3')) == 1
+
+
+def test_na_cpu1_obryv_i_taimaut_vse_ravno_snimayut(mir, monkeypatch):
+    rep, kor, scratch = mir
+    for isk in (subprocess.TimeoutExpired('ssh', 1), KeyboardInterrupt(), OSError('обрыв')):
+        snyato = []
+        monkeypatch.setattr(A, 'snyat_kopiyu', lambda okno, kor_, s=snyato: s.append((okno, kor_)) or True)
+        monkeypatch.setattr(A.subprocess, 'call', lambda *a, _i=isk, **kw: (_ for _ in ()).throw(_i))
+        with pytest.raises(type(isk)):
+            A.na_cpu1('true', 'o1', str(rep))
+        assert len(snyato) == 1 and snyato[0][0] == 'o1' and snyato[0][1].startswith(str(kor / 'jobs' / 'o1') + '/')
+
+
+def test_dostavka_sboj_posle_podgotovki_snimaet_kopiyu(mir, monkeypatch):
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A, '_dopolnit', lambda k: (_ for _ in ()).throw(subprocess.TimeoutExpired('ssh', 60)))
+    with pytest.raises(subprocess.TimeoutExpired):
+        A.dostavit('o1', str(rep))
+    assert _chisto(kor, 'o1')
 
 
 def test_dva_okna_dve_papki(mir):

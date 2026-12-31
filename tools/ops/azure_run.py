@@ -10,7 +10,9 @@
 скрипт вне репозитория и код в строке (python -c, node -e) — на pakardev (в группе памяти), на cpu1 их нет; ведущий `cd КОПИЯ &&` — на cpu1 едет эта копия.
 Команда на cpu1 изменила файлы копии — предупреждение (в рабочую копию они не вернутся).
 Доставка кода на cpu1 — функция `dostavit()` → `tools/azure/cpu/cpu_zadanie.py:podgotovit` (c3; один источник: копия на задание по SHA,
-реестр <КОРЕНЬ>/jobs/.reestr, без секретов/кешей, новые файлы — tar); уборка — `cpu_zadanie.py ubrat-starye` (crontab на cpu1, старше 24 ч)."""
+реестр <КОРЕНЬ>/jobs/.reestr, без секретов/кешей, новые файлы — tar); уборка — `cpu_zadanie.py ubrat-starye` (crontab на cpu1, старше 24 ч).
+Z2298: копия ЭТОГО запуска снимается сразу после команды (`cpu_zadanie.ochistit`, при любом коде возврата, обрыве и сбое; ошибка снятия — только предупреждение);
+NA_AZURE_OSTAVIT=1 — оставить копию для разбора (тогда её снимет штатная уборка)."""
 from __future__ import annotations
 
 import json
@@ -639,13 +641,41 @@ def dostavit(okno: str, koren: str | None = None) -> str:
     finally:
         Z.KOREN = byl
     kor = plan['put']
+    try:
+        _dopolnit(kor)
+    except BaseException:                              # копия уже на cpu1, а дальше не пошло — не оставлять (Z2298)
+        snyat_kopiyu(okno, kor)
+        raise
+    return kor
+
+
+def _dopolnit(kor: str) -> None:
     # зависимости: общий node_modules cpu1 (<КОРЕНЬ>/repo) — только если lock-файл тот же; иначе `pnpm install --frozen-lockfile` делает сама команда
     kq, rp = shlex.quote(kor), shlex.quote(f'{KOREN}/repo')
     sh(CPU1 + [f'cd {kq} && [ -d {rp}/node_modules ] && cmp -s pnpm-lock.yaml {rp}/pnpm-lock.yaml && ln -s {rp}/node_modules node_modules || true'], timeout=60)
     sp = spisok_logs()
     if sp:                                             # не легло — не беда для задачи: страж на cpu1 пропустит с «НЕ зелёный»
         subprocess.run(CPU1 + [f'cat > {shlex.quote(kor + "/" + SPISOK_LOGS)}'], input=sp.encode('utf-8'), capture_output=True, timeout=120)
-    return kor
+
+
+def snyat_kopiyu(okno: str, kor: str) -> bool:
+    """Z2298: снять копию этого запуска (<КОРЕНЬ>/jobs/<окно>/<job>) на cpu1 — best effort. Только своя копия окно/job; чужое и занятое процессами
+    `cpu_zadanie.ochistit` не снимает само. Любая ошибка (нет связи, таймаут, занято) — предупреждение, на код возврата команды не влияет.
+    NA_AZURE_OSTAVIT=1 — не снимать (разбор; тогда штатная уборка через несколько часов)."""
+    if os.environ.get('NA_AZURE_OSTAVIT') == '1':
+        print(f'azure_run: NA_AZURE_OSTAVIT=1 — копия оставлена на cpu1: {kor} (снимет штатная уборка)', file=sys.stderr)
+        return False
+    byl = Z.KOREN
+    Z.KOREN = KOREN
+    try:
+        Z.ochistit(okno, os.path.basename(kor.rstrip('/')), _Cpu1())
+        return True
+    except (Z.Oshibka, RuntimeError, subprocess.TimeoutExpired, OSError) as x:
+        print(f'azure_run: копия на cpu1 не снята ({kor}): {x}', file=sys.stderr)
+        zapisat(f'копия не снята: {kor}: {x}')
+        return False
+    finally:
+        Z.KOREN = byl
 
 
 def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -> int:
@@ -660,7 +690,10 @@ def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -
         zapisat(f'cpu1 недоступен: {x}')
         return 125
     print(f'azure_run: cpu1 {kor}', file=sys.stderr)
-    return subprocess.call(CPU1 + [komanda_cpu1(cmd, kor, podpapka)])
+    try:
+        return subprocess.call(CPU1 + [komanda_cpu1(cmd, kor, podpapka)])
+    finally:                                           # любой код возврата, обрыв связи, Ctrl-C: диск cpu1 не копит копии (Z2298)
+        snyat_kopiyu(okno, kor)
 
 
 def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
