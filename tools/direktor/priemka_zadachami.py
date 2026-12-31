@@ -241,12 +241,13 @@ PRIZNAK_TISHINA_MIN = 5      # окно простаивает меньше ст
 def zakryt_s3_pri_s5(c, Q, z, kto, teper):
     """Z180-ochered-s35: пул выдал окну kto проверку сдачи z по s5 (priemka_proverka) — устаревшие s3-задачи «<Z>-priemka[N]» этой сдачи (готовая или возвращённая, никем не взятая) больше
     не нужны: закрываем как «снята» с причиной «ведёт kto через s5» и событием в sobytiya. vzyat_priemku (s11) снимает только готовые НОВЕЕ сдачи; возвращённая приёмка (c3 вернула по CR) или
-    старая готовая оставались и давали ложный «ДУБЛЬ НОМЕРА». Взятые окном и принятые не трогаем. → список закрытых имён. ochered_rabochih не правим: пишем его же приёмами (_Tx, _log)."""
+    старая готовая оставались и давали ложный «ДУБЛЬ НОМЕРА». Взятые окном и принятые не трогаем; вызывается после доставки — и при rc=20 (ответ не получен, строка «выдана» всё равно пишется): проверка закреплена в priemka_proverka, s3 уже не нужна. → список закрытых имён. ochered_rabochih не правим: пишем его же приёмами (_Tx, _log)."""
     t = int(teper)
     zakryto = []
     with Q._Tx(c):
         for r in c.execute("SELECT id, z, napr FROM zadachi WHERE z GLOB ? AND sost IN ('gotova','vozvrashchena')", (z + '-priemka*',)).fetchall():
-            if not Q.eto_priemka(c, r['z']):      # имя «…-priemka[N]» (PRIEMKA_RE с «$») и автор события «obhod» — одним вопросом
+            # строгая маска: «<Z>-priemka[N]» целиком — приёмка ПРИЁМКИ «<Z>-priemka-priemka» тоже подходит под GLOB и eto_priemka (PRIEMKA_RE ищет «-priemka» в конце), но это проверка другой сдачи
+            if not re.fullmatch(re.escape(z) + r'-priemka\d*', r['z']) or not Q.eto_priemka(c, r['z']):
                 continue
             if c.execute("UPDATE zadachi SET sost=?, shag_t=?, shag='снята' WHERE id=? AND sost IN ('gotova','vozvrashchena')", (Q.SNYATA, t, r['id'])).rowcount:
                 Q._log(c, t, r['z'], r['napr'], Q.kto_norm(kto), 'snyata', f'ведёт {Q.kto_norm(kto)} через s5 (проверка сдачи {z}), задача s3 не нужна')

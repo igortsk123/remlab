@@ -183,6 +183,22 @@ def test_zakryt_ne_trogaet_vzyatuyu_prinyatuyu_chuzhuyu_i_ne_priemku_obhoda(c):
     assert PZ.zakryt_s3_pri_s5(c, Q, 'Z900', 'a7', _t(7, 31)) == []              # повтор — ничего
 
 
+def test_priemka_priemki_ne_zakryvaetsya(c):
+    """Приёмка ПРИЁМКИ «<Z>-priemka-priemka» (обход создал, это проверка другой сдачи) под GLOB и eto_priemka подходит — строгая маска её не трогает (проба r14)."""
+    s3_vozvrashchena(c)
+    Q.dobavit(c, 'Z900-priemka-priemka', 3, kto=Q.KTO_PRIEMKI, teper=_t(7, 24))
+    assert Q.eto_priemka(c, 'Z900-priemka-priemka')      # без строгой маски она бы закрылась
+    assert PZ.zakryt_s3_pri_s5(c, Q, 'Z900', 'a7', _t(7, 30)) == ['Z900-priemka'] and sost(c, 'Z900-priemka-priemka') == 'gotova'
+
+
+def test_rc20_otvet_ne_poluchen_tozhe_zakryvaet_s3(c):
+    """rc=20 (таймаут/ssh): строка «выдана» всё равно пишется, проверка закреплена в priemka_proverka → s3 закрывается (принято r13)."""
+    s3_vozvrashchena(c)
+    rows = krug(c, [okno_s(A(7))], rc=20)
+    assert [r.get('s3_snyato') for r in rows if r.get('hod')] == [['Z900-priemka']] and sost(c, 'Z900-priemka') == 'snyata'
+    assert Q.priemka_sostoyanie(c)['proveryayut'] == {'Z900': 'a7'}
+
+
 def test_zakryt_ne_trogaet_vzyatuyu_oknom_s3_toj_zhe_sdachi(c):
     s3_vozvrashchena(c)
     PZ.priemka_zadachami(c, Q, _t(7, 50), vkl={'all'})
