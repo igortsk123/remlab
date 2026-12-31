@@ -309,6 +309,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         zad = otkrytye(c, teper=int(teper), zhivye={Q.kto_norm(O.korotkoe(s['okno'])) for s in gody})      # s31: «жив и свободен» = окно в списке кандидатов круга
         vmesto_z = {r['z']: r['vmesto'] for r in zad if r.get('vmesto')}
         s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
+        Q.pometit_figma(c, zad)      # Z2414: «нужна Фигма» / «для c5|c6» / приёмка такой основы — круг выдачи отдаёт только c5/c6 (логика — raspredelenie_okon.razreshennye_okna)
         plan = R.raspredelit(zad, gody, ved, resursy, konf, propusk=propusk)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
                       vkl=bool(razresheno) and not suho)

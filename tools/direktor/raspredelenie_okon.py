@@ -54,6 +54,32 @@ def kto_norm(s):
     return k[7:] if k.startswith('remlab-') else k
 
 
+FIGMA_OKNA = frozenset({'c5', 'c6'})      # Z2414: ЕДИНСТВЕННЫЙ список окон с Фигма-коннектором; задача «нужна Фигма» выдаётся только им (пул, vzyat, vzyat_z, приёмка s5) — править только здесь
+FIGMA_ZONA = 100      # знаков с начала текста, где ищется «НУЖНА ФИГМА» (адрес «для cN · …» стоит в начале; слова в середине длинного описания, например в тексте самой Z2414, признаком не служат)
+FIGMA_RE = re.compile(r'нужна\s+фигма', re.I)
+FIGMA_PRICHINA = 'нужна Фигма (только ' + ', '.join(sorted(FIGMA_OKNA)) + ')'      # журнал отсева пула: «не выдаю: нужна Фигма (только c5, c6)»
+FIGMA_OTKAZ = 'нужна Фигма: только ' + ', '.join(sorted(FIGMA_OKNA))      # отказ vzyat / vzyat_z чужому окну
+
+
+def figma_priznak(tekst, adres=None):
+    """Z2414: задача «фигма» — «НУЖНА ФИГМА» (любой регистр) в начале текста ИЛИ адрес «для c5» / «для c6» (adres — уже разобранный адресат, ochered_rabochih.adresat_zadachi)."""
+    return bool(FIGMA_RE.search(str(tekst or '')[:FIGMA_ZONA])) or bool(adres and kto_norm(adres) in FIGMA_OKNA)
+
+
+def okno_figma(kto):
+    return kto_norm(kto) in FIGMA_OKNA
+
+
+def razreshennye_okna(zz):
+    """Z2414: → множество окон, которым можно выдать задачу zz (словарь пула), или None (любому). Адрес «для aN» — только aN; признак Фигмы (zz['figma']) — только FIGMA_OKNA;
+    оба сразу — пересечение (может быть пустым: тогда никому). Один источник правила для круга выдачи."""
+    ad = zz.get('tolko_okno')
+    a = {kto_norm(ad)} if ad else None
+    if zz.get('figma'):
+        a = set(FIGMA_OKNA) if a is None else a & FIGMA_OKNA
+    return a
+
+
 def baza(z):
     """«Z180-f3-x.2» → «Z180-f3-x»: слоты одной приоритетной задачи — одна задача."""
     return SLOT.sub('', str(z or ''))
@@ -325,7 +351,8 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None):
         """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3).
         chuzhoe — ведущий разрешил исполнителя из другого направления (s7): без этого окно с другим родным направлением задачу не получает."""
-        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (not tolko_okno or kto_norm(o['kto']) == tolko_okno)]      # s25: «для aN» — только окну aN
+        dop = ({tolko_okno} if tolko_okno else None) if isinstance(tolko_okno, str) else (None if tolko_okno is None else set(tolko_okno))      # Z2414: строка (адрес) или набор окон (Фигма); пустой набор — никому
+        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (dop is None or kto_norm(o['kto']) in dop)]      # s25: «для aN» — только окну aN
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
@@ -351,10 +378,14 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
 
     def vydat(n, raund):
         for i, zz in enumerate(ostalos[n]):      # первая задача, которую есть кому дать (приёмку своей сдачи окно не получает)
-            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3, tolko_okno=zz.get('tolko_okno'))      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего
+            w = vybrat(n, zz.get('ne_okno'), raund < 3 or vneshnee_razresheno(zz, konf), tolko_chuzhoe=raund == 3, tolko_okno=razreshennye_okna(zz))      # круги 1–2 — прежнее поведение; круг 3 (s7) — чужому окну только с разрешением ведущего; Z2414: адрес и/или «нужна Фигма» — набор окон
             if w is None and zz.get('tolko_okno'):      # Z180-ochered-s25: адресат занят/ведущий/не в списке — задача остаётся готовой, чужому окну не отдаём
                 if not any(x[0] == zz['z'] for x in otkazy):
                     otkazy.append((zz['z'], f'для {zz["tolko_okno"]}, ждёт адресата'))
+                continue
+            if w is None and zz.get('figma'):      # Z2414: все c5/c6 заняты — задача остаётся готовой, чужому окну не отдаём
+                if not any(x[0] == zz['z'] for x in otkazy):
+                    otkazy.append((zz['z'], 'не выдаю: ' + FIGMA_PRICHINA))
                 continue
             if w is not None and w[0]['napr'] is not None and w[0]['napr'] != n and napr_str(n) in set((konf or {}).get('vneshnee_s_fajlami') or ()) and not fajly_zadachi(zz):
                 otkazy.append((zz['z'], f'направление {n}: чужому окну — только с отметкой «файлы: …» (пересечение не проверить) — не отдаю'))      # s23: №3 после проверки совместимости файлов
