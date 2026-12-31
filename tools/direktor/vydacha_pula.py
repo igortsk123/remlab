@@ -23,7 +23,7 @@ Fail-closed: нет конфига пула / нет данных о ресур�
 import fcntl
 import os
 import re
-import select
+import selectors
 import subprocess
 import sys
 
@@ -118,7 +118,11 @@ class ZamokSsh:
         except OSError as e:
             self.prichina = f'ssh не запустился ({e})'
             return self
-        r, _, _ = select.select([self.p.stdout], [], [], self.tmo)
+        # select.select() не принимает дескриптор >= 1024 (FD_SETSIZE): в воркере pytest-xdist с поднятым ulimit -n номер канала бывает больше (Z1998) —
+        # DefaultSelector (epoll/poll) предела номера не имеет; ожидание и таймаут те же
+        with selectors.DefaultSelector() as sel:
+            sel.register(self.p.stdout, selectors.EVENT_READ)
+            r = sel.select(self.tmo)
         line = self.p.stdout.readline().strip() if r else None
         if line == 'OK':
             self.vzyat = True
