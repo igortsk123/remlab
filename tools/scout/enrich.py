@@ -286,7 +286,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             # T2: явная пара (текст-ответ + vision-ответ из ОДНОГО пакета) — слияние не
             # зависит от того, был ли товар обогащён текстом когда-то раньше
             it, r0, base, mv = row
-            base = RG.guard(r0, base)             # Z1730: роль каталога против ответа модели (рубильник rules/role-feed-guard.json)
+            base = RG.guard(r0, base, name=it.get('name'))   # Z1730/Z1760: роль каталога против ответа модели; название — для условия «систем» (rules/role-feed-guard.json)
             merged = dict(base)
             for fld in VISION_FIELDS:
                 if fld in mv:
@@ -296,7 +296,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             m = merged
         elif vision:
             it, r0, m = row
-            base = RG.guard(r0, dict(old.get(f'{it["mid"]}:{it["eid"]}') or m))
+            base = RG.guard(r0, dict(old.get(f'{it["mid"]}:{it["eid"]}') or m), name=it.get('name'))
             merged = dict(base)
             for fld in VISION_FIELDS:
                 if fld in m:
@@ -306,7 +306,7 @@ def save(rows: list[tuple[dict, dict, dict]], model: str = MODEL, vision: bool =
             m = merged
         else:
             it, r0, m = row
-            m = RG.guard(r0, m)
+            m = RG.guard(r0, m, name=it.get('name'))
             payload = json.dumps({'rules': r0, 'model': m, 'flags': flags(r0)}, ensure_ascii=False)
         payload = payload.replace("'", "''")
         vals.append(f"({it['mid']},'{it['eid']}','{payload}'::jsonb,{quality(r0, m)})")
