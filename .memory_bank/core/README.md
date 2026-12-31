@@ -55,7 +55,7 @@
 | `design-figma.md` | design-figma | Дизайн демо в Фигме | `../completed_plans/design-01-figma-export.md` | 2026-12-30 |
 | `lr-checklist.md` | lr-checklist | Состав гостиной — роли и пригодность | `../domain/living-room-checklist.md` | 2026-11-13 |
 | `onboarding-quiz.md` | onboarding-quiz | Опрос на /demo | `../domain/onboarding-quiz.md` | 2026-11-18 |
-| `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-30 |
+| `ux-baza.md` | ux-baza | UI/UX — приёмка экранов | `../domain/ux-baza.md` | 2026-12-31 |
 <!-- GENERATED:core-registry END -->
 
 > Реестр и decision tree в INDEX регенерирует `tools/memory-audit.mjs` (или `/memory-check`
