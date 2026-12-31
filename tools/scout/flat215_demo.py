@@ -1083,6 +1083,31 @@ def unique_rooms(data: dict) -> list:
     return out
 
 
+TEXTILE_AFTER_GATE_ENV = 'FLAT215_TEXTILE_AFTER_GATE'
+
+
+def textile_after_gate(data: dict, env=None) -> list:
+    """РАЗМЕТКА ТКАНИ ПОСЛЕ ВОРОТ ДОПУСКА (Z2787 по Z2415; рубильник `FLAT215_TEXTILE_AFTER_GATE=1`, по умолчанию ВЫКЛ — тогда ничего
+    не делает и сборка байт в байт прежняя). Ворота `demo_dopusk.apply` меняют товар в строке набора, а место и цвет ткани остаются от
+    прежнего товара: `look_guard` их снимает, строка «мягкое» остаётся в цене без 3D, ворота `priced_3d` отказывают (витрина стоит с 20.12).
+    Включено: у вариантов, где есть такая строка (`textile_abstract.stale_look_variants`), ткань размечается заново по итоговому товару
+    (`annotate`, как при первой разметке — комната и носители варианта) ДО `look_guard`; прочие варианты не трогаем. → строки журнала."""
+    if (os.environ if env is None else env).get(TEXTILE_AFTER_GATE_ENV) != '1':
+        return []
+    import textile_abstract as TX
+    geos = data.get('rooms_geo') or {}
+    out = []
+    for v in TX.stale_look_variants(data.get('variants')):
+        geo = geos.get(v.get('room_id')) or data.get('room') or {}
+        room_type = geo.get('kind') or 'living'
+        if room_type not in TX.ROOM_ROLES:
+            out.append(f"WARN:textile_after_gate: {v.get('id')} — тип комнаты «{room_type}» без разметки ткани, оставлено как есть")
+            continue
+        n = TX.annotate(v['decor'], v['items'], geo, v.get('id'), demo_ceiling(), decor_sku_model, room_type, carrier_caps)
+        out.append(f"  ткань после ворот допуска: {v.get('id')} — размечено заново, строк с местом {n}")
+    return out
+
+
 def rooms_check(data: dict) -> list:
     """Сторож «вариант → комната» (onb-07 основа): номер варианта один на всю витрину (ссылка `#v=` не знает комнаты), комната
     варианта есть в `rooms_geo`. Возвращает строки WARN; повтор номера — остановка сборки (ссылки открыли бы чужую комнату)."""
@@ -3176,6 +3201,8 @@ def main() -> None:
     if _BP.same(OUT, _BP.DEMO_OUT_DEFAULT):
         import demo_dopusk as _DOP
         for line in _DOP.apply(data, prev):
+            print(line, flush=True)
+        for line in textile_after_gate(data):
             print(line, flush=True)
     data['variant_aliases'] = merge_aliases(prev, data['variants'])
     fallback = room_style_fallback(data, root)

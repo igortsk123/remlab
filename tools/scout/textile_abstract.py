@@ -295,6 +295,20 @@ def annotate_feeds(feeds: dict, model=None) -> str:
     return f"ленты тканей: цвет у {n['look']} товаров, подушек {n['pillow']} (с моделью {n['model']})"
 
 
+def stale_look_variants(variants: list) -> list:
+    """Варианты, у которых есть строка ткани с цветом чужого товара (`look.of` ≠ `look_key` стоящего товара) — те самые, что
+    потом снимет `look_guard`. Так выглядит вариант после шага, сменившего товар (ворота допуска `demo_dopusk.gate`):
+    строка заменена, а место и цвет остались от прежнего товара (Z2787 по Z2415: 5 строк, 57 750 ₽, ворота `priced_3d`)."""
+    out = []
+    for v in variants or []:
+        for row in v.get('decor') or []:
+            lk = row.get('look')
+            if isinstance(lk, dict) and lk.get('of') != look_key(row.get('sku') or {}):
+                out.append(v)
+                break
+    return out
+
+
 def look_guard(variants: list) -> list:
     """Сторож перед записью данных (T-20261113-02/2): у строки ткани с цветом `look.of` — ключ товара, который в ней стоит
     (`look_key`). Расходится (товар сменил шаг после разметки) — место и цвет снимаем: строка остаётся в списке без 3D, а не
