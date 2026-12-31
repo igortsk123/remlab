@@ -334,6 +334,10 @@ def _skript(w: str, a: list[str], koren: str | None) -> Razbor:
     while i < len(a):
         x = a[i]
         if x in inline:
+            kod = a[i + 1] if i + 1 < len(a) else ''
+            if re.search(r'\bpytest\s*\.\s*main\b', kod) or (re.search(r'\b(subprocess|child_process|os\s*\.\s*(system|exec\w*|popen))\b', kod) and TYAZH_RX.search(kod)):
+                r.tyazh.append(f'{w} {x}: запуск тестов/сборки из кода в строке')    # Z2583 дыра 4; просто слово «pytest» в тексте — не повод
+                return r
             r.lokal.append(f'{w} {x} (код в строке)')
             r.pravka.append(f'{w} {x}')                # код в строке может править файлы — с тяжёлым в одной команде нельзя
             return r
@@ -407,6 +411,22 @@ def _paket(w: str, a: list[str], d: int, koren: str | None) -> Razbor:
     return r
 
 
+def _tolko_chtenie_arkhiva(w: str, a: list[str]) -> bool:
+    """`tar tf x.tar`, `tar -tzf`, `tar --list`, `unzip -l|-Z|-t|-v x.zip` — только чтение списка/проверка архива (без распаковки и записи)."""
+    if w == 'tar':
+        if any(x in ('--list', '-t') for x in a):
+            return not any(x in ('--extract', '--get', '--create', '--append', '--update', '--delete', '-x', '-c', '-r', '-u') for x in a)
+        k = a[0] if a else ''
+        if k and not k.startswith('--'):
+            f = k.lstrip('-')
+            return bool(re.fullmatch(r'[A-Za-z]+', f)) and 't' in f and not set(f) & set('xcruA')
+        return False
+    if w == 'unzip':
+        op = [x for x in a if x.startswith('-') and len(x) > 1]
+        return bool(op) and all(re.fullmatch(r'-(Z\w*|[lZtvq1]+)', x) for x in op) and any(re.fullmatch(r'-(Z\w*|[ltv]+)', x) for x in op)
+    return False
+
+
 def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> Razbor:
     r = Razbor()
     for cel in zapis:
@@ -442,6 +462,8 @@ def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> R
         if any(re.fullmatch(r'-[nrEsuz]*i.*', x) or x.startswith('--in-place') for x in a):
             r.pravka.append('sed -i')
         return r
+    if _tolko_chtenie_arkhiva(w, a):
+        return r                                     # tar tf / unzip -l — чтение архива, не правка и не «незнакомая» (Z2583: был ложный 126)
     if w in PRAVKA_SLOVA:
         celi = [x for x in a if not x.startswith('-')]
         if w != 'tee' or any(not x.startswith(('/dev/', '/tmp/')) for x in celi):
@@ -527,6 +549,33 @@ def reshit(argv_cmd: str, *, azure: bool = False, local_heavy: bool = False, rea
     return 'pakardev', ''
 
 
+def cd_vnutri(cmd: str, d: int = 0) -> list[str]:
+    """Цели всех `cd`/`pushd` в команде — на любой глубине: после timeout/env/nice, внутри bash -c / sh -c, в $(…) (Z2583 дыра 2: раньше смотрели
+    только слова верхнего уровня, и `timeout 600 bash -c "cd /tmp && …"` проходил). Разбор — тот же `segmenty_l`/`bez_obertok`, что и у классификатора."""
+    if d > 6:
+        return []
+    try:
+        segs, podst = segmenty_l(cmd)
+    except ValueError:
+        return []
+    celi: list[str] = []
+    for slova, _ in segs:
+        s = bez_obertok(slova)
+        if not s:
+            continue
+        w = os.path.basename(s[0])
+        if w in ('cd', 'pushd'):
+            celi.append(next((x for x in s[1:] if x != '--'), '~'))
+        elif w in ('bash', 'sh', 'dash', 'zsh'):
+            a = s[1:]
+            c = next((k for k, x in enumerate(a) if re.fullmatch(r'-[a-z]*c[a-z]*', x)), None)
+            if c is not None and c + 1 < len(a):
+                celi += cd_vnutri(a[c + 1], d + 1)
+    for p in podst:
+        celi += cd_vnutri(p, d + 1)
+    return celi
+
+
 def dlya_cpu1(cmd: str, cwd: str | None = None) -> tuple[str, str, str]:
     """(корень копии git на pakardev, подпапка внутри неё, команда для cpu1). Ведущий `cd ПАПКА &&` — копией становится ПАПКА
     (r 'cd ~/remlab-wt/x && pnpm test' проверяет именно x). cd посреди команды в абсолютный путь — отказ: на cpu1 этой папки нет."""
@@ -537,11 +586,9 @@ def dlya_cpu1(cmd: str, cwd: str | None = None) -> tuple[str, str, str]:
         kuda = os.path.join(cwd, os.path.expanduser(os.path.expandvars(lx[1][1])))
         ostatok = cmd[lx[2][2]:].strip()
         lx = lx[3:]
-    for k, (vid_, z, _) in enumerate(lx):
-        if vid_ == 'w' and z in ('cd', 'pushd') and (k == 0 or lx[k - 1][0] == 'o'):
-            cel = lx[k + 1][1] if k + 1 < len(lx) and lx[k + 1][0] == 'w' else '~'
-            if cel.startswith(('/', '~', '$', '-')):
-                raise Otkaz(f'«cd {cel}» посреди команды — на cpu1 этой папки нет; начни команду с «cd {cel} &&» или раздели')
+    for cel in cd_vnutri(ostatok):
+        if cel.startswith(('/', '~', '$', '-')):
+            raise Otkaz(f'«cd {cel}» посреди команды — на cpu1 этой папки нет; начни команду с «cd {cel} &&» или раздели')
     if not os.path.isdir(kuda):
         raise Otkaz(f'папки {kuda} нет на pakardev')
     kg = koren_git(kuda)
@@ -702,7 +749,8 @@ def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     kq = shlex.quote(kor + ('/' + podpapka if podpapka else ''))
     snimok = 'snimok() { git status --porcelain -uall; git diff HEAD --numstat; git ls-files -o --exclude-standard -z | xargs -0 -r md5sum; } 2>/dev/null; '
     sq = shlex.quote(f'{kor}/{SPISOK_LOGS}')
-    skript = (f'cd {kq} || exit 126; [ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
+    put_py = shlex.quote(f'{KOREN}/venvs/scout/bin')     # Z2583 дыра 3: pytest/python внутри bash -c, env, timeout находятся и без подмены первого слова
+    skript = (f'cd {kq} || exit 126; export PATH={put_py}:$PATH; [ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
               f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
               f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
               f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; '
@@ -720,6 +768,27 @@ def _znachenie(fl: list[str], imya: str) -> str | None:
     return fl[i + 1] if i + 1 < len(fl) and not fl[i + 1].startswith('--') else None
 
 
+NA_AZURE = '~/remlab-logs/na-azure'
+ROLI_BEZ_PRINUZHDENIYA = ('директор', 'ведущий')
+
+
+def dlya_r(cmd: str, role: str = '', koren: str | None = None) -> tuple[int, str]:
+    """Принуждение na-azure в `r` (Z2639, слово владельца TG 1512/1515): (0, '') — `r` выполняет команду на pakardev как раньше;
+    (126, «запусти: bash ~/remlab-logs/na-azure -- <команда>») — тест/тяжёлое работнику на pakardev не идёт.
+    Отказ — ТОЛЬКО по твёрдо тяжёлому (`Razbor.tyazh`: pytest, vitest, playwright, pnpm test|e2e|build, next build, tsc, docker build… на любой глубине обёрток
+    bash -c / env / timeout / nice / cd && / абсолютный путь python -m pytest). Лёгкое, незнакомое и «правка + лёгкое» — как было: `r` не ломаем.
+    Директор/ведущий (REMLAB_ROLE) — без принуждения (у них --local-heavy и свои записи). Один разбор с классификатором `azure_run` — они не расходятся."""
+    if role in ROLI_BEZ_PRINUZHDENIYA:
+        return 0, ''
+    try:
+        r = razbor(cmd, 0, koren if koren is not None else koren_git(os.getcwd()))
+    except ValueError:
+        return 0, ''                                   # не разобрали — bash сам скажет про кавычки; не плодим ложных отказов
+    if not r.tyazh:
+        return 0, ''
+    return 126, f'запусти: bash {NA_AZURE} -- {cmd}   (тяжёлое — {r.tyazh[0]}; тесты работников — только Azure cpu1, слово владельца TG 1512/1515)'
+
+
 def main(argv: list[str]) -> int:
     if '--' not in argv:
         print(__doc__, file=sys.stderr)
@@ -733,6 +802,12 @@ def main(argv: list[str]) -> int:
     if len(cmd.encode('utf-8')) > MAKS_KOMANDA:
         print(f'azure_run: отказ — команда длиннее {MAKS_KOMANDA // 1000} КБ: положи её в файл и запусти файлом', file=sys.stderr)
         return 126
+    if '--proverka-r' in fl:                                    # вызывает `r` перед ssh-запуском; ничего не запускает
+        kod, tekst = dlya_r(cmd, os.environ.get('REMLAB_ROLE', ''))
+        if kod:
+            print(tekst, file=sys.stderr)
+            zapisat(f'r: отказ (тяжёлое на pakardev) :: {cmd}')
+        return kod
     okno = okno or os.path.basename(os.getcwd())
     m, sw = pamyat()
     kuda, pochemu = reshit(cmd, azure='--azure' in fl, local_heavy='--local-heavy' in fl, reason=reason,
