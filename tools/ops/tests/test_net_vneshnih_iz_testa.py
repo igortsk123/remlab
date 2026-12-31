@@ -28,6 +28,8 @@ OPISANY = {
     'tools/scout/render_gpu/build_render.sh': RUCHNOJ,
     # стенд Z101: sudo директора на pakardev; меняет только стенд (/mnt/test-sreda/stend, служба remlab-stend-worker), прод не трогает; без root и в тесте — «ОТКАЗ: через sudo» в первой строке
     'infra/test-env/stend-snimok.sh': RUCHNOJ,
+    # сторож стенда Z177-r19: ставит директор вручную (proba/vypolnit/otkat) с pakardev на router или common; прод не трогает, только таймер стенда
+    'infra/test-env/storozh-stenda/ustanovit.sh': RUCHNOJ,
     'infra/server/scripts/catalog-watchdog.sh': SLUZHBA, 'tools/direktor/ad2/ad2-obhod.sh': SLUZHBA, 'tools/direktor/ad2/srez.sh': SLUZHBA,
     'tools/ops/backup-pull.sh': SLUZHBA, 'tools/ops/dev-checks.sh': SLUZHBA, 'tools/assets/demo_rt.sh': SLUZHBA, 'tools/assets/publish_rt.sh': SLUZHBA,
     'tools/scout/refresh_daily.sh': SLUZHBA, 'tools/scout/nightly_exam.sh': SLUZHBA, 'tools/scout/tunnel_watch.sh': SLUZHBA,
