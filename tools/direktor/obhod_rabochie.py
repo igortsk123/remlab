@@ -1917,10 +1917,11 @@ def zhdut_zrya_obhoda(hod_tekst, teper, ved=None):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
-PROSTOJ_ZADACHA_MIN = 5      # Z180-ochered-s37/s44 → Z2490: окно простаивает ≥ 5 мин (как порог пула; было 10, s44 — 15) с ВЗЯТОЙ задачей без «жду» — пинок «продолжай Z…: первая строка задачи»; 2 пинка без движения → ведущему направления
+PROSTOJ_ZADACHA_MIN = 1      # Z180-ochered-s37/s44 → Z2490 (16:28, простой 44 %): окно простаивает ≥ 1 мин с ВЗЯТОЙ задачей без «жду» — пинок «У тебя взята Z…: первая строка. Продолжай сейчас…» (было 5, s44 — 10, s37 — 15); одна константа на весь обход; 2 пинка без движения → ведущему направления
 PROSTOJ_OTVET_MIN = 30      # …и 30 мин после пинка ни sdana / osvobozhdena / zhdet / vzyata / priemka-verdikt — обход освобождает задачу сам
 PSZ = 'psz '      # состояние: ключ на окно, значение {t: время пинка, z: [(Z, 'vzyata'|'priemka')]}; снимается, когда окно перестало быть «простой + взятая»
-PSZ_T = 'pszt '      # время последнего пинка окну — не чаще PINOK_MIN, и после освобождения тоже
+PSZ_T = 'pszt '      # время последнего пинка окну — не чаще PINOK_MIN на то же состояние (Z2490: новое взятие / шаг / «жду» — новое состояние, пинок сразу)
+PSZ_SIG = 'pszs '      # Z2490: подпись состояния, на которое окну уже писали: {pod: [[Z, id последнего события окна по Z]], t} — один пинок на состояние
 PSZ_OTVET = ('sdana', 'osvobozhdena', 'zhdet', 'vzyata', 'priemka-verdikt', 'shag')      # события очереди, которые считаются ответом окна на пинок (Z2490: и shag — счёт пинков сбрасывается); текст в окне и движение экрана — НЕ ответ (Z180-ochered-s41)
 PSZ_PRICHINA = 'простой с задачей'
 PSZ_STROKA_ZNAKOV = 200      # Z2490: сколько знаков первой строки задачи идёт в пинок «продолжай Z…»
@@ -1940,12 +1941,17 @@ def pervaya_stroka_zadachi(c, z, znakov=PSZ_STROKA_ZNAKOV):
     return ''
 
 
-def tekst_prostoya_s_zadachej(kto, zs, minut, pervaya='', nomer=1):
+def tekst_prostoya_s_zadachej(kto, zs, minut, pervaya='', nomer=1, proverka=False):
+    """Z2490 (16:28): «У тебя взята Z…: <первая строка ≤200>. Продолжай сейчас; препятствие — zhdet с причиной; готово — sdat --dalshe». proverka=True — активная проверка сдачи (s5): продолжение проверки, вердикт — priemka-verdikt."""
     spisok = ', '.join(zs)
     z1 = zs[0]
-    return (f'[ИИ-директор, автопинок] продолжай {z1}' + (f': {pervaya}' if pervaya else '') + (f' (пинок {nomer})' if nomer > 1 else '') + f'. У тебя взята {spisok}, а окно стоит {minut} мин без шага. Сделай одно из трёх: работаешь — одна строка шага в ХОД «шаг {z1} · что делаешь»; '
-            f'закончила — `ochered-rabochih sdat {z1} --kto {kto} "результат"`; не твоя или не сделаешь — `ochered-rabochih osvobodit {z1} --kto {kto}`; ждёшь внешнего — `zhdet {z1} --kto {kto} "причина"`. '
-            f'Нет ответа {PROSTOJ_OTVET_MIN} мин — обход освободит задачу сам (причина «{PSZ_PRICHINA}»), она вернётся в готовые.')
+    povtor = f' (пинок {nomer})' if nomer > 1 else ''
+    if proverka:
+        return (f'[ИИ-директор, автопинок] У тебя идёт проверка сдачи {spisok}' + (f': {pervaya}' if pervaya else '') + f'{povtor}. Продолжай сейчас; вердикт — `ochered-rabochih priemka-verdikt {z1} --kto {kto} --itog PASS|CHANGES …`; '
+                f'препятствие — `zhdet {z1} --kto {kto} "причина"`. Нет ответа {PROSTOJ_OTVET_MIN} мин — обход закроет проверку сам (причина «{PSZ_PRICHINA}»), она уйдёт другому окну.')
+    return (f'[ИИ-директор, автопинок] У тебя взята {spisok}' + (f': {pervaya}' if pervaya else '') + f'{povtor}. Продолжай сейчас; препятствие — `ochered-rabochih zhdet {z1} --kto {kto} "причина"`; '
+            f'готово — `ochered-rabochih sdat {z1} --kto {kto} --dalshe "результат"`; не твоя — `osvobodit {z1} --kto {kto}`. Окно стоит {minut} мин без шага; '
+            f'нет ответа {PROSTOJ_OTVET_MIN} мин — обход освободит задачу сам (причина «{PSZ_PRICHINA}»).')
 
 
 def _derzhit_okno(Q, c, kto):
@@ -1966,6 +1972,30 @@ def _otvet_posle(Q, c, kto, t0):
     return False
 
 
+def _podpis_sostoyaniya(Q, c, kto, zs):
+    """Z2490: подпись «состояния» окна по его взятым — [[Z, id]]: id последнего события окна по этой Z (vzyata / shag / zhdet / sdana / osvobozhdena / priemka-verdikt);
+    у активной проверки (s5) — минус id строки priemka_proverka. Новое взятие (в т. ч. той же Z), шаг, «жду» — другая подпись → пинок сразу, а не раз в 15 мин; без перемен — один пинок."""
+    pod = []
+    for z, vid, _t in zs:
+        if vid == 'priemka':
+            r = c.execute("SELECT id FROM priemka_proverka WHERE z=? AND status='aktivna' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+            pod.append([z, -int(r['id']) if r else 0])
+            continue
+        mx = 0
+        for e in c.execute('SELECT id, kto FROM sobytiya WHERE z=? AND dejstvie IN (%s) ORDER BY id DESC' % ','.join('?' * len(PSZ_OTVET)), (z,) + PSZ_OTVET):
+            if Q.kto_norm(e['kto']) == kto:
+                mx = int(e['id'])
+                break
+        pod.append([z, mx])
+    return pod
+
+
+def _pinok_aktualen(Q, c, kto, nomera, pod):
+    """Z2490: перед самой отправкой — окно по-прежнему держит ровно эти задачи и подпись не сменилась (шаг / «жду» / сдача / освобождение за это время) → иначе пинок устарел и не уходит."""
+    zs = _derzhit_okno(Q, c, kto)
+    return [z for z, _v, _t in zs] == list(nomera) and _podpis_sostoyaniya(Q, c, kto, zs) == pod
+
+
 def _pinok_derzhitsya(Q, c, kto, sost, klyuch):
     """Есть состояние пинка окна, задача всё ещё у него и после пинка в очереди нет ни одного действия окна → состояние держим (иначе малый простой после ответа текстом
     стирает его и следующий простой ≥ 10 мин даёт новый пинок вместо освобождения — круг s41)."""
@@ -1975,8 +2005,9 @@ def _pinok_derzhitsya(Q, c, kto, sost, klyuch):
 
 def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, propusk=(), porog=PROSTOJ_ZADACHA_MIN, otvet=PROSTOJ_OTVET_MIN, pinok_min=PINOK_MIN, hod_tekst=None):
     """Z180-ochered-s37 (директор 05:50; окна c6 18 мин и c7 20 мин стояли с взятой задачей без «жду»: пул «вторую не выдаём», напоминания нет).
-    «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (10) мин с такой задачей → один пинок «сделай / sdat / osvobodit»
-    (не чаще pinok_min мин; ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / zhdet / vzyata / priemka-verdikt окна
+    «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (1, Z2490) мин с такой задачей → один пинок «У тебя взята Z…: первая строка. Продолжай сейчас…» на состояние (ключ: окно + Z + версия взятия;
+    то же состояние — повтор не раньше pinok_min мин, новое взятие / шаг / «жду» — пинок сразу; перед отправкой состояние перепроверяется, устаревший отменяется;
+    ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / zhdet / vzyata / priemka-verdikt окна
     (текст в окне и движение экрана ответом не считаются) — Q.osvobodit(«простой с задачей») → готова; активную проверку закрывает Q.priemka_otpustit. Окна, чьи взятые все в «жду», не трогаются.
     suho — очередь только на чтение, окну и в состояние не пишет. → [dict(okno, z=[Z…], napr, minuty, itog, osvobozhdeno, hod)]."""
     vedushchie = {Q.kto_norm(korotkoe(v[1])) for v in (ved or {}).values() if v and len(v) > 1}
@@ -2000,6 +2031,8 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
         klyuch = PSZ + kto
         derzhim.add(klyuch)
         nomera = [z for z, _v, _t in zs]
+        pod = _podpis_sostoyaniya(Q, c, kto, zs)      # Z2490: ключ пинка = окно + Z + версия взятия (id последних событий окна)
+        proverka = all(v == 'priemka' for _z, v, _t in zs)      # у окна только активная проверка сдачи (s5) — текст про продолжение проверки
         napr = ''
         r0 = c.execute('SELECT napr FROM zadachi WHERE z=?', (nomera[0],)).fetchone()
         if r0:
@@ -2020,14 +2053,18 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
                 if suho or zapusk is None:
                     row['itog'] = 'сухо: написал бы окну второй пинок'
                 else:
-                    rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_prostoya_s_zadachej(kto, nomera, s['minuty'], pervaya_stroka_zadachi(c, nomera[0]), chislo + 1)), '')
-                    if rc == 0:
-                        zap = dict(zap, n=chislo + 1, tl=teper)
-                        sost[klyuch] = zap
-                        sost[PSZ_T + kto] = teper
-                        row['itog'] = f'пинок {chislo + 1} отправлен'
+                    cmd = komanda_pinka(s['okno'], tekst_prostoya_s_zadachej(kto, nomera, s['minuty'], pervaya_stroka_zadachi(c, nomera[0]), chislo + 1, proverka))
+                    if not _pinok_aktualen(Q, c, kto, nomera, pod):      # Z2490: состояние окна сменилось, пока собирали пинок — устаревший не шлём
+                        row['itog'] = 'пинок отменён: состояние окна сменилось'      # состояние первого пинка держим: следующий круг сам увидит ответ окна и снимет его
                     else:
-                        row['itog'] = f'второй пинок не дошёл (код {rc})'
+                        rc = zapusk(s['mashina'], cmd, '')
+                        if rc == 0:
+                            zap = dict(zap, n=chislo + 1, tl=teper)
+                            sost[klyuch] = zap
+                            sost[PSZ_T + kto] = teper
+                            row['itog'] = f'пинок {chislo + 1} отправлен'
+                        else:
+                            row['itog'] = f'второй пинок не дошёл (код {rc})'
             elif proshlo < otvet and not _otvet_posle(Q, c, kto, zap['t']):
                 row['itog'] = f'пинок {int(proshlo)} мин назад — ждём ответа'
             if (chislo >= PSZ_PINKOV_VEDUSHCHEMU and not zap.get('ved') and (ot_poslednego or proshlo >= otvet) and not _otvet_posle(Q, c, kto, zap['t'])
@@ -2040,13 +2077,17 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
                 else:
                     tx = (f'[обход рабочих] окно {kto} ({s["mashina"]}) стоит {s["minuty"]} мин с взятой {", ".join(nomera)} и не ответило на {chislo} пинка подряд (ни одного действия в очереди и ни одной строки в ХОД). '
                           f'Задача {nomera[0]}: {pervaya_stroka_zadachi(c, nomera[0])} — обход освободит её сам («{PSZ_PRICHINA}»), если окно не ответит; посмотри окно.')
-                    rc = zapusk(adr[0], komanda_pinka(adr[1], tx, zanyato_ok=True), '')
-                    if rc == 0:
-                        zap = dict(zap, ved=teper)
-                        sost[klyuch] = zap
-                        ved_itog = f'ведущему №{napr}: отправлено'
+                    cmd = komanda_pinka(adr[1], tx, zanyato_ok=True)
+                    if not _pinok_aktualen(Q, c, kto, nomera, pod):      # Z2490: окно за это время двинулось — ведущему не пишем
+                        ved_itog = f'ведущему №{napr}: отменено, состояние окна сменилось'
                     else:
-                        ved_itog = f'ведущему №{napr}: не дошло (код {rc})'
+                        rc = zapusk(adr[0], cmd, '')
+                        if rc == 0:
+                            zap = dict(zap, ved=teper)
+                            sost[klyuch] = zap
+                            ved_itog = f'ведущему №{napr}: отправлено'
+                        else:
+                            ved_itog = f'ведущему №{napr}: не дошло (код {rc})'
             if row['itog']:
                 pass
             elif _otvet_posle(Q, c, kto, zap['t']):
@@ -2075,19 +2116,25 @@ def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, 
                     derzhim.discard(klyuch)
             if ved_itog:
                 row['itog'] = (row['itog'] + '; ' if row['itog'] else '') + ved_itog
-        elif teper - float(sost.get(PSZ_T + kto, 0) or 0) < pinok_min * 60:
+        elif teper - float(sost.get(PSZ_T + kto, 0) or 0) < pinok_min * 60 and (sost.get(PSZ_SIG + kto) or {}).get('pod', pod) == pod:      # Z2490: то же состояние — не чаще PINOK_MIN; новое взятие / шаг / «жду» — пинок сразу
             row['itog'] = f'пинали меньше {pinok_min} мин назад'
         elif suho or zapusk is None:
             row['itog'] = 'сухо: написал бы окну'
         else:
-            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_prostoya_s_zadachej(kto, nomera, s['minuty'], pervaya_stroka_zadachi(c, nomera[0]))), '')
-            if rc == 0:
-                sost[klyuch] = dict(t=teper, z=[list(x[:2]) for x in zs], n=1, tl=teper)
-                sost[PSZ_T + kto] = teper
-                row['itog'] = 'пинок отправлен'
-            else:
-                row['itog'] = f'не дошло (код {rc})'
+            cmd = komanda_pinka(s['okno'], tekst_prostoya_s_zadachej(kto, nomera, s['minuty'], pervaya_stroka_zadachi(c, nomera[0]), 1, proverka))
+            if not _pinok_aktualen(Q, c, kto, nomera, pod):      # Z2490: между расчётом и отправкой окно двинулось (шаг / «жду» / сдача) — пинок устарел, не шлём
+                row['itog'] = 'пинок отменён: состояние окна сменилось'
                 derzhim.discard(klyuch)
+            else:
+                rc = zapusk(s['mashina'], cmd, '')
+                if rc == 0:
+                    sost[klyuch] = dict(t=teper, z=[list(x[:2]) for x in zs], n=1, tl=teper, pod=pod)
+                    sost[PSZ_T + kto] = teper
+                    sost[PSZ_SIG + kto] = dict(pod=pod, t=teper)
+                    row['itog'] = 'пинок отправлен'
+                else:
+                    row['itog'] = f'не дошло (код {rc})'
+                    derzhim.discard(klyuch)
         rows.append(row)
     if not suho:
         for k in [k for k in sost if isinstance(k, str) and k.startswith(PSZ) and k not in derzhim and k[len(PSZ):] in okna]:      # окно видно и уже не «простой + взятая» (или ответило / освобождено)
