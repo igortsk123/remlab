@@ -344,6 +344,15 @@ PAUZA_METKA = 'пауза: '
 _VEDUSHCHIJ_OKNO_RE = re.compile(r'[a-z]\d{1,3}')      # имя окна-работника (a5, c7, r13); директор/обход/ведущий-по-списку под него не подходят
 
 
+SOBYTIYA_BEZ_VLIYANIYA = ('petlya',)      # Z180-ochered-s51: событие-сигнал обходу (петля vzyat/osvobodit) пишется на Z последнего освобождения, но выдачу и паузу не меняет
+
+
+def _posl_sobytie(c, z):
+    """Z180-ochered-s51: последнее событие Z, которое меняет её состояние выдачи (сигнал «petlya» не в счёт: иначе он, придя после «освобождена: жду …», стирал бы паузу и задачу выдавали бы снова)."""
+    q = ','.join('?' * len(SOBYTIYA_BEZ_VLIYANIYA))
+    return c.execute(f"SELECT t, dejstvie, tekst FROM sobytiya WHERE z=? AND dejstvie NOT IN ({q}) ORDER BY id DESC LIMIT 1", (z, *SOBYTIYA_BEZ_VLIYANIYA)).fetchone()
+
+
 def pauza_prichina(c, r, teper=None):
     """Z180-ochered-s48 (r13, 31.12: освобождённые «жду: слово владельца / нет входа админа» пул отдавал следующему окну, и те снова вставали в «жду»):
     готовая задача, которую последним действием освободили (osvobodit) с причиной «жду …», НЕ выдаётся — ни пулом, ни кругом выдачи, ни vzyat/vzyat_z, ни прежнему окну — пока паузу не снимут
@@ -352,7 +361,7 @@ def pauza_prichina(c, r, teper=None):
     if r['sost'] not in ('gotova', 'vozvrashchena'):
         return None
     now = int(teper if teper is not None else time.time())
-    last = c.execute("SELECT t, dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+    last = _posl_sobytie(c, r['z'])
     if not last or last['dejstvie'] != 'osvobozhdena':
         return None
     tx = last['tekst'] or ''
@@ -388,7 +397,7 @@ def zhdet_srok(c, r, teper=None):
     if r['sost'] not in ('gotova', 'vozvrashchena'):
         return None
     now = int(teper if teper is not None else time.time())
-    last = c.execute("SELECT t, dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+    last = _posl_sobytie(c, r['z'])
     kand = []
     if last and last['dejstvie'] in ('osvobozhdena', 'vozvrashchena'):
         tx = last['tekst'] or ''
@@ -846,6 +855,11 @@ def osvobodit(c, z, kto, prichina='', teper=None, zhdet=False):
         r = _zadacha(c, z)
         if r['sost'] != 'vzyata':
             raise OcheredError(f'{z}: сейчас «{r["sost"]}» — освобождать можно только взятую')
+        # Z180-ochered-s51: явная пометка ожидания (окно само сказало `zhdet Z "причина"`) НЕ теряется, даже если освобождают с причиной без «жду»
+        # («лимит algor», «окно упало»): прежнее ожидание переезжает в текст освобождения — пауза (pauza_prichina) и срок «до ЧЧ:ММ» читаются оттуда; снять — razbudit или срок.
+        staroe = str(r['zhdet_prichina'] or '').strip()
+        if staroe and not PAUZA_ZHDU_RE.match(prichina):
+            prichina = f'жду: {staroe}' + (f' (освобождена: {prichina})' if prichina else '')
         c.execute("UPDATE zadachi SET sost='gotova', ispolnitel=NULL, shag_t=?, shag='освобождена', zhdet_prichina=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'osvobozhdena', f'была у {r["ispolnitel"]}; {prichina}'.strip('; '))
 
