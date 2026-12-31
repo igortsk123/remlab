@@ -30,11 +30,11 @@ describe("контракт отложенных товаров (№ 127)", () =>
 
   it("размер: оси без данных — null, ноль и минус не бывают, источник есть тогда и только тогда, когда есть ось", () => {
     expect(bad({ razmer: { sh: 200, g: null, v: null, istochnik: "nazvanie" } }).success).toBe(true);
-    expect(bad({ razmer: { sh: 0, g: 90, v: 80, istochnik: "katalog" } }).success).toBe(false);
-    expect(bad({ razmer: { sh: -5, g: 90, v: 80, istochnik: "katalog" } }).success).toBe(false);
-    expect(bad({ razmer: { sh: 200, g: 90, v: 80, istochnik: null } }).success).toBe(false);
-    expect(bad({ razmer: { sh: null, g: null, v: null, istochnik: "katalog" } }).success).toBe(false);
-    expect(bad({ razmer: { sh: 200, g: 90, v: 80, istochnik: "выдумка" } }).success).toBe(false);
+    expect(bad({ prichina: "propal_iz_fida", razmer: { sh: 0, g: 90, v: 80, istochnik: "katalog" } }).success).toBe(false);
+    expect(bad({ prichina: "propal_iz_fida", razmer: { sh: -5, g: 90, v: 80, istochnik: "katalog" } }).success).toBe(false);
+    expect(bad({ prichina: "propal_iz_fida", razmer: { sh: 200, g: 90, v: 80, istochnik: null } }).success).toBe(false);
+    expect(bad({ prichina: "propal_iz_fida", razmer: { sh: null, g: null, v: null, istochnik: "katalog" } }).success).toBe(false);
+    expect(bad({ prichina: "propal_iz_fida", razmer: { sh: 200, g: 90, v: 80, istochnik: "выдумка" } }).success).toBe(false);
   });
 
   it("причина «нет размера» не вяжется с полным размером", () => {
