@@ -872,3 +872,81 @@ def test_pool_limit_ne_beryot_propuski(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'argv', ['enrich.py', '--pool', '--vision', '--limit', '5', '--skip-file', str(f)])
     E.main()
     assert sorted(vzyato) == ['b', 'c']
+
+
+# ── Z1685: отказ модели не молчит; повтор отказников `--only-file` ───────────────────────────────────────────────────────────────────
+def test_ask_otkaz_modeli_pechataet_prichinu_v_stderr(ask_env, capsys):
+    ask_env.otvety[:] = [dict(OTVET, choices=[{'message': {'refusal': 'Я не могу помочь с этим запросом ' + 'x' * 200, 'content': None}}])]
+    assert E.ask(ask_env.it, 'k') is None
+    err = capsys.readouterr().err
+    assert 'модель отказалась (refusal): Я не могу помочь' in err and f'{ask_env.it["mid"]}:{ask_env.it["eid"]} —' in err
+    assert len(err.splitlines()[0]) < 250 and KLYUCH not in err      # причина обрезана до 80 знаков
+
+
+def test_tolko_iz_fajla_flag_fajl_net_flaga_bez_znacheniya(monkeypatch, tmp_path, capsys):
+    f = tmp_path / 'p.txt'
+    f.write_text('1:b\n\n1:d\n1:ne-v-pule\n', encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--only-file', str(f)])
+    assert [it['eid'] for it in E._tolko_iz_fajla(_tovary('a', 'b', 'c', 'd'))] == ['b', 'd'] and 'беру 2 из 3' in capsys.readouterr().out
+    monkeypatch.setattr(sys, 'argv', ['enrich.py'])
+    assert len(E._tolko_iz_fajla(_tovary('a', 'b'))) == 2      # без флага — список как есть
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--only-file', str(tmp_path / 'net.txt')])
+    assert E._tolko_iz_fajla(_tovary('a', 'b')) == [] and 'не беру ничего' in capsys.readouterr().out      # файла нет — НИЧЕГО, а не весь список
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--only-file'])
+    assert E._tolko_iz_fajla(_tovary('a', 'b')) == []      # флаг без значения — тоже ничего
+    f.write_text('', encoding='utf-8')
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--only-file', str(f)])
+    assert E._tolko_iz_fajla(_tovary('a', 'b')) == []      # пустой файл — ничего
+
+
+def test_pool_only_file_beryot_tolko_spisok_i_limit_ego_ne_rezhet(monkeypatch, tmp_path):
+    f = tmp_path / 'p.txt'
+    f.write_text('1:b\n1:c\n', encoding='utf-8')
+    vzyato = []
+    monkeypatch.setattr(E, 'pool', lambda: _tovary('a', 'b', 'c', 'd'))
+    monkeypatch.setattr(E, 'todo', lambda items: [it for it in items if it['eid'] != 'c'])      # c уже обогащён — в повтор не идёт
+    monkeypatch.setattr(E, 'bank_unenriched', lambda: set())
+    monkeypatch.setattr(E, 'daily_pick', lambda *a, **k: (_ for _ in ()).throw(AssertionError('порция по категориям при явном списке')))
+    monkeypatch.setattr(E, 'run_sync', lambda items, model=E.MODEL: vzyato.extend(it['eid'] for it in items))
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--pool', '--vision', '--limit', '1', '--only-file', str(f)])
+    E.main()
+    assert vzyato == ['b']
+
+
+def test_pool_only_file_bez_fajla_ne_platit_za_ves_ostatok(monkeypatch, tmp_path):
+    vzyato = []
+    monkeypatch.setattr(E, 'pool', lambda: _tovary('a', 'b', 'c'))
+    monkeypatch.setattr(E, 'todo', lambda items: items)
+    monkeypatch.setattr(E, 'run_sync', lambda items, model=E.MODEL: vzyato.extend(it['eid'] for it in items))
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--pool', '--vision', '--only-file', str(tmp_path / 'net.txt')])
+    E.main()
+    assert vzyato == []
+
+
+def test_ostatok_s_only_file_schitaet_tolko_spisok(monkeypatch, tmp_path, capsys):
+    f = tmp_path / 'p.txt'
+    f.write_text('1:a\n1:b\n', encoding='utf-8')
+    monkeypatch.setattr(E, 'pool', lambda: _tovary('a', 'b', 'c'))
+    monkeypatch.setattr(E, 'todo', lambda items: items)
+    monkeypatch.setattr(sys, 'argv', ['enrich.py', '--ostatok', '--only-file', str(f)])
+    E.main()
+    assert 'ОСТАТОК: 2' in capsys.readouterr().out
+
+
+def test_ask_azure_bez_foto_propusk_bez_vyzova(ask_env, monkeypatch):
+    monkeypatch.setattr(E, "FOTO_PROPUSK", {})
+    monkeypatch.setattr(E, "body_for", lambda it, model, vision=False: {"model": model, "messages": [{"role": "user", "content": "только текст"}]})      # фото не легло
+    assert E.ask_azure(ask_env.it, vision=True) is None and ask_env.zaprosy == []      # без фото по фото не спрашиваем: вызова (и платы) нет
+    assert E.FOTO_PROPUSK == {"1:a1": "нет адреса фото"}
+    E.ask_azure(dict(ask_env.it, eid="b2", img="http://x/y.jpg"), vision=True)
+    assert E.FOTO_PROPUSK["1:b2"] == "фото не скачалось (битая ссылка)" and ask_env.zaprosy == []
+    assert E.ask_azure(ask_env.it, vision=False) is not None and len(ask_env.zaprosy) == 1      # текстовый режим фото не требует
+
+
+def test_run_sync_pechataet_propusk_foto_a_ne_net_otveta(monkeypatch, paket, capsys):
+    paket.argv("--pool", "--vision", "--save-every", "2")
+    monkeypatch.setattr(E, "FOTO_PROPUSK", {"1:b": "нет адреса фото"})
+    monkeypatch.setattr(E, "ask", lambda it, key, model, vision: None if it["eid"] in ("b", "c") else {"role": "диван"})
+    E.run_sync(_tovary("a", "b", "c"))
+    out = capsys.readouterr().out
+    assert "ПРОПУСК ФОТО: 1:b — нет адреса фото" in out and "НЕТ ОТВЕТА: 1:c" in out and "НЕТ ОТВЕТА: 1:b" not in out and "ПРОПУСК ФОТО: 1:c" not in out

@@ -341,6 +341,9 @@ def log_spend(model, usage, n_req=1, note='', batch=False, channel=None):
         _log_spend(model, usage, n_req, note, batch)
 
 
+FOTO_PROPUSK: dict[str, str] = {}      # Z1685: «mid:eid» → причина, товары, пропущенные без вызова из-за фото (см. ask_azure)
+
+
 def ask_azure(it: dict, model: str = MODEL, vision: bool = False, usage_out: list | None = None, body: dict | None = None) -> dict | None:
     """Z1646: тот же запрос, что `ask`, но через канал Azure (azure_channel). Запасного канала НЕТ: сбой канала целиком (нет развёртывания, другая модель, нет ключа) — `AzureFatal` наружу,
     прогон останавливается с понятной строкой; сбой одной карточки (повторы кончились, мусор в ответе) — строка в stderr и None, как отказ модели.
@@ -348,6 +351,10 @@ def ask_azure(it: dict, model: str = MODEL, vision: bool = False, usage_out: lis
     скачивания фото); `usage_out` — список, в который кладётся `usage` ответа (проба считает токены и цену; учёт расхода в журнал — здесь же, как всегда)."""
     if body is None:
         body = body_for(it, model, vision)
+        if vision and not isinstance(body['messages'][-1]['content'], list):
+            # Z1685: «по фото» без фото не спрашиваем (и не платим): нет адреса или фото не скачалось — это ПРОПУСК товара, а не ошибка канала; run_sync печатает «ПРОПУСК ФОТО», запускатель не считает его в % ошибок
+            FOTO_PROPUSK[f'{it.get("mid")}:{it.get("eid")}'] = 'нет адреса фото' if not it.get('img') else 'фото не скачалось (битая ссылка)'
+            return None
     try:
         r = AZ.chat(body['messages'], **{k: v for k, v in body.items() if k not in ('model', 'messages')})
     except AZ.AzureFatal:
@@ -360,6 +367,8 @@ def ask_azure(it: dict, model: str = MODEL, vision: bool = False, usage_out: lis
         usage_out.append(r.get('usage'))
     msg = r['choices'][0]['message']
     if msg.get('refusal'):
+        # Z1685: отказ модели больше не молчит — запускатель считает причины по строкам stderr (раньше отказник был неотличим от сбоя канала)
+        print(f'enrich: {it.get("mid")}:{it.get("eid")} — модель отказалась (refusal): {str(msg["refusal"])[:80]}', file=sys.stderr, flush=True)
         return None
     try:
         return json.loads(msg['content'])
@@ -431,6 +440,26 @@ def _bez_propuskov(items: list[dict]) -> list[dict]:
     return out
 
 
+def _tolko_iz_fajla(items: list[dict]) -> list[dict]:
+    """Z1685: `--only-file путь` — ТОЛЬКО товары из файла строк «mid:eid» (повтор отказников пачки: запускатель `--propuski-povtor`). Обратная сторона `--skip-file`, но безопаснее: флаг есть, а файл не читается или флаг без
+    значения — берём НИЧЕГО (а не весь список: иначе «повтор 33 товаров» молча стал бы платным прогоном всего остатка). Нет флага — список как есть."""
+    a = sys.argv
+    if '--only-file' not in a:
+        return items
+    if len(a) <= a.index('--only-file') + 1:
+        print('--only-file без пути — не беру ничего')
+        return []
+    try:
+        with open(a[a.index('--only-file') + 1], encoding='utf-8') as f:
+            only = {ln.strip() for ln in f if ln.strip()}
+    except OSError as e:
+        print(f'--only-file: файл не прочитан ({type(e).__name__}) — не беру ничего')
+        return []
+    out = [it for it in items if f"{it['mid']}:{it['eid']}" in only]
+    print(f'только из списка: беру {len(out)} из {len(only)} (остальные уже обогащены или вне пула)')
+    return out
+
+
 def run_sync(items: list[dict], model: str = MODEL) -> None:
     pkey = _PC.partiya_key('enrich', model, [f'{it["mid"]}:{it["eid"]}' for it in items], 'sync' + ('+vision' if '--vision' in sys.argv else ''))
     azure = AZ.enabled(model)      # Z1646: канал Azure — свой тариф и потолок дня, ключ OpenAI не нужен
@@ -454,7 +483,11 @@ def run_sync(items: list[dict], model: str = MODEL) -> None:
                 if m:
                     got.append((it, extract(it), m))
                 elif every:
-                    print(f'НЕТ ОТВЕТА: {it["mid"]}:{it["eid"]}', flush=True)
+                    kk = f'{it["mid"]}:{it["eid"]}'
+                    if kk in FOTO_PROPUSK:      # Z1685: без фото — пропуск, не отказ (запускатель не считает его в % ошибок)
+                        print(f'ПРОПУСК ФОТО: {kk} — {FOTO_PROPUSK[kk]}', flush=True)
+                    else:
+                        print(f'НЕТ ОТВЕТА: {kk}', flush=True)
                 if every and len(got) - zapisano >= every:
                     save(got[zapisano:], model, '--vision' in sys.argv, **kw)
                     zapisano = len(got)
@@ -741,9 +774,9 @@ def main() -> None:
               f"({IMG_STATS['fail']/max(len(items),1)*100:.1f}%), за {(time.time()-t0)/60:.0f} мин")
     elif '--ostatok' in a:
         # Z1671: сколько товаров боевой отбор ещё считает «нужно обогатить» (то же `todo(pool())` минус `--skip-file`). Только чтение: ни картинок, ни платного, ничего не пишет.
-        print(f'ОСТАТОК: {len(_bez_propuskov(todo(pool())))}')
+        print(f'ОСТАТОК: {len(_tolko_iz_fajla(_bez_propuskov(todo(pool()))))}')
     elif '--pool' in a:
-        items = _bez_propuskov(todo(pool()))
+        items = _tolko_iz_fajla(_bez_propuskov(todo(pool())))
         # W5 (аудит 10.08): переобогащение = свежая картинка. Кэш imgcache ключуется
         # URL'ом, и при подмене фото магазином по тому же URL модель вечно видела бы
         # старый снимок — сбрасываем кэш всем, кто идёт на переобогащение.
@@ -758,7 +791,7 @@ def main() -> None:
                     os.remove(_p); _busted += 1
         if _busted:
             print(f'imgcache: сброшено {_busted} картинок переобогащаемых')
-        if '--limit' in a:
+        if '--limit' in a and '--only-file' not in a:      # Z1685: список назван явно — «порции» по категориям его не режут
             n = int(a[a.index('--limit') + 1])
             tiers = ahead_tiers()   # Z490, рубильник ВЫКЛ → []
             if tiers:
