@@ -32,8 +32,21 @@ NAPR = tuple(str(i) for i in range(1, 8))
 OTKRYTYE = ('gotova', 'vozvrashchena', 'vzyata')      # части работы: готовые к выдаче и уже выполняемые
 GOTOVYE = ('gotova', 'vozvrashchena')
 SLOT = re.compile(r'\.\d+$')
+PRIEMKA_Z = re.compile(r'-priemka\d*$')      # Z180-ochered-s34: имя задачи приёмки («<Z>-priemka[N]») — как PRIEMKA_RE в ochered_rabochih
 
-UMOLCHANIE = dict(minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
+
+def prior_r(r, sdvig=0):
+    """Z180-ochered-s34: срочность готовой задачи для расчёта пула — её приоритет; у приёмки на `priemka_sdvig` ступеней слабее (по умолчанию 0: как было), не дальше 9."""
+    p = int(r.get('prioritet') or 5)
+    return min(9, p + sdvig) if sdvig and PRIEMKA_Z.search(str(r.get('z') or '')) else p
+
+
+def poryadok_vydachi(r, sdvig=0):
+    """Z180-ochered-s34: ключ порядка готовых задач одного направления при выдаче окну: срочность (меньше — раньше); при равной — ОБЫЧНАЯ раньше приёмки (приёмка не вытесняет обычную);
+    затем «для этого окна» (адресная) раньше безадресной; затем по номеру в очереди. Задача с адресом чужому окну по-прежнему не отдаётся (vydat пропускает её дальше)."""
+    return (prior_r(r, sdvig), 1 if PRIEMKA_Z.search(str(r.get('z') or '')) else 0, 0 if r.get('tolko_okno') else 1, r.get('id') or 0)
+
+UMOLCHANIE = dict(priemka_sdvig=0, priemka_bez_dobavki=False, minimum=2, iskljucheniya={}, dobavka={1: 3, 2: 2}, poroga=dict(ozu_gb=0.5, okno5ch_pct=80, nedelya_pusto_pct=97), period_min=5, prostoj_min=10, imena={}, vneshnee=[], vneshnee_s_fajlami=[])
 
 
 def kto_norm(s):
@@ -64,11 +77,17 @@ def proverit_konfig(d):
     if not isinstance(d, dict):
         raise ValueError('корень конфига — не словарь')
     k = json.loads(json.dumps(UMOLCHANIE))
-    nezn = set(d) - {'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
+    nezn = set(d) - {'priemka_sdvig', 'priemka_bez_dobavki', 'minimum', 'iskljucheniya', 'dobavka', 'poroga', 'period_min', 'prostoj_min', 'imena', 'vneshnee', 'vneshnee_s_fajlami'}
     if nezn:
         raise ValueError('неизвестные ключи: ' + ', '.join(sorted(map(str, nezn))))
     if 'minimum' in d:
         k['minimum'] = int(_chislo(d['minimum'], 0, 10, 'minimum'))
+    if 'priemka_bez_dobavki' in d:      # Z180-ochered-s34: true — приёмка не получает добавку окон (+3/+2 за приоритет 1/2): одно окно за раз, остальные окна — обычной срочной работе
+        if not isinstance(d['priemka_bez_dobavki'], bool):
+            raise ValueError('priemka_bez_dobavki: нужно true или false')
+        k['priemka_bez_dobavki'] = d['priemka_bez_dobavki']
+    if 'priemka_sdvig' in d:      # Z180-ochered-s34: на сколько ступеней приёмка считается слабее по срочности (0 — как у сданной задачи; 1 — p1 приёмки ≈ p2 обычной)
+        k['priemka_sdvig'] = int(_chislo(d['priemka_sdvig'], 0, 5, 'priemka_sdvig'))
     for nm, lo, hi in (('period_min', 1, 120), ('prostoj_min', 0, 120)):
         if nm in d:
             k[nm] = _chislo(d[nm], lo, hi, nm)
@@ -178,9 +197,9 @@ def potrebnost(zadachi, konf):
         chasti = len(rows)
         luchshij = {}      # базовая Z → самый срочный prioritet среди её открытых слотов
         for r in rows:
-            b, p = baza(r['z']), int(r.get('prioritet') or 5)
+            b, p = baza(r['z']), prior_r(r, konf.get('priemka_sdvig', 0))
             luchshij[b] = min(p, luchshij.get(b, 99))
-        prior = sorted(((b, p, konf['dobavka'].get(p, 0)) for b, p in luchshij.items() if konf['dobavka'].get(p, 0) > 0), key=lambda t: (t[1], t[0]))
+        prior = sorted(((b, p, konf['dobavka'].get(p, 0)) for b, p in luchshij.items() if konf['dobavka'].get(p, 0) > 0 and not (konf.get('priemka_bez_dobavki') and PRIEMKA_Z.search(str(b)))), key=lambda t: (t[1], t[0]))
         dmax = sum(t[2] for t in prior)
         potr = min(mn + dmax, chasti)
         nuzhno_min = max(0, min(mn, chasti) - vzyato)
@@ -259,15 +278,23 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     if konf is None:
         return dict(ok=False, tablica={}, naznacheniya=[], prosba=[], otsev=[], otkazy=[], bez_napravleniya=[], prostoj={})
     po, bez = razobrat_zadachi(zadachi)
+    sdvig = konf.get('priemka_sdvig', 0)
     tab = potrebnost(zadachi, konf)
     gody, otsev = svobodnye(stroki, zadachi, ved, resursy, konf, propusk, zanyato)
-    ostalos = {n: sorted([r for r in po[n] if r['sost'] in GOTOVYE], key=lambda r: (int(r.get('prioritet') or 5), r.get('id') or 0)) for n in NAPR}
+    ostalos = {n: sorted([r for r in po[n] if r['sost'] in GOTOVYE], key=lambda r: poryadok_vydachi(r, sdvig)) for n in NAPR}
     nazn, svobodno = [], list(gody)
     otkazy = []      # [(Z, причина)] — задачи, которые чужому окну не отданы (s7)
     zanyatye_fajly = [fajly_zadachi(r) for n in NAPR for r in po[n] if r['sost'] == 'vzyata']      # файлы взятых + назначенных в этом расчёте
     nuzhno = {n: dict(min=tab[n]['nuzhno_min'], dob=tab[n]['nuzhno_dob']) for n in NAPR}
 
-    srochn = {n: (min([int(r.get('prioritet') or 5) for r in po[n]] or [99]), min([r.get('sozd_t') or 0 for r in po[n] if r['sost'] in GOTOVYE] or [0]), n) for n in NAPR}
+    def tolko_priemki(n):      # Z180-ochered-s34: самые срочные готовые задачи направления — только приёмки (обычной той же срочности нет)
+        g = [r for r in po[n] if r['sost'] in GOTOVYE]
+        if not g:
+            return 0
+        m = min(prior_r(r, sdvig) for r in g)
+        return 0 if any(prior_r(r, sdvig) == m and not PRIEMKA_Z.search(str(r.get('z') or '')) for r in g) else 1
+
+    srochn = {n: (min([prior_r(r, sdvig) for r in po[n]] or [99]), tolko_priemki(n), min([r.get('sozd_t') or 0 for r in po[n] if r['sost'] in GOTOVYE] or [0]), n) for n in NAPR}
 
     def srochnost(n):      # срочность направления постоянна в круге: самый срочный приоритет его открытых задач, затем давность самой старой готовой, затем номер
         return srochn[n]
@@ -347,7 +374,7 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
             nuzhno[n]['min'] = 0
     # круг 2 — добавки (чужой глаз c7, Z180-f3-pul-okon): приоритетная задача получает до +3/+2 окон. Строго по срочности: сперва ВСЕ добавки приоритета 1, потом 2 (при нехватке окон
     # режется сперва добавка приоритета 2, потом 1); внутри одного приоритета — по одному окну на задачу за проход (по базовой Z), проходы повторяются, пока есть добавка и окно.
-    ocher = sorted(((p, b, n) for n in NAPR for (b, p, _d) in tab[n]['prioritetnye']), key=lambda t: (t[0], t[1]))
+    ocher = sorted(((p, b, n) for n in NAPR for (b, p, _d) in tab[n]['prioritetnye']), key=lambda t: (t[0], 1 if PRIEMKA_Z.search(str(t[1])) else 0, t[1]))      # Z180-ochered-s34: при равной срочности обычная раньше приёмки
     ostatok = {(b, n): d for n in NAPR for (b, _p, d) in tab[n]['prioritetnye']}
     zakryto = set()      # направления, которым окна кончились (vydat не нашёл источник): здесь и только здесь остаток добавки — настоящая нехватка
     for uroven in sorted({p for p, _b, _n in ocher}):
