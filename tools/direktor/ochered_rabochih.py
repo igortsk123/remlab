@@ -14,6 +14,7 @@ import os
 import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import time
 from urllib.parse import quote
@@ -49,6 +50,34 @@ def kto_norm(kto):
     k = str(kto or '').strip().lower()
     k = k.rsplit(':', 1)[-1]
     return k[7:] if k.startswith('remlab-') else k
+
+
+RAB_OKNO_RE = re.compile(r'^[a-zа-я]\d{1,3}(?:w\d{1,2})?$')      # Z180-ochered-s52: короткое имя рабочего окна (p9, r14, c7, a5w1); ведущие/директор (tg-…, direktor) под сверку не попадают
+OKNO_KOMANDY = ('vzyat', 'vzyat-priemku', 'shag', 'sdat', 'zhdet', 'priemka-priznak')      # команды, где --kto — само окно-исполнитель (osvobodit/prinyat/vernut делают и за другого — не сверяем)
+SHAG_OBYAZ_MIN = 10      # Z180-ochered-s52: взята дольше стольких минут и шагов нет — перед «жду» и перед освобождением самим окном нужен shag
+
+
+def okno_iz_tmux(env=None):
+    """Z180-ochered-s52: короткое имя СВОЕГО окна — из $OCHERED_OKNO (звонят по ssh — имя передают так) или из панели $TMUX_PANE (`tmux display-message -p -t $TMUX_PANE '#S:#W'`; без -t tmux берёт
+    ПОСЛЕДНЮЮ АКТИВНУЮ панель — отсюда «окно p1»). С явной OCHERED_DB (тесты) панель не читаем. Не определилось — None (не сверяем)."""
+    env = os.environ if env is None else env
+    if env.get('OCHERED_OKNO'):
+        return kto_norm(env['OCHERED_OKNO'])
+    if env.get('OCHERED_DB') or not env.get('TMUX_PANE'):
+        return None
+    try:
+        p = subprocess.run(['tmux', 'display-message', '-p', '-t', env['TMUX_PANE'], '#S:#W'], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return kto_norm(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else None
+
+
+def sverit_okno(kto, okno=None):
+    """Z180-ochered-s52: --kto должен совпасть с окном, из которого вызвана команда (рабочее окно pN/rN/cN/aN); расхождение — отказ с пояснением (очередь сама ошибку имени не видит)."""
+    okno = okno_iz_tmux() if okno is None else kto_norm(okno)
+    if okno and RAB_OKNO_RE.match(okno) and kto_norm(kto) != okno:
+        raise OcheredError(f'--kto {kto_norm(kto) or "(пусто)"} не совпадает с окном, откуда вызвана команда ({okno}): имя берут из своей панели — '
+                           f'tmux display-message -p -t "$TMUX_PANE" \'#S:#W\' (не без -t); по ssh — OCHERED_OKNO=<имя> перед ochered-rabochih. Повтори с --kto {okno}')
 
 
 class OcheredError(Exception):
@@ -659,6 +688,37 @@ def shag(c, z, kto, tekst, teper=None):
         r = _svoya(c, z, kto, 'vzyata')
         c.execute('UPDATE zadachi SET shag_t=?, shag=? WHERE id=?', (t, tekst, r['id']))
         _log(c, t, z, r['napr'], kto, 'shag', tekst)
+
+
+def posl_shag(c, z):
+    """Z180-ochered-s52: последний shag по Z из ЖУРНАЛА (sobytiya) — он не стирается ни освобождением, ни повторным взятием (поле zadachi.shag — статус «взята/освобождена…»). → dict(kto, t, tekst) | None."""
+    r = c.execute("SELECT t, kto, tekst FROM sobytiya WHERE z=? AND dejstvie='shag' ORDER BY id DESC LIMIT 1", (str(z),)).fetchone()
+    return dict(kto=r['kto'], t=r['t'], tekst=r['tekst'] or '') if r else None
+
+
+def stroka_kontekst(c, z):
+    """Z180-ochered-s52: строка для нового исполнителя рядом с брифом — «последний шаг (кто, ДД.ММ ЧЧ:ММ): текст»; шагов не было — пусто."""
+    p = posl_shag(c, z)
+    if not p:
+        return ''
+    vr = datetime.datetime.fromtimestamp(p['t'], ZoneInfo('Europe/London')).strftime('%d.%m %H:%M')
+    return f'последний шаг ({kto_norm(p["kto"])}, {vr} Лондон): {p["tekst"]}'
+
+
+def trebuetsya_shag(c, z, kto, chto, teper=None):
+    """Z180-ochered-s52: перед «жду» и перед освобождением СВОЕЙ взятой задачи окно обязано записать shag (что сделано, где результат, что дальше): иначе новый исполнитель начинает с нуля.
+    Нет задачи/не взята/чужая (освобождает ведущий, обход) или взята меньше SHAG_OBYAZ_MIN мин назад — не требуем; шаг после последнего взятия есть — ок. Иначе OcheredError."""
+    t = int(teper if teper is not None else time.time())
+    r = c.execute('SELECT sost, ispolnitel FROM zadachi WHERE z=?', (str(z),)).fetchone()
+    if not r or r['sost'] != 'vzyata' or kto_norm(r['ispolnitel']) != kto_norm(kto):
+        return
+    vz = c.execute("SELECT id, t FROM sobytiya WHERE z=? AND dejstvie='vzyata' ORDER BY id DESC LIMIT 1", (str(z),)).fetchone()
+    if not vz or t - int(vz['t']) < SHAG_OBYAZ_MIN * 60:
+        return
+    if c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='shag' AND id>? LIMIT 1", (str(z), vz['id'])).fetchone():
+        return
+    raise OcheredError(f'{z}: перед {chto} запиши шаг — что сделано, где лежит результат, что делать дальше: ochered-rabochih shag {z} --kto {kto_norm(kto)} ТЕКСТ '
+                       f'(новый исполнитель увидит его рядом с брифом). Задача у тебя {(t - int(vz["t"])) // 60} мин, шагов с взятия нет')
 
 
 def zhdet(c, z, kto, prichina, teper=None):
@@ -1378,10 +1438,14 @@ def main(argv=None):
         return 0
     if not dostupna():
         print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
+        print('Z180-ochered-s52: своё окно очередь берёт из панели — по ssh передай его так: ssh -o BatchMode=yes common@192.168.0.195 "OCHERED_OKNO=$(tmux display-message -p -t $TMUX_PANE \'#S:#W\') /home/common/.local/bin/ochered-rabochih …"; '
+              '--kto должен совпасть с этим окном')
         return 5
     kom = a.pop(0)
     kto = _arg(a, '--kto', '')
     try:
+        if kom in OKNO_KOMANDY:
+            sverit_okno(kto)      # Z180-ochered-s52: --kto — своё окно (панель $TMUX_PANE), а не «активное»
         c = otkryt()
         if kom == 'dobavit':
             prior, srok, tekst = _arg(a, '--prior', '5'), _arg(a, '--srok', ''), _arg(a, '--tekst', '')
@@ -1407,6 +1471,8 @@ def main(argv=None):
                 print('нет готовых задач — работу не придумываем; бери первый незакрытый пункт плана направления (ХОД за час)')
                 return 3
             print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
+            if stroka_kontekst(c, r['z']):
+                print(stroka_kontekst(c, r['z']))      # Z180-ochered-s52: контекст прежнего исполнителя — вместе с брифом
             print('строка в ХОД: ' + stroka_rezultata(kto, r['napr'], 'vzyata', z=r['z'], srok=r['srok'] or ''))
         elif kom == 'vzyat-priemku':
             suho = '--suho' in a
@@ -1435,10 +1501,14 @@ def main(argv=None):
             if o['zadacha']:
                 r = o['zadacha']
                 print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
+                if stroka_kontekst(c, r['z']):
+                    print(stroka_kontekst(c, r['z']))      # Z180-ochered-s52
             print('строка в ХОД: ' + o['stroka'])
             return {'vzyata': 0, 'pusto': 3}.get(o['itog'], 4)
         elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):
             z, tekst = a[0], ' '.join(a[1:])
+            if kom == 'zhdet' and tekst.strip():
+                trebuetsya_shag(c, z, kto, 'ожиданием')      # Z180-ochered-s52: «жду» без шага = потеря контекста при передаче
             res = {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),
                    'zhdet': lambda: zhdet(c, z, kto, tekst), 'prinyat': lambda: prinyat(c, z, kto)}[kom]()
             print(f'{z}: {kom} — записано')
@@ -1465,9 +1535,14 @@ def main(argv=None):
             zh = '--zhdet' in a
             if zh:
                 a.remove('--zhdet')
+            trebuetsya_shag(c, a[0], kto, 'освобождением (переносом)')      # Z180-ochered-s52: СВОЮ задачу окно освобождает только с шагом; ведущий/обход за другого — без требования
             osvobodit(c, a[0], kto, ' '.join(a[1:]), zhdet=zh)
             pz = pauza_prichina(c, _zadacha(c, a[0]))
             print(f'{a[0]}: освобождена — снова готова' + (f', но НЕ выдаётся: ждёт «{pz}» (снять — razbudit {a[0]} --kto <ведущий|директор>)' if pz else ''))
+        elif kom == 'kontekst':      # Z180-ochered-s52: бриф задачи + последний шаг прежнего исполнителя (для передачи и пинка «продолжай Z»)
+            r = _zadacha(c, a[0])
+            print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}')
+            print(stroka_kontekst(c, r['z']) or 'шагов по этой задаче ещё не записано')
         elif kom == 'razbudit':
             r = razbudit(c, a[0], kto, ' '.join(a[1:]))
             print(f'{r["z"]}: пауза выдачи снята — снова в очереди направления {r["napr"]}')

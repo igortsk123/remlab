@@ -53,7 +53,8 @@ def _est_stroka_okna(hod_tekst, kto, z, seichas, minut):
 def tekst_okna(kto, z, minut):
     return (f'[служебная] {z} взята вами {minut} мин назад, а в ХОД про неё от вас нет строки. Пометьте одно из двух: '
             f'жду — `ochered-rabochih zhdet {z} --kto {kto} <причина>`; или закончили — `ochered-rabochih sdat {z} --kto {kto} <результат>` '
-            f'(не ваша или не сделаете — `ochered-rabochih osvobodit {z} --kto {kto}`). Работаете — одной строкой в ХОД «шаг {z} · что делаете».')
+            f'(не ваша или не сделаете — `ochered-rabochih osvobodit {z} --kto {kto}`). Работаете — одной строкой в ХОД «шаг {z} · что делаете». '
+            f'Перед zhdet и osvobodit (10 мин и дольше) — `ochered-rabochih shag {z} --kto {kto} <что сделано, где результат, что дальше>`: без шага очередь откажет.')
 
 
 def vzyata_bez_raboty(stroki, ved, hod_tekst, teper, Q, c, sost, zapusk=None, suho=False, minut=BEZ_RABOTY_MIN, raz_min=RAZ_MIN, propusk=()):

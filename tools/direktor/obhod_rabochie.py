@@ -1951,7 +1951,8 @@ def tekst_prostoya_s_zadachej(kto, zs, minut, pervaya='', nomer=1, proverka=Fals
                 f'препятствие — `zhdet {z1} --kto {kto} "причина"`. Нет ответа {PROSTOJ_OTVET_MIN} мин — обход закроет проверку сам (причина «{PSZ_PRICHINA}»), она уйдёт другому окну.')
     return (f'[ИИ-директор, автопинок] У тебя взята {spisok}' + (f': {pervaya}' if pervaya else '') + f'{povtor}. Продолжай сейчас; препятствие — `ochered-rabochih zhdet {z1} --kto {kto} "причина"`; '
             f'готово — `ochered-rabochih sdat {z1} --kto {kto} --dalshe "результат"`; не твоя — `osvobodit {z1} --kto {kto}`. Окно стоит {minut} мин без шага; '
-            f'нет ответа {PROSTOJ_OTVET_MIN} мин — обход освободит задачу сам (причина «{PSZ_PRICHINA}»).')
+            f'нет ответа {PROSTOJ_OTVET_MIN} мин — обход освободит задачу сам (причина «{PSZ_PRICHINA}»). '
+            f'Перед zhdet и osvobodit (задача у тебя 10 мин и дольше) запиши `ochered-rabochih shag {z1} --kto {kto} "что сделано, где результат, что дальше"` — иначе очередь откажет, а новый исполнитель начнёт с нуля.')
 
 
 def _derzhit_okno(Q, c, kto):
