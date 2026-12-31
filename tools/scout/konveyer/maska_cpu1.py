@@ -101,7 +101,7 @@ def zapusk_cpu1(tar: bytes, p: dict) -> tuple[int, str]:
     argv = [sys.executable, '-B', os.path.join(REPO, 'tools', 'ops', 'azure_run.py'), '--azure', '--okno', okno, '--', 'timeout', '-k', '10s', f'{t}s',
             PY_CPU1, '-B', 'tools/scout/konveyer/maska_cpu1.py', 'uzel', '--protsessov', str(p['protsessov']), '--potoki', str(p['potoki'])]
     try:
-        r = subprocess.run(argv, input=tar, capture_output=True, cwd=REPO, check=False, timeout=t + 120)
+        r = subprocess.run(argv, input=tar, stdout=subprocess.PIPE, cwd=REPO, check=False, timeout=t + 120)       # stderr — в журнал ночи как есть (azure_run: …)
     except (OSError, subprocess.TimeoutExpired):
         return 125, ''
     return r.returncode, r.stdout.decode('utf-8', 'replace')
