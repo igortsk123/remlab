@@ -2236,6 +2236,22 @@ def avtosdat_obhoda(hod_tekst, teper, suho=False):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
+def avtopriem_obhoda(teper, suho=False, okr=None):
+    """Z180-ochered-s53: периодический автоприём по PASS (avtopriem.py) — каждый круг обхода, но ТОЛЬКО при включённом ключе (по умолчанию выкл, включает директор); suho и ключ выкл — ничего не делает
+    и по ssh не ходит (сухой список — ochered-rabochih avtopriem). Очередь — только на router; любой сбой — в строку, обход идёт дальше. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        import avtopriem as A
+        if suho or not A.klyuch_vkl() or not Q.dostupna():
+            return [], None
+        propusk, otmecheno = [], []
+        prinyato = A.primenit(Q.otkryt(), okr or A.Udalennoe(), teper=teper, propushcheno=propusk, otmecheno=otmecheno)
+        return ([A.stroka_prinyatiya(d) for d in prinyato] + [f'нужен ведущий: {d["z"]} — {d["prichina"]}' for d in propusk]
+                + [f'проверена, можно вливать: {d["z"]}, SHA {d["sha"]}' for d in otmecheno]), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
+
+
 PUSTO_PINOK_MIN = 60       # Z436: повтор пинка ведущему про пустую очередь — не чаще раза в час на направление
 PUSTO_DIR_MIN = 20         # …а если очередь так и пуста через 20 мин после пинка — ❗ директору
 PUSTO_PUNKTOV = 5
@@ -2797,6 +2813,11 @@ def main(argv=None):
         print(f'автосдача: {r["okno"]} {r["z"]} — {r["itog"]}')
     if sd_oshibka:
         print(f'автосдача: ОШИБКА {sd_oshibka} — обход продолжается')
+    ap_rows, ap_oshibka = avtopriem_obhoda(teper)      # Z180-ochered-s53: автоприём по PASS — только при включённом ключе
+    for ln in ap_rows:
+        print(f'автоприём: {ln}')
+    if ap_oshibka:
+        print(f'автоприём: ОШИБКА {ap_oshibka} — обход продолжается')
     vz_rows, vz_oshibka = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper)      # Z180-f3-vozvrat-zavisshih: взятая выдачей и не дошедшая до окна — назад в готовые ДО выдачи этого круга
     for r in vz_rows:
         print(f'возврат: {r["okno"]} {r["z"]} (№{r["napr"]}) — {r["itog"]}')

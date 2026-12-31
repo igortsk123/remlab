@@ -1095,13 +1095,16 @@ def stroka_zakrytiya(kto, osnova, zakryto):
     return [f'{kto_norm(kto)} → {x["z"]} закрыта кодом ({"принята" if x["itog"] == "prinyata" else "снята"}): основа {osnova} принята' for x in zakryto]
 
 
-def prinyat(c, z, kto, teper=None):
+def prinyat(c, z, kto, teper=None, proverka=None):
     """Принимает сданную задачу. Z180-ochered-s46b: заодно закрывает её задачи приёмки «<z>-priemka*» (сданная → prinyata; неначатую снимает обход, как раньше; взятая/возвращённая — не трогает), строка в sobytiya на каждую.
+    s53: proverka(c, строка задачи) — необязательная проверка ВНУТРИ транзакции (автоприём перечитывает версию/вердикты/CR); OcheredError из неё откатывает принятие.
     → [dict(z, itog)] закрытых приёмок (для строки в ХОД)."""
     t = int(teper if teper is not None else time.time())
     zakryto = []
     with _Tx(c):
         r = _svoya(c, z, kto, 'na_priemke')
+        if proverka is not None:
+            proverka(c, r)
         c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята', vozvrat=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'prinyata')
         ochered = [z]      # приёмка приёмки («Z1-priemka-priemka») закрывается вместе с закрытой приёмкой, не раньше

@@ -26,6 +26,12 @@ class Okr:
         self.vyzovy.append(('ci', list(shas)))
         return {s: self.g for s in shas}
 
+    def obnovit(self):      # s53: fetch origin/main
+        return True
+
+    def polnyj(self, shas):      # s53: короткий SHA → полный из известных
+        return {s: next((f for f in (SHA, MAIN) if f.startswith(s)), None) for s in shas}
+
 
 @pytest.fixture(autouse=True)
 def sreda(tmp_path, monkeypatch):
@@ -105,7 +111,7 @@ def test_sha_sdachi_ne_v_main_ne_prinimat():
     _sdana(c)
     _s5(c)
     d = _r(c, Okr(predok=False))
-    assert d['reshenie'] == 'vedushchij' and 'не предок origin/main' in d['prichina']
+    assert d['reshenie'] == 'gotova' and 'не предок origin/main' in d['prichina']      # s53: проверена, можно вливать — но не принята
     d2 = _r(c, Okr(predok=None))      # проверить не удалось — тоже не принимать, причина «не удалось»
     assert d2['reshenie'] == 'vedushchij' and 'не удалось проверить, предок' in d2['prichina']
 
@@ -232,7 +238,7 @@ def test_cli_suho_ne_menyaet_i_pokazyvaet_prichiny(monkeypatch, capsys):
     A.klyuch_postavit(True)      # даже при включённом ключе без --primenit — сухо
     assert Q.main(['avtopriem']) == 0
     out = capsys.readouterr().out
-    assert 'на приёмке основных задач: 3 · можно принять кодом 1 · нужен ведущий 1 · ждут вердикта 1 · ключ ВКЛ' in out and 'нужен ведущий: Z2 — SHA вердикта' in out and 'сухо: принял бы Z1' in out
+    assert 'на приёмке основных задач: 3 · можно принять кодом 1 · проверены, ждут вливания 0 · нужен ведущий 1 · ждут вердикта 1 · ключ ВКЛ' in out and 'нужен ведущий: Z2 — SHA вердикта' in out and 'сухо: принял бы Z1' in out
     assert [_sost(c, z) for z in ('Z1', 'Z2', 'Z3')] == ['na_priemke'] * 3
 
 
