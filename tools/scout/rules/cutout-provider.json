@@ -8,6 +8,6 @@
  "potoki": 8,
  "timeout_shaga_min": 90,
  "otkazov_podryad_max": 10,
- "otpechatok": "",
+ "otpechatok": "b158f2872ef3de3db73fbe7128398331c8849911b15dc53ec5da808f278683ca",
  "stop_file": "~/scout-scenes/cutout-cpu1.stop"
 }
