@@ -1654,6 +1654,32 @@
       "check_field": null,
       "enabled": false,
       "note": "Условие: CUTOUT_BACKEND=salad И vklyucheno=true И нет stop-файла. Одна машина, ≤0,5 долл. на шаг и ≤1 долл. на слот (границы жёстко в коде), нет машины 30 мин — стоп, 10 отказов фото подряд — stop-файл. Реальный запуск только MASKA_SALAD_APPLY=1 и образ по digest. Включение — слово директора после листа «фото | fal | Salad» на 20 фото."
+    },
+    {
+      "rule_id": "R-CUTOUT-PROVIDER-CPU1",
+      "title": "Вырезка: маска фото каталога считается пачками на Azure cpu1 вместо fal (поставщик cpu1, план v2). Выключено: provider=fal; включать не раньше 02.01 и только со слова директора после приёмки не-автором",
+      "state": "proposed",
+      "source": [
+        "владелец TG 1512/1515/1533 (все расчёты на Azure cpu1)",
+        "Z2515 (план v2 T-20261231-z2515x), проба Z2790 (IoU медиана 0,997 на 11 кадрах)",
+        "Z2807 (p17): код за рубильником"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "p17 (Z2807, ветка p17/z2807-cpu1-vyrezka)",
+      "consumer": "tools/scout/konveyer/maska_cpu1.py:podgotovit",
+      "runtime": "off",
+      "test": "tools/scout/konveyer/tests/test_maska_cpu1.py",
+      "test_positive": "tools/scout/konveyer/tests/test_maska_cpu1.py::test_paket_po_foto_v_pachke_i_maski_prinyaty",
+      "test_negative": "tools/scout/konveyer/tests/test_maska_cpu1.py::test_rubilnik_vykl_cpu1_ne_zovetsya",
+      "run_id": null,
+      "flag": "tools/scout/rules/cutout-provider.json#provider",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие: provider=cpu1 в rules/cutout-provider.json И CUTOUT_CPU1≠0 И нет stop-файла И отпечаток весов закреплён. cpu1 недоступна (код 125/126) или нет ответа — кадр ждёт следующего дня, fal не зовётся (zapas_fal жёстко false); чужой отпечаток весов — вся пачка отвергнута и stop-файл. Стекло и зеркало (cutout_glaz, правило glass_like) на cpu1 не режутся."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",
