@@ -168,7 +168,7 @@ def zamok_kruga():
     return ZamokSsh(h) if h else Zamok()
 
 
-def otkrytye(c, pvkl=None, teper=None):
+def otkrytye(c, pvkl=None, teper=None, zhivye=None):
     """Открытые задачи очереди как словари (для raspredelit): готовые, возвращённые, взятые.
     Z180-ochered-s11: там, где включена приёмка (priemka-napr) и в базе есть таблица проверок s5, ГОТОВЫЕ s3-задачи «<Z>-priemka» из пула уходят, а их место занимают СДАЧИ на проверку
     (строка s5 в словаре: приёмка получит окно через vzyat_priemku, не через vzyat_z) — одна версия сдачи ровно одному проверяющему; идущие проверки s5 числятся «взятыми» проверяющим
@@ -180,6 +180,9 @@ def otkrytye(c, pvkl=None, teper=None):
         r['ne_okno'] = Q_avtor(c, r['z'])
         ad = Q.adresat_zadachi(r.get('tekst')) if r['sost'] != 'vzyata' else None      # Z180-ochered-s25: «для aN» — отдаётся только окну aN (пока адрес действует)
         r['tolko_okno'] = ad if ad and not Q._adres_snyat(c, r['z'], ad) else None
+        r['vmesto'] = None
+        if r['tolko_okno'] and Q.zadacha_priemki(c, r['z']) and (Q.adresat_zanyat(c, r['tolko_okno']) or (zhivye is not None and r['tolko_okno'] not in zhivye)):
+            r['vmesto'], r['tolko_okno'] = r['tolko_okno'], None      # Z180-ochered-s31: приёмка «для aN», aN занят/не жив/не свободен — любому не автору, в ХОД «вместо aN»
     rows = [r for r in rows if r['sost'] == 'vzyata' or not Q.zhdet_srok(c, r, teper)]      # Z180-ochered-s29: готовая с внешним сроком в будущем — не в расчёт (ни выдача, ни «нужно окно»)
     pvkl = PZ.vkl_priemki() if pvkl is None else pvkl
     if not pvkl or not Q._tablica_est(c):
@@ -288,7 +291,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog=f'не выдаю: {kto} — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
-        zad = otkrytye(c, teper=int(teper))
+        zad = otkrytye(c, teper=int(teper), zhivye={Q.kto_norm(O.korotkoe(s['okno'])) for s in gody})      # s31: «жив и свободен» = окно в списке кандидатов круга
+        vmesto_z = {r['z']: r['vmesto'] for r in zad if r.get('vmesto')}
         s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
         plan = R.raspredelit(zad, gody, ved, resursy, konf, propusk=propusk)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
@@ -328,7 +332,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                           otpustit=lambda prich, _z=got['z'], _k=kto: Q.priemka_otpustit(c, _z, _k, prich, teper=int(teper)))
                 continue
             try:
-                z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA)
+                z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA, vmesto=vmesto_z.get(a['z']))
             except Q.OcheredError as e:
                 row['itog'] = f'не выдана: {e}'
                 row['z'] = None
@@ -340,6 +344,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 row['z'] = None
                 continue
             _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row)
+            if vmesto_z.get(a['z']) and row.get('hod'):
+                row['hod'] += f' · вместо {vmesto_z[a["z"]]}'      # Z180-ochered-s31
         for nm, pr in plan['otsev']:
             rows.append(dict(okno=nm, napr='?', z=None, itog=f'вне пула: {pr}', hod=None, pusta=False, molch=True))
         for nm, pr in otsev_ad:

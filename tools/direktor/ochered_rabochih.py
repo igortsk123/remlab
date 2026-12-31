@@ -179,10 +179,24 @@ def eto_priemka(c, z):
     return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='dobavlena' AND kto=? LIMIT 1", (str(z), KTO_PRIEMKI)).fetchone() is not None
 
 
+PRIEMKA_TEKST_RE = re.compile(r'^\s*\[приёмка\]', re.I)
+
+
+def zadacha_priemki(c, z):
+    """Z180-ochered-s31: приёмка для проверки АВТОРА и АДРЕСА — задача обхода (eto_priemka) ИЛИ «<Z>-priemka[N]», заведённая вручную с «[приёмка]» в начале текста (так пишут ведущие:
+    «[приёмка] для a10 · принять Z177-q113 …», q113-priemka выдали a14, а адрес a10 не распознали). Предел s17 и пул проверок остаются на eto_priemka."""
+    if eto_priemka(c, z):
+        return True
+    if not PRIEMKA_RE.search(str(z)):
+        return False
+    r = c.execute('SELECT tekst FROM zadachi WHERE z=?', (str(z),)).fetchone()
+    return bool(r and PRIEMKA_TEKST_RE.match(str(r['tekst'] or '')))
+
+
 def avtor_priemki(c, z):
     """Для задачи приёмки «<Z>-priemka[N]» — окно, СДАВШЕЕ <Z> (ему свою приёмку брать нельзя): последняя «sdana» основной задачи, случившаяся до создания приёмки (журнал не стирается:
     после vernut/osvobodit поле ispolnitel пусто, а автор остаётся); нет такого события — последняя «sdana» вообще, потом ispolnitel. Для остальных задач и если автора не видно — None."""
-    if not eto_priemka(c, z):
+    if not zadacha_priemki(c, z):
         return None
     osn = PRIEMKA_RE.sub('', str(z))
     zd = c.execute('SELECT sozd_t FROM zadachi WHERE z=?', (str(z),)).fetchone()
@@ -266,7 +280,7 @@ PETLYA_N = 3               # (2) столько и больше освобожд
 PETLYA_OKNO_S = 300        #     …за 5 мин → отказ «петля» и пауза
 PETLYA_PAUZA_MIN = 10
 PETLYA_ZHURNAL_MIN = 30    # событие «petlya» (его читает обход — строка ведущему) — не чаще раза в 30 мин на окно
-ADRES_RE = re.compile(r'^\s*(?:бриф\s+)?для\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])', re.I)      # (3) «для a14 …», «бриф для a14 …» в НАЧАЛЕ текста; --kto у dobavit — автор, не адрес
+ADRES_RE = re.compile(r'^\s*(?:\[приёмка\]\s*)?(?:бриф\s+)?для\s+(?:remlab-)?([a-z]\d{1,2}(?:w\d{1,2})?)(?![\w-])', re.I)      # (3) «для a14 …», «бриф для a14 …» в НАЧАЛЕ текста; --kto у dobavit — автор, не адрес
 
 
 def adresat_zadachi(tekst):
@@ -340,11 +354,28 @@ def zadachi_zhdut_srok(c, teper=None):
     return res
 
 
+def adresat_zanyat(c, adres):
+    """Z180-ochered-s31: адресат занят — у него взятая без «жду» (vzyat откажет) или предел взятых s17 (VZYATO_PREDEL_OKNA, «жду» считается)."""
+    adres = kto_norm(adres)
+    if c.execute("SELECT 1 FROM zadachi WHERE ispolnitel=? AND sost='vzyata' AND COALESCE(zhdet_prichina,'')=''", (adres,)).fetchone():
+        return True
+    return len(vzyato_okna(c, adres)) >= VZYATO_PREDEL_OKNA
+
+
+def adres_vmesto(c, r, kto):
+    """Z180-ochered-s31: r — приёмка с действующим адресом «для aN», N ≠ kto, и aN занят → её вправе взять другое окно (не автор — это проверяют до вызова) «вместо aN» → 'aN'; иначе None.
+    «Жива ли» адресат — знает пул (otkrytye(zhivye=…)): очередь видит только занятость."""
+    adres = adresat_zadachi(r['tekst'])
+    if not adres or adres == kto_norm(kto) or _adres_snyat(c, r['z'], adres):
+        return None
+    return adres if zadacha_priemki(c, r['z']) and adresat_zanyat(c, adres) else None
+
+
 def chuzhoj_adres(c, r, kto):
     """Z180-ochered-s25: «для aN» в начале текста задачи r и N ≠ kto, адрес ещё действует (адресат её не освобождал, не снята) → 'aN' (чужому окну задачу не отдаём); иначе None.
     Один источник правила для vzyat, vzyat_z, пула (otkrytye) и круга выдачи."""
     adres = adresat_zadachi(r['tekst'])      # r — dict или sqlite3.Row
-    if adres and adres != kto_norm(kto) and not _adres_snyat(c, r['z'], adres):
+    if adres and adres != kto_norm(kto) and not _adres_snyat(c, r['z'], adres) and not adres_vmesto(c, r, kto):      # s31: приёмка занятого адресата — любому не автору
         return adres
     return None
 
@@ -394,10 +425,13 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
             if not r:
                 return None
             _predel_vzyatyh(c, kto, r['z'], t)      # Z180-ochered-s17: предел взятых на окно — после выбора задачи, до UPDATE
+            vm = adres_vmesto(c, r, kto)
             n = _vzyat_stroku(c, kto, r['id'], t)
             if n != 1:
                 return None
             _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
+            if vm:
+                _log(c, t, r['z'], r['napr'], kto, 'vmesto', f'вместо {vm}')      # Z180-ochered-s31: обход пишет в ХОД «вместо aN»
     if pauza:
         raise PetlyaError(f'{kto}: петля: пауза {PETLYA_PAUZA_MIN} мин (ещё {-(-pauza // 60)} мин) — {PETLYA_N} и более освобождений за {PETLYA_OKNO_S // 60} мин; '
                           'не бери и не освобождай по кругу: чужая задача «для aN» — оставь её адресату и возьми следующую свою, нет своей — сообщи ведущему')
@@ -412,7 +446,7 @@ def _vzyat_stroku(c, kto, id_, t):
         raise UzheVzyataError(f'{kto}: уже взята другая задача — сначала сдай её (sdat) или пометь ожидание (zhdet)') from None
 
 
-def vzyat_z(c, kto, z, teper=None, metka=''):
+def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
     """Закрепить КОНКРЕТНУЮ готовую задачу за окном одной транзакцией (общий пул окон: решает расчёт, а не «первая в направлении»). → задача | None (её уже взяли или она не готова).
     Окно с взятой без «жду» — UzheVzyataError; двойной выдачи быть не может: UPDATE срабатывает только из gotova/vozvrashchena, у окна — уникальный индекс."""
     t = int(teper if teper is not None else time.time())
@@ -428,7 +462,8 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
             return None
         if avtor_priemki(c, r['z']) == kto:
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
-        if chuzhoj_adres(c, r, kto):
+        vm = kto_norm(vmesto) if vmesto else adres_vmesto(c, r, kto)      # s31: пул сам решил «вместо aN» (адресат не жив/занят) либо адресат занят в очереди
+        if not vm and chuzhoj_adres(c, r, kto):
             return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
         if zhdet_srok(c, r, t):
             return None      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока (остаётся готовой)
@@ -436,6 +471,8 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
+        if vm:
+            _log(c, t, r['z'], r['napr'], kto, 'vmesto', f'вместо {vm}')
     return dict(_zadacha(c, r['z']))
 
 
