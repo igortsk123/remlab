@@ -168,7 +168,7 @@ def zamok_kruga():
     return ZamokSsh(h) if h else Zamok()
 
 
-def otkrytye(c, pvkl=None):
+def otkrytye(c, pvkl=None, teper=None):
     """Открытые задачи очереди как словари (для raspredelit): готовые, возвращённые, взятые.
     Z180-ochered-s11: там, где включена приёмка (priemka-napr) и в базе есть таблица проверок s5, ГОТОВЫЕ s3-задачи «<Z>-priemka» из пула уходят, а их место занимают СДАЧИ на проверку
     (строка s5 в словаре: приёмка получит окно через vzyat_priemku, не через vzyat_z) — одна версия сдачи ровно одному проверяющему; идущие проверки s5 числятся «взятыми» проверяющим
@@ -180,6 +180,7 @@ def otkrytye(c, pvkl=None):
         r['ne_okno'] = Q_avtor(c, r['z'])
         ad = Q.adresat_zadachi(r.get('tekst')) if r['sost'] != 'vzyata' else None      # Z180-ochered-s25: «для aN» — отдаётся только окну aN (пока адрес действует)
         r['tolko_okno'] = ad if ad and not Q._adres_snyat(c, r['z'], ad) else None
+    rows = [r for r in rows if r['sost'] == 'vzyata' or not Q.zhdet_srok(c, r, teper)]      # Z180-ochered-s29: готовая с внешним сроком в будущем — не в расчёт (ни выдача, ни «нужно окно»)
     pvkl = PZ.vkl_priemki() if pvkl is None else pvkl
     if not pvkl or not Q._tablica_est(c):
         return rows
@@ -256,6 +257,14 @@ def _ozhidayut_adresata(Q, s, adr_zhdut):
     return ' · ' + '; '.join(f'для {a}, ждёт адресата: {z}' for z, a in chuzhie[:4]) + (' …' if len(chuzhie) > 4 else '')
 
 
+def _ozhidayut_srok(Q, s, srok_zhdut):
+    """Z180-ochered-s29: хвост причины для окна без назначения — готовые задачи его направления с внешним сроком в будущем: «ждёт срок 05:15: Z1; ждёт срок 05:20: Z2»."""
+    svoi = [(z, sr) for z, n, sr in srok_zhdut if str(n) == str(s.get('napravlenie') or '')]
+    if not svoi:
+        return ''
+    return ' · ' + '; '.join(f'ждёт срок {sr}: {z}' for z, sr in svoi[:4]) + (' …' if len(svoi) > 4 else '')
+
+
 def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None, mesto_gb=None, karta=None, svodka=None):
     """Один круг выдачи по пулу. → [dict(okno, napr, z, itog, hod, pusta)] как у vydacha_kruga, или None — пул не включён/нет данных: вызывающий выдаёт по-старому.
     Окно получает ровно ту Z, которую назначил расчёт; несколько окон за круг — по очереди назначений.
@@ -279,7 +288,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog=f'не выдаю: {kto} — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
-        zad = otkrytye(c)
+        zad = otkrytye(c, teper=int(teper))
         s5_po_imeni = {r['z']: r['s5'] for r in zad if r.get('s5') and r['sost'] == 'gotova'}      # Z180-ochered-s11: назначенная «<Z>-priemka» из этого словаря — сдача s5, берётся vzyat_priemku
         plan = R.raspredelit(zad, gody, ved, resursy, konf, propusk=propusk)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
@@ -336,12 +345,13 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         for nm, pr in otsev_ad:
             rows.append(dict(okno=nm, napr='?', z=None, itog=pr, hod=None, pusta=False, molch=True))
         videli = {r['okno'] for r in rows}
+        srok_zhdut = Q.zadachi_zhdut_srok(c, int(teper))      # Z180-ochered-s29
         adr_zhdut = sorted({(r['z'], r['tolko_okno']) for r in zad if r['sost'] in R.GOTOVYE and r.get('tolko_okno')})      # Z180-ochered-s25: готовые «для aN», ждущие адресата
         for s in stroki:      # Z180-ochered-s21: каждому окну — строка; кандидат, которому расчёт ничего не назначил и причины не дал, — тоже
             nm = f'{s["mashina"]} {s["okno"]}'
             if nm not in videli:
                 videli.add(nm)
-                rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)' + _ozhidayut_adresata(Q, s, adr_zhdut), hod=None, pusta=False, molch=True))
+                rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)' + _ozhidayut_adresata(Q, s, adr_zhdut) + _ozhidayut_srok(Q, s, srok_zhdut), hod=None, pusta=False, molch=True))
         for n, k in plan['prosba']:
             rows.append(dict(okno='пул окон', napr=n, z=None, itog=f'нужно новое окно: направление {n} · {k} (код окон не запускает)', hod=None, pusta=False))
         return rows

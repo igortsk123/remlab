@@ -285,6 +285,61 @@ def _adres_snyat(c, z, adres):
     return False
 
 
+_SROK_RE = re.compile(r'(?<![\w:])(?:до|после)\s+(\d{1,2}):(\d{2})(?!\d)', re.I)      # «до 05:15» / «после 05:20»
+
+
+def _sroki_prichiny(prichina, t_prichiny, teper, strogo=False):
+    """Z180-ochered-s29: [(epoch срока, 'ЧЧ:ММ')] из внешней причины (vneshnee_zhdet) — «до|после ЧЧ:ММ» (Лондон), ближайшее такое время после t_prichiny; только срок в будущем (> teper).
+    strogo (причина освобождения/возврата — там «до ЧЧ:ММ» может быть обычным дедлайном правки): нужны слова внешнего ожидания (стенд, слово директора…), одного «до ЧЧ:ММ» мало.
+    Причина не внешняя / нет «до|после ЧЧ:ММ» / ошибка разбора («после 25:99») → []: готовую задачу из-за непонятного срока не держим."""
+    p = str(prichina or '')
+    if not p or not (_VNESH_RE.search(p) if strogo else vneshnee_zhdet(p, t_prichiny, teper)):
+        return []
+    res = []
+    for m in _SROK_RE.finditer(p):
+        try:
+            d = datetime.datetime.fromtimestamp(int(t_prichiny), ZoneInfo('Europe/London')).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+        except ValueError:
+            continue
+        if d.timestamp() <= int(t_prichiny):
+            d = d + datetime.timedelta(days=1)
+        if d.timestamp() > teper:
+            res.append((d.timestamp(), d.strftime('%H:%M')))
+    return res
+
+
+def zhdet_srok(c, r, teper=None):
+    """Z180-ochered-s29: готовая/возвращённая Z с внешним сроком в будущем не выдаётся (vzyat, vzyat_z, пул, круг выдачи). → 'ЧЧ:ММ' (самый поздний срок) или None.
+    Срок — только из причины: (1) последнего освобождения (osvobodit) / возврата (vernut) и (2) последней пометки «жду» (zhdet) этого владения; поле --srok (дедлайн) и «до ЧЧ:ММ» в тексте брифа не смотрим.
+    Причина должна быть внешней (vneshnee_zhdet: стенд, слово директора/владельца, сборка/влив c1, «до ЧЧ:ММ» ≥ 30 мин); срок прошёл — задача как обычно."""
+    if r['sost'] not in ('gotova', 'vozvrashchena'):
+        return None
+    now = int(teper if teper is not None else time.time())
+    last = c.execute("SELECT t, dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+    kand = []
+    if last and last['dejstvie'] in ('osvobozhdena', 'vozvrashchena'):
+        tx = last['tekst'] or ''
+        if last['dejstvie'] == 'osvobozhdena' and tx.startswith('была у '):
+            tx = tx.partition('; ')[2]
+        kand.append((tx, last['t'], True))
+    vz = c.execute("SELECT COALESCE(MAX(id), 0) AS i FROM sobytiya WHERE z=? AND dejstvie='vzyata'", (r['z'],)).fetchone()['i']
+    zh = c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='zhdet' AND id>? ORDER BY id DESC LIMIT 1", (r['z'], vz)).fetchone()
+    if zh:
+        kand.append((zh['tekst'], zh['t'], False))
+    sroki = [s for tx, t, strogo in kand for s in _sroki_prichiny(tx, t, now, strogo)]
+    return max(sroki)[1] if sroki else None
+
+
+def zadachi_zhdut_srok(c, teper=None):
+    """Z180-ochered-s29: [(Z, направление, 'ЧЧ:ММ')] готовых/возвращённых задач, которые ждут внешний срок (для строк «ждёт срок ЧЧ:ММ: Z…»)."""
+    res = []
+    for x in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') ORDER BY id").fetchall():
+        s = zhdet_srok(c, x, teper)
+        if s:
+            res.append((x['z'], x['napr'], s))
+    return res
+
+
 def chuzhoj_adres(c, r, kto):
     """Z180-ochered-s25: «для aN» в начале текста задачи r и N ≠ kto, адрес ещё действует (адресат её не освобождал, не снята) → 'aN' (чужому окну задачу не отдаём); иначе None.
     Один источник правила для vzyat, vzyat_z, пула (otkrytye) и круга выдачи."""
@@ -332,6 +387,8 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
                     return False
                 if x['z'] in sama:
                     return False
+                if zhdet_srok(c, x, t):      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока
+                    return False
                 return not chuzhoj_adres(c, x, kto)      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес (s25: то же правило в vzyat_z, пуле и круге выдачи)
             r = next((x for x in kand if mozhno(x)), None)
             if not r:
@@ -373,6 +430,8 @@ def vzyat_z(c, kto, z, teper=None, metka=''):
             return None      # приёмку своей задачи окно не получает (Z180-ochered-s3)
         if chuzhoj_adres(c, r, kto):
             return None      # Z180-ochered-s25: «для aN» — чужому окну не отдаём, задача остаётся готовой (адресат занят/ведущий — ждёт его)
+        if zhdet_srok(c, r, t):
+            return None      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока (остаётся готовой)
         _predel_vzyatyh(c, kto, r['z'], t)
         if _vzyat_stroku(c, kto, r['id'], t) != 1:
             return None
