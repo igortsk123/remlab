@@ -231,3 +231,5 @@ ochered-zhdut-c1.tsv	tools/direktor/signal_sbornoj.py (файл очереди c
 T-20261230-z461	tools/scout/voronka_zamer.py: vyborka-1000.tsv (замороженный список замера воронки Z480; обязателен: нет — отказ); только чтение
 T-20261230-z177	tools/ops/stend_testovyj_nabor.py: лист stend-dannye-po-ekranam.md (части Б+В; Z177-q31 a1, тест-набор кабинета на стенде; строку добавил c1 при сборке 372)
 -z183-most	tools/scout/stend_most_kadry.py: папка журнала моста кадров (most.log), код только пишет, не читает (Z183 r12; строку добавил c1 при сборке 392 — prepush краснел на диске pakardev)
+-na-azure	скрипт запуска проверок на cpu1 (~/remlab-logs/na-azure), в коде только упомянут, не вход списка (Z2277, Z2264)
+-na-azure-zhurnal.jsonl	журнал запусков na-azure, код только пишет его (zhurnal_testov.py), не читает как вход (Z2264)
