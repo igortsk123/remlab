@@ -183,6 +183,20 @@ PRIEMKA_TEKST_RE = re.compile(r'^\s*(?:\[приёмка\]|приёмка\s+Z\d)'
 NAZVANA_Z_RE = re.compile(r'приёмк[аиу]\s+(Z\d+(?:-\w+)*)', re.I)      # s38: Z, названная в тексте приёмки
 
 
+PRIEMKA_TEKST_NE_RE = re.compile(r'^\s*\[приёмщик[^\]]*\]\s*приёмка\s+Z\d', re.I)      # Z2469: «[приёмщик не автор: не p9, не p2] приёмка Z1930 …» — вручную, имя без «-priemka»
+_OKNO_RE = r'(?:remlab-)?[a-zа-я]\d+(?:w\d+)?'
+NE_OKNA_RE = re.compile(r'(?<!\w)не\s+(' + _OKNO_RE + r'(?:\s*/\s*' + _OKNO_RE + r')*)(?!\w)', re.I)      # «не p9», «не p2, не p17», «не p9/p2/p17»
+
+
+def ne_okna_iz_teksta(tekst):
+    """Z2469: окна из «не <окно>» в тексте ПРИЁМКИ (PRIEMKA_TEKST_RE или «[приёмщик …] приёмка Z…»); остальной текст и «Сдача …» исполнителя (данные: «НЕ r12» там — про код) не читаем. → {окно}."""
+    t = str(tekst or '')
+    if not (PRIEMKA_TEKST_RE.match(t) or PRIEMKA_TEKST_NE_RE.match(t)):
+        return set()
+    glava = re.split(r'\n\s*Сдача\b', t, maxsplit=1)[0]
+    return {kto_norm(o) for m in NE_OKNA_RE.findall(glava) for o in re.split(r'\s*/\s*', m)}
+
+
 def zadacha_priemki(c, z):
     """Z180-ochered-s31: приёмка для проверки АВТОРА и АДРЕСА — задача обхода (eto_priemka) ИЛИ «<Z>-priemka[N]», заведённая вручную с «[приёмка]» в начале текста (так пишут ведущие:
     «[приёмка] для a10 · принять Z177-q113 …», q113-priemka выдали a14, а адрес a10 не распознали). Предел s17 и пул проверок остаются на eto_priemka."""
@@ -222,7 +236,8 @@ def avtory_priemki(c, z):
     r = c.execute('SELECT tekst FROM zadachi WHERE z=?', (str(z),)).fetchone() if zadacha_priemki(c, z) else None
     m = NAZVANA_Z_RE.search(str(r['tekst'] or '')) if r else None
     ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (m.group(1),)).fetchone() if m else None
-    return ({a} if a else set()) | ({kto_norm(ev['kto'])} if ev and ev['kto'] else set())
+    t = c.execute('SELECT tekst FROM zadachi WHERE z=?', (str(z),)).fetchone()
+    return ({a} if a else set()) | ({kto_norm(ev['kto'])} if ev and ev['kto'] else set()) | ne_okna_iz_teksta(t['tekst'] if t else '')      # Z2469: и «не pN» из текста
 
 
 METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
