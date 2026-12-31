@@ -8,7 +8,7 @@ from test_napr_prinyal import KOD  # noqa: E402
 
 REESTR = os.path.join(KOD, 'sessii.tsv')
 # tmux-сессия → машина, где она живёт (проверено 29.12 06:40: common — remlab-c1..c4; algor — work:remlab-a1..a7; router — «рабочие»:r12, r13)
-SESSIYA_MASHINA = {'common': 'common', 'work': 'algor', 'рабочие': 'router'}
+SESSIYA_MASHINA = {'common': 'common', 'work': 'algor', 'рабочие': 'router', 'rabochie': 'pakardev'}   # rabochie — с 31.12 ведущие v2, v7 (TG 1469)
 
 
 def stroki():
@@ -44,4 +44,4 @@ def test_reestr_chitaetsya_kodom_s_dvoetochiem(monkeypatch, tmp_path):
     monkeypatch.setenv('NAPR_STATE_DIR', str(tmp_path / 'st'))
     r = {x['n']: x for x in napr.reestr_chitat()}
     assert sorted(r) == ['1', '2', '3', '4', '5', '6', '7']
-    assert r['4']['okno'] == 'common:remlab-c1' and r['1']['okno'] == 'рабочие:r13' and r['2']['mashina'] == 'algor'
+    assert r['4']['okno'] == 'common:remlab-c1' and r['1']['okno'] == 'рабочие:r13' and r['2']['mashina'] == 'pakardev'

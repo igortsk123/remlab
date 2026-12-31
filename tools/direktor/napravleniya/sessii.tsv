@@ -4,10 +4,11 @@
 # Z180-n13: третье поле «сессия:окно» (с двоеточием) — ведущий уже живёт в этом окне: менеджера menedzher-N не поднимаем, нет окна — отказ 16.
 # Z180-n13б (владелец 29.12 06:40, все 7 тем): все семь — живые окна ведущих: 1 r13 и 5 r12 — router, сессия «рабочие»; 2 a2 и 7 a5 — algor, сессия work; 3 c2, 4 c1, 6 c3 — common, окна remlab-cN.
 # Ведущий сменился — меняется только эта строка (кто — в ~/.local/state/remlab/kto-napravleniya.tsv).
+# 31.12 11:50 (владелец TG 1469): ведущие №2 и №7 перенесены с algor на pakardev — сессия rabochie, окна v2 и v7.
 1	router	рабочие:r13
-2	algor	work:remlab-a2
+2	pakardev	rabochie:v2
 3	common	common:remlab-c2
 4	common	common:remlab-c1
 5	router	рабочие:r12
 6	common	common:remlab-c3
-7	algor	work:remlab-a5
+7	pakardev	rabochie:v7
