@@ -148,3 +148,54 @@ def test_sutki_gpu_nad_predelom_chistaya_funkciya_plokhoj_porog_molchit():
     for plokho in (None, True, 0, -5, '30'):
         assert G.sutki_gpu_nad_predelom(dict(servisy_schet=ss, resursy=res), dict(sutki_gpu=plokho)) == [], plokho
     assert len(G.sutki_gpu_nad_predelom(dict(servisy_schet=ss, resursy=res), dict(sutki_gpu=30))) == 1
+
+
+# ---- Z151-s4: ❗ на 80 % суточного предела видеокарт и суточного потолка cpu1 (слово владельца 30.12), одно в сутки на сервис ----
+def predupr80(r):
+    return [x for x in r['stroki'] if getattr(x, 'k', None) == 'К5' and '80 %' in x]
+
+
+def test_s4_gpu_79_tishina_80_odno_povtor_net_100_dejstvie(g):
+    a = vm('gpu1')
+    sch = lambda x: dict(ok=True, mesyac={}, sutki={1: x})
+    assert predupr80(g.tik(T0, [a], servisy_schet=sch(23.99))) == []                                  # 79,97 % от 30
+    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=sch(24.0))
+    t = predupr80(r)
+    assert len(t) == 1 and t[0].startswith('❗ Видеокарты') and '30' in t[0] and r['novye'] == []
+    assert predupr80(g.tik(T0 + timedelta(minutes=2), [a], servisy_schet=sch(26.0))) == []           # те же сутки — не повторяется
+    r = g.tik(T0 + timedelta(minutes=3), [a], servisy_schet=sch(30.0))
+    assert predupr80(r) == [] and ('суточный предел видеокарт', 'освободить') in prichiny(r)          # 100 % — уже действие s2
+    r = g.tik(T0 + timedelta(days=1, minutes=4), [a], servisy_schet=sch(25.0))
+    assert len(predupr80(r)) == 1                                                                     # новые сутки — снова одно
+
+
+def test_s4_cpu1_80_procentov_potolka_odno_v_sutki(g):
+    a = vm('cpu1', **CPU)                                                                             # D16 → потолок 20, 80 % = 16
+    sch = lambda x: dict(ok=True, mesyac={}, sutki={2: x})
+    assert predupr80(g.tik(T0, [a], servisy_schet=sch(15.99))) == []
+    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=sch(16.0))
+    t = predupr80(r)
+    assert len(t) == 1 and t[0].startswith('❗ CPU-машина «cpu1»') and '20' in t[0] and r['novye'] == []
+    assert predupr80(g.tik(T0 + timedelta(minutes=2), [a], servisy_schet=sch(19.0))) == []
+
+
+def test_s4_net_chteniya_net_vidyokart_ili_plokhoj_porog_molchit(g, monkeypatch):
+    a, c = vm('gpu1'), vm('cpu1', **CPU)
+    assert predupr80(g.tik(T0, [a, c], servisy_schet=dict(ok=False, mesyac={}, sutki={1: 29.0, 2: 19.0}))) == []
+    assert predupr80(g.tik(T0 + timedelta(minutes=1), [a, c], servisy_schet=dict(ok=True, mesyac={}))) == []
+    assert predupr80(g.tik(T0 + timedelta(minutes=2), [c], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 29.0}))) == []   # видеокарт нет — молчим про них
+    monkeypatch.setitem(POROGI, 'sutki_gpu', None)
+    assert predupr80(g.tik(T0 + timedelta(minutes=3), [a], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 29.0}))) == []
+    assert predupr80(g.tik(T0 + timedelta(minutes=4), [a], servisy_schet=dict(ok=True, mesyac={}, sutki={'1': 29.0}))) == []
+
+
+def test_s4_kesh_json_stroki_klyuchi_i_dva_servisa_srazu(g):
+    a, c = vm('gpu1'), vm('cpu1', **CPU)
+    r = g.tik(T0, [a, c], servisy_schet=dict(ok=True, mesyac={}, sutki={'1': 25.0, '2': 17.0}))
+    assert sorted(x[:12] for x in predupr80(r)) == ['❗ CPU-машина', '❗ Видеокарты']
+
+
+def test_s4_rovno_sto_procentov_bez_predyduschego_80_tishina_predupr(g):
+    a, c = vm('gpu1'), vm('cpu1', **CPU)
+    r = g.tik(T0, [a, c], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 30.0, 2: 20.0}))          # сразу 100 %: предупреждения «80 %» нет, работают действие s2 и ❗ потолка CPU
+    assert predupr80(r) == [] and ('суточный предел видеокарт', 'освободить') in prichiny(r)

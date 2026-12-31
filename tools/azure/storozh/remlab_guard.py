@@ -119,6 +119,7 @@ def sutki_nad_potolkom(snimok, porogi):
             out.append((r, n, sutki[n], potolok))
     return out
 
+
 def sutki_gpu_nad_predelom(snimok, porogi):
     """[(ресурс, расход за сегодня, предел)] — работающие видеокарты (VM из GPU_KLASS), если расход сервиса № 1 «видеокарты» по СВЕЖЕМУ чтению счёта Azure за сегодняшнюю дату UTC
     уже ≥ порога `sutki_gpu` (Z151-s2, слово владельца 30.12: «видеокарты 30 долл. в сутки, сторож останавливает сверх»). Нет чтения, нет данных за сутки, порог не число — пусто.
@@ -396,6 +397,44 @@ def predupr_90(c, now, snimok, porogi):
             if servis_vklyuchen(porogi, sp['potolok']):
                 proverit(sp['imya'], str(n), mesyac.get(n, 0.0), (porogi.get('potolki') or {}).get(sp['potolok']))
     sost_zapisat(c, 'p90', sk)
+    return out
+
+
+PREDUPR_SUTKI_DOLYA = 0.8                             # Z151-s4, слово владельца 30.12: ❗ при 80 % суточного потолка (видеокарты, cpu1) — одно предупреждение в сутки на сервис (К5)
+
+
+def predupr_80_sutki(c, now, snimok, porogi):
+    """[Stroka К5] — видеокарты (предел `sutki_gpu` из файла порогов) и постоянная CPU-машина (потолок по размеру), чей расход за СЕГОДНЯ (UTC) по счёту Azure дошёл до 80 %, но ещё не до 100 %
+    (дошёл — сторож уже действует: видеокарты освобождает, у CPU пишет ❗ о потолке). Одно сообщение на сервис в сутки (состояние `p80`: сервис → «ГГГГ-ММ-ДД»); нет чтения счёта или суток — молчим.
+    Без сумм расхода: счёт опаздывает на часы, число занижено — называем долю и предел, а не «сколько потрачено»."""
+    den = now.strftime('%Y-%m-%d')
+    sk = sost(c, 'p80', {})
+    ss = snimok.get('servisy_schet')
+    out = []
+    if not (ss and ss.get('ok')):
+        return out
+    sutki = {int(k): float(v) for k, v in (ss.get('sutki') or {}).items() if str(k).lstrip('-').isdigit()}
+
+    def proverit(kluch, rashod, potolok, tekst):
+        if not (isinstance(potolok, (int, float)) and not isinstance(potolok, bool) and potolok > 0) or sk.get(kluch) == den:
+            return
+        if PREDUPR_SUTKI_DOLYA * potolok <= rashod < potolok:
+            sk[kluch] = den
+            out.append(Stroka(tekst, 'К5'))
+
+    gpu_predel = porogi.get('sutki_gpu')
+    if any(r.get('tip') == 'vm' and r.get('rabotaet') and r.get('sku') in GPU_KLASS for r in snimok.get('resursy', [])):
+        proverit('gpu', sutki.get(1, 0.0), gpu_predel,
+                 f'❗ Видеокарты: за сегодня израсходовано 80 % суточного предела ({gpu_predel:g} долл.) — при 100 % сторож остановит их все, даже посреди прогона. '
+                 'Поднять предел можно в разделе «Пороги денег».' if isinstance(gpu_predel, (int, float)) and not isinstance(gpu_predel, bool) else '')
+    for r in snimok.get('resursy', []):
+        if postoyannaya(r) and r.get('rabotaet'):
+            potolok = potolok_sutok(POSTOYANNYJ_NOMER, porogi, r.get('sku'))
+            proverit('cpu', sutki.get(POSTOYANNYJ_NOMER, 0.0), potolok,
+                     f'❗ CPU-машина «{r["id"].rsplit("/", 1)[-1]}»: за сегодня израсходовано 80 % суточного потолка ({potolok:g} долл.). Машина работает постоянно и сама не выключится — '
+                     'при 100 % сторож только сообщит.')
+            break
+    sost_zapisat(c, 'p80', sk)
     return out
 
 
@@ -724,6 +763,7 @@ def tik(c, now, snimok, ceny, porogi, zakazy, puls_put, zhurnal_put, rezhim=None
             stroki.append(Stroka(f"снять Contributor у remlab-controller СРАЗУ ({'; '.join(predel)}); выключить VM (машины и диски остаются) и снять развёртывания OpenAI, остальное вычислительное остановить; данные не трогать", 'К2'))
         if azure_ok:
             stroki.extend(predupr_90(c, now, snimok, porogi))
+            stroki.extend(predupr_80_sutki(c, now, snimok, porogi))   # Z151-s4: ❗ на 80 % суточного предела видеокарт и потолка cpu1, раз в сутки на сервис (К5)
             stroki.extend(razmer_cpu_smenilsya(c, now, snimok))      # Z182-n11: смена размера cpu1 — ❗ (К5), без гашения
             uchteno = set()                                  # одно действие над ресурсом за проход = одно срабатывание, причины — все
             for kl, res, pr, de, sc in lestnica(c, now, snimok, ceny, porogi, zakazy):
