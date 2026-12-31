@@ -1038,7 +1038,7 @@ PODPISI_POROGOV = {
     'avariya': ('Период кредита (30 дней): сторож снимает право', 'долл.'), 'rezerv': ('Запас кредита, который не трогаем', 'долл.'),
     'zapazdyvanie_dolya': ('Запас на запаздывание счёта (доля)', ''), 'sutki_myagko': ('Сутки: гасится самая дорогая машина', 'долл.'),
     'sutki_zhestko': ('Сутки: право снимается сразу', 'долл.'), 'chas': ('Час: гасится самая дорогая машина', 'долл.'),
-    'gpt_sutki': ('GPT за сутки (по ценам Azure)', 'долл.'), 'balans_blok_dnej': ('Остаток кредита не обновляли дольше — новые стоп', 'дн.'),
+    'gpt_sutki': ('GPT за сутки (по ценам Azure)', 'долл.'), 'sutki_gpu': ('Видеокарты за сутки', 'долл.'), 'balans_blok_dnej': ('Остаток кредита не обновляли дольше — новые стоп', 'дн.'),
     'storozh_puls_s': ('Пульс сторожа: молчит дольше — отказ', 'с'),
     'schet_molchit_min': ('Счёт Azure молчит дольше', 'мин'), 'ceny_maks_ch': ('Цена старше — отказ', 'ч'),
     'srok_stop_dnej': ('До конца срока кредита меньше — стоп', 'дн.'),
@@ -1074,14 +1074,14 @@ def eto_pereklyuchatel(imya: str) -> bool:
     """Не число, а переключатель (true/false): выключатель сервиса `servisy_vkl.<имя>` или флаг боевой остановки."""
     return imya.startswith(SERVIS_PREFIKS) or imya in FLAGI
 # кнопки экрана «Пороги денег» (схема d1 § 5: по одной на порог, с текущим числом); прочие пороги — по имени через /set (тот же коридор и то же подтверждение)
-KNOPKI_POROGOV = ['mesyac', 'sutki_myagko', 'sutki_zhestko', 'chas', 'gpt_sutki', 'parallel.gpu']
+KNOPKI_POROGOV = ['mesyac', 'sutki_myagko', 'sutki_zhestko', 'chas', 'gpt_sutki', 'sutki_gpu', 'parallel.gpu']
 KNOPKI_POROGOV_TEKST = {'mesyac': 'Месяц', 'sutki_myagko': 'Сутки', 'sutki_zhestko': 'Сутки, всё стоп', 'chas': 'Час', 'gpt_sutki': 'GPT за сутки',
-                        'parallel.gpu': 'Видеокарты'}
+                        'sutki_gpu': 'Видеокарты за сутки', 'parallel.gpu': 'Видеокарты сразу'}
 # как порог называется во фразах («Порог «сутки» теперь …», история правок); нет в словаре — подпись из PODPISI_POROGOV
 IMENA_V_TEKSTE = {'mesyac': 'месяц', 'sutki_myagko': 'сутки', 'sutki_zhestko': 'сутки, всё стоп', 'chas': 'час', 'gpt_sutki': 'GPT за сутки',
-                  'parallel.gpu': 'видеокарты', 'avariya': 'авария месяца', 'parallel.vm': 'машин сразу', 'parallel.vcpu': 'ядер сразу', 'zhizn_ch.vm': 'жизнь машины'}
+                  'sutki_gpu': 'видеокарты за сутки', 'parallel.gpu': 'видеокарты', 'avariya': 'авария месяца', 'parallel.vm': 'машин сразу', 'parallel.vcpu': 'ядер сразу', 'zhizn_ch.vm': 'жизнь машины'}
 # «90 долл. в сутки»: к какому промежутку относится число (нет в словаре — без добавки)
-SUFFIKS_POROGOV = {'mesyac': ' в месяц', 'avariya': ' в месяц', 'sutki_myagko': ' в сутки', 'sutki_zhestko': ' в сутки', 'chas': ' в час', 'gpt_sutki': ' за 24 часа'}
+SUFFIKS_POROGOV = {'mesyac': ' в месяц', 'avariya': ' в месяц', 'sutki_myagko': ' в сутки', 'sutki_zhestko': ' в сутки', 'chas': ' в час', 'gpt_sutki': ' за 24 часа', 'sutki_gpu': ' за 24 часа'}
 POROG_ISTORIYA_STROK = 20  # «📜 История правок» — последние 20, новые сверху
 KNOPKA_KREDIT = '💳 Остаток кредита'
 KREDIT_STARSHE_DNEJ = 366   # дата остатка старше года — скорее опечатка
@@ -2484,6 +2484,7 @@ class Bot:
                    f'Сутки: больше {ch(p["sutki_myagko"])} — выключу виновника · больше {ch(p["sutki_zhestko"])} — останавливаю всё'),
                   self._stroka_chasa(p),
                   f'GPT за 24 часа: больше {ch(p["gpt_sutki"])} — снимаю развёртывания',
+                  f'Видеокарты за 24 часа: предел {ch(p["sutki_gpu"])} долл.',
                   f'Видеокарты: не больше {gpu} {mashin} сразу (A100 — {a100})',
                   self._stroka_kredita(p)]
         stroki += [SE.e(t) for t in ST.porogi_stroki(ST.chitat_vnesh(self._salad_fajl()), self.sejchas())]   # Z182-n10: Salad и Clore рядом с Azure

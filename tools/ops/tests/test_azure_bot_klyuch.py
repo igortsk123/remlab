@@ -3104,10 +3104,10 @@ def test_porogi_iz_fajla_i_bez_fajla_nichego_ne_menyayut(tmp_path):
         '💰 <b>Пороги денег</b> · правок сегодня 0 из 5', 'Месяц: потолок 2000 долл.',
         '  предупрежу на 1400, 1600, 1800 · на 1900 сторож останавливает всё',
         'Сутки: больше 75 — выключу виновника · больше 110 — останавливаю всё', 'Час: больше 10 — выключу виновника',
-        'GPT за 24 часа: больше 20 — снимаю развёртывания', 'Видеокарты: не больше 2 машин сразу (A100 — 1)',
+        'GPT за 24 часа: больше 20 — снимаю развёртывания', 'Видеокарты за 24 часа: предел 30 долл.', 'Видеокарты: не больше 2 машин сразу (A100 — 1)',
         'Остаток кредита: не записан — нажмите «💳 Остаток кредита»']
     nadpisi = [[k['text'] for k in r] for r in ekran_knopki(mir)]
-    assert nadpisi == [['✏️ Месяц · 2000', '✏️ Сутки · 75'], ['✏️ Сутки, всё стоп · 110', '✏️ Час · 10'], ['✏️ GPT за сутки · 20', '✏️ Видеокарты · 2'],
+    assert nadpisi == [['✏️ Месяц · 2000', '✏️ Сутки · 75'], ['✏️ Сутки, всё стоп · 110', '✏️ Час · 10'], ['✏️ GPT за сутки · 20', '✏️ Видеокарты за сутки · 30'], ['✏️ Видеокарты сразу · 2'],
                        ['💳 Остаток кредита'], ['📜 История правок', '🏠 Меню']]
     assert knopki_dannye(mir) == KNOPKI_POROGOV_DANNYE
     mir2 = Mir()
@@ -3275,7 +3275,8 @@ def test_smena_porogov_komanda_set_vlozhennyj_i_drobnyj(tmp_path):
 @pytest.mark.parametrize('komanda, kusok', [
     ('/set chas 51', 'Можно до 50. Больше — только правкой кода, это решение владельца'), ('/set chas 0', 'вне (0, 50]'), ('/set chas -3', 'Как менять порог'),
     ('/set mesyac 2001', 'Можно до 2000. Больше — только правкой кода'), ('/set sutki_myagko 120', 'sutki_myagko ≤ sutki_zhestko'),
-    ('/set avariya 1700', 'blok_novyh ≤ avariya'), ('/set parallel.vm 101', 'Можно до 100. Больше — только правкой кода')])
+    ('/set avariya 1700', 'blok_novyh ≤ avariya'), ('/set parallel.vm 101', 'Можно до 100. Больше — только правкой кода'),
+    ('/set sutki_gpu 101', 'Можно до 100. Больше — только правкой кода'), ('/set sutki_gpu 0', 'вне (0, 100]')])
 def test_smena_porogov_vne_koridora_otkaz_fajl_ne_tronut(tmp_path, komanda, kusok):
     mir = Mir()
     b, pf, zh = bot_porogi(tmp_path, mir)
@@ -3516,6 +3517,22 @@ def test_ozhidanie_ujestochenie_idyot_srazu_a_vtoroe_oslablenie_otkaz(tmp_path):
     assert json.load(open(pf))['gpt_sutki'] == 5 and json.load(open(pf))['chas'] == 10
     b.obrabotat(upd('/set sutki_myagko 80', mid=10))                                      # ещё одно ослабление, пока первое ждёт — отказ
     assert 'уже ждёт своих 15 минут' in otvety(mir)[-1] and b._kv('porog_do') is None
+
+
+def test_sutki_gpu_z151_s1_strozhe_srazu_slabee_cherez_15_minut(tmp_path):
+    """Z151-s1: предел видеокарт за сутки меняется кнопкой/`/set` как остальные пороги: ниже 30 — сразу, выше — только через 15 минут; на экране свой пункт."""
+    mir = Mir()
+    b, pf, _ = bot_porogi(tmp_path, mir)
+    b.obrabotat(upd('/set sutki_gpu 20', mid=9))
+    assert 'Порог ниже — вступит сразу' in ekran(mir) and 'Видеокарты за сутки' in ekran(mir)
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=2))
+    assert json.load(open(pf))['sutki_gpu'] == 20 and json.load(open(pf))['gpt_sutki'] == 20
+    b.obrabotat(upd('/set sutki_gpu 25', mid=10))                                          # слабее — ждёт 15 минут
+    assert 'вступит через 15 минут' in ekran(mir)
+    b.obrabotat(cb('pg_da:' + zapros_id(mir), n=3))
+    assert json.load(open(pf))['sutki_gpu'] == 20 and b._ozhidayushchaya() is not None        # файл пока прежний
+    b.obrabotat(cb('porogi'))
+    assert 'Видеокарты за 24 часа: предел 20 долл.' in ekran(mir)
 
 
 def test_ozhidanie_porog_izmenilsya_poka_zhdali_ne_primenyaem(tmp_path):
@@ -4482,8 +4499,8 @@ def test_porogi_deneg_pravok_segodnya_schitayutsya_v_zagolovke_i_sema_5_predel(t
 
 
 def test_porogi_deneg_podpisi_i_ostalnye_porogi_po_set_ostayutsya(tmp_path):
-    """Кнопок на экране 6; остальные пороги — только `/set имя число`, тот же коридор и то же подтверждение (чтобы ничего из прежнего не пропало)."""
-    assert len(B.KNOPKI_POROGOV) == 6 and set(B.KNOPKI_POROGOV) <= set(B.PODPISI_POROGOV)
+    """Кнопок на экране 7 (Z151-s1: плюс «Видеокарты за сутки»); остальные пороги — только `/set имя число`, тот же коридор и то же подтверждение (чтобы ничего из прежнего не пропало)."""
+    assert len(B.KNOPKI_POROGOV) == 7 and set(B.KNOPKI_POROGOV) <= set(B.PODPISI_POROGOV)
     mir = Mir()
     b, pf, _ = bot_porogi(tmp_path, mir)
     for imya, chislo in (('rezerv', 130), ('potolki.gpu', 700), ('zhizn_ch.vm', 5), ('storozh_puls_s', 200)):

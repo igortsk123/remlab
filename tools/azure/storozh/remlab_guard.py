@@ -119,6 +119,21 @@ def sutki_nad_potolkom(snimok, porogi):
             out.append((r, n, sutki[n], potolok))
     return out
 
+def sutki_gpu_nad_predelom(snimok, porogi):
+    """[(ресурс, расход за сегодня, предел)] — работающие видеокарты (VM из GPU_KLASS), если расход сервиса № 1 «видеокарты» по СВЕЖЕМУ чтению счёта Azure за сегодняшнюю дату UTC
+    уже ≥ порога `sutki_gpu` (Z151-s2, слово владельца 30.12: «видеокарты 30 долл. в сутки, сторож останавливает сверх»). Нет чтения, нет данных за сутки, порог не число — пусто.
+    Расход «за сегодня по UTC», не скользящие 24 часа, и счёт опаздывает на часы, поэтому число занижено, а не завышено: предел сработает с опозданием, но не раньше срока."""
+    ss = snimok.get('servisy_schet')
+    predel = porogi.get('sutki_gpu')
+    if not (ss and ss.get('ok')) or isinstance(predel, bool) or not isinstance(predel, (int, float)) or predel <= 0:
+        return []
+    sutki = {int(k): float(v) for k, v in (ss.get('sutki') or {}).items() if str(k).lstrip('-').isdigit()}    # ключи — числа; после JSON (кэш) — строки
+    rashod = sutki.get(1, 0.0)
+    if rashod < predel:
+        return []
+    return [(r, rashod, predel) for r in snimok.get('resursy', []) if r.get('tip') == 'vm' and r.get('rabotaet') and r.get('sku') in GPU_KLASS]
+
+
 # Права ключа сторожа в Azure (Z113, директор 22.12: ОДИН источник) — бот @RemLab_Azure_bot строит по ним роль сторожа на группе RemLab.
 # Действие сторожа → права Azure; роль = чтение + объединение. Новое действие сторожа — строкой сюда; роль обновится при новой вставке ключа.
 PRAVA_CHTENIYA = [
@@ -492,6 +507,8 @@ def lestnica(c, now, snimok, ceny, porogi, zakazy):
     for r, nm, sut, potolok_s in sutki_nad_potolkom(snimok, porogi):          # суточный потолок сервиса (Z154); CPU-машина — только ❗
         imya_, glagol_ = (SERVISY_STOROZHA[nm]['imya'], SERVISY_STOROZHA[nm]['glagol']) if nm in SERVISY_STOROZHA else ('CPU-машина', 'не трогать, ❗')
         dob(dict(r, nachalo=now.strftime('%Y-%m-%d')), f"суточный потолок сервиса «{imya_}»: сутки {sut:.2f} долл. ≥ {potolok_s:g}", glagol_, 0)
+    for r, rashod_, predel_ in sutki_gpu_nad_predelom(snimok, porogi):        # суточный предел видеокарт (Z151-s2): освободить все работающие видеокарты; день в ключе — одна запись на сутки
+        dob(dict(r, nachalo=now.strftime('%Y-%m-%d')), f'суточный предел видеокарт: сутки {rashod_:.2f} долл. ≥ {predel_:g}', 'освободить', 0)
     for r, nm in servisy_vykl(snimok, porogi):                                # сервис выключен владельцем, а ресурс есть (шаг 5 совета): то же действие, что при потолке
         dob(dict(r, nachalo=''), f"сервис «{SERVISY_STOROZHA[nm]['imya']}» выключен владельцем", SERVISY_STOROZHA[nm]['glagol'], 0)
     if not servis_vklyuchen(porogi, 'gpt'):

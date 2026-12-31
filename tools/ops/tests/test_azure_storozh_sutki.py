@@ -107,3 +107,44 @@ def test_schet_sutok_beryot_tolko_segodnyashnyuyu_datu(s):
     az, _ = AZ.iz_okruzheniya(ENV, 'chitat', s.fa)
     d = AZ.schet_servisov(az, OBL, T0_STEND)
     assert d['sutki'] == {2: 2.0, 8: 1.0} and d['mesyac'] == {2: 7.0, 8: 1.0}
+
+
+# ---- Z151-s2: суточный предел видеокарт sutki_gpu (слово владельца 30.12: «видеокарты 30 долл. в сутки, сторож останавливает сверх») ----
+def test_sutki_gpu_29_99_tishina_30_osvobodit_vse_rabotayushchie_vidyokarty(g):
+    a = vm('gpu1', sku='Standard_NC24ads_A100_v4')
+    b = vm('gpu2', sku='Standard_NV18ads_A10_v5')
+    assert g.tik(T0, [a, b], servisy_schet=dict(ok=True, mesyac={1: 5.0}, sutki={1: 29.99}))['novye'] == []
+    r = g.tik(T0 + timedelta(minutes=1), [a, b], servisy_schet=dict(ok=True, mesyac={1: 5.0}, sutki={1: 30.0}))
+    assert sorted(prichiny(r)) == [('суточный предел видеокарт', 'освободить')] * 2
+    assert g.tik(T0 + timedelta(minutes=2), [a, b], servisy_schet=dict(ok=True, mesyac={1: 5.0}, sutki={1: 31.0}))['novye'] == []   # те же сутки — не повторяется
+
+
+def test_sutki_gpu_ne_trogaet_cpu_ostanovlennye_i_chuzhie_servisy(g):
+    gpu_stoit = vm('gpu3', rabotaet=False)
+    cpu = vm('cpu1', **CPU)
+    r = g.tik(T0, [gpu_stoit, cpu], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 99.0, 2: 1.0, 5: 0.5}))
+    assert 'суточный предел видеокарт' not in [p for p, _ in prichiny(r)]
+
+
+def test_sutki_gpu_poroga_uchityvaet_znachenie_iz_fajla(g, monkeypatch):
+    monkeypatch.setitem(POROGI, 'sutki_gpu', 12)
+    a = vm('gpu1')
+    assert g.tik(T0, [a], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 11.99}))['novye'] == []
+    r = g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={}, sutki={1: 12.0}))
+    assert ('суточный предел видеокарт', 'освободить') in prichiny(r)
+
+
+def test_sutki_gpu_net_chteniya_net_sutok_kesh_json_stroki(g):
+    a = vm('gpu1')
+    assert g.tik(T0, [a], servisy_schet=dict(ok=False, mesyac={}, sutki={1: 99.0}))['novye'] == []        # чтение не удалось — молчим
+    assert g.tik(T0 + timedelta(minutes=1), [a], servisy_schet=dict(ok=True, mesyac={}))['novye'] == []    # кэш прежнего вида без «sutki»
+    r = g.tik(T0 + timedelta(minutes=2), [a], servisy_schet=dict(ok=True, mesyac={}, sutki={'1': 31.0}))   # так лежит кэш после JSON
+    assert ('суточный предел видеокарт', 'освободить') in prichiny(r)
+
+
+def test_sutki_gpu_nad_predelom_chistaya_funkciya_plokhoj_porog_molchit():
+    ss = dict(ok=True, sutki={1: 50.0})
+    res = [vm('gpu1')]
+    for plokho in (None, True, 0, -5, '30'):
+        assert G.sutki_gpu_nad_predelom(dict(servisy_schet=ss, resursy=res), dict(sutki_gpu=plokho)) == [], plokho
+    assert len(G.sutki_gpu_nad_predelom(dict(servisy_schet=ss, resursy=res), dict(sutki_gpu=30))) == 1

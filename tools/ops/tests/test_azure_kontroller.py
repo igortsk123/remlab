@@ -263,7 +263,7 @@ def test_porogi_sutki_gpu_z151_s1():
     assert any('sutki_gpu' in o for o in P.proverit(bez))                                     # файл без ключа негоден: молча по умолчанию не считаем
     assert P.proverit(dict(P.PO_UMOLCHANIYU, sutki_gpu=90, sutki_myagko=75)) == []            # предел видеокарт не привязан к общему суточному
     assert P.otpechatok(P.PO_UMOLCHANIYU) != P.otpechatok(dict(P.PO_UMOLCHANIYU, sutki_gpu=31))
-    assert 'sutki_gpu' in P.NE_ISPOLNYAETSYA                                                   # до Z151-s2 не исполняется и не на экране; s2 вычёркивает (структурный тест держит честно)
+    assert 'sutki_gpu' not in P.NE_ISPOLNYAETSYA                                               # Z151-s2: исполняется сторожем (sutki_gpu_nad_predelom), на экране бота — пункт и кнопка
 
 
 def test_porogi_koridor():
