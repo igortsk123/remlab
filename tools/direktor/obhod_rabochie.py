@@ -1818,7 +1818,7 @@ def zhdut_zrya_obhoda(hod_tekst, teper, ved=None):
         return [], f'{type(e).__name__}: {e}'[:200]
 
 
-PROSTOJ_ZADACHA_MIN = 15      # Z180-ochered-s37: окно простаивает ≥ 15 мин с ВЗЯТОЙ задачей без «жду» — пинок «сделай / sdat / osvobodit»
+PROSTOJ_ZADACHA_MIN = 10      # Z180-ochered-s37/s44: окно простаивает ≥ 10 мин (s44: было 15 — круг 08:20 видел 14,2 мин и не пинал) с ВЗЯТОЙ задачей без «жду» — пинок «сделай / sdat / osvobodit»
 PROSTOJ_OTVET_MIN = 30      # …и 30 мин после пинка ни sdana / osvobozhdena / vzyata / priemka-verdikt — обход освобождает задачу сам
 PSZ = 'psz '      # состояние: ключ на окно, значение {t: время пинка, z: [(Z, 'vzyata'|'priemka')]}; снимается, когда окно перестало быть «простой + взятая»
 PSZ_T = 'pszt '      # время последнего пинка окну — не чаще PINOK_MIN, и после освобождения тоже
@@ -1854,7 +1854,7 @@ def _otvet_posle(Q, c, kto, t0):
 
 def prostoj_s_zadachej(stroki, ved, teper, Q, c, sost, zapusk=None, suho=False, propusk=(), porog=PROSTOJ_ZADACHA_MIN, otvet=PROSTOJ_OTVET_MIN, pinok_min=PINOK_MIN):
     """Z180-ochered-s37 (директор 05:50; окна c6 18 мин и c7 20 мин стояли с взятой задачей без «жду»: пул «вторую не выдаём», напоминания нет).
-    «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (15) мин с такой задачей → один пинок «сделай / sdat / osvobodit»
+    «Взятая» = vzyata без zhdet_prichina ИЛИ активная проверка priemka_proverka окна. Простой окна ≥ porog (10) мин с такой задачей → один пинок «сделай / sdat / osvobodit»
     (не чаще pinok_min мин; ведущим, окнам машин из propusk и окнам, где работа идёт, не шлём). Через otvet (30) мин после пинка без sdana / osvobozhdena / vzyata / priemka-verdikt окна
     и без работы после пинка — Q.osvobodit(«простой с задачей») → готова; активную проверку закрывает Q.priemka_otpustit. Окна, чьи взятые все в «жду», не трогаются.
     suho — очередь только на чтение, окну и в состояние не пишет. → [dict(okno, z=[Z…], napr, minuty, itog, osvobozhdeno, hod)]."""
@@ -2595,7 +2595,7 @@ def main(argv=None):
         print(f'взятые: {zh_schet}')
     if zh_oshibka:
         print(f'zhdet по событию: ОШИБКА {zh_oshibka} — обход продолжается')
-    ps_rows, ps_oshibka = prostoj_s_zadachej_obhoda(stroki, ved, zapusk, sost, teper, propusk=propusk)      # Z180-ochered-s37: простой ≥15 мин с взятой задачей без «жду» → пинок; 30 мин без ответа → osvobodit кодом (ДО выдачи этого круга)
+    ps_rows, ps_oshibka = prostoj_s_zadachej_obhoda(stroki, ved, zapusk, sost, teper, propusk=propusk)      # Z180-ochered-s37/s44: простой ≥10 мин с взятой задачей без «жду» → пинок; 30 мин без ответа → osvobodit кодом (ДО выдачи этого круга)
     for r in ps_rows:
         print(f'простой с задачей: {r["okno"]} {", ".join(r["z"])} (№{r["napr"]}) — {r["itog"]}')
         if r.get('hod'):
