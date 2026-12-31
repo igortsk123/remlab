@@ -186,10 +186,29 @@ def vneshnee_razresheno(r, konf):
     return bool(OTMETKA_VNESHNEE.search(str(r.get('tekst') or ''))) or napr_str(r.get('napr')) in set((konf or {}).get('vneshnee') or ())
 
 
+PUT_RASSHIRENIYA = ('.ts', '.tsx', '.py', '.md', '.sh', '.json', '.yaml', '.yml', '.sql', '.css', '.mjs', '.cjs', '.txt', '.html')
+KONEC_PREDLOZHENIYA = re.compile(r'\.\s')      # «…x.test.ts. Приёмка: …» — после точки с пробелом идёт проза, не список файлов
+
+
+def put_iz_slova(slovo):
+    """Z2887: слово из фразы после «файлы:» → путь в репозитории или None. Путь — слово с «/» или с расширением из PUT_RASSHIRENIYA (после обрезки «.,;:)» с конца
+    и «(+-» с начала, кавычек по краям); «~/…», «/…», адрес «://» и «<команда>» — не путь репозитория; «+» перед новым файлом снимается."""
+    t = slovo.strip('«»"\'`').rstrip('.,;:)').lstrip('(+-')
+    if not t or t.startswith(('~', '/')) or '://' in t or '<' in t or '>' in t:
+        return None
+    t = t.lstrip('./')
+    return t if t and ('/' in t or t.lower().endswith(PUT_RASSHIRENIYA)) else None
+
+
 def fajly_zadachi(r):
-    """Область правок из текста задачи («файлы: a/b.py, c/») → множество путей без «./» и пробелов; отметки нет — пусто."""
+    """Область правок из текста задачи («файлы: a/b.py, c/») → множество путей без «./» и пробелов; отметки нет — пусто. Z2887: фраза обрывается на конце
+    предложения («. »), берутся только слова-пути (put_iz_slova): прежде в «файлы» попадала вся проза до «·» («в», «без», «~/remlab-logs/na-azure»…) и любые две
+    задачи «пересекались»."""
     m = FAJLY.search(str(r.get('tekst') or ''))
-    return {p.strip().lstrip('./') for p in re.split(r'[,;\s]+', m.group(1)) if p.strip()} if m else set()
+    if not m:
+        return set()
+    fraza = KONEC_PREDLOZHENIYA.split(m.group(1), 1)[0]
+    return {p for p in (put_iz_slova(s) for s in re.split(r'[,;\s]+', fraza)) if p}
 
 
 def peresechenie_faylov(a, b):
