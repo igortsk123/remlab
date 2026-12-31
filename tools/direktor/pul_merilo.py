@@ -154,6 +154,7 @@ def proverka(zap, ran):
     if any(r['nazn'] >= VOSEM[0] and r['vydano'] < VOSEM[1] for r in vse):
         nenorma.append(f'при {VOSEM[0]}+ назначениях выдано меньше {VOSEM[1]}')
     m['nenorma'] = nenorma
+    m['petli_pary'] = petli      # Z2715: пары «<машина> <окно> <Z>» — их krug ставит в карантин, а не выключает пул
     m['otkazy'] = list(zap.get('otkazy') or [])      # Z180-ochered-s33: невыданные назначения ЭТОГО круга — в строку мерила
     return prich, m
 
@@ -180,6 +181,37 @@ def vykl_pul(put=None):
         return f'{type(e).__name__}: {e}'[:120]
 
 
+PREFIKS_PETLI = 'петля (пара'      # начало причины петли в proverka(): по нему krug отличает её от прочих аварий
+KARANTIN_MIN = 60                  # Z2715: минут карантина пары (окно, Z) после повторной выдачи
+
+
+def pary_karantina(petli):
+    """Z2715: 'router рабочие:r13 Z2691-priemka' → ('r13', 'Z2691-priemka') (машина и «рабочие:» отбрасываются; Z — последнее слово)."""
+    import ochered_rabochih as Q
+    res = []
+    for p in petli:
+        okno, _, z = str(p).rpartition(' ')
+        res.append((Q.kto_norm(okno.rsplit(' ', 1)[-1]), z))
+    return res
+
+
+def karantin_petli(petli, tx, teper, put=None):
+    """Z2715 (директор 18:33): петля пары (окно, Z) → пара в карантин на KARANTIN_MIN мин (файл pul-karantin.json), ❗ строка ХОД, журнал сбрасывается (как после отката: те же две выдачи не поймают пару снова),
+    пул остаётся включённым и выдаёт остальным; карантин читают vzyat/vzyat_z/vzyat_priemku и расчёт пула (ochered_rabochih.proverivshie_okna). Не записался файл — выключаем пул, как до Z2715 (защита не слабее)."""
+    import ochered_rabochih as Q
+    pary = pary_karantina(petli)
+    osh = Q.karantin_dobavit(pary, teper, KARANTIN_MIN)
+    if osh:
+        osh2 = vykl_pul()
+        return [dict(okno='пул: откат', napr='?', z=None, itog=f'карантин не записан ({osh}), пул выключен: {tx}',
+                     hod=f'❗ ПУЛ: петля {tx}; карантин не записан ({osh})' + (f', выключить тоже не удалось ({osh2})' if osh2 else ', пул выключен') + '. Включить после разбора: printf on > ~/.local/state/remlab/vydacha-pul.txt', pusta=False)]
+    zapisat(dict(otkat=int(teper), prichina=tx, karantin=[f'{o} {z}' for o, z in pary]), put)
+    spisok = ', '.join(f'{o} {z}' for o, z in pary)
+    return [dict(okno='пул: карантин', napr='?', z=None, itog=f'ПАРА В КАРАНТИНЕ {KARANTIN_MIN} мин: {spisok} ({tx})',
+                 hod=f'❗ ПУЛ: пара (окно, Z) выдана повторно — в карантин на {KARANTIN_MIN} мин: {spisok}. Пул НЕ выключен, остальным выдаёт; пара не назначается ни в круге, ни в vzyat-priemku, через {KARANTIN_MIN} мин снимается сама. '
+                     f'Причина: {tx}. Разобрать, почему пара вернулась (журнал {ZHURNAL}).', pusta=False)]
+
+
 def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
     """Итоги круга для obhod: → [dict-строки] (мерило + при откате ❗ в ХОД). В боевом круге пишет журнал и при причине выключает пул."""
     ran = chitat(teper, put)
@@ -192,9 +224,13 @@ def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
     if not prich:
         return out
     tx = '; '.join(prich)
+    drugie = [p for p in prich if not p.startswith(PREFIKS_PETLI)]
+    karantin = bool(m.get('petli_pary')) and not drugie      # Z2715: только петля пары — пул НЕ выключаем, пару в карантин; другие аварии — откат, как раньше
     if suho:
-        out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'в боевом режиме пул выключился бы сам: {tx}', hod=None, pusta=False))
+        out.append(dict(okno='пул: откат', napr='?', z=None, itog=(f'в боевом режиме пара ушла бы в карантин на {KARANTIN_MIN} мин: {tx}' if karantin else f'в боевом режиме пул выключился бы сам: {tx}'), hod=None, pusta=False))
         return out
+    if karantin:
+        return out + karantin_petli(m['petli_pary'], tx, teper, put)
     osh = vykl_pul()
     if osh:
         out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'ОТКАТ НУЖЕН, но vydacha-pul.txt не записан ({osh}): {tx}', hod=f'❗ ПУЛ: нужен откат, но выключить не удалось ({osh}): {tx} — выключите вручную: printf off > ~/.local/state/remlab/vydacha-pul.txt', pusta=False))

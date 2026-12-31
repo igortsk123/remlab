@@ -182,8 +182,8 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
     import priemka_zadachami as PZ
     rows = [dict(r) for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena','vzyata') ORDER BY id")]
     for r in rows:      # Z180-ochered-s3: приёмка задачи не уходит окну, которое её сдало
-        r['ne_okno'] = Q_avtor(c, r['z'])
-        ad = Q.adresat_zadachi(r.get('tekst')) if r['sost'] != 'vzyata' else None      # Z180-ochered-s25: «для aN» — отдаётся только окну aN (пока адрес действует)
+        r['ne_okno'] = Q_avtor(c, r['z'], teper)
+        ad =Q.adresat_zadachi(r.get('tekst')) if r['sost'] != 'vzyata' else None      # Z180-ochered-s25: «для aN» — отдаётся только окну aN (пока адрес действует)
         r['tolko_okno'] = ad if ad and not Q._adres_snyat(c, r['z'], ad) else None
         r['vmesto'] = None
         if r['tolko_okno'] and Q.zadacha_priemki(c, r['z']) and (Q.adresat_zanyat(c, r['tolko_okno']) or (zhivye is not None and r['tolko_okno'] not in zhivye)):
@@ -205,7 +205,7 @@ def otkrytye(c, pvkl=None, teper=None, zhivye=None):
         ev = c.execute("SELECT kto FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (x['z'],)).fetchone()
         ne = set(x.get('ispolniteli') or ()) | ({Q.kto_norm(ev['kto'])} if ev and ev['kto'] else set())      # Z2534: как у vzyat_priemku — ВСЕ, кто брал задачу, а не только последний сдавший
         rows.append(dict(id=10 ** 9 + int(x['versiya']), z=x['z'] + '-priemka', napr=x['napr'], prioritet=x['prioritet'], sost='vzyata' if x['proveryayushchij'] else 'gotova', ispolnitel=x['proveryayushchij'] or '',
-                         sozd_t=x['sdana_t'], tekst='', ne_okno=(next(iter(ne)) if len(ne) == 1 else (ne or None)), s5=x, nedostupna='приёмка'))
+                         sozd_t=x['sdana_t'], tekst='', ne_okno=odno_ili_mnozhestvo(ne | Q.okna_ne_vydavat_s5(c, x, teper)), s5=x, nedostupna='приёмка'))
     return rows
 
 
@@ -221,9 +221,14 @@ def tekst_priemki(s, x, teper):
             f'prinyat/vernut делает ведущий направления, ты — только вердикт; свою сдачу не проверяешь. Строка в ХОД «ВЗЯЛ {kto} {x["z"]}-priemka …».')
 
 
-def Q_avtor(c, z):
+def Q_avtor(c, z, teper=None):
     import ochered_rabochih as Q
-    s = Q.avtory_priemki(c, z)      # Z180-ochered-s38: авторы по имени и названной в тексте Z; один — строкой, как прежде (vybrat понимает оба)
+    s = set(Q.avtory_priemki(c, z)) | Q.proverivshie_okna(c, z, teper)      # Z180-ochered-s38: авторы по имени и названной в тексте Z; один — строкой, как прежде (vybrat понимает оба); Z2715 — и пары после вердикта/освобождения/карантина
+    return odno_ili_mnozhestvo(s)
+
+
+def odno_ili_mnozhestvo(s):
+    """Z2715: окна, которым задачу нельзя: одно — строкой (как прежде), несколько — множеством, нет — None (raspredelenie_okon.vybrat понимает оба)."""
     return next(iter(s)) if len(s) == 1 else (s or None)
 
 

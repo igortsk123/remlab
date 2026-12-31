@@ -135,9 +135,11 @@ def test_vydacha_sdacha_vozvrat_povtornaya_vydacha_pul_ostayotsya_vklyuchen(mir)
     assert [z.get('vozvr') for z in zh] == [[], ['Z1']] and not any('otkat' in z for z in zh)
 
 
-def test_nastoyashchaya_petlya_vyklyuchaet_pul(mir):
+def test_nastoyashchaya_petlya_stavit_paru_v_karantin_pul_ostayotsya(mir, monkeypatch):
+    # Z2715 (директор 18:33): петля пары больше не выключает пул — пара (окно, Z) в карантин на 60 мин + ❗ в ХОД; прочие аварии выключают, как раньше (test_pul_petlya_z2715.py)
+    monkeypatch.setenv('PUL_KARANTIN', str(mir / 'pul-karantin.json'))
     c = Q.otkryt()
     krug(c, 1000, mir)
     out2 = krug(c, 1600, mir)      # повторная выдача без возврата
-    assert any(r['okno'] == 'пул: откат' and 'ПУЛ ВЫКЛЮЧЕН САМ' in r['itog'] and 'петля' in r['itog'] for r in out2)
-    assert pul(mir) == 'off'
+    assert any(r['okno'] == 'пул: карантин' and 'КАРАНТИНЕ' in r['itog'] and '❗' in r['hod'] for r in out2)
+    assert pul(mir) == 'on'

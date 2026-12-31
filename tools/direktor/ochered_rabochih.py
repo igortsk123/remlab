@@ -269,6 +269,83 @@ def avtory_priemki(c, z):
     return ({a} if a else set()) | ({kto_norm(ev['kto'])} if ev and ev['kto'] else set()) | ne_okna_iz_teksta(t['tekst'] if t else '')      # Z2469: и «не pN» из текста
 
 
+KARANTIN_FAJL = '~/.local/state/remlab/pul-karantin.json'      # Z2715: пары (окно, Z), которые мерило пула поймало на повторной выдаче; {"<окно> <Z>": epoch конца}; не в git
+KARANTIN_MIN = 60
+
+
+def karantin_put():
+    return os.path.expanduser(os.environ.get('PUL_KARANTIN') or KARANTIN_FAJL)
+
+
+def karantin_chitat(teper=None):
+    """Z2715: {(окно, Z)} с неистёкшим карантином; нет файла/битый — пусто (карантин — добавка к защите, а не её единственная часть)."""
+    t = int(teper if teper is not None else time.time())
+    try:
+        with open(karantin_put(), encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    out = set()
+    for k, do in (d.items() if isinstance(d, dict) else ()):
+        okno, _, z = str(k).partition(' ')
+        if okno and z and isinstance(do, (int, float)) and do > t:
+            out.add((kto_norm(okno), z))
+    return out
+
+
+def karantin_dobavit(pary, teper=None, minut=KARANTIN_MIN):
+    """Z2715: поставить пары [(окно, Z)] в карантин на minut минут (протухшие записи по пути выбрасываются). → '' или текст ошибки записи."""
+    t = int(teper if teper is not None else time.time())
+    p = karantin_put()
+    try:
+        try:
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            d = {}
+        d = {k: v for k, v in (d.items() if isinstance(d, dict) else ()) if isinstance(v, (int, float)) and v > t}
+        for okno, z in pary:
+            d[f'{kto_norm(okno)} {z}'] = t + int(minut) * 60
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + f'.tmp{os.getpid()}'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, p)
+        return ''
+    except OSError as e:
+        return f'{type(e).__name__}: {e}'[:120]
+
+
+def proverivshie_versii(c, osn, versiya):
+    """Z2715: окна, закрывшие проверку (s5) ЭТОЙ версии сдачи — вердикт (zakryta) или освобождение (perenaznachena); этой же версии тем же окнам не выдаём. Нет таблицы — пусто."""
+    if not _tablica_est(c) or versiya is None:
+        return set()
+    return {kto_norm(p['proveryayushchij']) for p in c.execute("SELECT proveryayushchij FROM priemka_proverka WHERE z=? AND versiya=? AND status IN ('zakryta','perenaznachena')", (str(osn), versiya))} - {''}
+
+
+def proverivshie_okna(c, z, teper=None):
+    """Z2715 (директор 18:33, три выключения пула за 2,5 ч): ОКНА, которым пара (окно, z) повторно НЕ выдаётся — ОДНО условие для vzyat, vzyat_z, vzyat_priemku (priemka_vybrat) и расчёта пула.
+    (а) приёмка «<Z>-priemka[N]»: окно, давшее priemka-verdikt (или освобождённое от проверки) по той версии сдачи основной Z, на которую завели приёмку (s5 и s3 — одна и та же пара в мериле);
+    (б) приёмка (в т.ч. заведённая вручную «[приёмщик …] приёмка Z…»): окно, само освободившее её после последнего «dobavlena/vozvrashchena», — пока не добавят/не вернут заново; у обычной Z — только карантин (общий пул решает расчёт);
+    (в) пара в карантине пула (karantin_chitat). Сданную приёмку (sdana) НЕ исключаем: возврат приёмки на доработку тому же окну — законный (s32)."""
+    t = int(teper if teper is not None else time.time())
+    z = str(z)
+    out = set()
+    posl = c.execute("SELECT MAX(id) FROM sobytiya WHERE z=? AND dejstvie IN ('dobavlena','vozvrashchena')", (z,)).fetchone()[0] or 0
+    zt = c.execute('SELECT tekst FROM zadachi WHERE z=?', (z,)).fetchone()
+    est_priemka = zadacha_priemki(c, z) or bool(zt and PRIEMKA_TEKST_NE_RE.match(str(zt['tekst'] or '')))
+    for e in (c.execute("SELECT kto, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND id>?", (z, posl)) if est_priemka else ()):      # у обычной Z общий пул решает расчёт (тест_vzyat_petlya), тут — только приёмки; повторы обычных Z ловит карантин
+        out.add(kto_norm(e['kto']))      # только само окно, освободившее; когда задачу у окна забрал директор/ведущий («была у aN»), окно не виновато (тест Z2490)
+    if zadacha_priemki(c, z):
+        osn = PRIEMKA_RE.sub('', z)
+        zd = c.execute('SELECT sozd_t FROM zadachi WHERE z=?', (z,)).fetchone()
+        ev = c.execute("SELECT id FROM sobytiya WHERE z=? AND dejstvie='sdana' AND t<=? ORDER BY id DESC LIMIT 1", (osn, int(zd['sozd_t']) if zd else 0)).fetchone()
+        out |= proverivshie_versii(c, osn, ev['id'] if ev else _versiya_sdachi(c, osn)[0])
+    out |= {o for o, zz in karantin_chitat(t) if zz == z}
+    out.discard('')
+    return out
+
+
 METKA_VYDACHA = 'vydacha'      # Z180-f2-vkl-pravki (чужой глаз c7): событие vzyata, которое сделал обход (выдача кодом); рабочий сам берёт без метки — откат vydacha-vkl off отличает по ней
 
 
@@ -586,7 +663,7 @@ def pometit_figma(c, rows):
 # Теперь решение одно: dopusk_okna → (разрешено, КОД). Его зовут vzyat, vzyat_z, priemka_vybrat (vzyat_priemku) И планировщик пула (raspredelit(dopusk=…)).
 # Чужое направление (vneshnee) и пересечение файлов — понятия круга (родное направление окна и задачи в работе этого круга): их считает raspredelenie_okon.raspredelit; «ресурсы машины» и «окно ведущего» —
 # raspredelenie_okon.svobodnye (mashina_godna) — тоже до выбора окна; здесь — всё, что зависит от пары «задача × окно» и состояния очереди.
-KODY_DOPUSKA = ('avtor', 'ne_okno', 'vozvrat', 'sama', 'figma', 'adres', 'srok', 'ne_gotova', 'aktivnaya', 'vedushchij', 'predel', 'zanyata', 'limit', 'napr', 'ne_ta_z', 'ne_udalos')
+KODY_DOPUSKA = ('avtor', 'ne_okno', 'proveril', 'vozvrat', 'sama', 'figma', 'adres', 'srok', 'ne_gotova', 'aktivnaya', 'vedushchij', 'predel', 'zanyata', 'limit', 'napr', 'ne_ta_z', 'ne_udalos')
 
 
 def dopusk_okna(c, zad, okno, sostoyanie=None):
@@ -617,6 +694,8 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
             return False, 'avtor'
         if x.get('proveryayushchij'):
             return False, 'zanyata'
+        if kto in okna_ne_vydavat_s5(c, x, t):      # Z2715: давшее вердикт/освобождённое по ЭТОЙ версии сдачи окно и пара в карантине пула — повторно не выдаём (то же условие, что у обычных Z и приёмок-задач)
+            return False, 'proveril'
         if (st.get('napr') is not None and str(x['napr']) != str(st['napr'])):
             return False, 'napr'
         if st.get('z') is not None and x['z'] != st['z']:
@@ -640,6 +719,8 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
     avt = avtory_priemki(c, z)
     if kto in avt:
         return False, ('ne_okno' if kto in ne_okna_iz_teksta(zad.get('tekst')) else 'avtor')      # сдавший задачу/названную в тексте Z — или «не pN» из текста приёмки (Z2469)
+    if kto in proverivshie_okna(c, z, t):      # Z2715: ОДНО условие для vzyat, vzyat_z, vzyat_priemku и пула — пара (окно, Z) после вердикта/освобождения этим окном или в карантине пула не выдаётся
+        return False, 'proveril'
     if vozvrat_chuzhomu(c, zad, kto, t):
         return False, 'vozvrat'
     if z in set(st.get('sama') or ()):
@@ -1434,6 +1515,12 @@ def priemka_ochered(c, napr=None, tolko_zanyatye=False):
         out.append(dict(z=r['z'], napr=r['napr'], versiya=ver, sdana_t=t, ozhidayut=zhdut, proveryayushchij=aktivnye.get((r['z'], ver)), ispolniteli=_ispolniteli(c, r['z'], r['ispolnitel']), prioritet=int(r['prioritet'] or 5)))
     out.sort(key=lambda x: (not x['ozhidayut'], x['sdana_t'], x['z']))
     return out
+
+
+def okna_ne_vydavat_s5(c, x, teper=None):
+    """Z2715: окна, которым сдачу x (s5) выдавать повторно нельзя: давшие вердикт/освобождённые по ЭТОЙ версии + карантин пары «<Z>-priemka» (так её видит мерило пула). Одно условие — для пула и vzyat_priemku."""
+    t = int(teper if teper is not None else time.time())
+    return proverivshie_versii(c, x['z'], x['versiya']) | {o for o, zz in karantin_chitat(t) if zz in (x['z'], x['z'] + '-priemka')}
 
 
 def priemka_vybrat(c, kto, napr=None, z=None):
