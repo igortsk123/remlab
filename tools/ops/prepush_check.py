@@ -1236,8 +1236,11 @@ def e2e_run(root: str, specy: list, out=sys.stdout) -> int:
     ports = [svobodnyj_port() for _ in range(4)]
     t0 = time.time()
     try:
-        r = subprocess.run(['docker', 'run', '--rm', '-d', '--name', name, '-p', '127.0.0.1:%d:5432' % db_port, '-e', 'POSTGRES_USER=remlab', '-e', 'POSTGRES_PASSWORD=test',
-                            '-e', 'POSTGRES_DB=remlab', E2E_PG], capture_output=True, text=True, timeout=300)
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import stend_pg      # Z2026: лимит памяти новых баз-стендов — один источник (пик × 1,3; живые не трогаем)
+        r = subprocess.run(['docker', 'run', '--rm', '-d', '--name', name] + stend_pg.limit_args() + ['-p', '127.0.0.1:%d:5432' % db_port, '-e', 'POSTGRES_USER=remlab',
+                            '-e', 'POSTGRES_PASSWORD=test', '-e', 'POSTGRES_DB=remlab', E2E_PG], capture_output=True, text=True, timeout=300)
         if r.returncode:
             print('FAIL e2e: база не поднялась: ' + (r.stderr or '').strip()[-200:], file=out)
             return 1
