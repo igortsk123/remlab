@@ -200,15 +200,33 @@ def put_iz_slova(slovo):
     return t if t and ('/' in t or t.lower().endswith(PUT_RASSHIRENIYA)) else None
 
 
-def fajly_zadachi(r):
-    """Область правок из текста задачи («файлы: a/b.py, c/») → множество путей без «./» и пробелов; отметки нет — пусто. Z2887: фраза обрывается на конце
+def fajly_iz_teksta(tekst):
+    """Область правок из ТЕКСТА задачи («файлы: a/b.py, c/») → множество путей без «./» и пробелов; отметки нет — пусто. Z2887: фраза обрывается на конце
     предложения («. »), берутся только слова-пути (put_iz_slova): прежде в «файлы» попадала вся проза до «·» («в», «без», «~/remlab-logs/na-azure»…) и любые две
-    задачи «пересекались»."""
-    m = FAJLY.search(str(r.get('tekst') or ''))
+    задачи «пересекались». Z3186: одна функция на fajly_zadachi и на проверку при ochered dobavit (fajly_est) — регулярка «файлы:» не дублируется."""
+    m = FAJLY.search(str(tekst or ''))
     if not m:
         return set()
     fraza = KONEC_PREDLOZHENIYA.split(m.group(1), 1)[0]
     return {p for p in (put_iz_slova(s) for s in re.split(r'[,;\s]+', fraza)) if p}
+
+
+def fajly_est(tekst):
+    """Z3186: в тексте есть «файлы: …» хотя бы с одним путём (с «/» или расширением) — иначе защита от пересечений (peresechenie_faylov) не сработает."""
+    return bool(fajly_iz_teksta(tekst))
+
+
+FAJLOV_NET = re.compile(r'(?i)(?:файл\w*\s*[:—-]\s*нет|без\s+файлов)\s*[—-]\s*\S')      # «файлы: нет — Фигма», «КОД без файлов — причина»: пути нет по смыслу, причина названа
+
+
+def fajly_net_s_prichinoj(tekst):
+    """Z3186: задача без путей по смыслу — метка «файлы: нет — причина» (или «без файлов — причина»); голое «файлы: нет» причины не называет — не принимается."""
+    return bool(FAJLOV_NET.search(str(tekst or '')))
+
+
+def fajly_zadachi(r):
+    """Область правок задачи r (словарь с 'tekst') → множество путей; см. fajly_iz_teksta."""
+    return fajly_iz_teksta(r.get('tekst'))
 
 
 def peresechenie_faylov(a, b):

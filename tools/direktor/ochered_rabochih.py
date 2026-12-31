@@ -1721,12 +1721,69 @@ def priemka_sostoyanie(c):
                 zhdut=[x['z'] for x in spisok if not x['proveryayushchij']], proveryayut={x['z']: x['proveryayushchij'] for x in spisok if x['proveryayushchij']})
 
 
+# ── Z3186 (слово директора 21:21, замечание p20 к Z2887): задача кода без путей в «файлы:» → предупреждение при dobavit, не отказ ─────────────────────
+FORMAT_FAJLOV = 'файлы: tools/a.py, tools/tests/test_b.py'
+KOD_METKA_RE = re.compile(r'(?<!\w)КОД(?!\w)')      # «[без Фигмы] КОД · …» — явно задача кода
+NE_KOD_RE = re.compile(r'(?i)только\s+чтени|служебн|замер|измер|чтени[ея]\s+(?:агент|лист)')      # чтение, замер, служебная — кода нет, путей не будет
+NE_KOD_ZONA = 200      # смысл задачи — в начале текста; дальше бриф может упоминать «чтение/замер» (в том числе этот)
+HOD_ZAPIS_KOM = '/home/pakar/igor/remlab/tools/direktor/bin/hod-zapis'      # метку [ЧЧ:ММ] по Лондону ставит он сам; текст — со stdin
+
+
+def zadacha_koda(c, z, tekst):
+    """Z3186: задача, где пути «файлы:» нужны: не пустая, не приёмка (имя «-priemka» или текст «приёмка Z…»), не Фигма, не чтение/замер/служебная (по началу текста;
+    метка «КОД» в начале перевешивает)."""
+    t = str(tekst or '')
+    if not t.strip():
+        return False
+    if PRIEMKA_RE.search(str(z)) or PRIEMKA_TEKST_RE.match(t) or PRIEMKA_TEKST_NE_RE.match(t):
+        return False
+    if figma_zadacha(c, z, t):
+        return False
+    glava = t[:NE_KOD_ZONA]
+    return bool(KOD_METKA_RE.search(glava)) or not NE_KOD_RE.search(glava)
+
+
+def pred_bez_putej(c, z, tekst):
+    """Z3186: строка предупреждения, если у задачи кода нет путей в «файлы:» (и нет метки «файлы: нет — причина»); иначе ''. Ничего не пишет."""
+    R = _raspredelenie()
+    if R is None or not zadacha_koda(c, z, tekst):
+        return ''
+    if R.fajly_est(tekst) or R.fajly_net_s_prichinoj(tekst):
+        return ''
+    return f'⚠ у {z} нет путей в «файлы:» — защита от пересечений не сработает; формат: «{FORMAT_FAJLOV}»'
+
+
+def predupredit_bez_putej(c, r, kto, hod_tekst='', pisat=None):
+    """Z3186: r — только что добавленная задача (результат dobavit). → (предупреждение или '', записано ли в ХОД). В ХОД — ОДНА строка на задачу: если такая уже есть в
+    hod_tekst, повторно не пишем. pisat(строка) → bool — запись в ХОД (None — не писать)."""
+    z = r['z']
+    pred = pred_bez_putej(c, z, r.get('tekst'))
+    if not pred:
+        return '', False
+    if pisat is None or f'⚠ у {z} нет путей' in str(hod_tekst or ''):
+        return pred, False
+    return pred, bool(pisat(f'{kto_norm(kto) if kto else "очередь"} → {pred}'))
+
+
+def _hod_zapisat(stroka, hod_fajl=None):
+    """Z3186: строку — в ХОД. hod_fajl (тесты, --hod-fajl) — дописать в этот файл; иначе ssh на pakardev → hod-zapis (текст со stdin). Сбой не роняет dobavit: False."""
+    try:
+        if hod_fajl:
+            with open(os.path.expanduser(hod_fajl), 'a', encoding='utf-8') as f:
+                f.write(stroka + '\n')
+            return True
+        r = subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', HOD_SSH, HOD_ZAPIS_KOM], input=stroka, capture_output=True, text=True, timeout=25)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001 — ХОД недоступен: задача уже в очереди, предупреждение остаётся на экране
+        return False
+
+
 def main(argv=None):
     """CLI. Замечание: любая команда открывает базу обычным otkryt() — он дописывает схему (CREATE TABLE/INDEX IF NOT EXISTS, данные не меняются), поэтому и `vzyat-priemku --suho`, и
     `priemka-spisok` «на запись» открываются; сами эти команды в таблицы ничего не пишут. Сухие пробы ОБХОДА открывают базу только для чтения (otkryt_chtenie) и таблицу проверок читают через _tablica_est."""
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
-        print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
+        print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] (в тексте задачи кода — «' + FORMAT_FAJLOV + '»; без путей по смыслу — «файлы: нет — причина») | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
               'novyj-nomer [--bez-hod] | sdat Z --kto K [--dalshe [--napr N]] РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [--zhdet] [ПРИЧИНА] | razbudit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
@@ -1746,6 +1803,7 @@ def main(argv=None):
             if bez_hoda:
                 a.remove('--bez-hod')
             hod_fajl, reestr_fajl = _arg(a, '--hod-fajl'), _arg(a, '--reestr')
+            hod_tekst = ''
             avto = len(a) == 1 and a[0].isdigit()      # «dobavit N …» без номера — следующий свободный Z (очередь + реестр + ХОД; только чтение)
             if avto:
                 hod_tekst, hod_ok = ('', False) if bez_hoda else _chitat_hod(hod_fajl)
@@ -1756,6 +1814,11 @@ def main(argv=None):
             else:
                 r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
             print(f'{r["z"]} добавлена' + (' (номер выдан автоматически)' if avto else '') + f': направление {r["napr"]}, приоритет {r["prioritet"]}')
+            if not bez_hoda and not hod_tekst and pred_bez_putej(c, r['z'], r.get('tekst')):      # Z3186: нужна ли запись — смотрим ХОД, чтобы не писать второй раз
+                hod_tekst = _chitat_hod(hod_fajl)[0]
+            pred, zapisano = predupredit_bez_putej(c, r, kto, hod_tekst=hod_tekst, pisat=None if bez_hoda else (lambda s: _hod_zapisat(s, hod_fajl)))
+            if pred:
+                print(pred + (' — записано в ХОД' if zapisano else ' — в ХОД не записано'))
         elif kom == 'vzyat':
             napr_v = _arg(a, '--napr')
             r = vzyat(c, kto, napr=napr_v)
@@ -1903,6 +1966,8 @@ def main(argv=None):
         return 6
     except (IndexError, ValueError):
         print('не хватает или неверны параметры — ochered-rabochih --help')
+        if kom == 'dobavit':
+            print('dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т]; в тексте задачи кода — пути: «' + FORMAT_FAJLOV + '» (без путей по смыслу — «файлы: нет — причина»)')
         return 2
     return 0
 
