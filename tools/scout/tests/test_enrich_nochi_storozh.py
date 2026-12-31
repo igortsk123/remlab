@@ -38,6 +38,40 @@ def test_shag_ne_zapuskalsya():
     assert a[0] == 'ne_shel' and 'после «load3»' in a[1] and 'магазин пропущен' in a[1] and '1 шагов' in a[1]
 
 
+ENR0 = 'STEPTIME name=enrich start=a end=b sec=%d rc=%d res=%s cpu=1.0'
+CAP = 'OpenAI дневной лимит $5.00: потрачено $4.90, партия enrich sync (176 запр., gpt-5-mini) ≈ $0.55 — ОТПРАВКА ОТМЕНЕНА'
+
+
+def test_avariya_ochered_est_obogasheno_nol():
+    """Очередь была (к обогащению: 176), порция ушла, ответов 0 → тревога «malo» с числами, шаг res=ok (как 19.12)."""
+    a = S.analiz(_log('к обогащению: 176', 'обогащено 0/176 за 90 с; среднее качество 0.00', ENR % 90))
+    assert a[0] == 'malo' and '0 из 176' in a[1]
+
+
+def test_ostatok_nol_molchit():
+    """Штатная пустая ночь после добивки: «к обогащению: 0» — строки «обогащено» нет, шаг ok → тишина; «обогащено 0/0» тоже."""
+    assert S.analiz(_log('пропускаю 29003 — уже обогащены этой версией', 'к обогащению: 0', ENR0 % (3, 0, 'ok'))) is None
+    assert S.analiz(_log('к обогащению: 0', ENR0 % (3, 0, 'ok'))) is None
+    assert S.analiz(_log('обогащено 0/0 за 0 с', ENR % 0)) is None                # раньше X=0 давал ложную тревогу
+
+
+def test_potolok_dnya_svoya_prichina():
+    """Лимит дня исчерпан: порцию не отправили (строка «ОТПРАВКА ОТМЕНЕНА» по enrich) — тревога с причиной «потолок дня», не «malo» и не «ne_shel»."""
+    a = S.analiz(_log('к обогащению: 176', CAP, ENR0 % (2, 0, 'ok')))
+    assert a[0] == 'potolok' and 'потолок дня' in a[1] and 'дневной лимит $5.00' in a[1] and 'в очереди было 176' in a[1]
+    other = S.analiz(_log('к обогащению: 176', 'платный шаг «enrich» (176 запр., gpt-5-mini): повтор того же ключа — уже слали — ОТПРАВКА ОТМЕНЕНА', ENR0 % (2, 0, 'ok')))
+    assert other[0] == 'otmena' and 'повтор' in other[1]                          # другая причина отмены — не «потолок»
+    judge = 'платный шаг «judge» (10 запр., gpt-5-mini): потолок — ОТПРАВКА ОТМЕНЕНА'
+    assert S.analiz(_log('к обогащению: 0', judge, ENR0 % (2, 0, 'ok'))) is None   # отмена чужого шага не наша
+
+
+def test_openai_off_i_upal():
+    a = S.analiz(_log('openai.off: платный шаг «enrich» пропущен'))
+    assert a[0] == 'vykl' and 'openai.off' in a[1]
+    b = S.analiz(_log('к обогащению: 176', 'enrich FAIL (rc=1)', ENR0 % (5, 1, 'FAIL')))
+    assert b[0] == 'upal' and 'rc=1' in b[1] and 'в очереди было 176' in b[1]
+
+
 def test_porog_doli_i_idushchij_progon():
     assert S.analiz(_log('обогащено 80/177 за 9 с', ENR % 9))[0] == 'malo'        # 45 % < 50 %
     assert S.analiz(_log('обогащено 100/177 за 9 с', ENR % 9)) is None            # 56 %

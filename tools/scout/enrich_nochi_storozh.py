@@ -3,8 +3,10 @@
 
 Читает последний завершённый прогон в refresh.log (только чтение) и говорит один из случаев:
   не шёл   — прогон дошёл до «готово», а шага enrich в нём нет (цепочка встала раньше; причина — строка перед «не идём»);
-  мало     — «обогащено X/Y»: X = 0 или X < порог_доли × Y (шаг при этом мог быть res=ok — так было 19.12);
-  норма    — иначе (молчим); прогон ещё идёт — молчим.
+  мало     — «обогащено X/Y»: Y > 0 и (X = 0 или X < порог_доли × Y) (шаг при этом мог быть res=ok — так было 19.12);
+  потолок  — «дневной лимит … ОТПРАВКА ОТМЕНЕНА» по enrich (своя причина: порцию не отправили, не авария шлюза); отмена — другая причина отмены платного шага;
+  выкл     — платные шаги выключены (openai.off): enrich пропущен; упал — шаг enrich с rc≠0 без строки «обогащено»;
+  норма    — иначе (молчим): «к обогащению: 0» (остаток 0 — штатная пустая ночь после добивки), «обогащено 0/0»; прогон ещё идёт — молчим.
 Рубильник — файл правил enrich-nochi-storozh.json (enabled=false по умолчанию; env ENRICH_NOCHI_STOROZH=0 гасит всегда, =1 включает).
 Выключен — ничего не печатает и не шлёт, код 0. Включён: печатает текст; с --alert шлёт его в DIR через alert.sh не чаще раза в сутки.
 Код возврата: 0 — норма/выключен/идёт, 1 — тревога, 2 — ошибка запуска. Ничего не пишет в базу и не платит.
@@ -22,6 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUN_START = re.compile(r'^=== (\d{4}-\d\d-\d\d) \d\d:\d\d:\d\d старт ===')
 RUN_END = re.compile(r'^=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d готово')
 GOT = re.compile(r'^обогащено (\d+)/(\d+) за ')
+OSTATOK = re.compile(r'^к обогащению: (\d+)')
+OFF = 'платный шаг «enrich» пропущен'          # refresh_daily.sh:paid_step при openai.off
 STOP = 'дальше по цепочке не идём'
 
 
@@ -55,6 +59,8 @@ def analiz(lines: list[str], porog_doli: float = 0.5) -> tuple[str, str] | None:
     data, block, _ = r
     steps = [ln for ln in block if ln.startswith('STEPTIME ')]
     enr = next((ln for ln in steps if ' name=enrich ' in ln + ' '), None)
+    if enr is None and any(OFF in ln for ln in block):
+        return 'vykl', f'прогон {data}: enrich пропущен — платные шаги выключены (openai.off)'
     if enr is None:
         why = next((block[k - 1].strip() for k, ln in enumerate(block) if STOP in ln and k), '')
         last = re.search(r'name=(\S+)', steps[-1]).group(1) if steps else 'нет шагов'
@@ -63,10 +69,21 @@ def analiz(lines: list[str], porog_doli: float = 0.5) -> tuple[str, str] | None:
     got = [m for m in got if m]
     if got:
         x, y = int(got[-1].group(1)), int(got[-1].group(2))
-        if x == 0 or x < porog_doli * y:
+        if y > 0 and (x == 0 or x < porog_doli * y):          # y=0 — брать нечего, не авария
             res = (re.search(r'res=(\S+)', enr) or [None, '?'])[1]
             return 'malo', f'прогон {data}: enrich обогатил {x} из {y} (порог {porog_doli:.0%}), шаг res={res} — проверь шлюз и ключ'
-    return None
+        return None
+    # строки «обогащено X/Y» нет: шаг либо нечего делать (остаток 0 — штатная пустая ночь, молчим), либо отправку остановили, либо он упал
+    rc = int((re.search(r'rc=(\d+)', enr) or [None, '0'])[1])
+    n_ost = next((int(m.group(1)) for m in (OSTATOK.match(ln) for ln in block) if m), None)
+    stop = next((ln.strip() for ln in block if 'ОТПРАВКА ОТМЕНЕНА' in ln and 'enrich' in ln), '')
+    if stop:
+        if 'дневной лимит' in stop or 'потолок дня не задан' in stop:
+            return 'potolok', f'прогон {data}: enrich НЕ отправил порцию — потолок дня: {stop[:200]}' + (f'; в очереди было {n_ost}' if n_ost else '')
+        return 'otmena', f'прогон {data}: enrich НЕ отправил порцию — отмена платного шага: {stop[:200]}' + (f'; в очереди было {n_ost}' if n_ost else '')
+    if rc != 0:
+        return 'upal', f'прогон {data}: шаг enrich упал (rc={rc})' + (f'; в очереди было {n_ost}' if n_ost else '')
+    return None                                            # остаток 0 («к обогащению: 0») или всё уже обогащено — штатная пустая ночь
 
 
 def main(argv: list[str]) -> int:
