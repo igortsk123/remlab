@@ -276,7 +276,7 @@ def _ozhidayut_srok(Q, s, srok_zhdut):
     svoi = [(z, sr) for z, n, sr in srok_zhdut if str(n) == str(s.get('napravlenie') or '')]
     if not svoi:
         return ''
-    return ' · ' + '; '.join(f'ждёт срок {sr}: {z}' for z, sr in svoi[:4]) + (' …' if len(svoi) > 4 else '')
+    return ' · ' + '; '.join(f'{Q.ozhidanie_tekst(sr)}: {z}' for z, sr in svoi[:4]) + (' …' if len(svoi) > 4 else '')
 
 
 def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), suho=False, vkl=None, Q=None, c=None, konf=None, resursy=None, zamok=None, mesto_gb=None, karta=None, svodka=None):

@@ -338,6 +338,49 @@ def _sroki_prichiny(prichina, t_prichiny, teper, strogo=False):
     return res
 
 
+PAUZA_ZHDU_RE = re.compile(r'^\s*жду\b[\s:,—–-]*', re.I)      # Z180-ochered-s48: причина освобождения начинается со «жду» — выдача-ПАУЗА
+DEJSTVIE_RAZBUDIL = 'razbudil'
+PAUZA_METKA = 'пауза: '
+_VEDUSHCHIJ_OKNO_RE = re.compile(r'[a-z]\d{1,3}')      # имя окна-работника (a5, c7, r13); директор/обход/ведущий-по-списку под него не подходят
+
+
+def pauza_prichina(c, r, teper=None):
+    """Z180-ochered-s48 (r13, 31.12: освобождённые «жду: слово владельца / нет входа админа» пул отдавал следующему окну, и те снова вставали в «жду»):
+    готовая задача, которую последним действием освободили (osvobodit) с причиной «жду …», НЕ выдаётся — ни пулом, ни кругом выдачи, ни vzyat/vzyat_z, ни прежнему окну — пока паузу не снимут
+    (razbudit Z --kto K — ведущий направления или директор) либо не пройдёт срок из причины («жду … до ЧЧ:ММ», Лондон). Любое последующее действие (razbudil, vzyata…) паузу кончает: пауза читается из ПОСЛЕДНЕГО события.
+    → причина без слова «жду» (строка; «без причины», если пусто) или None."""
+    if r['sost'] not in ('gotova', 'vozvrashchena'):
+        return None
+    now = int(teper if teper is not None else time.time())
+    last = c.execute("SELECT t, dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (r['z'],)).fetchone()
+    if not last or last['dejstvie'] != 'osvobozhdena':
+        return None
+    tx = last['tekst'] or ''
+    if tx.startswith('была у '):
+        tx = tx.partition('; ')[2]
+    m = PAUZA_ZHDU_RE.match(tx)
+    if not m:
+        return None
+    sroki = []
+    for mm in _SROK_RE.finditer(tx):
+        try:
+            d = datetime.datetime.fromtimestamp(int(last['t']), ZoneInfo('Europe/London')).replace(hour=int(mm.group(1)), minute=int(mm.group(2)), second=0, microsecond=0)
+        except ValueError:      # «до 25:99» — срока нет, пауза до razbudit
+            continue
+        if d.timestamp() <= int(last['t']):
+            d = d + datetime.timedelta(days=1)
+        sroki.append(d.timestamp())
+    if sroki and max(sroki) <= now:
+        return None      # срок прошёл — задача как обычно
+    return tx[m.end():].strip() or 'без причины'
+
+
+def ozhidanie_tekst(sr):
+    """Z180-ochered-s48: подпись ожидания для журнала выдачи: срок 'ЧЧ:ММ' → «ждёт срок ЧЧ:ММ», пауза (PAUZA_METKA…) → «ждёт: причина»."""
+    sr = str(sr)
+    return 'ждёт: ' + sr[len(PAUZA_METKA):] if sr.startswith(PAUZA_METKA) else f'ждёт срок {sr}'
+
+
 def zhdet_srok(c, r, teper=None):
     """Z180-ochered-s29: готовая/возвращённая Z с внешним сроком в будущем не выдаётся (vzyat, vzyat_z, пул, круг выдачи). → 'ЧЧ:ММ' (самый поздний срок) или None.
     Срок — только из причины: (1) последнего освобождения (osvobodit) / возврата (vernut) и (2) последней пометки «жду» (zhdet) этого владения; поле --srok (дедлайн) и «до ЧЧ:ММ» в тексте брифа не смотрим.
@@ -357,7 +400,10 @@ def zhdet_srok(c, r, teper=None):
     if zh:
         kand.append((zh['tekst'], zh['t'], False))
     sroki = [s for tx, t, strogo in kand for s in _sroki_prichiny(tx, t, now, strogo)]
-    return max(sroki)[1] if sroki else None
+    if sroki:
+        return max(sroki)[1]
+    pz = pauza_prichina(c, r, now)      # Z180-ochered-s48: «жду …» без внешнего срока — пауза до razbudit
+    return PAUZA_METKA + pz if pz else None
 
 
 def zadachi_zhdut_srok(c, teper=None):
@@ -564,7 +610,7 @@ VOZVRAT_AVTORU_MIN = 30      # Z180-ochered-s32: возвращённую зад
 def _byvshij(c, z):
     """Кого освободили последним (если задачу после этого никто не взял): из журнала «была у a5; …».
     Z180-ochered-s32: после возврата приёмщиком (vernut; ispolnitel пуст) — тот, кто её СДАЛ последним (событие sdana): автор возврата."""
-    r = c.execute("SELECT dejstvie, tekst FROM sobytiya WHERE z=? ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+    r = c.execute("SELECT dejstvie, tekst FROM sobytiya WHERE z=? AND dejstvie!=? ORDER BY id DESC LIMIT 1", (z, DEJSTVIE_RAZBUDIL)).fetchone()      # s48: снятие паузы «прежнего» не стирает
     if r and r['dejstvie'] == 'osvobozhdena' and (r['tekst'] or '').startswith('была у '):
         return kto_norm((r['tekst'] or '')[7:].split(';')[0])
     if r and r['dejstvie'] == 'vozvrashchena':
@@ -784,18 +830,42 @@ def vernut(c, z, kto, prichina, teper=None):
         _log(c, t, z, r['napr'], kto, 'vozvrashchena', prichina)
 
 
-def osvobodit(c, z, kto, prichina='', teper=None):
-    """Ведущий/директор освобождает ВЗЯТУЮ задачу (окно упало, закрыто, стоит): снова «готова», исполнитель снимается, прежний — в журнале."""
+def osvobodit(c, z, kto, prichina='', teper=None, zhdet=False):
+    """Ведущий/директор освобождает ВЗЯТУЮ задачу (окно упало, закрыто, стоит): снова «готова», исполнитель снимается, прежний — в журнале.
+    Z180-ochered-s48: причина «жду …» (или zhdet=True — к причине добавится «жду: ») ставит ВЫДАЧА-ПАУЗУ (pauza_prichina): пока ждёт слово владельца/вход/счёт/ветку, задача никому не выдаётся; снимает razbudit или срок."""
     t = int(teper if teper is not None else time.time())
     kto = kto_norm(kto)
     if not kto:
         raise OcheredError("укажи --kto (кто освобождает)")
+    prichina = str(prichina or '').strip()
+    if zhdet and not PAUZA_ZHDU_RE.match(prichina):
+        if not prichina:
+            raise OcheredError('--zhdet: укажи, чего ждёт задача (слово владельца, вход на стенд, счёт, ветка…) — причина обязательна')
+        prichina = 'жду: ' + prichina
     with _Tx(c):
         r = _zadacha(c, z)
         if r['sost'] != 'vzyata':
             raise OcheredError(f'{z}: сейчас «{r["sost"]}» — освобождать можно только взятую')
         c.execute("UPDATE zadachi SET sost='gotova', ispolnitel=NULL, shag_t=?, shag='освобождена', zhdet_prichina=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'osvobozhdena', f'была у {r["ispolnitel"]}; {prichina}'.strip('; '))
+
+
+def razbudit(c, z, kto, prichina='', teper=None):
+    """Z180-ochered-s48: снять выдача-паузу готовой задачи (osvobodit «жду …»): ведущий направления или директор (окно-работник aN/cN/rN, не ведущий, — отказ). Событие razbudil; задача снова обычная готовая.
+    Нет паузы — отказ (чтобы не плодить пустых записей)."""
+    t = int(teper if teper is not None else time.time())
+    kto = kto_norm(kto)
+    if not kto:
+        raise OcheredError("укажи --kto (кто снимает паузу)")
+    if _VEDUSHCHIJ_OKNO_RE.fullmatch(kto) and not eto_vedushchij(kto):
+        raise OcheredError(f'{kto}: паузу выдачи снимает ведущий направления или директор, не окно-работник')
+    with _Tx(c):
+        r = _zadacha(c, z)
+        pz = pauza_prichina(c, r, t)
+        if pz is None:
+            raise OcheredError(f'{z}: выдача-паузы нет (сейчас «{r["sost"]}»; пауза ставится освобождением с причиной «жду …»)')
+        _log(c, t, z, r['napr'], kto, DEJSTVIE_RAZBUDIL, str(prichina or '').strip() or f'пауза снята (была: {pz})')
+    return r
 
 
 def snyat(c, z, kto, prichina, teper=None):
@@ -1230,7 +1300,7 @@ def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
         print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
-              'novyj-nomer [--bez-hod] | sdat Z --kto K [--dalshe [--napr N]] РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
+              'novyj-nomer [--bez-hod] | sdat Z --kto K [--dalshe [--napr N]] РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [--zhdet] [ПРИЧИНА] | razbudit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
         print('очередь живёт на router: ssh -o BatchMode=yes common@192.168.0.195 /home/common/.local/bin/ochered-rabochih …')
@@ -1318,8 +1388,15 @@ def main(argv=None):
             for n, d in zapas(c).items():
                 print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (работу не придумываем; но при направлении < 100 % и пустой очереди обход сам просит ведущего положить пункты сверки — Z436)' if d['nizhe_celi'] else ''))
         elif kom == 'osvobodit':
-            osvobodit(c, a[0], kto, ' '.join(a[1:]))
-            print(f'{a[0]}: освобождена — снова готова')
+            zh = '--zhdet' in a
+            if zh:
+                a.remove('--zhdet')
+            osvobodit(c, a[0], kto, ' '.join(a[1:]), zhdet=zh)
+            pz = pauza_prichina(c, _zadacha(c, a[0]))
+            print(f'{a[0]}: освобождена — снова готова' + (f', но НЕ выдаётся: ждёт «{pz}» (снять — razbudit {a[0]} --kto <ведущий|директор>)' if pz else ''))
+        elif kom == 'razbudit':
+            r = razbudit(c, a[0], kto, ' '.join(a[1:]))
+            print(f'{r["z"]}: пауза выдачи снята — снова в очереди направления {r["napr"]}')
         elif kom == 'snyat':
             prichina = _arg(a, '--prichina', '')
             snyat(c, a[0], kto, prichina)
