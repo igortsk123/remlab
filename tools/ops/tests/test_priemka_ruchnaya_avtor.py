@@ -133,3 +133,40 @@ def test_pul_a16_ne_zhiv_beryot_ne_avtor_vmesto_a16():
     rows = krug(c, [okno_s('work:remlab-r12'), okno_s('common:remlab-c7', 'common'), okno_s('work:remlab-a4')])
     assert vydano(rows) == {'algor work:remlab-a4': Z}
     assert 'вместо a16' in [r for r in rows if r['itog'] == 'выдана'][0]['hod']
+
+
+# ───── CR a1 (1): raspredelit с множеством ne_okno — ни один из авторов не получает ─────
+def _okno_r(kto):
+    return dict(mashina='algor', okno=f'work:remlab-{kto}', vid='prostoj', minuty=30, last='', z='', napravlenie='3', vedN='3')
+
+
+def test_raspredelit_mnozhestvo_ne_okno_avtory_ne_poluchayut_chuzhoj_poluchaet():
+    c = ochered_z1807(Q.otkryt(), tekst='приёмка Z1803 (не автор): SHA 1a2b3c4d5')      # без адреса: решает только ne_okno
+    zad = VP.otkrytye(c)
+    pr = [z for z in zad if z['z'] == Z][0]
+    assert pr['ne_okno'] == {'c7', 'r12'} and pr['tolko_okno'] is None
+    ved = {'1': ('router', 'рабочие:r13')}
+    res = {'algor': dict(ozu_gb=4.0, nedelya_pct=10, okno5ch_pct=10)}
+    konf = R.proverit_konfig({})
+    plan = R.raspredelit(zad, [_okno_r('c7'), _okno_r('r12')], ved, res, konf)
+    assert [a['z'] for a in plan['naznacheniya']] == []
+    plan2 = R.raspredelit(zad, [_okno_r('c7'), _okno_r('r12'), _okno_r('a6')], ved, res, konf)
+    assert [(a['okno'], a['z']) for a in plan2['naznacheniya']] == [('algor work:remlab-a6', Z)]
+
+
+# ───── CR a1 (2): названная Z с хвостом имени (Z180-ochered-s31) ─────
+def test_nazvannaya_z_s_hvostom_imeni_avtor_ne_beryot():
+    c = Q.otkryt()
+    for z, avtor in (('Z180-ochered-s31', 'a9'), ('Z1807', 'c7')):
+        Q.dobavit(c, z, 3, kto='c2', prioritet=5, tekst=f'задача {z}', teper=T0)
+        assert Q.vzyat_z(c, avtor, z, teper=T0 + 1)
+        Q.sdat(c, z, avtor, 'сделано', teper=T0 + 2)
+    Q.dobavit(c, Z, 3, kto='r12', prioritet=1, tekst='приёмка Z180-ochered-s31 для a16 (не автор): SHA 1a2b3c4d5', teper=T0 + 3)
+    assert Q.adresat_zadachi('приёмка Z180-ochered-s31 для a16 (не автор)') == 'a16'
+    assert Q.avtory_priemki(c, Z) == {'c7', 'a9'}
+    Q.dobavit(c, 'Z399', 3, kto='c2', prioritet=9, tekst='своя работа a16', teper=T0 + 4)
+    assert Q.vzyat_z(c, 'a16', 'Z399', teper=T0 + 5)      # a16 занят — берёт любой НЕ автор
+    assert Q.vzyat(c, 'a9', napr=3, teper=T0 + 10) is None
+    assert Q.vzyat_z(c, 'a9', Z, teper=T0 + 11) is None
+    r = Q.vzyat(c, 'a4', napr=3, teper=T0 + 12)
+    assert r and r['z'] == Z and r['ispolnitel'] == 'a4'
