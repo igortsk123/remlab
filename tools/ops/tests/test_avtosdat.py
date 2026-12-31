@@ -146,7 +146,7 @@ def test_obertka_tolko_na_router_i_oshibka_v_stroku(tmp_path, monkeypatch):
 
 
 def test_z_i_slovo_sdachi_tolko_ryadom_zhivye_stroki_30_12(tmp_path):
-    c = baza(tmp_path, ('Z415', 'a8'), ('Z428', 'c8'), ('Z454', 'c8x'))
+    c = baza(tmp_path, ('Z415', 'a8'), ('Z428', 'c8'), ('Z454', 'c9'))
     # 11:50 a8: Z415 ещё в работе, «сданы» — про приёмки q10 и ветки a15
     assert sd(c, '[11:50] a8 → a5, c1 · очередь №7: у меня только Z415 (взята; замер 12:00, затем итог itog.md). Приёмки q10 и веток a15 сданы (вердикты 11:34).\n') == []
     # 11:24 c8: Z428 «закрыта», а «сдана ранее» — про другую цепочку
@@ -155,10 +155,20 @@ def test_z_i_slovo_sdachi_tolko_ryadom_zhivye_stroki_30_12(tmp_path):
     assert sd(c, '[11:04] c8 №7 → a5, директору · Z428-доп СДАЛА цепочку Z414→Z426→Z423: SHA ac3949e99\n') == []
     assert sost(c, 'Z415')['sost'] == 'vzyata' and sost(c, 'Z428')['sost'] == 'vzyata'
     # 12:01: «Z454 сдана 11:5x» рядом — настоящая сдача
-    assert [r['z'] for r in sd(c, '[12:01] c8x №7 → a5 · ЖДУ (автопинок 12:00): Z454 сдана 11:5x, очередь №7 пуста\n')] == ['Z454']
+    assert [r['z'] for r in sd(c, '[12:01] c9 №7 → a5 · ЖДУ (автопинок 12:00): Z454 сдана 11:5x, очередь №7 пуста\n')] == ['Z454']
     # слово до Z, без разделителей
     c2 = baza(tmp_path / 'b', ('Z440', 'a5w2'))
     assert [r['z'] for r in sd(c2, '[12:03] a5w2 → r12 · СДАЛ Z440 перенос e2e tur-3d: ветка a5w2/z177-g6-tur3d-main SHA 6b90308a9\n')] == ['Z440']
+
+
+def test_avtor_ne_okno_ne_sdaet_Z180_s40(tmp_path):
+    """Z180-ochered-s40: автор строки ХОД — только окно по маске [a-z]\\d{1,2}(w\\d{1,2})?; «c8x» и число после «№» окнами не считаются (иначе «№228» — окно 228 и ложный ДУБЛЬ НОМЕРА)"""
+    c = baza(tmp_path, ('Z454', 'c8x'), ('Z455', '228'))
+    assert sd(c, '[12:01] c8x №7 → a5 · Z454 сдана 11:5x\n') == []
+    assert sd(c, '[12:02] №228 · №2 → a5 · Z455 сдана\n') == []
+    assert sost(c, 'Z454')['sost'] == 'vzyata' and sost(c, 'Z455')['sost'] == 'vzyata'
+    c2 = baza(tmp_path / 'b', ('Z456', 'c4'))
+    assert [r['z'] for r in sd(c2, '[12:03] №228 · №2 c4 → a2 · Z456 сдана, SHA abc\n')] == ['Z456']      # номер до окна пропускается, автор — c4
 
 
 def test_granitsy_vremeni_formy_slova_i_razdeliteli(tmp_path):
