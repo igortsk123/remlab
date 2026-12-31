@@ -233,3 +233,4 @@ T-20261230-z177	tools/ops/stend_testovyj_nabor.py: лист stend-dannye-po-ekra
 -z183-most	tools/scout/stend_most_kadry.py: папка журнала моста кадров (most.log), код только пишет, не читает (Z183 r12; строку добавил c1 при сборке 392 — prepush краснел на диске pakardev)
 -na-azure	скрипт запуска проверок на cpu1 (~/remlab-logs/na-azure), в коде только упомянут, не вход списка (Z2277, Z2264)
 -na-azure-zhurnal.jsonl	журнал запусков na-azure, код только пишет его (zhurnal_testov.py), не читает как вход (Z2264)
+-T-20261231-astra-plan-lk	z2887_zadachi.json: имя папки лишь в тестовых данных (текст задачи плана Астры), код её не читает (Z2887)
