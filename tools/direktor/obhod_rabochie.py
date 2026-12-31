@@ -1356,7 +1356,7 @@ def aktivnye_okna(Q, c, kto):
         return None
 
 
-def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb=None, karta=None):
+def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb=None, karta=None, porog=VYDACHA_MIN):
     """Z180-ochered-s21: почему окну сейчас НЕ выдаём → (причина | None, [блокирующие Z]); None — окно кандидат на выдачу. Порядок: ведущий (по роли карты или по реестру) · машина propusk · вид окна ·
     простой < порога · занятость по SQLite (активная задача без «жду» — блокирует; ХОД её не подменяет; 15-мин замок и пауза «уже взята» — только если очередь не прочиталась) · «ЖДУ … до ЧЧ:ММ» в ХОД."""
     kto = korotkoe(s['okno'])
@@ -1368,8 +1368,8 @@ def vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_g
     vid, prim = vid_dlya_vydachi(s, mesto_gb)
     if vid != 'prostoj':
         return f'vid={vid} — {VID_TXT.get(vid, "не простой")}' + (f' ({prim})' if prim else ''), []
-    if s['minuty'] is None or s['minuty'] < VYDACHA_MIN:
-        return f'простой {"не измерен" if s["minuty"] is None else str(s["minuty"]) + " мин"} — меньше порога {VYDACHA_MIN} мин', []
+    if s['minuty'] is None or s['minuty'] < porog:      # Z180-ochered-s45: порог приходит от пула (porog_prostoya), по умолчанию прежние VYDACHA_MIN
+        return f'простой {"не измерен" if s["minuty"] is None else str(s["minuty"]) + " мин"} — меньше порога {porog} мин', []
     k = f'vyd {s["mashina"]} {s["okno"]}'
     akt = aktivnye_okna(Q, c, kto)
     if akt:

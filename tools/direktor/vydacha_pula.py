@@ -239,9 +239,13 @@ def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mes
     karta_f = O.okna_yaml() if karta is None else karta
     karta_d = karta_f or {}
     nomera = {str(x) for x in ved}
+    try:      # Z180-ochered-s45: порог простоя ОДИН — тот же, что у расчёта (запас готовых → prostoj_min_pri_zapase, иначе prostoj_min); очередь не прочиталась — прежние 10
+        porog = R.porog_prostoya(stroki, otkrytye(c, teper=int(teper)), ved, konf, propusk)
+    except Exception:      # noqa: BLE001
+        porog = O.VYDACHA_MIN
     for s in stroki:
         nm = f'{s["mashina"]} {s["okno"]}'
-        pr, blok = O.vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d)
+        pr, blok = O.vydacha_prichina(s, okna_ved, hod_tekst, sost, teper, propusk, Q, c, mesto_gb, karta_d, porog=porog)
         if pr:
             otsev.append((nm, 'не выдаю: ' + pr + (' · блокирует ' + ', '.join(blok) if blok else '')))
             continue
