@@ -14,9 +14,15 @@
 
 Режим по умолчанию — СУХО: печатает таблицу «что положил бы» и «что отсёк и почему». `--zapisat` кладёт через `ochered_rabochih.dobavit` (на router или при OCHERED_DB),
 с других машин — только через ssh-CLI `ochered-rabochih dobavit …`. `--napr N` — одно направление, `--po N` — не больше N на направление (по умолчанию 5), `--kto c7`.
-Коды: 0 — готово, 2 — неверные параметры, 4 — ошибка очереди, 6 — очередь недоступна."""
+Коды: 0 — готово, 2 — неверные параметры, 4 — ошибка очереди, 6 — очередь недоступна.
+
+Z180-ochered-s55 (c6): РЕЕСТР ПОРУЧЕНИЙ — слово владельца → план → шаги → очередь не теряется. Поручение (Z0) регистрирует ведущий: `--poruchenie Z0 --napr N [--plan путь] [--tg …]`
+(путь — от remlab-logs, файл должен существовать; план можно привязать позже той же командой), закрывает `--zakryt-poruchenie Z0`, директор смотрит таблицу `--poruchenia`.
+Привязанный план сам попадает в `plany()` — его шаги `Z0-s<№>` идут в очередь как у планов из napolnenie-plany.tsv. Каждое открытое поручение имеет план либо ПРОСРОЧКУ:
+без плана ≥ PLAN_SROK_MIN мин — ведущему и директору (раз в 4 ч); план исчерпан (все шаги в очереди или закрыты), а поручение не закрыто — ведущему и директору (раз в 12 ч)."""
 import csv
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -289,6 +295,11 @@ PREF_NE_GOTOV = 'пункт не готов: нет '
 STATE = os.path.expanduser('~/.local/state/remlab/napolnenie.json')      # состояние контроля (Z180-f3); в crontab router ничего не пишем
 PLANY_TSV = LOGS + '/napolnenie-plany.tsv'                               # планы ведущих сверх PLANY: «Z0<TAB>путь от remlab-logs<TAB>направление (можно пусто — из реестра)»
 PUSTO_VED_MIN, PUSTO_DIR_MIN, POVTOR_MIN, SUTKI = 10, 20, 30, 86400
+# Z180-ochered-s55: реестр поручений владельца — «Z0<TAB>напр<TAB>создано UTC 2026-12-31T18:20Z<TAB>план (от remlab-logs, можно пусто)<TAB>TG/источник<TAB>zakryto (можно пусто)»
+PORUCHENIYA_IMYA = 'napolnenie-poruchenia.tsv'
+PLAN_SROK_MIN = 60                  # срок на план поручения: дольше без плана — просрочка
+PLAN_POVTOR_S, ISCH_POVTOR_S = 4 * 3600, 12 * 3600
+SOST_PORUCHENIYA = {'bez_plana': 'нет плана', 'plan_ne_najden': 'план не найден', 'bez_shagov': 'в плане нет шагов', 'v_rabote': 'в работе', 'ischerpan': 'план исчерпан (шаги в очереди)', 'vypolnen': 'все шаги закрыты'}
 # Z180-ochered-s6: запас готовых шагов у ведущего. Готовых в очереди направления < числа его рабочих окон = дефицит: ≥10 мин — служебное поручение ведущему «разметь N шагов»
 # (одно на направление, обновляется при смене N или раз в 30 мин, не плодится), ≥15 мин — одна строка директору с причиной; план-поручение без шагов ≥30 мин — просрочка.
 DEF_VED_MIN, DEF_DIR_MIN, BEZ_SHAGOV_MIN, PO_BEZ_OKON = 5, 15, 30, 5      # PO_BEZ_OKON — прежний лимит --po 5, пока число окон неизвестно
@@ -566,8 +577,152 @@ def otobrat(kand, zhivye=None, vzyatye=frozenset(), zakrytye=frozenset(), napr_r
     return pol, ots
 
 
-def plany(tsv=None):
-    """Планы для наполнения: PLANY + строки `napolnenie-plany.tsv` (Z0, путь, направление). Битая/нет строка — пропуск. → [(z0, путь, напр|'')]."""
+def poruchenia_put():
+    return os.path.join(LOGS, PORUCHENIYA_IMYA)
+
+
+def _utc_v_epoch(t):
+    try:
+        return datetime.datetime.strptime(t.strip(), '%Y-%m-%dT%H:%MZ').replace(tzinfo=datetime.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def _utc_iz_epoch(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+
+
+def _razobrat_poruchenie(ln):
+    """Строка реестра → dict(z0, napr, sozdano, plan, tg, zakryto) или None (комментарий, битая строка, неверное направление/время — пропуск, остальные строки читаются)."""
+    p = [x.strip() for x in ln.rstrip('\n').split('\t')]
+    if len(p) < 3 or p[0].startswith('#') or not RE_Z.fullmatch(p[0]) or not p[1].isdigit() or int(p[1]) not in Q.NAPR:
+        return None
+    t = _utc_v_epoch(p[2])
+    if t is None:
+        return None
+    p += [''] * (6 - len(p))
+    return dict(z0=p[0], napr=p[1], sozdano=t, plan=p[3], tg=p[4], zakryto=p[5] == 'zakryto')
+
+
+def poruchenia(tsv=None):
+    """Реестр поручений (Z180-ochered-s55) → [dict(z0, napr, sozdano, plan, tg, zakryto)]; нет файла — []; повтор Z0 — берётся первая строка."""
+    res, vidno = [], set()
+    try:
+        with open(tsv or poruchenia_put(), encoding='utf-8') as f:
+            for ln in f:
+                d = _razobrat_poruchenie(ln)
+                if d and d['z0'] not in vidno:
+                    vidno.add(d['z0'])
+                    res.append(d)
+    except OSError:
+        pass
+    return res
+
+
+def _stroka_poruchenia(d):
+    return '\t'.join([d['z0'], str(d['napr']), _utc_iz_epoch(d['sozdano']), d['plan'], d['tg'], 'zakryto' if d['zakryto'] else ''])
+
+
+def _pravit_poruchenia(z0, izmenit, tsv=None):
+    """Под замком меняет строку Z0 функцией izmenit(dict) (комментарии и чужие строки — как были; запись — через временный файл). → dict до правки или None (Z0 нет)."""
+    put = tsv or poruchenia_put()
+    os.makedirs(os.path.dirname(put) or '.', exist_ok=True)
+    with open(put + '.lock', 'a') as zamok:
+        fcntl.flock(zamok, fcntl.LOCK_EX)
+        try:
+            with open(put, encoding='utf-8') as f:
+                stroki = f.read().split('\n')
+        except OSError:
+            stroki = []
+        for i, ln in enumerate(stroki):
+            d = _razobrat_poruchenie(ln)
+            if d and d['z0'] == z0:
+                novyj = dict(d)
+                izmenit(novyj)
+                stroki[i] = _stroka_poruchenia(novyj)
+                tmp = put + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    f.write('\n'.join(stroki))
+                os.replace(tmp, put)
+                return d
+        return None
+
+
+def registrirovat(z0, napr, plan='', tg='', teper=None, tsv=None):
+    """Регистрация поручения владельца (Z180-ochered-s55) или привязка плана к уже зарегистрированному. → (код, сообщение): 0 — записано, 2 — неверные параметры, 3 — уже есть и менять нечего.
+    План — путь от remlab-logs, файл обязан существовать (привязка к несуществующему файлу — ложная). Повтор без плана — код 3; с планом — план заменяется; закрытое поручение не трогаем (код 3)."""
+    z0, plan, tg = (z0 or '').strip(), (plan or '').strip(), (tg or '').strip()
+    if not RE_Z.fullmatch(z0) or not str(napr).isdigit() or int(napr) not in Q.NAPR:
+        return 2, 'неверные параметры: --poruchenie Z<номер> --napr 1..7'
+    if any(c in (plan + tg) for c in '\t\n\r') or plan.startswith('/') or '..' in plan.split('/'):
+        return 2, 'неверные параметры: --plan — путь от remlab-logs без «..» и табуляций, --tg — без табуляций'
+    if plan and not os.path.isfile(os.path.join(LOGS, plan)):
+        return 2, f'плана нет: {plan} (путь от remlab-logs) — сперва создай файл плана'
+    teper = time.time() if teper is None else teper
+    tsv = tsv or poruchenia_put()
+    est = next((d for d in poruchenia(tsv) if d['z0'] == z0), None)
+    if est is None:
+        os.makedirs(os.path.dirname(tsv) or '.', exist_ok=True)
+        with open(tsv + '.lock', 'a') as zamok:
+            fcntl.flock(zamok, fcntl.LOCK_EX)
+            with open(tsv, 'a+', encoding='utf-8') as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell():
+                    f.seek(f.tell() - 1)
+                    if f.read(1) != '\n':      # файл правили руками без перевода строки в конце — не склеиваем с предыдущей
+                        f.write('\n')
+                f.write(_stroka_poruchenia(dict(z0=z0, napr=int(napr), sozdano=teper, plan=plan, tg=tg, zakryto=False)) + '\n')
+        return 0, f'поручение {z0} (напр {int(napr)}) записано' + (f', план {plan}' if plan else f' — плана нет: срок {PLAN_SROK_MIN} мин, дальше просрочка')
+    if est['zakryto']:
+        return 3, f'поручение {z0} закрыто — не меняю'
+    if not plan:
+        return 3, f'поручение {z0} уже зарегистрировано (напр {est["napr"]}, ' + (f'план {est["plan"]}' if est['plan'] else 'плана нет') + ') — чтобы привязать план, дай --plan'
+    _pravit_poruchenia(z0, lambda d: d.update(plan=plan, tg=tg or d['tg']), tsv)
+    return 0, f'поручение {z0}: план {plan} привязан'
+
+
+def zakryt_poruchenie(z0, tsv=None):
+    """→ (код, сообщение): поручение закрыто — контроль и наполнение по его плану прекращаются."""
+    d = _pravit_poruchenia((z0 or '').strip(), lambda x: x.update(zakryto=True), tsv)
+    return (0, f'поручение {z0} закрыто') if d else (2, f'поручения {z0} нет в реестре')
+
+
+def porucheniya_itog(por, pit, teper):
+    """Состояние каждого ОТКРЫТОГО поручения → [dict(z0, napr, plan, tg, vozrast_min, sost, vsego, pomecheno)]; sost — ключ SOST_PORUCHENIYA.
+    Нет плана / файла плана — bez_plana / plan_ne_najden (возраст от создания поручения); есть файл — по итогу плана (plany_itogi): bez_shagov / ischerpan / vypolnen (все шаги закрыты) / v_rabote."""
+    res = []
+    for p in por or ():
+        if p['zakryto']:
+            continue
+        d = dict(z0=p['z0'], napr=int(p['napr']), plan=p['plan'], tg=p['tg'], vozrast_min=int((teper - p['sozdano']) // 60), vsego=0, pomecheno=0)
+        if not p['plan']:
+            d['sost'] = 'bez_plana'
+        elif not os.path.isfile(os.path.join(LOGS, p['plan'])):
+            d['sost'] = 'plan_ne_najden'
+        else:
+            it = (pit or {}).get(p['z0']) or {}
+            d.update(vsego=int(it.get('vsego') or 0), pomecheno=int(it.get('pomecheno') or 0))
+            if not d['vsego']:
+                d['sost'] = 'bez_shagov'
+            elif it.get('ischerpan'):
+                d['sost'] = 'vypolnen' if it.get('vse_zakryty') else 'ischerpan'
+            else:
+                d['sost'] = 'v_rabote'
+        res.append(d)
+    return res
+
+
+def tablica_poruchenij(itog):
+    if not itog:
+        return 'поручений в реестре нет (открытых)'
+    s = [f'ПОРУЧЕНИЯ (открытых {len(itog)}):']
+    for d in sorted(itog, key=lambda x: (x['napr'], x['z0'])):
+        s.append(f'  напр {d["napr"]} · {d["z0"]} · {SOST_PORUCHENIYA[d["sost"]]} · {d["vozrast_min"]} мин · шагов {d["vsego"]} (помечено «готов» {d["pomecheno"]})' + (f' · план {d["plan"]}' if d['plan'] else '') + (f' · {d["tg"]}' if d['tg'] else ''))
+    return '\n'.join(s)
+
+
+def plany(tsv=None, por_tsv=None):
+    """Планы для наполнения: PLANY + строки `napolnenie-plany.tsv` (Z0, путь, направление) + планы ОТКРЫТЫХ поручений из реестра (Z180-ochered-s55). Битая/нет строка — пропуск. → [(z0, путь, напр|'')]."""
     res = [(z0, put, '') for z0, put in PLANY]
     try:
         with open(tsv or PLANY_TSV, encoding='utf-8') as f:
@@ -577,6 +732,9 @@ def plany(tsv=None):
                     res.append((p[0], p[1], p[2] if len(p) > 2 and p[2].isdigit() else ''))
     except OSError:
         pass
+    for p in poruchenia(por_tsv):
+        if p['plan'] and not p['zakryto'] and all(p['z0'] != r[0] for r in res):
+            res.append((p['z0'], p['plan'], p['napr']))
     return res
 
 
@@ -830,7 +988,8 @@ def plany_itogi(stat, kand, zhiv):
     for z0, st in (stat or {}).items():
         ist = f'plan {z0}'
         sh = [k for k in kand if k['istochnik'] == ist]
-        res[z0] = dict(st, ischerpan=bool(st.get('vsego')) and not st.get('nepomecheno') and zhiv is not None and len(sh) == st['vsego'] and all(k['zakryta'] or k['z'] in zhiv for k in sh))
+        ischerpan = bool(st.get('vsego')) and not st.get('nepomecheno') and zhiv is not None and len(sh) == st['vsego'] and all(k['zakryta'] or k['z'] in zhiv for k in sh)
+        res[z0] = dict(st, ischerpan=ischerpan, vse_zakryty=ischerpan and all(k['zakryta'] for k in sh))      # s55: «все закрыты» — поручение можно закрывать
     return res
 
 
@@ -855,7 +1014,7 @@ def podtverdit(sost, itogi, teper):
     return zapisano
 
 
-def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False, defitsit_=None, prichiny_=None):
+def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), plany_itog=None, suho=False, defitsit_=None, prichiny_=None, poruchenia_=()):
     """Контроль наполнения (Z180-f3, TG 1088). Кодом, без модели. → [{'kuda': 'vedushchij'|'direktor'|'info', 'napr', 'kl', 'tekst'}]; `sost` — словарь состояния (napolnenie.json).
     ne_legli — {напр: [Z]} готовые пункты, которые прошли все ворота, но в очередь не легли; v_ocheredi — {напр: готовых в очереди}; svobodnye — {напр: свободных окон} (None — неизвестно = свободны).
     Очередь направления пуста + есть невзятые готовые пункты + есть свободное окно: ≥10 мин — ведущему, ≥20 мин — директору (не чаще раза в 30 мин). Условие пропало — счёт сбрасывается.
@@ -933,6 +1092,33 @@ def kontrol(sost, teper, ne_legli, v_ocheredi, svobodnye=None, ne_gotovy_=(), pl
             if n:
                 out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'bs:{z0}', 'tekst': t})
             out.append({'kuda': 'direktor', 'napr': n, 'kl': f'bsd:{z0}', 'tekst': f'❗ {t}'})
+    # Z180-ochered-s55: каждое открытое поручение имеет план либо просрочку; исчерпание плана видит директор. Состояние «доставлено» пишет podtverdit ПОСЛЕ доставки (не доставили — повторится).
+    def davno(kl, interval):
+        return teper - float(s.get(kl) or 0) >= interval
+
+    for p in poruchenia_ or ():
+        z0, n, tg_ = p['z0'], p['napr'], (f' ({p["tg"]})' if p.get('tg') else '')
+        netu_plana = p['sost'] in ('bez_plana', 'plan_ne_najden')
+        isch = p['sost'] in ('ischerpan', 'vypolnen')
+        if netu_plana and p['vozrast_min'] >= PLAN_SROK_MIN:
+            chto = 'без плана' if p['sost'] == 'bez_plana' else f'план {p["plan"]} не найден'
+            t = f'поручение {z0}{tg_} {chto} уже {p["vozrast_min"]} мин (срок {PLAN_SROK_MIN}) — просрочка'
+            if davno(f'pp:{z0}:v', PLAN_POVTOR_S):
+                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'pp:{z0}:v', 'podtv': [f'pp:{z0}:v'], 'tekst': t + f': напиши план с таблицей шагов и привяжи — napolnit_ochered.py --poruchenie {z0} --napr {n} --plan <путь от remlab-logs>'})
+            if davno(f'pp:{z0}:d', PLAN_POVTOR_S):
+                out.append({'kuda': 'direktor', 'napr': n, 'kl': f'pp:{z0}:d', 'podtv': [f'pp:{z0}:d'], 'tekst': f'❗ направление {n}: {t} — слово владельца не стало планом'})
+        elif not netu_plana:
+            s.pop(f'pp:{z0}:v', None)
+            s.pop(f'pp:{z0}:d', None)
+        if isch:
+            kon = 'все шаги закрыты — если поручение выполнено, закрой его' if p['sost'] == 'vypolnen' else 'все шаги уже в очереди или закрыты'
+            if davno(f'pi:{z0}:v', ISCH_POVTOR_S):
+                out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'pi:{z0}:v', 'podtv': [f'pi:{z0}:v'], 'tekst': f'план поручения {z0}{tg_} исчерпан ({p["vsego"]} шагов): {kon}; поручение не закрыто — добавь в план следующие шаги или закрой: napolnit_ochered.py --zakryt-poruchenie {z0}'})
+            if davno(f'pi:{z0}:d', ISCH_POVTOR_S):
+                out.append({'kuda': 'direktor', 'napr': n, 'kl': f'pi:{z0}:d', 'podtv': [f'pi:{z0}:d'], 'tekst': f'❗ направление {n}: план поручения {z0}{tg_} исчерпан — {kon}, а поручение не закрыто: запроси у ведущего №{n} следующие шаги или следующее слово владельца'})
+        else:
+            s.pop(f'pi:{z0}:v', None)
+            s.pop(f'pi:{z0}:d', None)
     for z, n, netu in ne_gotovy_ or ():
         if raz(f'ng:{z}:{netu}', SUTKI):
             out.append({'kuda': 'vedushchij', 'napr': n, 'kl': f'ng:{z}', 'tekst': f'{z}: {PREF_NE_GOTOV}{netu} — пункт помечен «готов», в очередь не кладу'})
@@ -983,7 +1169,25 @@ def main(argv=None):
     a = list(sys.argv[1:] if argv is None else argv)
     if '-h' in a or '--help' in a:
         print('napolnit_ochered [--napr N] [--po N] [--kto c7] [--zapisat] [--kontrol] [--dostavit] [--json]  (по умолчанию — СУХО: печатает, что положил бы; --po не задан — лимит по дефициту запаса «окна − готовые»; --dostavit — тревоги контроля ведущему в окно и директору в ХОД)\n'
+              'napolnit_ochered --poruchenie Z0 --napr N [--plan путь] [--tg …]  — зарегистрировать поручение владельца / привязать план (путь от remlab-logs); --zakryt-poruchenie Z0 — закрыть; --poruchenia — таблица поручений: план, шаги, исчерпание\n'
               'napolnit_ochered --proverit <план.md>  — проверка плана до сдачи: по шагам, чего не хватает для «Готов: да»; ничего не читает из очереди и не пишет (код 0 годен, 1 нет, 2 план не прочитан)')
+        return 0
+    if '--poruchenie' in a:                            # s55: реестр — только файл, ни очереди, ни ХОД, ни ssh
+        z0 = Q._arg(a, '--poruchenie')
+        rc_, t_ = registrirovat(z0, Q._arg(a, '--napr'), Q._arg(a, '--plan', ''), Q._arg(a, '--tg', ''))
+        print(t_)
+        return rc_
+    if '--zakryt-poruchenie' in a:
+        rc_, t_ = zakryt_poruchenie(Q._arg(a, '--zakryt-poruchenie'))
+        print(t_)
+        return rc_
+    if '--poruchenia' in a:                            # s55: таблица для директора (очередь читается только чтобы отличить «исчерпан»)
+        stat_ = {}
+        kand_, _nr, _bz = vse_kandidaty(stat=stat_)
+        zhiv_ = zhivye_z()
+        if zhiv_ is None:
+            print('❗ очередь недоступна — «план исчерпан» не определяю')
+        print(tablica_poruchenij(porucheniya_itog(poruchenia(), plany_itogi(stat_, kand_, zhiv_), time.time())))
         return 0
     if '--proverit' in a:                              # только план: ни очереди, ни ХОД, ни ssh
         put = Q._arg(a, '--proverit')
@@ -1062,7 +1266,8 @@ def main(argv=None):
         suho = '--suho' in a
         pit = plany_itogi(stat, kand, zhiv)
         defz = defitsit(gotovo, okna, normy_iz_zapasa(zapas_napr()) if okna else None)
-        dei = kontrol(sost, time.time(), ne_legli, gotovo, svob, ne_gotovy(kand, nr), pit, suho=suho, defitsit_=defz, prichiny_=prichiny_defitsita(defz, ne_legli, pit))
+        dei = kontrol(sost, time.time(), ne_legli, gotovo, svob, ne_gotovy(kand, nr), pit, suho=suho, defitsit_=defz, prichiny_=prichiny_defitsita(defz, ne_legli, pit),
+                      poruchenia_=porucheniya_itog(poruchenia(), pit, time.time()))
         if not suho:
             try:
                 pisat_sostoyanie(sost)
