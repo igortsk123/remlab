@@ -332,6 +332,12 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 zp = dict(z=a['z'], napr=napr, tekst='')
                 _otpravit(s, zp, kto, napr, zapusk, sost, teper, Q, c, row, tekst=tekst_priemki(s, got, teper),
                           otpustit=lambda prich, _z=got['z'], _k=kto: Q.priemka_otpustit(c, _z, _k, prich, teper=int(teper)))
+                if row.get('hod'):      # Z180-ochered-s35: проверка дошла до окна (строка «выдана» пишется) — старая s3-приёмка этой сдачи закрывается; сбой закрытия выдачу не рушит
+                    try:
+                        import priemka_zadachami as PZ
+                        row['s3_snyato'] = PZ.zakryt_s3_pri_s5(c, Q, got['z'], kto, teper)
+                    except Exception as e:      # noqa: BLE001
+                        row['s3_oshibka'] = f'{type(e).__name__}: {e}'[:200]
                 continue
             try:
                 z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA, vmesto=vmesto_z.get(a['z']))

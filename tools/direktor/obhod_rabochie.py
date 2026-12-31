@@ -1652,6 +1652,21 @@ RE_Z_POMOSHCH = re.compile(r'(?i)глаз|приёмк|приемк|помо[г�
 RE_Z_VZYAL = re.compile(r'\bВЗЯЛА?\s+(Z\d[\w-]*)')
 
 
+RE_Z_S3_PRIEMKA = re.compile(r'(.+)-priemka\d*')
+
+
+def s5_vedet_okno(c, z, okno_n):
+    """Z180-ochered-s35: z — имя s3-приёмки «<Z>-priemka[N]»: пул выдаёт сдачу на проверку (s5) окну ПОД ЭТИМ ЖЕ именем, а в очереди одноимённая s3-строка может лежать старой (vozvrashchena/gotova).
+    Окно проверяет сдачу <Z> через s5, если в priemka_proverka есть строка этого окна по <Z> (любого статуса: идёт, дан вердикт, версия устарела) — это не «одна Z у двух». Нет таблицы/строки — False."""
+    m = RE_Z_S3_PRIEMKA.fullmatch(z or '')
+    if not m or not okno_n:
+        return False
+    try:
+        return c.execute('SELECT 1 FROM priemka_proverka WHERE z=? AND proveryayushchij=? LIMIT 1', (m.group(1), okno_n)).fetchone() is not None
+    except Exception:      # noqa: BLE001 — старая схема без таблицы проверок
+        return False
+
+
 def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
     """Z180-f2-nomera (Z419: a5 выдала a5w1 мимо очереди, а в очереди Z419 — у a4 №5): строка ХОД за час «ВЫДАЧА <окно> Z…» или «<окно> … ВЗЯЛ Z…» (автор — не окно ведущего), а эта Z в очереди
     у ДРУГОГО окна (взята/на приёмке) либо лежит готовой в очереди другого направления (направление окна — hod). → [(ключ, строка для ХОД)]: ведущим обоих направлений, один раз.
@@ -1691,6 +1706,8 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
                 continue
             ispoln = Q.kto_norm(r['ispolnitel'])
             nr = str(hod.get(okno_n) or hod.get(okno) or '')
+            if s5_vedet_okno(c, z, okno_n):      # Z180-ochered-s35: это проверка сдачи через s5 у этого окна, старая s3-строка с тем же именем — не второй хозяин
+                continue
             if r['sost'] in ('vzyata', 'na_priemke') and ispoln and ispoln != okno_n:
                 pochemu = f'в очереди она {"на приёмке" if r["sost"] == "na_priemke" else "взята"} окном {ispoln} (направление {r["napr"]})'
             elif r['sost'] in ('gotova', 'vozvrashchena') and nr.isdigit() and int(nr) != int(r['napr']):
