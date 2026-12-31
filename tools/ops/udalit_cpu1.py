@@ -37,7 +37,8 @@ from datetime import datetime, timezone
 KORNI = ['/mnt/perenos-c3', '/mnt/arhiv-pakardev/remlab-logs', '/mnt/arhiv-cpu1']
 VREMENNYE = ['/home/remlab/tp', '/home/remlab/tmp-n2-c4', '/home/remlab/sborka-c5e', '/home/remlab/sborka-c5g']
 ZAPRESHCHENO = ['/home/remlab/a2/n41k', '/home/remlab/a2/blender', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs',
-               '/mnt/d1-3x', '/mnt/d1-3y6']      # Z2762: главный репозиторий копий d1 (9 веток только в нём) и копия с незакоммиченной правкой — отказ при любых флагах и списках
+               '/mnt/d1-3x', '/mnt/d1-3y6',
+               '/mnt/a2', '/mnt/a2/n41k', '/mnt/a2/blender', '/home/remlab/a2']      # Z2805: настоящие живые папки a2 лежат в /mnt/a2 (в /home/remlab/a2 — скрипты, это отдельная папка)      # Z2762: главный репозиторий копий d1 (9 веток только в нём) и копия с незакоммиченной правкой — отказ при любых флагах и списках
 # Z2762, раздел В таблицы Z2567: явный список ПОЛНЫХ имён папок (флаг --spisok, не корни целиком); пока пуст — наполняется из файла в main().
 RAZDEL_V: list[str] = []
 RODITELI_V = ('/home/remlab', '/mnt')    # раздел В лежит только прямо под этими папками
@@ -63,14 +64,16 @@ def razreshenie(papka: str) -> tuple[str | None, str | None]:
     """(настоящий путь, причина отказа); причина None — путь допустим по корням."""
     if not papka.startswith('/'):
         return None, 'путь не абсолютный'
+    real = os.path.realpath(papka)
+    # запрет — по настоящему пути (realpath) и по записанному: симлинк внутрь запрещённой папки отказывается именно запретом (Z2805)
+    for z in ZAPRESHCHENO:
+        for x in (real, os.path.normpath(papka)):
+            if x == z or pod(x, z):
+                return None, f'запрещённый путь {z}'
     if os.path.islink(papka):
         return None, 'папка — симлинк'
-    real = os.path.realpath(papka)
     if real != os.path.normpath(papka):
         return None, f'путь не равен настоящему ({real}): ссылка в пути'
-    for z in ZAPRESHCHENO:
-        if real == z or pod(real, z):
-            return None, f'запрещённый путь {z}'
     if not any(pod(real, k) for k in korni_vse()) and real not in RAZDEL_V:
         return None, 'вне списка корней (удаление запрещено)'
     if not os.path.isdir(real):

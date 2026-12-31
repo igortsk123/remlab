@@ -466,3 +466,67 @@ def test_faily_spiskov_v_repo_28_bezopasnyh_4_uslovnyh_bez_zapreta_i_peresecheni
     for z in ('/mnt/d1-3x', '/mnt/d1-3y6'):
         assert z in U.ZAPRESHCHENO and z not in bez and z not in usl
     assert all(os.path.dirname(p) in U.RODITELI_V for p in bez + usl)
+
+
+# ---------------- Z2805: охрана живых папок на настоящих путях (/mnt/a2…), по realpath ----------------
+
+ZHIVYE = ['/mnt/a2', '/mnt/a2/n41k', '/mnt/a2/blender', '/mnt/a2/n60', '/mnt/a2/n41k/podpapka', '/mnt/a2/blender/x', '/mnt/a2/n41k-c4',
+          '/home/remlab/a2', '/home/remlab/a2/n41k', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs', '/home/remlab/jobs/p20-x']
+
+
+@pytest.mark.parametrize('papka', ZHIVYE)
+def test_zhivye_papki_zapret_na_nastoyashchih_putyah_dazhe_v_razdele_v(monkeypatch, papka):
+    monkeypatch.setattr(U, 'RAZDEL_V', [papka])           # даже если папка попала в список в обход main
+    real, otkaz = U.razreshenie(papka)
+    assert real is None and 'запрещённый путь' in otkaz
+
+
+@pytest.mark.parametrize('papka', ['/mnt/a2', '/home/remlab/a2', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs'])
+def test_zhivye_papki_v_spiske_otkaz_pri_lyubom_flage(tmp_path, capsys, papka):
+    sp = tmp_path / 'sp.txt'
+    sp.write_text(papka + '\n', encoding='utf-8')
+    for dop in ([], ['--vremennoe', '--uslovnye'], ['--vremennoe', '--uslovnye', '--apply']):
+        assert U.main([str(sp), '--spisok', str(sp), '--zhurnal', str(tmp_path / 'zh.log'), *dop]) == 2
+        assert 'запрещённая папка' in capsys.readouterr().err
+
+
+def test_suhoj_progon_mnt_a2_n41k_podpapka_otkaz_bez_apply_i_s_apply(tmp_path, capsys):
+    sp = tmp_path / 'sp.txt'
+    sp.write_text('/mnt/a2/n41k/lyubaya-podpapka\n/mnt/a2/blender\n/mnt/a2/n60\n', encoding='utf-8')
+    assert U.main([str(sp), '--zhurnal', str(tmp_path / 'zh.log'), '--vremennoe']) == 0                 # сухо
+    out = capsys.readouterr().out
+    assert out.count('ОТКАЗ: запрещённый путь') == 3 and 'удалил бы 0.0 МБ' in out and 'отказов по папкам 3' in out
+    assert U.main([str(sp), '--zhurnal', str(tmp_path / 'zh2.log'), '--vremennoe', '--apply']) == 1     # отказ и при --apply
+    out2 = capsys.readouterr().out
+    assert out2.count('ОТКАЗ: запрещённый путь') == 3
+
+
+def test_simlink_vnutr_zapreshchennoj_papki_otkaz_imenno_zapretom(tmp_path, monkeypatch):
+    t = tmp_path.resolve()
+    zap = t / 'zhivaya'
+    (zap / 'sub').mkdir(parents=True)
+    (t / 'korn').mkdir()
+    monkeypatch.setattr(U, 'ZAPRESHCHENO', [str(zap)])
+    monkeypatch.setattr(U, 'KORNI', [str(t / 'korn')])
+    os.symlink(str(zap / 'sub'), str(t / 'korn' / 'lnk'))            # ссылка внутри разрешённого корня на папку внутри запрещённой
+    os.symlink(str(zap), str(t / 'korn' / 'lnkdir'))
+    for p in (str(t / 'korn' / 'lnk'), str(t / 'korn' / 'lnkdir'), str(t / 'korn' / 'lnkdir' / 'sub')):
+        real, otkaz = U.razreshenie(p)
+        assert real is None and 'запрещённый путь' in otkaz, (p, otkaz)
+    assert os.path.isdir(zap / 'sub')
+
+
+def test_zapret_po_realpath_a_ne_po_zapisannomu_puti(tmp_path, monkeypatch):
+    t = tmp_path.resolve()
+    (t / 'zhivaya' / 'a').mkdir(parents=True)
+    (t / 'korn').mkdir()
+    os.symlink(str(t / 'zhivaya'), str(t / 'korn' / 'v'))
+    monkeypatch.setattr(U, 'ZAPRESHCHENO', [str(t / 'zhivaya')])
+    monkeypatch.setattr(U, 'KORNI', [str(t / 'korn')])
+    real, otkaz = U.razreshenie(str(t / 'korn' / 'v' / 'a'))          # записанный путь под korn, настоящий — под zhivaya
+    assert real is None and 'запрещённый путь' in otkaz
+
+
+def test_zhivye_papki_v_spiske_zapreshchennogo_est_v_konstante_i_a2_pod_zapretom():
+    for z in ('/mnt/a2', '/mnt/a2/n41k', '/mnt/a2/blender', '/home/remlab/a2', '/home/remlab/z116n8', '/home/remlab/repo', '/home/remlab/venvs', '/home/remlab/jobs'):
+        assert z in U.ZAPRESHCHENO
