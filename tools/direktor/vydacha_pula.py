@@ -266,6 +266,13 @@ def okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mes
     return gody, otsev
 
 
+def _ozhidayut_figmu(s, figma_zhdut):
+    """Z2414 (CR c7): хвост причины для окна БЕЗ Фигмы — готовые «НУЖНА ФИГМА»-задачи ему не отданы: «нужна Фигма (окну router/common нельзя): Z1, Z2». Окну с Фигмой — пусто."""
+    if not figma_zhdut or R.okno_figma(O.korotkoe(s['okno'])):
+        return ''
+    return ' · ' + R.FIGMA_PRICHINA + ': ' + ', '.join(figma_zhdut[:4]) + (' …' if len(figma_zhdut) > 4 else '')
+
+
 def _ozhidayut_adresata(Q, s, adr_zhdut):
     """Z180-ochered-s25: хвост причины для окна без назначения — готовые задачи «для aN» чужому окну не отданы, ждут адресата: «для a14, ждёт адресата: Z1, Z2»."""
     kto = Q.kto_norm(O.korotkoe(s['okno']))
@@ -375,11 +382,12 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         videli = {r['okno'] for r in rows}
         srok_zhdut = Q.zadachi_zhdut_srok(c, int(teper))      # Z180-ochered-s29
         adr_zhdut = sorted({(r['z'], r['tolko_okno']) for r in zad if r['sost'] in R.GOTOVYE and r.get('tolko_okno')})      # Z180-ochered-s25: готовые «для aN», ждущие адресата
+        figma_zhdut = sorted(r['z'] for r in zad if r['sost'] in R.GOTOVYE and r.get('figma'))      # Z2414: готовые «нужна Фигма» — окну без Фигмы в причину отсева
         for s in stroki:      # Z180-ochered-s21: каждому окну — строка; кандидат, которому расчёт ничего не назначил и причины не дал, — тоже
             nm = f'{s["mashina"]} {s["okno"]}'
             if nm not in videli:
                 videli.add(nm)
-                rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)' + _ozhidayut_adresata(Q, s, adr_zhdut) + _ozhidayut_srok(Q, s, srok_zhdut), hod=None, pusta=False, molch=True))
+                rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)' + _ozhidayut_adresata(Q, s, adr_zhdut) + _ozhidayut_figmu(s, figma_zhdut) + _ozhidayut_srok(Q, s, srok_zhdut), hod=None, pusta=False, molch=True))
         for n, k in plan['prosba']:
             rows.append(dict(okno='пул окон', napr=n, z=None, itog=f'нужно новое окно: направление {n} · {k} (код окон не запускает)', hod=None, pusta=False))
         return rows
