@@ -306,7 +306,7 @@ def test_suho_obertka_otkryvaet_ochered_tolko_na_chtenie(c, monkeypatch):
 def test_obhod_vyzyvaet_modul_priemki():
     import inspect
     src = inspect.getsource(O)
-    assert 'priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)' in src and 'priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)' in src
+    assert 'priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst, prostoyat=prostoyat_priemki(stroki, ved))' in src and 'priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst, prostoyat=prostoyat_priemki(stroki, ved))' in src
     assert O.modul_priemki() is PZ
 
 
@@ -670,3 +670,94 @@ def test_flag_priemki_posle_otkata_pustoj_fajl_nichego_ne_pishet(c, mir):
     c2.close()
     PZ.priemka_obhoda(T0 + 60 * MIN)
     assert nazv(Q.otkryt_chtenie()) == ['Z900', 'Z900-priemka', 'Z901']
+
+
+# --- Z180-ochered-s30: предел = максимум(окон × 2, простаивающих ≥10 мин + 2); за круг ≤10; старшие первыми; итоговая строка ----------------------------------
+
+@pytest.mark.parametrize('okna,prost,ozhid', [({'3': 5}, {'3': 6}, 10), ({'3': 2}, {'3': 6}, 8), ({'3': 5}, {'3': 2}, 10), (None, {'3': 4}, 6), ({'3': 1}, {'4': 9}, 2), ({'3': 3}, {}, 6), ({'3': 3}, None, 6), ({'3': 3}, {'3': 0}, 6)])
+def test_s30_predel_maksimum_okon_i_prostoyaschih(okna, prost, ozhid):
+    assert PZ.predel(3, okna, prost) == ozhid
+
+
+def test_s30_prostoyat_schitaet_tolko_prostoj_ot_10_min_ne_vedushchih():
+    def s(okno, vid='prostoj', minuty=10, napr='3', mashina='algor'):
+        return dict(mashina=mashina, okno=okno, vid=vid, minuty=minuty, napravlenie=napr)
+    stroki = [s('work:remlab-a1', minuty=10), s('work:remlab-a2', minuty=9), s('work:remlab-a3', minuty=40), s('work:remlab-a4', vid='zanyat', minuty=None),
+              s('work:remlab-a5', minuty=None), s('work:remlab-a6', napr=None), s('work:remlab-a7', napr=''), s('рабочие:r13', mashina='router', minuty=99), s('work:remlab-b1', napr='4', minuty=11)]
+    assert PZ.prostoyat_po_napravleniyam(stroki, {'1': ('router', 'рабочие:r13')}) == {'3': 2, '4': 1}
+    assert PZ.prostoyat_po_napravleniyam(None, None) == {}
+
+
+def test_s30_dvadcat_sdannyh_shest_prostoyaschih_polozheno_10_starshie_pervymi_ne_avtoru(c):
+    for i in range(20):
+        sdana(c, f'Z8{i:02d}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    svodka = []
+    rows = PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'all'}, okna={'3': 5}, prostoyat={'3': 6}, svodka=svodka)
+    assert gotovye_priemki(c, 3) == [f'Z8{i:02d}-priemka' for i in range(10)]      # положено 10, самые старые сдачи
+    assert [r['itog'] for r in svodka] == ['сдано 20 / положено 10 / ждёт предела 10 · готовых приёмок 10, простаивает окон 6']
+    for i in range(10):      # автор своей приёмки не получает; чужое окно — получает
+        assert Q.vzyat_z(c, f'a{i + 1}', f'Z8{i:02d}-priemka', teper=T0 + 61 * MIN) is None
+        assert Q.vzyat_z(c, 'b1', f'Z8{i:02d}-priemka', teper=T0 + 61 * MIN)['ispolnitel'] == 'b1'
+        Q.osvobodit(c, f'Z8{i:02d}-priemka', 'b1', teper=T0 + 62 * MIN + i * 600)
+
+
+def test_s30_prostoyat_podnimaet_predel_vyshe_okon(c):
+    for i in range(12):
+        sdana(c, f'Z8{i:02d}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'all'}, okna={'3': 2})      # окон 2 → предел 4
+    assert len(gotovye_priemki(c, 3)) == 4
+    PZ.priemka_zadachami(c, Q, T0 + 61 * MIN, vkl={'all'}, okna={'3': 2}, prostoyat={'3': 6})      # 6 стоят → 8
+    assert len(gotovye_priemki(c, 3)) == 8
+    PZ.priemka_zadachami(c, Q, T0 + 62 * MIN, vkl={'all'}, okna={'3': 2}, prostoyat={'3': 6})
+    assert len(gotovye_priemki(c, 3)) == 8      # дальше предела нет
+
+
+def test_s30_za_krug_ne_bolshe_10_novyh(c):
+    assert PZ.PRIEMKA_ZA_KRUG == 10
+    for i in range(25):
+        sdana(c, f'Z8{i:02d}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    svodka = []
+    PZ.priemka_zadachami(c, Q, T0 + 90 * MIN, vkl={'all'}, okna={'3': 50}, svodka=svodka)
+    assert len(gotovye_priemki(c, 3)) == 10      # предел 100, но круг режет до 10
+    assert svodka[0]['itog'].startswith('сдано 25 / положено 100 / ждёт предела 0 / ждёт круга 15')
+    PZ.priemka_zadachami(c, Q, T0 + 91 * MIN, vkl={'all'}, okna={'3': 50})
+    assert len(gotovye_priemki(c, 3)) == 20      # следующий круг — ещё 10, старшие первыми
+    assert gotovye_priemki(c, 3)[:3] == ['Z800-priemka', 'Z801-priemka', 'Z802-priemka']
+
+
+def test_s30_suho_svodka_est_nichego_ne_pishet(c):
+    for i in range(5):
+        sdana(c, f'Z8{i:02d}', kto=f'a{i + 1}', napr=3, t=T0 + i * MIN)
+    svodka = []
+    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'all'}, suho=True, okna={'3': 1}, prostoyat={'3': 4}, svodka=svodka)
+    assert gotovye_priemki(c, 3) == []
+    assert svodka[0]['itog'].startswith('сдано 5 / положено 6 / ждёт предела 0')
+
+
+def test_s30_svodka_tolko_vklyuchennye_napravleniya_i_bez_spiska_rows_ne_menyaetsya(c):
+    sdana(c, 'Z800', kto='a1', napr=3, t=T0)
+    sdana(c, 'Z810', kto='b1', napr=4, t=T0)
+    svodka = []
+    PZ.priemka_zadachami(c, Q, T0 + 60 * MIN, vkl={'3'}, svodka=svodka)
+    assert [r['napr'] for r in svodka] == ['3']
+    assert PZ.priemka_zadachami(c, Q, T0 + 61 * MIN, vkl={'3'}) is not None      # svodka не передан — работает как раньше
+
+
+def test_s30_obertka_peredayot_prostoyat_i_dobavlyaet_svodku(c, mir):
+    (mir / 'priemka.txt').write_text('3\n', encoding='utf-8')
+    for i in range(8):
+        sdana(c, f'Z98{i}', kto=f'a{i + 1}', napr=3, t=T0 + i)
+    c.close()
+    rows, osh = PZ.priemka_obhoda(T0 + 30 * MIN, okna={'3': 1}, prostoyat={'3': 5})      # max(2, 5+2) = 7
+    assert osh is None and sum(1 for r in rows if r['itog'].startswith('создана')) == 7
+    assert rows[-1]['itog'].startswith('сдано 8 / положено 7 / ждёт предела 1') and rows[-1]['z'] == '—'
+
+
+def test_s30_pul_ne_daet_priemku_vedushchemu_oknu(c):
+    sdana(c, 'Z900', kto='a5', napr=1)
+    PZ.priemka_zadachami(c, Q, T0 + 20 * MIN, vkl={'all'})
+    zad = VP.otkrytye(c)
+    ved_okno = dict(mashina='router', okno='рабочие:r13', vid='prostoj', minuty=30, last='', z='', napravlenie='1', vedN='1')      # окно ведущего №1 (VED)
+    assert R.raspredelit(zad, [ved_okno], VED, RES, KONF)['naznacheniya'] == []
+    plan = R.raspredelit(zad, [ved_okno, _okno('a6', napr='1')], VED, RES, KONF)
+    assert [(a['okno'], a['z']) for a in plan['naznacheniya']] == [('algor work:remlab-a6', 'Z900-priemka')]

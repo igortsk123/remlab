@@ -16,6 +16,8 @@
   • --suho / направление не включено — очередь на запись не открывается, ничего не создаётся и не снимается;
   • (s3b) предел: на направлении не больше PREDEL_NA_OKNO × (число его рабочих окон) ГОТОВЫХ приёмок (не меньше PREDEL_MIN; окон не знаем — тоже PREDEL_MIN); остальное ждёт следующего
     круга, старейшая сдача — первой: 33 приёмки на очередь разом не валятся;
+  • (s30) предел = максимум(окон × 2, простаивающих ≥10 мин окон направления + 2): стоят окна — приёмок кладём столько, сколько надо им, а не по числу окон; за круг не больше 10 новых,
+    старейшая сдача — первой; в итоговой строке круга по направлению — «сдано / положено / ждёт предела»;
   • (s3b) автоснятие: готовая приёмка снимается (snyat), когда её сдача уже не ждёт приёмки: исходная Z принята / возвращена / снята, либо есть приёмка с бо́льшим номером.
     Взятую окном приёмку не трогаем (окно её доведёт).
 Откат: `: > ~/.local/state/remlab/priemka-napr.txt` (пустой файл — выключено; уже созданные готовые приёмки снимает `ochered-rabochih snyat <Z>-priemka …`, их создаёт автор события «obhod»); поведение остальной очереди модуль не меняет."""
@@ -28,7 +30,9 @@ import obhod_rabochie as O  # noqa: E402
 
 PRIEMKA_MIN = 15
 PRIEMKA_MAX_H = 48
-PRIEMKA_ZA_KRUG = 20
+PRIEMKA_ZA_KRUG = 10      # Z180-ochered-s30: за круг не больше 10 новых (было 20)
+PROSTOJ_MIN = 10      # Z180-ochered-s30: окно направления простаивает от стольких минут — оно «ждёт работы», предел растёт
+PREDEL_DOP = 2      # … предел = максимум(окон × PREDEL_NA_OKNO, простаивающих + PREDEL_DOP)
 PRIEMKA_VKL = '~/.local/state/remlab/priemka-napr.txt'      # свой флаг: vydacha-napr.txt включает ВЫДАЧУ кодом (на router уже all), приёмку по нему не включаем
 PREDEL_NA_OKNO = 2
 PREDEL_MIN = 2
@@ -97,10 +101,27 @@ def okna_po_napravleniyam(stroki, ved):
     return out
 
 
-def predel(napr, okna):
-    """Сколько готовых приёмок может лежать на направлении: окон × PREDEL_NA_OKNO, не меньше PREDEL_MIN (окон не знаем — PREDEL_MIN)."""
+def prostoyat_po_napravleniyam(stroki, ved, porog=None):
+    """Z180-ochered-s30 → {'3': число рабочих окон направления, простаивающих ≥ porog (PROSTOJ_MIN) мин}; окна ведущих и без направления не считаются; минут нет (None) — не считаем."""
+    porog = PROSTOJ_MIN if porog is None else porog
+    vedushchie = {(m, o) for m, o in (ved or {}).values()}
+    out = {}
+    for s in stroki or []:
+        n = s.get('napravlenie')
+        if n is None or str(n).strip() == '' or (s.get('mashina'), s.get('okno')) in vedushchie:
+            continue
+        if s.get('vid') == 'prostoj' and s.get('minuty') is not None and s['minuty'] >= porog:
+            out[str(n)] = out.get(str(n), 0) + 1
+    return out
+
+
+def predel(napr, okna, prostoyat=None):
+    """Сколько готовых приёмок может лежать на направлении: максимум(окон × PREDEL_NA_OKNO, простаивающих окон + PREDEL_DOP), не меньше PREDEL_MIN (окон не знаем — PREDEL_MIN).
+    prostoyat — {напр: число простаивающих ≥ PROSTOJ_MIN мин окон} (prostoyat_po_napravleniyam); нет — как раньше."""
     k = (okna or {}).get(str(napr))
-    return PREDEL_MIN if k is None else max(PREDEL_MIN, PREDEL_NA_OKNO * int(k))
+    p = (prostoyat or {}).get(str(napr))
+    baza = PREDEL_MIN if k is None else max(PREDEL_MIN, PREDEL_NA_OKNO * int(k))
+    return baza if not p else max(baza, int(p) + PREDEL_DOP)
 
 
 def ustarevshie(c, Q):
@@ -129,9 +150,10 @@ def _vklyucheno(razresheno, napr):
     return bool(razresheno) and ('all' in razresheno or str(napr) in razresheno)
 
 
-def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna=None):
+def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna=None, prostoyat=None, svodka=None):
     """→ [dict(z, imya, napr, kto, itog)]: сперва автоснятие ненужных, потом новые приёмки в пределах. Пишет в очередь только когда не suho; трогает только включённые направления
-    (остальные — одна итоговая строка со счётом). okna — {напр: число рабочих окон} (okna_po_napravleniyam) для предела готовых приёмок."""
+    (остальные — одна итоговая строка со счётом). okna — {напр: число рабочих окон} (okna_po_napravleniyam), prostoyat — {напр: простаивающих окон} (prostoyat_po_napravleniyam) для предела готовых приёмок;
+    svodka — список: если дан, в него кладётся по строке «сдано / положено / ждёт предела» на каждое включённое направление, где есть сданное (не в rows)."""
     razresheno = vkl if vkl is not None else vkl_priemki()
     rows = []
     ne_vkl = {}      # {напр: [новых, снятий]} — невключённые направления: одной строкой в конце
@@ -163,16 +185,22 @@ def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna
         else:
             ne_vkl.setdefault(x['napr'], [0, 0])[0] += 1
     novye = 0
+    sozdano = {}      # {напр: создано/создал бы в этом круге}
+    zhdut = {}      # {напр: упёрлись в предел}
+    razobrany = set()
     for x in vkl_zad:      # квота круга — после фильтра «направление включено»: невключённые её не едят
         if novye >= PRIEMKA_ZA_KRUG:
             break
         row = dict(z=x['z'], imya=x['imya'], napr=str(x['napr']), kto=x['kto'], itog='')
         rows.append(row)
-        lim = predel(x['napr'], okna)
+        razobrany.add(x['imya'])
+        lim = predel(x['napr'], okna, prostoyat)
         if gotovo.get(x['napr'], 0) >= lim:
+            zhdut[x['napr']] = zhdut.get(x['napr'], 0) + 1
             row['itog'] = f'ждёт: у направления {x["napr"]} уже {gotovo.get(x["napr"], 0)} готовых приёмок (предел {lim} = окон × {PREDEL_NA_OKNO}) — {x["imya"]} позже'
             continue
         gotovo[x['napr']] = gotovo.get(x['napr'], 0) + 1
+        sozdano[x['napr']] = sozdano.get(x['napr'], 0) + 1
         novye += 1
         if suho:
             row['itog'] = f'сухо: создал бы {x["imya"]} (сдала {x["kto"]}, №{x["napr"]})'
@@ -183,6 +211,21 @@ def priemka_zadachami(c, Q, teper, vkl=None, suho=False, minut=PRIEMKA_MIN, okna
             row['itog'] = f'не создана: {e}'
             continue
         row['itog'] = f'создана {x["imya"]}'
+    sdano = {}
+    for r in c.execute("SELECT z, napr FROM zadachi WHERE sost='na_priemke'").fetchall():
+        if not Q.eto_priemka(c, r['z']):
+            sdano[int(r['napr'])] = sdano.get(int(r['napr']), 0) + 1
+    for n in sorted(sdano):
+        if not _vklyucheno(razresheno, n):
+            continue
+        lim = predel(n, okna, prostoyat)
+        ostalos = [x for x in vkl_zad if x['napr'] == n and x['imya'] not in razobrany]      # круг кончился (PRIEMKA_ZA_KRUG) раньше, чем до них дошла очередь
+        upersya = len(ostalos) if gotovo.get(n, 0) >= lim else 0      # из них те, что всё равно упёрлись бы в предел
+        dalshe = len(ostalos) - upersya
+        itog = f'сдано {sdano[n]} / положено {lim} / ждёт предела {zhdut.get(n, 0) + upersya}' + (f' / ждёт круга {dalshe}' if dalshe > 0 else '')
+        itog += f' · готовых приёмок {gotovo.get(n, 0)}' + (f', простаивает окон {prostoyat.get(str(n))}' if (prostoyat or {}).get(str(n)) else '')
+        if svodka is not None:
+            svodka.append(dict(z='—', imya='—', napr=str(n), kto='', itog=itog))
     if ne_vkl:
         novyh = sum(v[0] for v in ne_vkl.values())
         snyatij = sum(v[1] for v in ne_vkl.values())
@@ -234,7 +277,7 @@ def priemka_priznaki(c, Q, stroki, hod_tekst, teper, suho=False):
     return nashli
 
 
-def priemka_obhoda(teper, suho=False, okna=None, stroki=None, hod_tekst=''):
+def priemka_obhoda(teper, suho=False, okna=None, stroki=None, hod_tekst='', prostoyat=None):
     """Обёртка для main: очередь только на router; любой сбой — строка ошибки, обход идёт дальше. okna — {напр: число окон}; stroki/hod_tekst — окна и ХОД обхода (признак работы
     проверяющих, Z180-ochered-s5 Д1). → (строки, ошибка|None)."""
     try:
@@ -242,10 +285,11 @@ def priemka_obhoda(teper, suho=False, okna=None, stroki=None, hod_tekst=''):
         if not Q.dostupna():
             return [], None
         c = Q.otkryt_chtenie() if suho else Q.otkryt()
-        rows = priemka_zadachami(c, Q, teper, suho=suho, okna=okna)
+        svodka = []
+        rows = priemka_zadachami(c, Q, teper, suho=suho, okna=okna, prostoyat=prostoyat, svodka=svodka)
         priznaki = priemka_priznaki(c, Q, stroki, hod_tekst, teper, suho=suho)
         for p in Q.priemka_perenaznachit(c, teper, suho=suho, priznaki=priznaki):      # Z180-ochered-s5: проверяющий без признаков работы 15 мин — сдача свободна для другого окна
             rows.append(dict(z=p['z'], imya=p['z'], napr='', kto=p['kto'], itog=('сухо: переназначил бы проверку ' if suho else 'проверка переназначена ') + f'{p["z"]} (было у {p["kto"]}: {p["prichina"]})'))
-        return rows, None
+        return rows + svodka, None
     except Exception as e:      # noqa: BLE001
         return [], f'{type(e).__name__}: {e}'[:200]

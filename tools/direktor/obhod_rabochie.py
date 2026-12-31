@@ -1963,6 +1963,14 @@ def okna_priemki(stroki, ved):
         return None
 
 
+def prostoyat_priemki(stroki, ved):
+    """Z180-ochered-s30: простаивающие ≥10 мин рабочие окна по направлениям — вторая часть предела готовых приёмок; сбой подсчёта не должен ронять обход."""
+    try:
+        return modul_priemki().prostoyat_po_napravleniyam(stroki, ved)
+    except Exception:      # noqa: BLE001
+        return None
+
+
 def modul_priemki():
     """Z180-ochered-s3: приёмка задачами — отдельный модуль (сам импортирует этот файл, поэтому — лениво)."""
     import priemka_zadachami
@@ -2271,7 +2279,7 @@ def main(argv=None):
         bv = bez_vydachi(stroki, hod_tekst, ved, hod, teper, pustye={str(r['napr']) for r in vr if r.get('pusta')}, bez_otveta=okna_bez_otveta(stroki, hod_tekst, teper))
         print(bv[1] if bv else f'без ВЫДАЧИ дольше {BEZ_VYDACHI_MIN} мин: нет')
         vz_rows, vz_osh = modul_vozvrata().vozvrat_obhoda(stroki, hod_tekst, teper, suho=True)      # Z180-f3-vozvrat-zavisshih: проба, очередь только на чтение
-        pr_rows, pr_osh = modul_priemki().priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)      # Z180-ochered-s3: проба, очередь только на чтение
+        pr_rows, pr_osh = modul_priemki().priemka_obhoda(teper, suho=True, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst, prostoyat=prostoyat_priemki(stroki, ved))      # Z180-ochered-s3: проба, очередь только на чтение
         print('приёмка задачами (сухо): ' + ('ОШИБКА ' + pr_osh if pr_osh else ('нет' if not pr_rows else f'{len(pr_rows)}')))
         for r in pr_rows:
             print(f'  {r["z"]} (№{r["napr"]}) — {r["itog"]}')
@@ -2381,7 +2389,7 @@ def main(argv=None):
     print(modul_vzyatoj().schetchik(vb_rows))
     if vb_oshibka:
         print(f'взятая без работы: ОШИБКА {vb_oshibka} — обход продолжается')
-    pr_rows, pr_oshibka = modul_priemki().priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst)      # Z180-ochered-s3: сданное без приёмки ≥15 мин → задача «<Z>-priemka» в очередь направления (до выдачи: её сразу может взять свободное окно)
+    pr_rows, pr_oshibka = modul_priemki().priemka_obhoda(teper, okna=okna_priemki(stroki, ved), stroki=stroki, hod_tekst=hod_tekst, prostoyat=prostoyat_priemki(stroki, ved))      # Z180-ochered-s3: сданное без приёмки ≥15 мин → задача «<Z>-priemka» в очередь направления (до выдачи: её сразу может взять свободное окно)
     for r in pr_rows:
         print(f'приёмка задачами: {r["z"]} (№{r["napr"]}) — {r["itog"]}')
     if pr_oshibka:
