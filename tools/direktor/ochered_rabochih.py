@@ -629,12 +629,150 @@ def sdat_i_vzyat(c, z, kto, rezultat, napr=None, teper=None):
                 stroka=stroka_rezultata(kto, n, itog, z=(zad or {}).get('z'), srok=(zad or {}).get('srok') or '', prichina=prichina))
 
 
+DEJSTVIE_ZAKRYTA = 'priemka-zakryta'      # Z180-ochered-s46b: событие закрытия «<Z>-priemka*» кодом (не 'prinyata': счётчик «принято» в metriki считает работу, а не закрытую бухгалтерию)
+KTO_AVTOZAKRYTIE = 'avto-priemka'
+
+
+def priemki_osnovy(c, z):
+    """Z180-ochered-s46b: задачи приёмки «<z>-priemka[N]», чья основа — именно z (приёмка обхода или заведённая вручную с «[приёмка]»; задача с похожим именем без признака приёмки не в счёте)."""
+    return [r for r in c.execute("SELECT * FROM zadachi WHERE z LIKE ? ORDER BY id", (str(z) + '-priemka%',))
+            if PRIEMKA_RE.sub('', r['z']) == str(z) and zadacha_priemki(c, r['z'])]
+
+
+def _zakryt_priemku(c, r, kto, prichina, t):
+    """Закрывает сданную задачу приёмки (r — её строка; na_priemke → prinyata), основа которой принята. Неначатую (gotova) снимает прежний механизм обхода (priemka_zadachami: «исходная уже prinyata»),
+    взятую, возвращённую, принятую и снятую не трогает. Строка не стирается; событие 'priemka-zakryta' (кто, причина, когда). → 'prinyata' | None. Вызывать внутри транзакции."""
+    if r['sost'] != 'na_priemke':
+        return None
+    c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята (основа принята)', vozvrat=NULL WHERE id=? AND sost='na_priemke'", (t, r['id']))
+    _log(c, t, r['z'], r['napr'], kto, DEJSTVIE_ZAKRYTA, f'prinyata: {prichina}')
+    return 'prinyata'
+
+
+def stroka_zakrytiya(kto, osnova, zakryto):
+    """Строка в ХОД о закрытых приёмках (одна на задачу)."""
+    return [f'{kto_norm(kto)} → {x["z"]} закрыта кодом ({"принята" if x["itog"] == "prinyata" else "снята"}): основа {osnova} принята' for x in zakryto]
+
+
 def prinyat(c, z, kto, teper=None):
+    """Принимает сданную задачу. Z180-ochered-s46b: заодно закрывает её задачи приёмки «<z>-priemka*» (сданная → prinyata; неначатую снимает обход, как раньше; взятая/возвращённая — не трогает), строка в sobytiya на каждую.
+    → [dict(z, itog)] закрытых приёмок (для строки в ХОД)."""
     t = int(teper if teper is not None else time.time())
+    zakryto = []
     with _Tx(c):
         r = _svoya(c, z, kto, 'na_priemke')
         c.execute("UPDATE zadachi SET sost='prinyata', shag_t=?, shag='принята', vozvrat=NULL WHERE id=?", (t, r['id']))
         _log(c, t, z, r['napr'], kto, 'prinyata')
+        ochered = [z]      # приёмка приёмки («Z1-priemka-priemka») закрывается вместе с закрытой приёмкой, не раньше
+        while ochered:
+            for p in priemki_osnovy(c, ochered.pop(0)):
+                itog = _zakryt_priemku(c, p, KTO_AVTOZAKRYTIE, f'основа {z} принята ({kto_norm(kto)})', t)
+                if itog:
+                    zakryto.append(dict(z=p['z'], itog=itog))
+                    ochered.append(p['z'])
+    return zakryto
+
+
+# --- Z180-ochered-s46b: РАЗОВАЯ уборка висящих приёмок: «<Z>-priemka*» в na_priemke, а основа <Z> уже prinyata ------------------------------------------------------------------
+RE_VERDIKT_REZULTATA = re.compile(r'^\W*(PASS|CHANGES)', re.I)
+
+
+def verdikt_osnovy(c, osnova, priemka):
+    """PASS | CR | '' для строки уборки: из результата сдачи самой приёмки («PASS …» / «CHANGES REQUIRED …») и из закрытых вердиктов проверки основы (priemka_proverka). Любой CHANGES → CR
+    (осторожно: основу приняли поверх возврата — такие уборка по умолчанию не трогает); иначе есть PASS → PASS; нет ничего → ''."""
+    itogi = set()
+    m = RE_VERDIKT_REZULTATA.match(str(priemka['rezultat'] or ''))
+    if m:
+        itogi.add(m.group(1).upper())
+    if _tablica_est(c):
+        for p in c.execute("SELECT verdikt FROM priemka_proverka WHERE z=? AND verdikt IS NOT NULL", (osnova,)):
+            try:
+                itogi.add(str(json.loads(p['verdikt']).get('itog', '')).upper())
+            except (ValueError, AttributeError):
+                pass
+    return 'CR' if 'CHANGES' in itogi else 'PASS' if 'PASS' in itogi else ''
+
+
+def uborka_spisok(c):
+    """Висящие приёмки: задача приёмки в na_priemke, основа в prinyata. → [dict(priemka, osnova, kem, kogda, verdikt)] — кем и когда принята основа; только чтение."""
+    out = []
+    for r in c.execute("SELECT * FROM zadachi WHERE sost='na_priemke' ORDER BY id").fetchall():
+        if not zadacha_priemki(c, r['z']):
+            continue
+        osn = PRIEMKA_RE.sub('', r['z'])
+        b = c.execute('SELECT * FROM zadachi WHERE z=?', (osn,)).fetchone()
+        if not b or b['sost'] != 'prinyata':
+            continue
+        ev = c.execute("SELECT kto, t FROM sobytiya WHERE z=? AND dejstvie='prinyata' ORDER BY id DESC LIMIT 1", (osn,)).fetchone()
+        out.append(dict(priemka=r['z'], osnova=osn, kem=(ev['kto'] if ev else '') or '', kogda=int((ev['t'] if ev else b['shag_t']) or 0), verdikt=verdikt_osnovy(c, osn, r)))
+    return out
+
+
+def uborka_tsv(stroki):
+    """Файл-список уборки: Z приёмки · основа · кем принята · когда принята (Лондон) · вердикт PASS/CR/пусто."""
+    def kogda(t):
+        return datetime.datetime.fromtimestamp(t, ZoneInfo('Europe/London')).strftime('%d.%m %H:%M') if t else ''
+    return '\n'.join(['priemka\tosnova\tkem_prinyata\tkogda_prinyata\tverdikt'] + [f'{x["priemka"]}\t{x["osnova"]}\t{x["kem"]}\t{kogda(x["kogda"])}\t{x["verdikt"]}' for x in stroki]) + '\n'
+
+
+def uborka_svodka(c, stroki=None):
+    """Числа для директора: всего на приёмке, висящих, из них CR/PASS/без вердикта, сколько останется после уборки без CR и со всеми."""
+    stroki = uborka_spisok(c) if stroki is None else stroki
+    vsego = c.execute("SELECT COUNT(*) FROM zadachi WHERE sost='na_priemke'").fetchone()[0]
+    cr = sum(1 for x in stroki if x['verdikt'] == 'CR')
+    return dict(na_priemke=vsego, visyat=len(stroki), cr=cr, pass_=sum(1 for x in stroki if x['verdikt'] == 'PASS'), bez_verdikta=sum(1 for x in stroki if not x['verdikt']),
+                ostanetsya_bez_cr=vsego - (len(stroki) - cr), ostanetsya_vse=vsego - len(stroki))
+
+
+def rezerv_bazy(c, teper=None):
+    """Копия файла базы рядом, с датой: sqlite backup (согласованная при живой записи). Не вышло — OcheredError, уборка не начинается. → путь копии."""
+    t = int(teper if teper is not None else time.time())
+    put = put_db()
+    metka = datetime.datetime.fromtimestamp(t, ZoneInfo('Europe/London')).strftime('%Y%m%d-%H%M%S')
+    kopiya = f'{put}.bak-{metka}-s46b'
+    if os.path.exists(kopiya):
+        raise OcheredError(f'копия {kopiya} уже есть — подожди секунду и повтори')
+    try:
+        dst = sqlite3.connect(kopiya)
+        try:
+            c.backup(dst)
+        finally:
+            dst.close()
+        ok = sqlite3.connect(kopiya)
+        try:
+            n = ok.execute('SELECT COUNT(*) FROM zadachi').fetchone()[0]
+        finally:
+            ok.close()
+    except sqlite3.Error as e:
+        raise OcheredError(f'копия базы не сделана ({e}) — уборку не начинаю')
+    if n != c.execute('SELECT COUNT(*) FROM zadachi').fetchone()[0]:
+        raise OcheredError('копия базы не совпала по числу задач — уборку не начинаю')
+    return kopiya
+
+
+def uborka_primenit(c, slovo, s_cr=False, teper=None):
+    """Применение уборки — ТОЛЬКО со словом директора (slovo — непустая строка, идёт в каждое событие): сперва копия базы, потом смена состояния (prinyata; не удаление), строка в sobytiya на каждую.
+    CR-строки (основу приняли поверх CHANGES) без флага s_cr не трогаются. Перед каждой правкой состояние перечитывается (основа всё ещё prinyata, приёмка всё ещё na_priemke).
+    → dict(kopiya, zakryto, propusheno_cr, spisok_zakrytyh)."""
+    t = int(teper if teper is not None else time.time())
+    slovo = str(slovo or '').strip()
+    if not slovo:
+        raise OcheredError('uborka --primenit только со словом директора: --slovo "что и когда сказал директор"')
+    stroki = uborka_spisok(c)
+    kopiya = rezerv_bazy(c, teper=t)
+    zakryto, propusheno = [], 0
+    with _Tx(c):
+        for x in stroki:
+            if x['verdikt'] == 'CR' and not s_cr:
+                propusheno += 1
+                continue
+            r = c.execute('SELECT * FROM zadachi WHERE z=?', (x['priemka'],)).fetchone()
+            b = c.execute('SELECT sost FROM zadachi WHERE z=?', (x['osnova'],)).fetchone()
+            if not r or r['sost'] != 'na_priemke' or not b or b['sost'] != 'prinyata':
+                continue
+            if _zakryt_priemku(c, r, 'uborka-s46b', f'уборка висящих: основа {x["osnova"]} принята ({x["kem"] or "?"}); вердикт {x["verdikt"] or "—"}; слово директора: {slovo}', t):
+                zakryto.append(x['priemka'])
+    return dict(kopiya=kopiya, zakryto=len(zakryto), propusheno_cr=propusheno, spisok_zakrytyh=zakryto)
 
 
 def vernut(c, z, kto, prichina, teper=None):
@@ -1157,9 +1295,11 @@ def main(argv=None):
             return {'vzyata': 0, 'pusto': 3}.get(o['itog'], 4)
         elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):
             z, tekst = a[0], ' '.join(a[1:])
-            {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),
-             'zhdet': lambda: zhdet(c, z, kto, tekst), 'prinyat': lambda: prinyat(c, z, kto)}[kom]()
+            res = {'shag': lambda: shag(c, z, kto, tekst), 'sdat': lambda: sdat(c, z, kto, tekst), 'vernut': lambda: vernut(c, z, kto, tekst),
+                   'zhdet': lambda: zhdet(c, z, kto, tekst), 'prinyat': lambda: prinyat(c, z, kto)}[kom]()
             print(f'{z}: {kom} — записано')
+            for stroka in stroka_zakrytiya(kto, z, res or []):      # Z180-ochered-s46b: приёмки, закрытые кодом вместе с основой — по строке в ХОД
+                print('строка в ХОД: ' + stroka)
         elif kom == 'spisok':
             sp = spisok(c, napr=_arg(a, '--napr'), sost=_arg(a, '--sost'))
             if '--json' in a:
@@ -1187,6 +1327,26 @@ def main(argv=None):
         elif kom == 'zastoyalis':
             for r in zastoyalis(c, minut=float(_arg(a, '--min', '60'))):
                 print(f'{r["z"]}\tнапр {r["napr"]}\t{r["ispolnitel"]}\tбез шага {r["minut"]} мин\t{r["shag"] or ""}' + (f'\tжду: {r["zhdet"]}' if r['zhdet'] else ''))
+        elif kom == 'uborka-priemok':      # Z180-ochered-s46b: без режима — сухо; --primenit только с --slovo
+            primenit, s_cr, fajl, slovo = '--primenit' in a, '--s-cr' in a, _arg(a, '--fajl'), _arg(a, '--slovo', '')
+            stroki = uborka_spisok(c)
+            if fajl:
+                with open(os.path.expanduser(fajl), 'w', encoding='utf-8') as f:
+                    f.write(uborka_tsv(stroki))
+            sv = uborka_svodka(c, stroki)
+            print(f'висящих приёмок: {sv["visyat"]} из {sv["na_priemke"]} на приёмке · PASS {sv["pass_"]} · CR {sv["cr"]} · без вердикта {sv["bez_verdikta"]}' + (f' · список: {fajl}' if fajl else ''))
+            print(f'после уборки на приёмке останется: {sv["ostanetsya_bez_cr"]} (CR не трогаем) / {sv["ostanetsya_vse"]} (с --s-cr)')
+            if primenit:
+                o = uborka_primenit(c, slovo, s_cr=s_cr)
+                print(f'применено: закрыто {o["zakryto"]} · CR пропущено {o["propusheno_cr"]} · копия базы {o["kopiya"]}')
+                sv2 = uborka_svodka(c)
+                print(f'на приёмке осталось: {sv2["na_priemke"]}')
+                print('строка в ХОД: ' + f'{kto_norm(kto) or "uborka"} → уборка висящих приёмок применена: закрыто {o["zakryto"]}, CR пропущено {o["propusheno_cr"]}, на приёмке осталось {sv2["na_priemke"]}, копия {o["kopiya"]}')
+            else:
+                import random
+                for x in random.sample(stroki, min(5, len(stroki))):
+                    print(f'  {x["priemka"]} · основа {x["osnova"]} · принял {x["kem"] or "?"} · {x["verdikt"] or "без вердикта"}')
+                print('сухо: ничего не менялось')
         elif kom == 'okna':
             print(json.dumps({str(n): k for n, k in okna_po_napr(c).items()}))
         elif kom == 'metriki-vse':
