@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab: сторож стенда с другой машины — открывается ли без ключа и не пустой ли (Z177-r19, n83э, q25)
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/remlab-stend-storozh/env
+ExecStart=/usr/bin/python3 %h/.local/lib/remlab-stend-storozh/stend_storozh_s_mashiny.py
+TimeoutStartSec=120
+Nice=10

@@ -1,0 +1,10 @@
+[Unit]
+Description=remlab: сторож стенда раз в 10 минут (Z177-r19)
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=false
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
