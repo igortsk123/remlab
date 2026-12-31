@@ -192,7 +192,59 @@ def _salad_paket(jobs: list) -> list:
     return gotovye
 
 
-BACKENDS = {'fal': mask_fal, 'local': mask_local, 'salad': mask_salad}
+def _mc1():
+    """Поставщик cpu1 (Z2807): `tools/scout/konveyer/maska_cpu1.py`, подключается только когда нужен (`provider=cpu1` в `rules/cutout-provider.json` или `CUTOUT_BACKEND=cpu1`)."""
+    k = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'konveyer')
+    if k not in sys.path:
+        sys.path.append(k)
+    import maska_cpu1
+    return maska_cpu1
+
+
+def mask_cpu1(raw: bytes) -> Image.Image:
+    """Маска из пачки cpu1 (`_cpu1_paket` положил её до вырезки): RGBA, как у `mask_fal`. Нет маски — отказ этого фото; stop-файл — стоп всего прогона."""
+    m = _mc1()
+    try:
+        return m.maska(raw)
+    except m.Stop as e:
+        raise FatalBackend(f'cpu1: {e}') from e
+
+
+def _kartochki(skus: list) -> dict:
+    """Название и параметры товаров для правила стекла (`cutout_glaz`); сбой базы — пусто (тогда правило идёт по роли, а роль света без названия — «глаз», не молчаливое «обычный»)."""
+    if not skus:
+        return {}
+    try:
+        rows = db("select p.shop_mid||':'||p.external_id, coalesce(p.name,''), coalesce(p.params::text,'') from products p "
+                  "where p.shop_mid||':'||p.external_id in (" + ','.join(q(s) for s in skus) + ')')
+    except Exception:  # noqa: BLE001 — fail-closed на роль, не падение прогона
+        return {}
+    return {r[0]: {'name': r[1], 'material': r[2]} for r in rows if len(r) == 3}
+
+
+def _cpu1_paket(jobs: list) -> list:
+    """`BACKEND=cpu1`: маски считает Azure cpu1 пачками ДО вырезки (`maska_cpu1.podgotovit`; рубильник `rules/cutout-provider.json`, по умолчанию `provider=fal` = выключено).
+    Другие источники — список как был. Вернуть только работы, у которых маска пришла и это не стекло; причины — в журнал (`WARN:cutout:`). В fal не уходит никогда."""
+    if BACKEND != 'cpu1' or not jobs:
+        return jobs
+    gotovye, why = _mc1().podgotovit(jobs, fetch, kartochki=_kartochki, slot=time.strftime('%Y-%m-%d'))
+    for w in why:
+        print(f'WARN:cutout: cpu1: {w}', flush=True)
+    return gotovye
+
+
+def _vybrat_postavshchika() -> None:
+    """Рубильник: `provider=cpu1` в правилах и `CUTOUT_BACKEND` не задан явно → источник маски cpu1. Нет файла/битый/выключен → остаётся fal, модуль cpu1 не подключается."""
+    global BACKEND
+    if BACKEND == 'fal' and 'CUTOUT_BACKEND' not in os.environ:
+        try:
+            if _mc1().vklyucheno(_mc1().pravila()):
+                BACKEND = 'cpu1'
+        except Exception:  # noqa: BLE001 — любой сбой = fal, как было
+            pass
+
+
+BACKENDS = {'fal': mask_fal, 'local': mask_local, 'salad': mask_salad, 'cpu1': mask_cpu1}
 
 
 # ------------------------------------------------------------------ цепочка и запись
@@ -347,6 +399,8 @@ def one(job) -> tuple[str, str | None]:
         os.makedirs(CACHE, exist_ok=True)
         cut.save(dst)
         info['backend'] = backend
+        if backend == 'cpu1' and _mc1().GLAZ_FLAG.get(sha):       # стекло/тонкий каркас: вырезка нужна человеку на листе (Z2807, cutout_glaz уровень Б)
+            info['glaz_flag'] = _mc1().GLAZ_FLAG[sha]
         from photo_fit import verdict_from_metrics
         verdict = verdict_from_metrics(role, info)[0]
         db("insert into photo_assessment (source_sha, assessor_version, metrics, verdict) "
@@ -535,6 +589,7 @@ def main() -> int:
                 print(f'WARN:passport_shadow: карантин не возвращён ({type(e).__name__}: {str(e)[:100]})', flush=True)
         PS.run_backfill(PRE.ASSESSOR_VERSION, CACHE, fetch)
         return 0   # сбой тени не валит ночную цепочку (сам проход не бросает; причины — WARN в журнале)
+    _vybrat_postavshchika()
     if BACKEND not in BACKENDS:
         print(f'неизвестный источник маски: {BACKEND}')
         return 1
@@ -546,13 +601,13 @@ def main() -> int:
         print(f'посчитано хешей фото: {added}', flush=True)
     jobs = todo(DAILY_MAX)
     vse = {j[3] for j in jobs}
-    jobs = _salad_paket(jobs)
+    jobs = _cpu1_paket(_salad_paket(jobs))
     if not jobs:
         print('вырезки актуальны — считать нечего' if not vse else 'масок нет — вырезка ждёт следующего прогона')
     elif run_jobs(jobs).get('stopped'):
         return 0   # источник маски встал (баланс, отказы подряд) — комнатам идти некуда; причина уже в WARN
     # Комнаты — после гостиной, своим лимитом (T-46); при 0 шаг молчит, вывод гостиной прежний.
-    rjobs = _salad_paket(rooms_todo(rooms_max, vse))
+    rjobs = _cpu1_paket(_salad_paket(rooms_todo(rooms_max, vse)))
     if rjobs:
         run_jobs(rjobs, ' (комнаты)')
     elif rooms_max > 0:

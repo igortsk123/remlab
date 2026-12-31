@@ -1,0 +1,13 @@
+{
+ "_why": "Z2807 (план v2 T-20261231-z2515x, проба Z2790): поставщик вырезки. provider=fal — как раньше (ВЫКЛЮЧЕНО для cpu1, по умолчанию). provider=cpu1 — маски считает Azure cpu1 пачками (konveyer/maska_cpu1.py), fal не зовётся никогда (zapas_fal жёстко false в коде). Включать не раньше 02.01 и только со слова директора после приёмки не-автором.",
+ "provider": "fal",
+ "glass_like": "net",
+ "zapas_fal": false,
+ "foto_v_pachke": 50,
+ "protsessov": 2,
+ "potoki": 8,
+ "timeout_shaga_min": 90,
+ "otkazov_podryad_max": 10,
+ "otpechatok": "",
+ "stop_file": "~/scout-scenes/cutout-cpu1.stop"
+}
