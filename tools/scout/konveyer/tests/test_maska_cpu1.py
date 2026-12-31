@@ -208,7 +208,42 @@ def test_steklo_na_poluchenii_maski_snova_proveryaetsya(tmp_path):
     assert gotovye == [] and MC.MASKI == {} and any('при получении маски' in w for w in why)
 
 
-def test_maska_rgba_kak_u_fal_i_otkazy(tmp_path):
+def test_zapusk_cpu1_kody_i_uborka_kopii(tmp_path, monkeypatch):
+    import types
+    snyato, vyzovy = [], []
+
+    class Otkaz(RuntimeError):
+        pass
+    sostoyanie = {'dostavit': None}
+
+    def dostavit(okno, koren):
+        if sostoyanie['dostavit']:
+            raise sostoyanie['dostavit']
+        return '/kopiya/na/cpu1'
+    AR = types.SimpleNamespace(Otkaz=Otkaz, CPU1=['ssh', 'cpu1'], dostavit=dostavit, komanda_cpu1=lambda cmd, kor: f'{kor}::{cmd}',
+                               snyat_kopiyu=lambda okno, kor: snyato.append(kor))
+    monkeypatch.setitem(sys.modules, 'azure_run', AR)
+
+    def run(argv, **kw):
+        vyzovy.append((argv, kw))
+        return types.SimpleNamespace(returncode=0, stdout='CPU1 {"tip": "x"}\n'.encode())
+    monkeypatch.setattr(MC.subprocess, 'run', run)
+    p = _pr(tmp_path)
+    sostoyanie['dostavit'] = Otkaz('окно не то')
+    assert MC.zapusk_cpu1(b'tar', p) == (126, '') and vyzovy == [] and snyato == []                 # отказ окна — 126, на cpu1 ничего не шлём
+    sostoyanie['dostavit'] = RuntimeError('cpu1 молчит')
+    assert MC.zapusk_cpu1(b'tar', p) == (125, '') and vyzovy == []                                    # cpu1 недоступна — 125
+    sostoyanie['dostavit'] = None
+    assert MC.zapusk_cpu1(b'tar', p) == (0, 'CPU1 {"tip": "x"}\n')
+    argv, kw = vyzovy[0]
+    assert argv[:2] == ['ssh', 'cpu1'] and kw['input'] == b'tar' and 'maska_cpu1.py uzel --protsessov 2 --potoki 8' in argv[2] and 'timeout -k 10s 5400s' in argv[2]
+    assert snyato == ['/kopiya/na/cpu1']                                                              # копия на cpu1 снята
+    monkeypatch.setattr(MC.subprocess, 'run', lambda *a, **k: (_ for _ in ()).throw(OSError('обрыв')))
+    assert MC.zapusk_cpu1(b'tar', p) == (125, '') and snyato == ['/kopiya/na/cpu1'] * 2               # обрыв связи — 125, копию всё равно снимаем
+
+
+def test_maska_rgba_kak_u_fal_i_otkazy(tmp_path, monkeypatch):
+    monkeypatch.setattr(MC, 'pravila', lambda put=None: _pr(tmp_path))                                 # stop-файл — свой, не из домашней папки
     fotki, jobs = _zadachi(1)
     raw = _foto(0)
     with pytest.raises(MC.MaskaNeDoshla):
