@@ -100,9 +100,9 @@ describe("рамка страниц /lab (LabRamka)", () => {
     nav.path = "/admin/partners";
     expect(renderToStaticMarkup(createElement(SiteChrome, null, createElement("header", null, "ш")))).toBe("");
   });
-  it("у каждой из трёх страниц и у mesh-review (Z3184) своя раскладка с рамкой; /lab и z44 — без неё", () => {
-    for (const s of [...STRANICY, "mesh-review"]) expect(read(`app/lab/${s}/layout.tsx`), s).toContain("<LabRamka>{children}</LabRamka>");
-    for (const s of ["app/lab/layout.tsx", "app/lab/z44-nekorrektnye/layout.tsx"]) expect(existsSync(s), s).toBe(false);
+  it("у каждой из трёх страниц, у mesh-review (Z3184) и у z44 (Z3185) своя раскладка с рамкой; раскладки самой /lab нет", () => {
+    for (const s of [...STRANICY, "mesh-review", "z44-nekorrektnye"]) expect(read(`app/lab/${s}/layout.tsx`), s).toContain("<LabRamka>{children}</LabRamka>");
+    for (const s of ["app/lab/layout.tsx"]) expect(existsSync(s), s).toBe(false);
   });
   it("пропсы каркаса — одно место на Админ и /lab", () => {
     expect(read("app/admin/(kabinet)/layout.tsx")).toContain("{...adminRamka()}");
@@ -180,7 +180,7 @@ describe("меню и полоса телефона", () => {
 // Z3034 (план Астры №121, О9): маршруты проверок /lab зафиксированы — какие адреса действуют и что рамка «Админ» одна на страницу (не двойная).
 const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : [join(dir, e.name)]));
 const layoutsUnder = (dir: string): string[] => filesUnder(dir).filter((f) => f.endsWith("/layout.tsx"));
-const WITH_RAMKA = ["cutout-check", "mesh-audit", "mesh-check", "mesh-review"]; // страницы с рамкой (mesh-audit — только переход на mesh-check; mesh-review — Z3184)
+const WITH_RAMKA = ["cutout-check", "mesh-audit", "mesh-check", "mesh-review", "z44-nekorrektnye"]; // страницы с рамкой (mesh-audit — только переход на mesh-check; mesh-review — Z3184; z44 — Z3185)
 
 describe("маршруты /lab: действующие адреса и единственная рамка (Z3034)", () => {
   it("действуют ровно пять адресов под /lab (плюс сама /lab) — новый без решения не появится", () => {
@@ -189,7 +189,7 @@ describe("маршруты /lab: действующие адреса и един
     expect(existsSync("app/lab/page.tsx")).toBe(true);
     for (const d of dirs) expect(existsSync(`app/lab/${d}/page.tsx`), d).toBe(true);
   });
-  it("раскладка с рамкой — только у четырёх страниц; вложенных раскладок и раскладки самой /lab нет", () => {
+  it("раскладка с рамкой — только у пяти страниц; вложенных раскладок и раскладки самой /lab нет", () => {
     expect(layoutsUnder("app/lab").sort()).toEqual(WITH_RAMKA.map((s) => `app/lab/${s}/layout.tsx`));
   });
   it("в каждой раскладке рамка одна: один импорт, один тег <LabRamka>, дети внутри", () => {
