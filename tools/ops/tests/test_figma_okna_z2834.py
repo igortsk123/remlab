@@ -167,6 +167,70 @@ HOD_P12 = '[07:05] ВЫДАЧА p12 Z900\n'
 HOD = {'p12': '3', 'p3': '3'}
 
 
+@pytest.mark.parametrize('prichina,ozhid', [
+    ('нет записи в Фигму', True),
+    ('Фигма не подключена', True),
+    ('нет Фигмы', True),
+    ('не могу писать в Фигму', True),
+    ('нет доступа к Фигме', True),
+    ('нельзя писать в Фигму', True),
+    ('Фигма недоступна', True),
+    ('коннектор Фигмы не подключён', True),
+    ('жду: Фигма, запись M9c — снимки ещё на cpu1', False),
+    ('жду: снимки для Фигмы, нет места на cpu1', False),
+    ('сделала запись в Фигму, жду приёмки', False),
+    ('жду: ответ директора по Фигме (без ответа не продолжаю)', False),
+    ('простой с задачей: Фигма M7, окно без шага 30 мин', False),
+    ('передаю другому окну: Фигма, нет времени', False),
+    ('нет места на диске', False),
+])
+def test_net_figmy_re_tolko_otsutstvie_zapisi(prichina, ozhid):
+    assert bool(Q.NET_FIGMY_RE.search(prichina)) is ozhid
+
+
+@pytest.mark.parametrize('prichina,zhdet', [
+    ('снимки для Фигмы, нет места на cpu1', True),
+    ('сделала запись в Фигму, жду приёмки', True),
+    ('жду: Фигма, запись M9c — снимки ещё на cpu1', False),
+])
+def test_neitralnaya_prichina_pro_figmu_ne_stavit_bez_figmy(c, prichina, zhdet):
+    """и osvobodit с «жду: …», и zhdet (= osvobodit zhdet=True): окно не получает bez_figmy на 24 ч."""
+    figma_z(c, 'Z700')
+    Q.vzyat_z(c, 'p3', 'Z700', teper=_t(7, 0))
+    Q.osvobodit(c, 'Z700', 'p3', prichina, teper=_t(7, 5), zhdet=zhdet)
+    assert not Q.bez_figmy(c, 'p3', _t(7, 6))
+    assert not c.execute("SELECT 1 FROM sobytiya WHERE dejstvie='bez_figmy'").fetchall()
+
+
+def test_staroe_zhdet_pro_figmu_pri_avtoosvobozhdenii_ne_stavit_bez_figmy(c):
+    """окно сказало zhdet «Фигма M9c, жду снимки», обход освободил «простой с задачей»: прежнее ожидание едет в причину, но «без Фигмы» не ставится."""
+    figma_z(c, 'Z700')
+    Q.vzyat_z(c, 'p3', 'Z700', teper=_t(7, 0))
+    c.execute("UPDATE zadachi SET zhdet_prichina=? WHERE z=?", ('Фигма M9c, жду снимки с cpu1', 'Z700'))
+    Q.osvobodit(c, 'Z700', 'obhod', 'простой с задачей', teper=_t(8, 0))
+    assert not Q.bez_figmy(c, 'p3', _t(8, 1))
+
+
+def test_osvobozhdenie_do_stroki_vydachi_ne_spasaet_realnyj_dubl(c):
+    """p12 освободила Z900 в 06:50, в 07:05 Z снова выдана p12 (строка ХОД), а взяла и сдала её p3: настоящий дубль — событие 06:50 строки 07:05 не «спасает»."""
+    Q.dobavit(c, 'Z900', 3, kto='dir', prioritet=3, tekst='бриф', teper=_t(6, 0))
+    Q.vzyat_z(c, 'p12', 'Z900', teper=_t(6, 40))
+    Q.osvobodit(c, 'Z900', 'p12', 'передаю', teper=_t(6, 50))
+    Q.vzyat_z(c, 'p3', 'Z900', teper=_t(7, 1))
+    Q.sdat(c, 'Z900', 'p3', 'SHA abc', teper=_t(7, 10))
+    itog = O.z_dvazhdy(HOD_P12, VED7, HOD, _t(7, 30), Q, c)
+    assert len(itog) == 1 and itog[0][0] == 'z-dvazhdy p12 Z900'
+
+
+def test_osvobozhdenie_v_minutu_stroki_vydachi_spasaet(c):
+    """освобождение в ту же минуту, что строка ХОД «ВЫДАЧА p12» (07:05), — после неё: не дубль."""
+    Q.dobavit(c, 'Z900', 3, kto='dir', prioritet=3, tekst='бриф', teper=_t(6, 0))
+    Q.vzyat_z(c, 'p12', 'Z900', teper=_t(7, 5))
+    Q.osvobodit(c, 'Z900', 'p12', 'передаю', teper=_t(7, 5) + 30)
+    Q.vzyat_z(c, 'p3', 'Z900', teper=_t(7, 12))
+    assert O.z_dvazhdy(HOD_P12, VED7, HOD, _t(7, 30), Q, c) == []
+
+
 def _dubl(c, hod_tekst=HOD_P12, minuta=30):
     return O.z_dvazhdy(hod_tekst, VED7, HOD, _t(7, minuta), Q, c)
 

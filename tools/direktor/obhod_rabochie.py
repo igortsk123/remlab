@@ -1826,11 +1826,15 @@ def s5_vedet_okno(c, z, okno_n):
         return False
 
 
-def _osvobodila_sama(c, z, okno_n, teper, minut):
+def _osvobodila_sama(c, z, okno_n, teper, minut, posle_t=None):
     """Z2834: у Z за последние minut мин (окно строк ХОД стража) есть событие osvobozhdena ЭТОГО окна (само освободило, либо ведущий: «была у <окно>; …») — выданная ему Z вернулась в очередь, и строка «выдана <окно>» устарела; новый исполнитель — не дубль.
-    Нет события (окно сдало/держит) — False: настоящий дубль остаётся дублем."""
+    Нет события (окно сдало/держит) — False: настоящий дубль остаётся дублем.
+    posle_t (Z2834, возврат p15): начало минуты строки выдачи в ХОД (epoch) — считается ТОЛЬКО освобождение после неё; освобождение ДО строки выдачи не «спасает» (выдана → освободила → выдана снова → взяла не та = настоящий дубль)."""
+    t0 = int(teper) - int(minut) * 60
+    if posle_t is not None:
+        t0 = max(t0, int(posle_t))
     try:
-        return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND (kto=? OR tekst LIKE ?) AND t>=? LIMIT 1", (z, okno_n, 'была у ' + okno_n + ';%', int(teper) - int(minut) * 60)).fetchone() is not None
+        return c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND (kto=? OR tekst LIKE ?) AND t>=? LIMIT 1", (z, okno_n, 'была у ' + okno_n + ';%', t0)).fetchone() is not None
     except Exception:      # noqa: BLE001 — нет таблицы/колонки в старой схеме: страж работает как раньше
         return False
 
@@ -1876,7 +1880,8 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
             nr = str(hod.get(okno_n) or hod.get(okno) or '')
             if s5_vedet_okno(c, z, okno_n):      # Z180-ochered-s35: это проверка сдачи через s5 у этого окна, старая s3-строка с тем же именем — не второй хозяин
                 continue
-            if kak == 'выдана' and _osvobodila_sama(c, z, okno_n, teper, minut):      # Z2834 (Z2428 19:45–19:47): выдана p12 → p12 освободила → взяла p3 — это не вторая хозяйка
+            t_stroki = int(teper) - int(teper) % 60 - ((seichas - (int(m.group(1)) * 60 + int(m.group(2)))) % 1440) * 60      # начало минуты строки ХОД (по Лондону, метки hod-zapis)
+            if kak == 'выдана' and _osvobodila_sama(c, z, okno_n, teper, minut, posle_t=t_stroki):      # Z2834 (Z2428 19:45–19:47): выдана p12 → p12 освободила → взяла p3 — это не вторая хозяйка
                 continue
             if r['sost'] in ('vzyata', 'na_priemke') and ispoln and ispoln != okno_n:
                 pochemu = f'в очереди она {"на приёмке" if r["sost"] == "na_priemke" else "взята"} окном {ispoln} (направление {r["napr"]})'
