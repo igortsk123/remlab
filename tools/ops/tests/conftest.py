@@ -21,6 +21,7 @@ ZAGLUSHKA = '#!/bin/sh\necho "ЗАПРЕЩЕНО: тест вызвал внеш
 
 
 def pytest_configure(config):
+    config.addinivalue_line('markers', 'vedushchie_nastoyashchie: тест проверяет правило «ведущий не берёт из очереди» (s39) — список ведущих из obhod_rabochie.vedushchie(), а не пустой')
     config.addinivalue_line('markers', 'vneshnee_nastoyashchee: тест вправе вызывать настоящие ssh/scp/systemd-run/setsid (заглушки не ставятся)')
 
 
@@ -118,3 +119,17 @@ def _bot_azure_bez_fona(monkeypatch):
     b = sys.modules.get('klyuch_bot')
     if b is not None:
         monkeypatch.setattr(b.Bot, 'FON', False)
+
+
+@pytest.fixture(autouse=True)
+def vedushchie_ne_iz_zhivogo_sessii(request, monkeypatch):
+    '''Z180-ochered-s39: очередь отказывает vzyat окну-ведущему (список — sessii.tsv). Тесты берут из очереди под именами a2, a5, c1… — настоящий sessii.tsv им не нужен: список пуст.
+    Тест самого правила — метка vedushchie_nastoyashchie (подменяет obhod_rabochie.vedushchie своим списком).'''
+    if request.node.get_closest_marker('vedushchie_nastoyashchie'):
+        return
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
+    try:
+        import ochered_rabochih as Q
+    except ImportError:      # conftest скопирован отдельно (test_net_vneshnih_iz_testa) — очереди рядом нет, патчить нечего
+        return
+    monkeypatch.setattr(Q, 'vedushchie_okna', lambda: set())

@@ -59,6 +59,9 @@ PINOK_TEKST = ('[ИИ-директор, автопинок] Окно без ша
                'очередь пуста — первый незакрытый пункт своего направления в .memory_bank/plan-zadach.md, который никто не ведёт (ХОД за час); спорное — Астре medium. '
                'Пинок кончается РЕЗУЛЬТАТОМ ОЧЕРЕДИ — одна строка в ХОД: «ВЗЯЛ Z… · срок» / «очередь пуста напр N» / «отказ: <причина>»; '
                '«принято, жду» результатом не считается — пинок повторится. Фоновый прогон — % и время окончания в ХОД, и бери следующий пункт.')
+PINOK_VED_TEKST = ('[ИИ-директор, автопинок] Окно без шага {m} мин. Ты — ведущий: из очереди ты не берёшь (vzyat без имени Z тебе не выдаётся) — распиши ≥3 шага в план '
+                   'направления (dobavit в очередь рабочим) и/или прими вердикты по сданным задачам (prinyat / vernut); vzyat не звать. Свой пункт по имени закрепляет директор. '
+                   'Результат — одна строка в ХОД: «расписала N шагов: Z…» / «принято / возвращено: Z…» / «жду: причина».')
 VOPROS_TEKST = ('[ИИ-директор, автопинок] Твой вопрос ждёт ответа {m} мин — ведущему сообщено. Ответа не ждать: возьми другое дело (следующий пункт очереди или первый '
                 'незакрытый пункт своего направления в .memory_bank/plan-zadach.md, ХОД за час); `ochered-rabochih vzyat --kto <окно> --napr <N>` и в ХОД одна строка результата очереди: '
                 '«ВЗЯЛ Z… · срок» / «очередь пуста» / «отказ: <причина>» («принято, жду» результатом не считается).')
@@ -414,6 +417,15 @@ def napravlenie_zadachi(z):
         except OSError:
             continue
     return napravlenie_po_deleniyu(z)
+
+
+def tekst_pinka_okna(okno, ved, vopros, mins):
+    """Z180-ochered-s39: текст пинка окну — ведущему (окно из vedushchie()) свой («распиши ≥3 шага / прими вердикты»), рабочему — прежний про vzyat; вопрос — как был."""
+    if vopros:
+        return VOPROS_TEKST.format(m=mins)
+    if korotkoe(okno) in {korotkoe(ok) for _m, ok in (ved or {}).values()}:
+        return PINOK_VED_TEKST.format(m=mins)
+    return PINOK_TEKST.format(m=mins)
 
 
 def vedushchie(put=None):
@@ -809,14 +821,14 @@ def lestnica(stroki, ved, hod, zapusk, teper, sost, est_rezultat=None):
         vopros = bool(OTVET.search(s['last']))
         row = dict(s=s, okno=None, ved=None, dir=None, min=mins)
         if mins >= LEST_OKNU and 'r1' not in zap and teper - zap.get('r1_t', 0) >= PINOK_MIN * 60:
-            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=mins)), '')
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_pinka_okna(s['okno'], ved, vopros, mins)), '')
             if rc == 0:
                 zap['r1'] = zap['r1_t'] = teper
                 zap['r1_n'] = 1
             row['okno'] = 'отправлено' if rc == 0 else f'не отправлено: {ITOG_KOD.get(rc, f"код {rc}")}'
         elif (est_rezultat and 'r1' in zap and mins >= LEST_OKNU and zap.get('r1_n', 1) < POVTOR_BEZ_REZULTATA_MAKS
               and teper - zap.get('r1_t', 0) >= POVTOR_BEZ_REZULTATA_MIN * 60 and not est_rezultat(s, zap.get('r1_t', 0))):
-            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], (VOPROS_TEKST if vopros else PINOK_TEKST).format(m=mins)), '')
+            rc = zapusk(s['mashina'], komanda_pinka(s['okno'], tekst_pinka_okna(s['okno'], ved, vopros, mins)), '')
             if rc == 0:
                 zap['r1_t'] = teper
                 zap['r1_n'] = zap.get('r1_n', 1) + 1
@@ -1536,6 +1548,33 @@ def petlya_stroki(c, ved, teper):
         rows.append((f'petlya {kto}', f'→ {komu} · окно {kto} крутит vzyat/osvobodit: проверь цикл (3 и более освобождений за 5 мин, последняя {e["z"]}; vzyat окну на паузе 10 мин; '
                                       f'«для aN» чужие окна не берут)'))
     return rows
+
+
+VED_VZYAL_MIN = 60      # Z180-ochered-s39: события «vedushchij_vzyal» берём за последний час; одна строка в ХОД на (ведущий, Z)
+
+
+def vedushchij_vzyal_stroki(c, teper):
+    """Z180-ochered-s39: ведущий взял задачу ПО ИМЕНИ (vzyat_z) → [(ключ, строка в ХОД)]: «ведущий r12 взял по имени Z… (№N)». Рабочему (не из vedushchie()) события не пишутся."""
+    import ochered_rabochih as Q
+    rows, videno = [], set()
+    for e in c.execute("SELECT kto, napr, z, t FROM sobytiya WHERE dejstvie=? AND t>? ORDER BY id", (Q.VEDUSHCHIJ_VZYAL, int(teper) - VED_VZYAL_MIN * 60)):
+        kto = Q.kto_norm(e['kto'])
+        if (kto, e['z']) in videno:
+            continue
+        videno.add((kto, e['z']))
+        rows.append((f'ved-vzyal {kto} {e["z"]}', f'ведущий {kto} взял по имени {e["z"]} (№{e["napr"]}) · не из очереди: закреплено директором/ведущим'))
+    return rows
+
+
+def vedushchij_vzyal_obhoda(teper):
+    """Обёртка для main (как petlya_obhoda): очередь — только на router, читаем; любой сбой — в строку. → (строки, ошибка|None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], None
+        return vedushchij_vzyal_stroki(Q.otkryt_chtenie(), teper), None
+    except Exception as e:      # noqa: BLE001
+        return [], f'{type(e).__name__}: {e}'[:200]
 
 
 def petlya_obhoda(ved, teper):
@@ -2598,6 +2637,12 @@ def main(argv=None):
         dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=PETLYA_STROKA_MIN)
     if pl_osh:
         print(f'петля vzyat/osvobodit: ОШИБКА {pl_osh} — обход продолжается')
+    vv_rows, vv_osh = vedushchij_vzyal_obhoda(teper)      # Z180-ochered-s39: ведущий взял по имени — строка в ХОД (один раз на ведущего и Z)
+    for kl, tx in vv_rows:
+        print(f'ведущий по имени: {tx}')
+        dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=24 * 60)
+    if vv_osh:
+        print(f'ведущий по имени: ОШИБКА {vv_osh} — обход продолжается')
     sp_res, sp_osh = svodka_obhoda(stroki, ved, hod, hod_tekst, zapusk_vyvod, sost, teper, propusk)      # Z180-f3-svodka-prostoev: замер простоев; строка в ХОД — раз в час, без пинков
     if sp_res and sp_res['zapisano']:
         print('простои: строка за час записана в ХОД')

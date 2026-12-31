@@ -396,6 +396,27 @@ def _petlya_pauza(c, kto, t):
     return max(0, konec - t), zz
 
 
+class VedushchijError(OcheredError):
+    """Z180-ochered-s39: ведущий не берёт задачи из очереди без имени Z (vzyat): его дело — расписать шаги и принять вердикты."""
+
+
+def vedushchie_okna():
+    """Z180-ochered-s39: короткие имена окон-ведущих ('r12', 'c1') — ОДИН источник с пулом: obhod_rabochie.vedushchie() (sessii.tsv) и korotkoe(). Нет файла/сбой — пусто
+    (очередь не должна падать из-за списка: тогда vzyat работает как раньше)."""
+    try:
+        import obhod_rabochie as O
+        return {O.korotkoe(ok) for _m, ok in O.vedushchie().values()}
+    except Exception:      # noqa: BLE001
+        return set()
+
+
+def eto_vedushchij(kto):
+    return kto_norm(kto) in vedushchie_okna()
+
+
+VEDUSHCHIJ_VZYAL = 'vedushchij_vzyal'      # Z180-ochered-s39: событие — ведущий взял задачу ПО ИМЕНИ (vzyat_z); обход пишет в ХОД «ведущий <окно> взял по имени <Z>»
+
+
 def vzyat(c, kto, napr=None, teper=None, metka=''):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
@@ -405,6 +426,9 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
         raise OcheredError("укажи --kto (своё окно, например a8)")
     if not napr or not str(napr).isdigit() or int(napr) not in NAPR:
         raise OcheredError("укажи --napr N (своё направление 1–7): без него берётся чужое")
+    if eto_vedushchij(kto):      # Z180-ochered-s39: ведущий берёт по имени (vzyat_z), из очереди «первую готовую» — нет
+        raise VedushchijError(f'{kto}: ведущий — распиши ≥3 шага в план / прими вердикты (prinyat/vernut); vzyat без имени задачи ведущему не выдаётся '
+                              '(свой пункт по имени закрепляет директор или ведущий — vzyat_z)')
     pauza = 0
     with _Tx(c):
         pauza, zz = _petlya_pauza(c, kto, t)
@@ -484,6 +508,8 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
         _log(c, t, r['z'], r['napr'], kto, 'vzyata', metka)
         if vm:
             _log(c, t, r['z'], r['napr'], kto, 'vmesto', f'вместо {vm}')
+        if metka != METKA_VYDACHA and eto_vedushchij(kto):      # Z180-ochered-s39: ведущий взял по имени — след для строки в ХОД (рабочему — нет)
+            _log(c, t, r['z'], r['napr'], kto, VEDUSHCHIJ_VZYAL, f'ведущий {kto} взял по имени {r["z"]}')
     return dict(_zadacha(c, r['z']))
 
 
