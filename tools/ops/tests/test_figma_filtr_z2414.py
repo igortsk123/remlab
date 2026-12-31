@@ -1,4 +1,4 @@
-"""Z2414: фильтр Фигмы в выдаче — задача «НУЖНА ФИГМА» / «для c5|c6» / приёмка такой основы выдаётся ТОЛЬКО окнам c5 и c6
+"""Z2414: фильтр Фигмы в выдаче — задача «НУЖНА ФИГМА» / «для c5|c6» / приёмка такой основы выдаётся только окнам с Фигмой (все pakardev pN и common c5, c6; router и прочим common нельзя — поправка директора 14:51)
 (raspredelenie_okon: FIGMA_OKNA, figma_priznak, razreshennye_okna; ochered_rabochih: vzyat, vzyat_z, priemka_vybrat, pometit_figma; пул — raspredelit)."""
 import os
 import sys
@@ -13,7 +13,7 @@ yaml = pytest.importorskip('yaml')
 
 KONF = R.proverit_konfig({})
 RES = R.razobrat_limity('m1       10 %, сброс 6 января · данные 30 среда, 11:13 | рабочих окон 5, в ходе 0 | ОЗУ своб 3 ГБ\n')
-OTKAZ = 'нужна Фигма: только c5, c6'
+OTKAZ = 'нужна Фигма: окну router/common нельзя'
 
 
 @pytest.fixture(autouse=True)
@@ -36,8 +36,12 @@ def raspr(zadachi, okna):
 
 # ── признак ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_okna_figma_odin_konstantnyj_nabor():
-    assert R.FIGMA_OKNA == frozenset({'c5', 'c6'}) and R.okno_figma('remlab-c5') and R.okno_figma('work:remlab-c6') and not R.okno_figma('a1')
+def test_okna_figma_pakardev_i_c5_c6():
+    assert R.FIGMA_OKNA == frozenset({'c5', 'c6'})
+    for k in ('remlab-c5', 'work:remlab-c6', 'p8', 'p1', 'p22', 'work:remlab-p12', 'rabochie:p8'):
+        assert R.okno_figma(k), k
+    for k in ('r3', 'r4', 'r5', 'r12', 'r13', 'r14', 'c1', 'c2', 'c3', 'c4', 'c7', 'a1', 'a10', 'pa1', 'x', '', None):
+        assert not R.okno_figma(k), k
 
 
 @pytest.mark.parametrize('tekst,adres,ozhid', [
@@ -60,10 +64,14 @@ def test_figma_priznak(tekst, adres, ozhid):
 
 def test_razreshennye_okna():
     assert R.razreshennye_okna(Z('Z1', 3)) is None
-    assert R.razreshennye_okna(Z('Z1', 3, tolko_okno='a14')) == {'a14'}
-    assert R.razreshennye_okna(Z('Z1', 3, figma=True)) == {'c5', 'c6'}
-    assert R.razreshennye_okna(Z('Z1', 3, figma=True, tolko_okno='c5')) == {'c5'}
-    assert R.razreshennye_okna(Z('Z1', 3, figma=True, tolko_okno='a10')) == set()      # противоречие — никому
+    u = R.razreshennye_okna(Z('Z1', 3, tolko_okno='a14'))
+    assert u('a14') and not u('a1') and not u('c5')
+    f = R.razreshennye_okna(Z('Z1', 3, figma=True))
+    assert f('p8') and f('c5') and f('c6') and not f('r4') and not f('c1') and not f('a1')
+    fa = R.razreshennye_okna(Z('Z1', 3, figma=True, tolko_okno='c5'))
+    assert fa('c5') and not fa('c6') and not fa('p8') and not fa('r4')
+    fx = R.razreshennye_okna(Z('Z1', 3, figma=True, tolko_okno='a10'))      # противоречие (адрес на окно без Фигмы) — никому
+    assert not any(fx(k) for k in ('a10', 'c5', 'p8', 'r4'))
 
 
 def test_figma_zadacha_i_priemka_osnovy():
@@ -84,7 +92,7 @@ def test_vzyat_chuzhoe_okno_propuskaet_figma_i_beryot_obychnuyu():
     c = Q.otkryt()
     Q.dobavit(c, 'Z500', 3, prioritet=1, tekst='НУЖНА ФИГМА · залить')
     Q.dobavit(c, 'Z502', 3, prioritet=2, tekst='обычная')
-    assert Q.vzyat(c, 'a1', napr=3)['z'] == 'Z502'
+    assert Q.vzyat(c, 'r4', napr=3)['z'] == 'Z502'
     assert {x['z']: x['sost'] for x in Q.spisok(c, napr=3)}['Z500'] == 'gotova'
 
 
@@ -92,13 +100,13 @@ def test_vzyat_chuzhoe_okno_tolko_figma_otkaz_s_prichinoj():
     c = Q.otkryt()
     Q.dobavit(c, 'Z500', 3, tekst='НУЖНА ФИГМА · залить')
     with pytest.raises(Q.FigmaError) as e:
-        Q.vzyat(c, 'a1', napr=3)
+        Q.vzyat(c, 'r4', napr=3)
     assert OTKAZ in str(e.value) and 'Z500' in str(e.value)
     assert isinstance(e.value, Q.OcheredError)      # все вызывающие ловят OcheredError (обход, sdat --dalshe, пул)
     assert {x['z']: x['sost'] for x in Q.spisok(c)}['Z500'] == 'gotova'
 
 
-@pytest.mark.parametrize('okno_', ['c5', 'c6', 'remlab-c5'])
+@pytest.mark.parametrize('okno_', ['c5', 'c6', 'remlab-c5', 'p8', 'p1', 'remlab-p22'])
 def test_vzyat_okno_figma_beryot_figma(okno_):
     c = Q.otkryt()
     Q.dobavit(c, 'Z500', 3, tekst='НУЖНА ФИГМА · залить')
@@ -108,53 +116,73 @@ def test_vzyat_okno_figma_beryot_figma(okno_):
 def test_vzyat_bez_priznaka_kak_ranshe():
     c = Q.otkryt()
     Q.dobavit(c, 'Z502', 3, tekst='обычная, слово «Фигма» не признак')
-    assert Q.vzyat(c, 'a1', napr=3)['z'] == 'Z502'
+    assert Q.vzyat(c, 'r4', napr=3)['z'] == 'Z502'
 
 
 def test_vzyat_z_chuzhomu_okno_otkaz_i_zadacha_ostayotsya_gotovoj():
     c = Q.otkryt()
     Q.dobavit(c, 'Z500', 3, tekst='НУЖНА ФИГМА · залить')
     with pytest.raises(Q.FigmaError) as e:
-        Q.vzyat_z(c, 'a1', 'Z500')
+        Q.vzyat_z(c, 'r4', 'Z500')
     assert OTKAZ in str(e.value)
     assert {x['z']: x['sost'] for x in Q.spisok(c)}['Z500'] == 'gotova'
     assert Q.vzyat_z(c, 'c6', 'Z500')['ispolnitel'] == 'c6'
 
 
-def test_vzyat_z_adres_c5_chuzhomu_a1_otkaz_c5_beryot():
+def test_vzyat_z_common_bez_figmy_otkaz_pakardev_beryot():
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z500', 3, tekst='НУЖНА ФИГМА · залить')
+    for kto in ('c1', 'c3', 'r13', 'r3'):
+        with pytest.raises(Q.FigmaError):
+            Q.vzyat_z(c, kto, 'Z500')
+    assert Q.vzyat_z(c, 'p8', 'Z500')['ispolnitel'] == 'p8'
+
+
+def test_vzyat_z_adres_c5_chuzhomu_r4_otkaz_c5_beryot():
     c = Q.otkryt()
     Q.dobavit(c, 'Z510', 3, tekst='для c5 · значки в экраны')
     with pytest.raises(Q.OcheredError):
-        Q.vzyat_z(c, 'a1', 'Z510')
+        Q.vzyat_z(c, 'r4', 'Z510')
     assert Q.vzyat_z(c, 'c5', 'Z510')['ispolnitel'] == 'c5'
 
 
-def test_vzyat_figma_adres_snyat_vse_ravno_tolko_c5_c6():
+def test_vzyat_figma_adres_snyat_vse_ravno_ne_router():
     c = Q.otkryt()
     Q.dobavit(c, 'Z510', 3, tekst='для c5 · значки в экраны')
     Q.vzyat_z(c, 'c5', 'Z510')
     Q.osvobodit(c, 'Z510', 'c5', 'не успела')      # адрес «для c5» снят, но задача всё ещё «фигма»
     with pytest.raises(Q.FigmaError):
-        Q.vzyat_z(c, 'a1', 'Z510')
+        Q.vzyat_z(c, 'r4', 'Z510')
     assert Q.vzyat_z(c, 'c6', 'Z510')['ispolnitel'] == 'c6'
 
 
 # ── приёмка s5 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_priemka_s5_figma_osnovy_tolko_c5_c6():
-    c = Q.otkryt()
+def _dve_sdachi(c):
     Q.dobavit(c, 'Z500', 3, tekst='НУЖНА ФИГМА · залить')
     Q.dobavit(c, 'Z502', 3, tekst='обычная')
     Q.vzyat_z(c, 'c5', 'Z500')
     Q.vzyat_z(c, 'a2', 'Z502')
     Q.sdat(c, 'Z500', 'c5', 'готово')
     Q.sdat(c, 'Z502', 'a2', 'готово')
-    p = Q.priemka_vybrat(c, 'a1')      # a1 — не c5/c6: видит только обычную сдачу
+
+
+def test_priemka_s5_figma_osnovy_ne_router():
+    c = Q.otkryt()
+    _dve_sdachi(c)
+    p = Q.priemka_vybrat(c, 'r4')      # r4 без Фигмы: видит только обычную сдачу
     assert p and p['z'] == 'Z502'
-    p6 = Q.priemka_vybrat(c, 'c6', z='Z500')      # c6 — фигма-приёмку берёт (c5 — автор)
-    assert p6 and p6['z'] == 'Z500'
-    assert Q.priemka_vybrat(c, 'a1', z='Z500') is None
+    assert Q.priemka_vybrat(c, 'r4', z='Z500') is None
+    assert Q.priemka_vybrat(c, 'c1', z='Z500') is None
     assert Q.priemka_vybrat(c, 'c5', z='Z500') is None      # автор свою сдачу не проверяет
+
+
+@pytest.mark.parametrize('kto', ['c6', 'p8'])
+def test_priemka_s5_figma_osnovy_beryut_c6_i_pakardev(kto):
+    c = Q.otkryt()
+    _dve_sdachi(c)
+    p = Q.priemka_vybrat(c, kto, z='Z500')
+    assert p and p['z'] == 'Z500'
 
 
 # ── пул ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -170,32 +198,37 @@ def test_pometit_figma_rows():
     assert {r['z']: r['figma'] for r in rows} == {'Z500': True, 'Z502': False, 'Z500-priemka': True, 'Z500-priemka2': True}
 
 
-def test_pul_figma_zadacha_tolko_oknu_c5_c6():
+@pytest.mark.parametrize('svoj', ['c5', 'p8'])
+def test_pul_figma_zadacha_okno_s_figmoj_a_ne_router(svoj):
     z = [Z('Z500', 3, figma=True)]
-    p = raspr(z, [okno('a1', 3), okno('c5')])
-    assert [(x['z'], x['okno']) for x in p['naznacheniya']] == [('Z500', 'm1 work:remlab-c5')]
+    p = raspr(z, [okno('r4', 3), okno(svoj)])
+    assert [(x['z'], x['okno']) for x in p['naznacheniya']] == [('Z500', f'm1 work:remlab-{svoj}')]
 
 
-def test_pul_figma_a1_svoyo_okno_napravleniya_ne_poluchaet():
-    p = raspr([Z('Z500', 3, figma=True)], [okno('a1', 3), okno('a2')])
+def test_pul_figma_router_svoyo_okno_napravleniya_ne_poluchaet():
+    p = raspr([Z('Z500', 3, figma=True)], [okno('r4', 3), okno('r5')])
     assert p['naznacheniya'] == []
-    assert ('Z500', 'не выдаю: нужна Фигма (только c5, c6)') in p['otkazy']
+    assert ('Z500', 'не выдаю: нужна Фигма (окну router/common нельзя)') in p['otkazy']
 
 
-def test_pul_figma_c5_c6_zanyaty_zadacha_ostayotsya_gotovoj_bez_prosby_chuzhomu():
-    p = raspr([Z('Z500', 3, figma=True), Z('Z502', 3)], [okno('a1', 3)])
-    assert [(x['z']) for x in p['naznacheniya']] == ['Z502']      # обычная идёт дальше, фигма ждёт c5/c6
+def test_pul_figma_common_bez_figmy_ne_poluchaet():
+    assert raspr([Z('Z500', 3, figma=True)], [okno('c1'), okno('c3', 3)])['naznacheniya'] == []
+
+
+def test_pul_figma_net_okon_s_figmoj_zadacha_ostayotsya_gotovoj():
+    p = raspr([Z('Z500', 3, figma=True), Z('Z502', 3)], [okno('r4', 3)])
+    assert [(x['z']) for x in p['naznacheniya']] == ['Z502']      # обычная идёт дальше, фигма ждёт окно с Фигмой
     assert any(z == 'Z500' for z, _ in p['otkazy'])
 
 
 def test_pul_obychnaya_zadacha_bez_priznaka_idyot_lyubomu_kak_ranshe():
-    p = raspr([Z('Z502', 3)], [okno('a1', 3), okno('c5')])
+    p = raspr([Z('Z502', 3)], [okno('r4', 3), okno('c5')])
     assert len(p['naznacheniya']) == 1 and p['naznacheniya'][0]['z'] == 'Z502'
 
 
 def test_pul_adres_c5_i_figma_tolko_c5():
     z = Z('Z510', 3, figma=True, tolko_okno='c5')
-    assert raspr([z], [okno('c6'), okno('a1', 3)])['naznacheniya'] == []
+    assert raspr([z], [okno('c6'), okno('r4', 3)])['naznacheniya'] == []
     p = raspr([z], [okno('c6'), okno('c5')])
     assert [x['okno'] for x in p['naznacheniya']] == ['m1 work:remlab-c5']
 

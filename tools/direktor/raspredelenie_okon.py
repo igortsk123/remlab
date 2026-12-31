@@ -54,11 +54,18 @@ def kto_norm(s):
     return k[7:] if k.startswith('remlab-') else k
 
 
-FIGMA_OKNA = frozenset({'c5', 'c6'})      # Z2414: ЕДИНСТВЕННЫЙ список окон с Фигма-коннектором; задача «нужна Фигма» выдаётся только им (пул, vzyat, vzyat_z, приёмка s5) — править только здесь
+FIGMA_OKNA = frozenset({'c5', 'c6'})      # Z2414 (поправка директора 14:51): окна common с Фигма-коннектором; вместе со ВСЕМИ окнами pakardev (FIGMA_PAKARDEV_RE) — единственное место списка, править только здесь
+FIGMA_PAKARDEV_RE = re.compile(r'p\d{1,2}(?:w\d{1,2})?')      # окна pakardev p1–p22: подключение claude.ai Figma учётки pakardev. Нет Фигмы: router (r3 r4 r5 r12 r13 r14), остальные common; algor — не включено (рабочих там нет)
 FIGMA_ZONA = 100      # знаков с начала текста, где ищется «НУЖНА ФИГМА» (адрес «для cN · …» стоит в начале; слова в середине длинного описания, например в тексте самой Z2414, признаком не служат)
 FIGMA_RE = re.compile(r'нужна\s+фигма', re.I)
-FIGMA_PRICHINA = 'нужна Фигма (только ' + ', '.join(sorted(FIGMA_OKNA)) + ')'      # журнал отсева пула: «не выдаю: нужна Фигма (только c5, c6)»
-FIGMA_OTKAZ = 'нужна Фигма: только ' + ', '.join(sorted(FIGMA_OKNA))      # отказ vzyat / vzyat_z чужому окну
+FIGMA_PRICHINA = 'нужна Фигма (окну router/common нельзя)'      # журнал отсева пула: «не выдаю: нужна Фигма (окну router/common нельзя)»
+FIGMA_OTKAZ = 'нужна Фигма: окну router/common нельзя'      # отказ vzyat / vzyat_z окну без Фигмы
+
+
+def okno_figma(kto):
+    """Z2414: у окна есть Фигма — любое окно pakardev (pN) или common:c5, c6."""
+    k = kto_norm(kto)
+    return k in FIGMA_OKNA or bool(FIGMA_PAKARDEV_RE.fullmatch(k))
 
 
 def figma_priznak(tekst, adres=None):
@@ -66,18 +73,13 @@ def figma_priznak(tekst, adres=None):
     return bool(FIGMA_RE.search(str(tekst or '')[:FIGMA_ZONA])) or bool(adres and kto_norm(adres) in FIGMA_OKNA)
 
 
-def okno_figma(kto):
-    return kto_norm(kto) in FIGMA_OKNA
-
-
 def razreshennye_okna(zz):
-    """Z2414: → множество окон, которым можно выдать задачу zz (словарь пула), или None (любому). Адрес «для aN» — только aN; признак Фигмы (zz['figma']) — только FIGMA_OKNA;
-    оба сразу — пересечение (может быть пустым: тогда никому). Один источник правила для круга выдачи."""
-    ad = zz.get('tolko_okno')
-    a = {kto_norm(ad)} if ad else None
-    if zz.get('figma'):
-        a = set(FIGMA_OKNA) if a is None else a & FIGMA_OKNA
-    return a
+    """Z2414: → условие «окно kto подходит» (функция kto → bool) для задачи zz (словарь пула) или None (любому). Адрес «для aN» — только aN; признак Фигмы (zz['figma']) — только окна с Фигмой
+    (okno_figma); оба сразу — оба условия (адрес на окно без Фигмы — никому). Один источник правила для круга выдачи."""
+    ad = kto_norm(zz.get('tolko_okno')) if zz.get('tolko_okno') else None
+    if ad is None and not zz.get('figma'):
+        return None
+    return lambda kto: (ad is None or kto_norm(kto) == ad) and (not zz.get('figma') or okno_figma(kto))
 
 
 def baza(z):
@@ -351,8 +353,8 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
     def vybrat(n, ne=None, chuzhoe=False, tolko_chuzhoe=False, tolko_okno=None):
         """→ (окно, источник, пояснение) для направления n или None (нужно новое окно). ne — окно, которому эту задачу брать нельзя (своя сданная на приёмку, Z180-ochered-s3).
         chuzhoe — ведущий разрешил исполнителя из другого направления (s7): без этого окно с другим родным направлением задачу не получает."""
-        dop = ({tolko_okno} if tolko_okno else None) if isinstance(tolko_okno, str) else (None if tolko_okno is None else set(tolko_okno))      # Z2414: строка (адрес) или набор окон (Фигма); пустой набор — никому
-        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (dop is None or kto_norm(o['kto']) in dop)]      # s25: «для aN» — только окну aN
+        dop = ((lambda k: k == tolko_okno) if tolko_okno else None) if isinstance(tolko_okno, str) else tolko_okno      # Z2414: строка (адрес), условие-функция (razreshennye_okna) или None
+        sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (dop is None or dop(kto_norm(o['kto'])))]      # s25: «для aN» — только окну aN
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
@@ -383,7 +385,7 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=()):
                 if not any(x[0] == zz['z'] for x in otkazy):
                     otkazy.append((zz['z'], f'для {zz["tolko_okno"]}, ждёт адресата'))
                 continue
-            if w is None and zz.get('figma'):      # Z2414: все c5/c6 заняты — задача остаётся готовой, чужому окну не отдаём
+            if w is None and zz.get('figma'):      # Z2414: свободных окон с Фигмой нет — задача остаётся готовой, окну без Фигмы (router/common) не отдаём
                 if not any(x[0] == zz['z'] for x in otkazy):
                     otkazy.append((zz['z'], 'не выдаю: ' + FIGMA_PRICHINA))
                 continue

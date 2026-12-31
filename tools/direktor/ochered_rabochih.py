@@ -541,7 +541,7 @@ def chuzhoj_adres(c, r, kto):
 
 
 class FigmaError(OcheredError):
-    """Z2414: задача «нужна Фигма» (или «для c5/c6», или приёмка такой основы) — только окнам c5, c6 (список — raspredelenie_okon.FIGMA_OKNA, один источник)."""
+    """Z2414: задача «нужна Фигма» (или «для c5/c6», или приёмка такой основы) — только окнам с Фигмой: все pakardev (pN) и c5, c6; router и остальным common нельзя (правило — raspredelenie_okon.okno_figma, один источник)."""
 
 
 def _raspredelenie():
@@ -568,13 +568,13 @@ def figma_zadacha(c, z, tekst=None):
 
 
 def figma_chuzhoe(c, z, kto, tekst=None):
-    """Z2414: задача z — «фигма», а окно kto не из FIGMA_OKNA → ему её не отдаём (vzyat, vzyat_z, vzyat_priemku, пул)."""
+    """Z2414: задача z — «фигма», а у окна kto нет Фигмы (router, common кроме c5, c6) → ему её не отдаём (vzyat, vzyat_z, vzyat_priemku, пул)."""
     R = _raspredelenie()
     return bool(R) and not R.okno_figma(kto) and figma_zadacha(c, z, tekst)
 
 
 def pometit_figma(c, rows):
-    """Z2414: одним вызовом пометить открытые задачи пула (otkrytye) признаком r['figma'] — по нему круг выдачи (raspredelenie_okon.razreshennye_okna) отдаёт их только c5/c6."""
+    """Z2414: одним вызовом пометить открытые задачи пула (otkrytye) признаком r['figma'] — по нему круг выдачи (raspredelenie_okon.razreshennye_okna) отдаёт их только окнам с Фигмой."""
     for r in rows:
         r['figma'] = r['sost'] != 'vzyata' and figma_zadacha(c, r['z'], r.get('tekst') or None)
     return rows
@@ -650,7 +650,7 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
                     return False
                 if zhdet_srok(c, x, t):      # Z180-ochered-s29: внешний срок в будущем — не выдаём до срока
                     return False
-                if figma_chuzhoe(c, x['z'], kto, x['tekst']):      # Z2414: «нужна Фигма» — только c5/c6
+                if figma_chuzhoe(c, x['z'], kto, x['tekst']):      # Z2414: «нужна Фигма» — окну без Фигмы нельзя
                     figma_propushena.append(x['z'])
                     return False
                 return not chuzhoj_adres(c, x, kto)      # (3) «для aN» — другие окна не берут, пока адресат не освободил/не снят адрес (s25: то же правило в vzyat_z, пуле и круге выдачи)
@@ -1354,7 +1354,7 @@ def priemka_vybrat(c, kto, napr=None, z=None):
     for x in spisok:
         if x['proveryayushchij'] or kto in x['ispolniteli'] or (napr is not None and str(x['napr']) != str(napr)) or (z is not None and x['z'] != z):
             continue
-        if figma_chuzhoe(c, x['z'], kto):      # Z2414: приёмка «фигма»-задачи — тоже только c5/c6
+        if figma_chuzhoe(c, x['z'], kto):      # Z2414: приёмка «фигма»-задачи — тоже только окну с Фигмой
             continue
         return x
     return None
