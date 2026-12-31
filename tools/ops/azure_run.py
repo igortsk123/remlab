@@ -51,6 +51,12 @@ PRAVKA_SLOVA = {'tee', 'mv', 'cp', 'touch', 'mkdir', 'ln', 'chmod', 'chown', 'rm
 GIT_PRAVKA = {'add', 'commit', 'checkout', 'switch', 'apply', 'am', 'merge', 'rebase', 'cherry-pick', 'reset', 'stash', 'restore', 'rm', 'mv',
               'pull', 'revert', 'clean', 'worktree', 'tag', 'notes'}
 TYAZH_RX = re.compile(r'\b(tsc|tsx|next\s+(build|start|dev|lint)|docker\s+(build|buildx|run|pull|compose\s+(up|build|run))|pip3?\s+install|pytest|playwright|vitest|jest|eslint)\b')
+# Z2639 круг 2 (CR r14): `r` отказывает ТОЛЬКО по этим запускам (слово команды, не слова в аргументах); «скрипт bash/python/node», `tmux send-keys … pytest`, pnpm install — проходят.
+TVERD_SLOVA = {'pytest', 'py.test', 'vitest', 'playwright', 'tsc'}
+TVERD_PY_M = {'pytest', 'py.test', 'playwright'}
+TVERD_PUT_RX = re.compile(r'(^|/)(vitest|playwright|tsc|pytest)(\.m?js|\.py)?$')          # node ./node_modules/.bin/vitest, python3 …/pytest
+CHEREZ_AZURE = {'na-azure', 'na-azure.sh', 'azure_run.py', 'azure_run'}                   # путь, которым тесты разрешены: сам он `r` не режет
+SKRIPTOVYE = {'bash', 'sh', 'dash', 'zsh'}
 SUKHO_RX = re.compile(r'prepush[-_]check\S*\s.*--(dry|help)\b')
 PYTHON_RX = re.compile(r'python3?(\.\d+)?')
 DOCKER_LEGKO = {'ps', 'logs', 'inspect', 'stats', 'images', 'version', 'info', 'port', 'top', 'exec', 'start', 'stop', 'restart'}
@@ -311,9 +317,11 @@ class Razbor:
         self.neizv: list[str] = []      # незнакомое → cpu1
         self.pravka: list[str] = []     # правка рабочей копии/журналов pakardev
         self.lokal: list[str] = []      # можно только на pakardev (скрипт вне репозитория, код в строке)
+        self.tverd: list[str] = []      # ТВЁРДО тяжёлое (Z2639 круг 2): только сам запуск pytest/vitest/playwright/tsc/next build/docker build — по нему `r` отказывает
         self.otkaz: str = ''
 
     def __iadd__(self, o: 'Razbor') -> 'Razbor':
+        self.tverd += o.tverd
         self.tyazh += o.tyazh
         self.neizv += o.neizv
         self.pravka += o.pravka
@@ -337,6 +345,7 @@ def _skript(w: str, a: list[str], koren: str | None) -> Razbor:
             kod = a[i + 1] if i + 1 < len(a) else ''
             if re.search(r'\bpytest\s*\.\s*main\b', kod) or (re.search(r'\b(subprocess|child_process|os\s*\.\s*(system|exec\w*|popen))\b', kod) and TYAZH_RX.search(kod)):
                 r.tyazh.append(f'{w} {x}: запуск тестов/сборки из кода в строке')    # Z2583 дыра 4; просто слово «pytest» в тексте — не повод
+                r.tverd.append(f'{w} {x}: запуск тестов/сборки из кода в строке')
                 return r
             r.lokal.append(f'{w} {x} (код в строке)')
             r.pravka.append(f'{w} {x}')                # код в строке может править файлы — с тяжёлым в одной команде нельзя
@@ -344,6 +353,8 @@ def _skript(w: str, a: list[str], koren: str | None) -> Razbor:
         if py and x == '-m':
             mod = a[i + 1] if i + 1 < len(a) else ''
             r.tyazh.append(V.vid(vse) or ('pytest' if mod == 'pytest' else f'{w} -m {mod}'))
+            if mod in TVERD_PY_M:
+                r.tverd.append(f'{w} -m {mod}')
             return r
         if x in s_znach:
             i += 2
@@ -356,10 +367,12 @@ def _skript(w: str, a: list[str], koren: str | None) -> Razbor:
         r.lokal.append(f'{w} со скриптом из stdin')
         r.pravka.append(f'{w} -')
         return r
+    put = a[i]
+    if TVERD_PUT_RX.search(put):
+        r.tverd.append(f'{w} {put}')
     if V.vid(vse):
         r.tyazh.append(V.vid(vse) or '')
         return r
-    put = a[i]
     if put.startswith('~') or os.path.isabs(os.path.expandvars(put)):
         kg = koren_git(put)
         if kg is None:
@@ -437,7 +450,11 @@ def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> R
         return r
     w, a = os.path.basename(s[0]), s[1:]
     vse = ' '.join(s)
-    if w in ('bash', 'sh', 'dash', 'zsh'):
+    if w in SKRIPTOVYE:
+        skript = next((x for x in a if not x.startswith('-')), '')
+        if os.path.basename(skript) in CHEREZ_AZURE:
+            r.tyazh.append(f'скрипт {w}')            # bash …/na-azure pytest … — РАЗРЕШЁННЫЙ путь тестов (Z2639 круг 2, блокер 1); его «-c» и слова после не разбираем
+            return r
         c = next((k for k, x in enumerate(a) if re.fullmatch(r'-[a-z]*c[a-z]*', x)), None)
         if c is not None and c + 1 < len(a):
             r += razbor(a[c + 1], d + 1, koren)
@@ -479,6 +496,8 @@ def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> R
         if sub in DOCKER_LEGKO or (sub == 'compose' and _ne_opciya(ost, {'-f', '--file', '-p', '--project-name'})[0] in ('ps', 'logs', 'config', 'ls', 'top')):
             return r
         r.tyazh.append(f'docker {sub}')
+        if sub in ('build', 'buildx') or (sub == 'compose' and _ne_opciya(ost, {'-f', '--file', '-p', '--project-name'})[0] == 'build'):
+            r.tverd.append(f'docker {sub} build' if sub == 'compose' else f'docker {sub}')
         return r
     if PYTHON_RX.fullmatch(w) or w == 'node':
         r += _skript(w, a, koren)
@@ -489,6 +508,8 @@ def _segment(slova: list[str], zapis: list[str], d: int, koren: str | None) -> R
             return r
         r += _paket(w, a, d, koren)
         return r
+    if w in TVERD_SLOVA or (w == 'next' and _ne_opciya(a, set())[0] == 'build'):
+        r.tverd.append(f'{w} build' if w == 'next' else w)       # сам запуск, а не слово в аргументах (tmux send-keys … pytest — не тяжёлое)
     v = V.vid(vse) or (TYAZH_RX.search(vse) and 'сборка/тесты')
     if v or w.endswith('.py') or w.endswith('.sh'):
         r.tyazh.append(v or f'скрипт {w}')
@@ -784,9 +805,24 @@ def dlya_r(cmd: str, role: str = '', koren: str | None = None) -> tuple[int, str
         r = razbor(cmd, 0, koren if koren is not None else koren_git(os.getcwd()))
     except ValueError:
         return 0, ''                                   # не разобрали — bash сам скажет про кавычки; не плодим ложных отказов
-    if not r.tyazh:
-        return 0, ''
-    return 126, f'запусти: bash {NA_AZURE} -- {cmd}   (тяжёлое — {r.tyazh[0]}; тесты работников — только Azure cpu1, слово владельца TG 1512/1515)'
+    if not r.tverd:
+        return 0, ''                                   # «скрипт bash/python/node», слова в тексте аргументов, pnpm install и неразобранное — проходят (CR r14 Z2639)
+    return 126, f'запусти: bash {NA_AZURE} {_podskazka(cmd)}   (тяжёлое — {r.tverd[0]}; тесты работников — только Azure cpu1, слово владельца TG 1512/1515; из корня своей копии)'
+
+
+_OBOLOCHKA = ('&&', '||', ';', '|', '`', '$(', '>', '<', '\n')
+
+
+def _podskazka(cmd: str) -> str:
+    """Что дописать после `bash ~/remlab-logs/na-azure`: na-azure берёт команду как есть (первое слово pytest/python подменяет на venv cpu1), «--» не знает.
+    Простая команда — как есть; с && | ; > $( ) и VAR=… — одной строкой в `bash -c '…'` (cd внутри на cpu1 не нужен: копия едет целиком, запуск из её корня)."""
+    try:
+        sl = shlex.split(cmd)
+    except ValueError:
+        sl = []
+    if not sl or any(x in cmd for x in _OBOLOCHKA) or VAR_RX.match(sl[0]):
+        return f'bash -c {shlex.quote(cmd)}'
+    return cmd
 
 
 def main(argv: list[str]) -> int:
