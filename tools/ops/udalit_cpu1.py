@@ -13,7 +13,8 @@
      только с флагом `--vremennoe`, по слову директора;
   3. в папке нет процесса с рабочей папкой (/proc/*/cwd) и открытых файлов (/proc/*/fd); не прочитанные процессы считаются в журнал;
   4. ФАЙЛ за файлом; остаётся на месте файл, в пути которого есть hunyuan, salad, vladelec (любой регистр), симлинк, файл не на том же
-     диске (точка монтирования), файл НОВЕЕ времени заливки (начало заливки = время в строке − секунды − 120 с запас; дата — только
+     диске (точка монтирования), файл НОВЕЕ времени заливки по mtime ИЛИ ctime (ctime не вернуть назад: скопированный/изменённый после заливки
+     файл остаётся, даже если mtime старая; начало заливки = время в строке − секунды − 120 с запас; дата — только
      `--data-zalivki` (в TSV даты нет): все строки считаются в этот день, полночь не угадывается — ошибка в сторону «оставить»).
      Пустые папки убираются (только пустые).
   5. каждый шаг — в журнал (по умолчанию /home/remlab/udalit-cpu1.log): папка, файлов, МБ, что оставлено и почему.
@@ -65,6 +66,12 @@ def razreshenie(papka: str) -> tuple[str | None, str | None]:
     if not os.path.isdir(real):
         return None, 'не папка или нет такой'
     return real, None
+
+
+def vremya_izmeneniya(st: os.stat_result) -> float:
+    """Когда файл последний раз менялся: позже из mtime и ctime. mtime можно вернуть назад (cp -p, tar, touch) — ctime нет: файл, скопированный
+    на диск или изменённый уже ПОСЛЕ заливки с сохранённой старой mtime, не считается «тем, что лежит в Blob» (замечание приёмки Z2505, p18)."""
+    return max(st.st_mtime, st.st_ctime)
 
 
 def vremennoe_li(real: str) -> bool:
@@ -208,8 +215,8 @@ def obrabotat(papka: str, *, primenit: bool, vremennoe: bool, sverka: dict[str, 
                 if nach is None:
                     ostavit('нет строки сверки (да, Cold)', p, st.st_size)
                     continue
-                if st.st_mtime > nach:
-                    ostavit('новее заливки', p, st.st_size)
+                if vremya_izmeneniya(st) > nach:
+                    ostavit('новее заливки по ' + ('mtime' if st.st_mtime > nach else 'ctime'), p, st.st_size)
                     continue
             if it['udaleno_b'] + st.st_size > ostalos_b:
                 lim_ischerpan = True

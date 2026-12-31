@@ -2,6 +2,7 @@
 import importlib.util
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -11,6 +12,7 @@ _spec = importlib.util.spec_from_file_location('udalit_cpu1', _P)
 U = importlib.util.module_from_spec(_spec)
 sys.modules['udalit_cpu1'] = U
 _spec.loader.exec_module(U)
+VREMYA_IZMENENIYA = U.vremya_izmeneniya     # настоящая функция (фикстура mir подменяет её на «только mtime»)
 
 DATA = '2026-12-27'
 KONEC = datetime(2026, 12, 27, 19, 12, tzinfo=timezone.utc).timestamp()     # строка TSV «19:12»
@@ -27,6 +29,8 @@ def mir(tmp_path, monkeypatch):
     monkeypatch.setattr(U, 'VREMENNYE', [str(t / 'tp')])
     monkeypatch.setattr(U, 'ZAPRESHCHENO', [str(t / 'k1' / 'zapret')])
     monkeypatch.setattr(U, 'ZAMENY_PO_UMOLCHANIYU', [])
+    # файлы тестов создаются «сейчас», их ctime всегда новее заливки (27.12): для прежних тестов считаем только mtime; тесты про ctime возвращают настоящую функцию
+    monkeypatch.setattr(U, 'vremya_izmeneniya', lambda st: st.st_mtime)
     return t
 
 
@@ -230,3 +234,54 @@ def test_papka_s_nezakrytymi_ostatkami_ne_udalyaetsya_celikom(mir):
     ostal = fail(str(p / 'hunyuan' / 'm.glb'))
     zapusk(mir, [str(p)], None, '--apply')
     assert os.path.exists(ostal) and os.path.isdir(p)
+
+
+# ───────────────── замечания приёмки Z2505 (p18): симлинк в СЕРЕДИНЕ пути, `..` через симлинк, ctime ─────────────────
+def test_simlink_v_seredine_puti_otkaz(mir, capsys):
+    """Мутант `realpath → normpath` раньше не ловился: сама папка не ссылка, а ссылка стоит выше, и путь «под корнем» только по написанию."""
+    chuzhoj = mir / 'chuzhoj'
+    f = fail(str(chuzhoj / 'p1' / 'a.txt'))
+    os.symlink(chuzhoj, mir / 'k1' / 'lnk')
+    put = str(mir / 'k1' / 'lnk' / 'p1')
+    assert os.path.isdir(put) and not os.path.islink(put)
+    zapusk(mir, [put], None, '--apply')
+    assert os.path.exists(f)
+    assert 'ссылка в пути' in capsys.readouterr().out
+
+
+def test_tochki_tochki_cherez_simlink_otkaz(mir, capsys):
+    """`k1/lnk/../p2` по написанию — `k1/p2` (под корнем), а ОС идёт через ссылку: `chuzhoj/p2`. Ни тот, ни другой файл не должен пострадать."""
+    chuzhoj = mir / 'chuzhoj'
+    (chuzhoj / 'sub').mkdir(parents=True)
+    ch = fail(str(chuzhoj / 'p2' / 'a.txt'))
+    svoj = fail(str(mir / 'k1' / 'p2' / 'a.txt'))
+    os.symlink(chuzhoj / 'sub', mir / 'k1' / 'lnk')
+    put = str(mir / 'k1' / 'lnk' / '..' / 'p2')
+    zapusk(mir, [put], [(str(mir / 'k1' / 'p2'), 'да', 'Cold', 10, '19:12')], '--apply')
+    assert os.path.exists(ch) and os.path.exists(svoj)
+    assert 'ссылка в пути' in capsys.readouterr().out
+
+
+def test_simlink_vnutri_kornya_na_druguyu_papku_korna_tozhe_otkaz(mir, capsys):
+    """Ссылка ведёт и внутрь того же корня — путь всё равно не равен настоящему: не разбираем, что «безопасно», а отказываем."""
+    f = fail(str(mir / 'k1' / 'p9' / 'a.txt'))
+    os.symlink(mir / 'k1' / 'p9', mir / 'k1' / 'lnk')
+    zapusk(mir, [str(mir / 'k1' / 'lnk')], None, '--apply')
+    assert os.path.exists(f)
+    assert 'папка — симлинк' in capsys.readouterr().out
+
+
+def test_ctime_novee_zalivki_fail_ostayotsya(mir, monkeypatch, capsys):
+    """mtime возвращена назад (так делают cp -p / tar), ctime — нет: файл появился на диске после заливки и в Blob его нет. Мутант «только mtime» удалил бы его."""
+    monkeypatch.setattr(U, 'vremya_izmeneniya', VREMYA_IZMENENIYA)
+    konec = int(time.time()) // 60 * 60 - 1800               # заливка закончилась полчаса назад (в начале минуты, как в TSV «ЧЧ:ММ»)
+    dt = datetime.fromtimestamp(konec, timezone.utc)
+    p = mir / 'k1' / 'p1'
+    kopiya = fail(str(p / 'kopiya.txt'), vozrast=konec - 7 * 86400)   # mtime неделю назад, ctime — сейчас (после заливки)
+    assert os.lstat(kopiya).st_ctime > konec - 600
+    spisok = mir / 'spisok.txt'
+    spisok.write_text(str(p) + '\n', encoding='utf-8')
+    sv = tsv(mir, [(str(p), 'да', 'Cold', 0, dt.strftime('%H:%M'))])
+    assert U.main([str(spisok), '--sverka', sv, '--zhurnal', str(mir / 'zh.log'), '--data-zalivki', dt.strftime('%Y-%m-%d'), '--apply']) == 0
+    assert os.path.exists(kopiya)
+    assert 'новее заливки по ctime' in capsys.readouterr().out
