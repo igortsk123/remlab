@@ -1804,6 +1804,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/hooks/guard_conveyor_test.py   # хук Claude PreToolUse по реестру конвейера: правка собранного файла и обход --force — отказ, ложных нет (T-20261112-121 шаг 3)
       - if: matrix.part == 3
+        run: python tools/hooks/guard_testy_pakardev_test.py && python tools/ops/sledit_potomkov_test.py   # Z2265: ворота «тесты работников — только Azure cpu1»: хук PreToolUse + обёртки PATH + наблюдатель потомков (план Астры testy-azure §3)
+      - if: matrix.part == 3
         run: python tools/hooks/guard_heredoc_test.py   # хук Claude PreToolUse: heredoc/herestring в Bash вне кавычек — предупреждение (warn) или отказ (block), кавычки/арифметика/комментарий — нет, fail-open, журнал срабатываний (T-20261126-98/1, план heredoc-guard-01)
       - if: matrix.part == 3
         run: python tools/ops/conveyor_check.py && python tools/ops/conveyor_check.py --selftest   # реестр конвейера: собранный файл правят только генератором — печать/пересборка, неизвестный писатель, устаревший реестр → красный; prepush гоняет всегда (T-20261112-121, TG 1366/1381)

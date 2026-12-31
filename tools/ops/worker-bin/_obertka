@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Z2265 · уровень 1 ворот «тесты работников — только Azure cpu1» (план Астры T-20261231-testy-azure/astra-1/otvet.md §3).
+# Один файл, ставится под именами python python3 pytest pnpm npx vitest playwright next na-azure в ~/.local/lib/remlab-worker-bin (tools/ops/worker-bin/ustanovit.sh);
+# каталог стоит в PATH ТОЛЬКО у рабочих (start-rabochie-pakardev-v2.sh): директор, ведущие, кроны и системные скрипты его не видят.
+#   na-azure …            → bash ~/remlab-logs/na-azure … (одна команда для всех работников)
+#   остальные имена       → ворота tools/hooks/guard_testy_pakardev.py --argv <имя> <аргументы>: тяжёлое (pytest, vitest, playwright, pnpm test|build|typecheck, next build, tsc…) → код 126
+#                           с подсказкой «na-azure …»; лёгкое и всё прочее → настоящая программа (первая в PATH вне этого каталога).
+# Для python/python3 быстрый отсев: в аргументах нет слов проверок — настоящий python сразу (обычные скрипты не тормозим).
+# Нет файла ворот или сбой ворот — настоящая программа (ворота не должны ломать работника). Системные python, pnpm, venv не менялись.
+imya=$(basename "$0")
+tut=$(readlink -f "$(dirname "$0")")
+
+if [ "$imya" = "na-azure" ]; then
+  exec bash "$HOME/remlab-logs/na-azure" "$@"
+fi
+
+nastoyashchij() {
+  local IFS=: d
+  for d in $PATH; do
+    [ -n "$d" ] || continue
+    [ "$(readlink -f "$d" 2>/dev/null)" = "$tut" ] && continue
+    if [ -x "$d/$1" ] && [ ! -d "$d/$1" ]; then
+      printf '%s\n' "$d/$1"
+      return 0
+    fi
+  done
+  return 1
+}
+
+proverit=1
+case "$imya" in
+  python|python3)
+    proverit=0
+    case " $* " in
+      *pytest*|*vitest*|*playwright*|*mutant*|*tsc*|*" next "*|*jest*|*eslint*) proverit=1 ;;
+    esac
+    ;;
+esac
+
+if [ "$proverit" = 1 ]; then
+  vorota="${REMLAB_GUARD:-/home/pakar/igor/remlab/tools/hooks/guard_testy_pakardev.py}"
+  if [ -f "$vorota" ]; then
+    /usr/bin/python3 -B -I "$vorota" --argv "$imya" "$@"
+    if [ $? -eq 126 ]; then
+      exit 126
+    fi
+  fi
+fi
+nast=$(nastoyashchij "$imya") || { echo "$imya: настоящей программы нет в PATH (кроме обёртки)" >&2; exit 127; }
+exec "$nast" "$@"
