@@ -408,7 +408,7 @@ def reissue(job_id: str, result: dict, old: dict, ctx: dict | None = None, osi_k
         report['kartiny_refit'] = ref
     # плитка товара, появившаяся после сборки тура: перенос варианта её не подтягивал (картина без фото рисуется серым), z47-068 ❓14
     report['carried_tiles'] = TB.carried_tiles(variants, ctx.get('catalog_tiles') or TB.catalog_tiles, TB._Goods(ctx.get('goods')),
-                                               ctx.get('na_prode') or _na_prode)
+                                               ctx.get('na_prode') or _na_prode, ctx.get('msid_tiles') or TB.msid_tiles_file() or None)
     TB.name_items(variants)
     # семья цветов у перенесённых предметов (тур собран до T-96) — тем же `sku_scene.family`, что у сборки (T-20261112-53);
     # переключатель — тот же, что у живых полей сцены сборки (`scene_live`)

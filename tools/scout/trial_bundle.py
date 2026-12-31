@@ -1774,7 +1774,28 @@ def carried_pids(variants: list, demo: dict | None, tiles: dict | None = None) -
     return st
 
 
-def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
+MSID_TILES_ENV = 'TRIAL_MSID_TILES'
+
+
+def msid_tiles_file(path: str | None = None) -> dict:
+    """СНИМОК «msid → плитка» для переноса плиток там, где каталога нет (Z1703: воркер стенда без БД и без docker — `catalog_tiles()` пуст, товары
+    `catalog_down`, и `carried_tiles` по `pid` не находит ничего). Файл JSON `{msid: "img/<16hex>.jpg"}` кладёт `msid_tiles_snapshot.py` ТАМ, где каталог
+    есть (pakardev); путь — `path` или env `TRIAL_MSID_TILES`. Нет пути, файла или он битый — `{}` (поведение как до Z1703). Берутся только записи вида
+    `img/<16hex>.jpg`; ничего не пишется."""
+    path = path or os.environ.get(MSID_TILES_ENV) or ''
+    if not path:
+        return {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(v, str) and re.fullmatch(r'img/[0-9a-f]{16}\.jpg', v)}
+
+
+def carried_tiles(variants: list, tiles_of, goods, published, msid_tiles: dict | None = None) -> dict:
     """ПЛИТКА ФОТО У ПЕРЕНЕСЁННЫХ ПРЕДМЕТОВ И ДЕКОРА БЕЗ `img` (z47-068 ❓14: плитка товара появилась после сборки тура, а перенос варианта
     её не подтягивал — у картины гостиной полотно рисовалось серо-бежевым). Товар находим по `sku.pid` (`pid_of(sid)` кандидатов каталога,
     `tiles_of()` — `catalog_tiles()`, читается только если есть кого искать), фото — тем же резолвером, что у сборки (`catalog_goods`: адреса банка,
@@ -1782,29 +1803,51 @@ def carried_tiles(variants: list, tiles_of, goods, published) -> dict:
     без `sid`, цены и названия, без пересборки и заказов. Нет `pid`, товара с таким `pid`, плитки или плитки на проде — предмет как был.
     Картине с плиткой, но без среза поля (`img_art`) — срез и пропорция вырезки с витрины (`showcase_art`/`showcase_aspect`), тоже только если срез отдаёт прод
     (T-20261219-kartiny-fon: тур собирался без среза, полотно в 3D рисовалось с полем плитки).
-    → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n, 'art_set': n, 'art_off_prod': n} (предметы и декор без `img`; картины без `img_art`)."""
+    → {'set': n, 'no_pid': n, 'no_sid': n, 'no_tile': n, 'off_prod': n, 'art_set': n, 'art_off_prod': n} (предметы и декор без `img`; картины без `img_art`).
+    `msid_tiles` (Z1703, снимок `msid_tiles_file()`): если по `pid`/`sid`/`goods` плитку не нашли, а у предмета есть `msid` из снимка — берём плитку оттуда, тем же правилом
+    «ставится только если её отдаёт прод»; такие предметы идут в `set`/`off_prod`, а число поставленных этим путём — в ключе `msid_set` (ключ есть, только когда снимок дан)."""
     st = {'set': 0, 'no_pid': 0, 'no_sid': 0, 'no_tile': 0, 'off_prod': 0, 'art_set': 0, 'art_off_prod': 0}
     _carried_art(variants, published, st)
     todo = [(it, it['sku']) for v in variants for it in (v.get('items') or []) + (v.get('decor') or [])
             if isinstance(it, dict) and isinstance(it.get('sku'), dict) and not it['sku'].get('img')]
     if not todo:
         return st
+    if msid_tiles:
+        st['msid_set'] = 0
+
+    def _po_msid(it: dict, sk: dict) -> bool:
+        """Запасной путь: плитка из снимка по `msid`. True — предмет обработан (поставлен или «не на проде»)."""
+        img = (msid_tiles or {}).get(str(sk.get('msid') or ''))
+        if not img:
+            return False
+        if not published(img):
+            st['off_prod'] += 1
+            return True
+        sk['img'] = img
+        st['set'] += 1
+        st['msid_set'] += 1
+        _carried_art([{'decor': [it]}], published, st)
+        return True
+
     sid_of = None
     for it, sk in todo:
         pid = sk.get(PID_KEY)
         if not pid:
-            st['no_pid'] += 1
+            if not _po_msid(it, sk):
+                st['no_pid'] += 1
             continue
         if sid_of is None:
             sid_of = {pid_of(s): s for sids in (tiles_of() or {}).values() for s in sids}
         sid = sid_of.get(pid)
         if not sid:
-            st['no_sid'] += 1
+            if not _po_msid(it, sk):
+                st['no_sid'] += 1
             continue
         g = goods(sid, _base_role(it.get('role') or '')) if goods else None
         img = (g or {}).get('img')
         if not img:
-            st['no_tile'] += 1
+            if not _po_msid(it, sk):
+                st['no_tile'] += 1
         elif not published(img):
             st['off_prod'] += 1
         else:
