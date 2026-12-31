@@ -135,7 +135,8 @@ describe("значок в списке тура на подделке DOM (Z1930
     els.push(mkEl(0, "m1|100|50|80", "шкаф"));
     api.trThumbs();
     for (let i = 0; i < 60; i++) api.trThumbs(true);
-    expect(api.n()).toBeLessThanOrEqual(40);
+    // страница считает ВСЕ вызовы (`++_trThN<40`), поэтому n() после 61 ручного вызова = 61 — это не ошибка; важно число ПОСТАВЛЕННЫХ таймеров
+    expect(timers.length).toBeLessThanOrEqual(40);
     const before = timers.length;
     api.trThumbs(true);
     expect(timers.length).toBe(before);
