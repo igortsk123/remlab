@@ -284,7 +284,28 @@ def rooms_todo(limit: int, skip_shas: set) -> list[tuple[str, str, str, str]]:
 
 STOP = threading.Event()   # поднят — оставшиеся работы прогона не начинаются (баланс, N отказов подряд)
 FAIL_STREAK_MAX = int(os.environ.get('CUTOUT_FAIL_STREAK', '10'))
+# Z2707: «нет эталона» (ни вырезки, ни хеша кэша по прежнему sha) — фото считается «сменилось» и ждало, пока хеш в базе устареет (30 суток):
+# 226 товаров комнат одного магазина жили так каждую ночь. Пары «sku, адрес» копим здесь (потоки `one`), в конце `run_jobs` один раз
+# перехешируем (`photo_hash._hash_rows` — единственный писатель sha и хеша картинки): следующий прогон видит новый sha, эталон есть.
+REHASH: list = []
+REHASH_LOCK = threading.Lock()
 PROGRESS_EVERY = 50
+
+
+def rehash_pending() -> dict:
+    """Перехеш накопленных пар «sku, адрес» (без повторов по sku); сбой не валит прогон. Возвращает итог `_hash_rows` ({} если пусто)."""
+    with REHASH_LOCK:
+        pairs, REHASH[:] = list(REHASH), []
+    pairs = [list(p) for p in dict(pairs).items()]
+    if not pairs:
+        return {}
+    try:
+        st = PH._hash_rows(pairs, False)
+    except Exception as e:  # noqa: BLE001 — перехеш бесплатный и необязательный: товар дождётся следующего прогона
+        print(f'WARN:cutout: перехеш фото без эталона не удался ({type(e).__name__}: {str(e)[:100]})', flush=True)
+        return {}
+    print(f"перехеш фото без эталона: пар {st['targets']}, посчитано {st['hashed']}, отказов {st['failed']}", flush=True)
+    return st
 
 
 def one(job) -> tuple[str, str | None]:
@@ -302,6 +323,9 @@ def one(job) -> tuple[str, str | None]:
             # обновит sha, и товар вернётся сюда сам (результат под чужим ключом писать нельзя).
             same, why = PSM.unchanged(raw, sha, CACHE)
             if not same:
+                if why == PSM.NO_REF:
+                    with REHASH_LOCK:
+                        REHASH.append((sku, url))
                 return 'moved', f'{sku}: фото изменилось (sha {sha[:8]} → {got[:8]}; {why})'
             print(f'  {sku}: байты другие (sha {sha[:8]} → {got[:8]}), картинка та же — {why}', flush=True)
         # «ГОТОВАЯ АЛЬФА МАГАЗИНА» (plans/divan-mcp-01.md): фото divan.ru → PNG с прозрачным фоном вместо сети; выключено (`rules/divan-alpha.json`) / не divan.ru / не вырезка / сбой сети → None → путь ниже как был
@@ -362,6 +386,8 @@ def run_jobs(jobs: list[tuple[str, str, str, str]], label: str = '', fn=None) ->
     не валит ночную цепочку: оставшиеся просто ждут следующего раза. `fn` — подмена `one` для теста."""
     fn = fn or one
     STOP.clear()
+    with REHASH_LOCK:
+        REHASH.clear()
     print(f'к вырезке{label}: {len(jobs)} (источник {BACKEND}, потоков {WORKERS})', flush=True)
     stat, errs = {'ok': 0, 'fail': 0, 'moved': 0, 'skipped': 0, 'fatal': 0}, []
     streak, why, done = 0, None, 0
@@ -380,6 +406,7 @@ def run_jobs(jobs: list[tuple[str, str, str, str]], label: str = '', fn=None) ->
             if done % PROGRESS_EVERY == 0 and st != 'skipped':
                 print(f"  ход{label}: {done}/{len(jobs)} · вырезано {stat['ok']} · отказов {stat['fail']} · "
                       f"фото сменилось {stat['moved']}", flush=True)
+    stat['rehash'] = rehash_pending().get('hashed', 0)
     print(f"вырезано{label} {stat['ok']}, фото сменилось у {stat['moved']}, отказов {stat['fail']}"
           + (f", не начато {stat['skipped']}" if stat['skipped'] else ''))
     if PS.RUN.ok or PS.RUN.fail or PS.RUN.table_missing:

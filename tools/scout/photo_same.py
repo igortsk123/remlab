@@ -213,6 +213,9 @@ def same_as_cutout(data: bytes, cut_path: str, tol: float = PIXEL_TOL) -> tuple[
     return (hit[2] <= tol), f'пиксели вырезки: разница {hit[2]:.1f}/{tol:g}'
 
 
+NO_REF = 'нет эталона'     # причина «не знаю»: ни готовой вырезки, ни хешей кэша по прежнему sha (Z2707: по ней cutout_sync перехеширует фото)
+
+
 def unchanged(data: bytes, sha: str | None, cut_dir: str | None = None, cache: dict | None = None) -> tuple[bool, str]:
     """Байты `data` ≠ хешу `sha`, но фото то же? Эталоны по порядку: готовая вырезка `<cut_dir>/<sha>.png` (пиксели) → хеши кэша по `sha` (форма+цвет).
     Нет ни того ни другого — (False, 'нет эталона'): «не знаю» = как раньше (фото считается сменившимся)."""
@@ -222,7 +225,7 @@ def unchanged(data: bytes, sha: str | None, cut_dir: str | None = None, cache: d
             return same_as_cutout(data, p)
     ref = get(load_cache() if cache is None else cache, sha)
     if ref is None:
-        return False, 'нет эталона'
+        return False, NO_REF
     return same_picture(ref, hashes(data))
 
 
