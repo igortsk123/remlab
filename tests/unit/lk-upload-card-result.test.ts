@@ -2,11 +2,14 @@
 // Данные — настоящие поля карточки (`CardData`); нет данных — «нет данных» серым, зелёным — никогда; адрес тура есть только у готового задания с живой ссылкой.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NO_DATA, cardResult } from "@/lib/admin/card-result";
-import { UploadResult } from "@/components/lk/UploadResult";
 import type { UploadStatus } from "@/lib/admin/uploads-view";
+
+// Компоненты кабинета собираются без автоподключения React: как в соседних тестах (copy-button.test.ts), отдаём его глобально до загрузки страницы.
+(globalThis as { React?: unknown }).React = React;
+const { UploadResult } = await import("@/components/lk/UploadResult");
 
 const URL_BUYER = "https://remont-lab.online/t/7F3K-2Q";
 const card = (status: UploadStatus, over: { author?: string | null; buyerUrl?: string | null } = {}) => ({
