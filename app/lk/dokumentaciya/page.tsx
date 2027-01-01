@@ -4,6 +4,7 @@ import { LkShell } from "@/components/lk/Shell";
 import { partnerSession } from "@/lib/lk/auth";
 import { lkKeys } from "@/lib/lk/keys";
 import { homeOfPartner, homeWithLang, permsOfPartner } from "@/lib/lk/menu-access";
+import { primeryVhod } from "@/lib/lk/primery-vhod";
 
 export const metadata = { title: "Инструкция для программиста · RemLab ЛК" };
 
@@ -16,12 +17,12 @@ export default async function LkApiDocsPage({ searchParams }: { searchParams: Pr
   const perms = permsOfPartner(partner);
   if (!perms.includes("docs.view")) redirect(homeWithLang(homeOfPartner(partner), (await searchParams)?.lang));   // агенту без API документация не нужна
   // «Примеры кода» (Z177-n55): ключи видит и создаёт администратор компании (`keys.company`); у остальных метка «ВАШ_КЛЮЧ» и без кнопки создания.
-  const canKeys = perms.includes("keys.company");
-  const keys = canKeys ? await lkKeys(partner.id) : null;
-  const serverNone = keys !== null && !keys.keys.some((k) => k.active && !k.service);
+  // Решение по плашке ключа — чистой функцией (lib/lk/primery-vhod.ts, Z4240): список ключей — настоящий из базы, без права его даже не спрашиваем.
+  const keys = perms.includes("keys.company") ? await lkKeys(partner.id) : null;
+  const primery = primeryVhod(perms, keys);
   return (
     <LkShell area="lk" account={{ name: partner.name, hint: "кабинет партнёра", perms }} exitAction="/lk/exit">
-      <ApiDocs share primery={{ serverNone, canCreate: canKeys && serverNone, keysHref: canKeys ? "/lk/klyuchi" : null }} />
+      <ApiDocs share primery={primery} />
     </LkShell>
   );
 }
