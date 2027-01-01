@@ -17,13 +17,15 @@ import { Table, TableCard } from "@/components/application/table/table";
 import { ExtendDialog, LabelDialog, RevokeDialog } from "@/components/lk/PlanDialogs";
 import { UploadPlanDialog, VectorDialog, type VectorTarget } from "@/components/lk/PlanUploadDialogs";
 import { Pill, type Color } from "@/components/lk/upload-bits";
+import { PlanProgress, type PlanPipeline } from "@/components/lk/PlanProgress";
 import { num } from "@/lib/admin/partners-view";
 import { NO_CONTRACT_TEXT } from "@/lib/lk/limit-view";
 import type { Perm } from "@/lib/access/roles";
 import type { PlanItem as PlanItemBase, PlansResult as PlansResultBase } from "@/lib/lk/plans";
 import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, bannerAction, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, wrapLong, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
 
-type PlanItem = PlanItemBase & PlanWho;
+/** `pipeline` (1019) — ход задания: этап, журнал, мебель, тур, фото, комнаты, ссылки. Нет поля — строки хода у задания нет, остальное как прежде. */
+type PlanItem = PlanItemBase & PlanWho & { pipeline?: PlanPipeline | null };
 type PlansResult = Omit<PlansResultBase, "items"> & { items: PlanItem[] };
 
 const COLOR: Record<PlanStatus, Color> = { done: "success", running: "warning", queued: "gray", failed: "error", cancelled: "gray", expired: "warning", revoked: "gray" };
@@ -84,6 +86,12 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
   const { copy, copied: copiedId, manual, closeManual } = useCopyText();   // «Скопировано ✓» на кнопке 2 с; не вышло — ссылка в выделенном поле (Z177-n81)
   const seq = useRef(0);
   const who = showWho(perms);
+  // «сейчас» для задержки этапа (1019): раз в минуту, чтобы «Задерживается: уже N мин» шло вместе со временем
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const load = useCallback(async (q: PlansQuery) => {
     const my = ++seq.current;
@@ -254,7 +262,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                     <Table.Head id="tour" label="Тур действует до" className="px-2" />
                     <Table.Head id="act" label="" className="px-2" />
                   </Table.Header>
-                  <Table.Body items={data.items} dependencies={[copiedId, who, perms, data.readOnly]}>
+                  <Table.Body items={data.items} dependencies={[copiedId, who, perms, data.readOnly, now]}>
                     {(p) => {
                       const a = rowActions(perms, p, data.readOnly);
                       return (
@@ -264,7 +272,10 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
                         {who && <Table.Cell className={`max-w-[11rem] px-2 text-secondary ${wrapLong(authorText(p))}`}>{authorText(p) ?? "—"}</Table.Cell>}
                         {who && <Table.Cell className="whitespace-nowrap px-2 text-secondary">{channelText(p.channel) ?? "—"}</Table.Cell>}
                         <Table.Cell className="whitespace-nowrap px-2 text-tertiary">{fmtCreated(p.createdAt)}</Table.Cell>
-                        <Table.Cell className="px-2"><Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill></Table.Cell>
+                        <Table.Cell className="px-2">
+                          <Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill>
+                          {p.pipeline && <div className="mt-2 max-w-[260px]"><PlanProgress pipeline={p.pipeline} now={now} /></div>}
+                        </Table.Cell>
                         <Table.Cell className="px-2"><Tour p={p} wrap={who} left={who} /></Table.Cell>
                         <Table.Cell className="min-w-[200px] px-2 pr-4 text-right">
                           <span className="inline-flex flex-col items-stretch gap-1">{/* Z177-n47 ч.4: «Ссылка покупателя» — во всю ширину ряда «Чертёж · Редактор» под ней (ровный блок) */}
@@ -316,6 +327,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
               {who && <Row k="Автор" v={authorText(p) ?? "—"} />}
               {who && <Row k="Канал" v={channelText(p.channel) ?? "—"} />}
               <Row k="Создано" v={fmtCreated(p.createdAt)} />
+              {p.pipeline && <PlanProgress pipeline={p.pipeline} now={now} />}
               <div className="flex items-start justify-between gap-3 text-sm">
                 <span className="shrink-0 text-tertiary">Тур до</span>
                 <span className="min-w-0 text-right font-semibold"><Tour p={p} wrap /></span>
