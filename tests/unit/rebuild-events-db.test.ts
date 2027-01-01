@@ -176,7 +176,8 @@ describe.skipIf(!DB_URL)("события пересборки в таблице 
       for (const f of (await fs.readdir(initDir)).filter((x) => /^\d{3}-.*\.sql$/.test(x) && !x.startsWith("002-")).sort()) await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
     });
   }, TRIAL_DB_LOCK_WAIT_MS);
-  const clean = async () => { await pg`delete from usage_events where job_id like ${P + "%"}`; await pg`delete from usage_daily where event like 'rebuild.%'`; };
+  // и по ключу дублей: строка без задания (`job_id` пуст) от прежнего сбойного прогона держала бы ключ и прятала новую запись
+  const clean = async () => { await pg`delete from usage_events where job_id like ${P + "%"} or dedup like ${"rebuild.%|reb-db-%"}`; await pg`delete from usage_daily where event like 'rebuild.%'`; };
   beforeEach(async () => {
     delete (globalThis as { __remlabUsage?: unknown }).__remlabUsage;   // настоящее хранилище вместо памяти
     await clean();
