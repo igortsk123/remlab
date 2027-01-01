@@ -117,7 +117,8 @@ describe("событие конвейера (№1002)", () => {
     expect(pipelineEventKey({ ...e, objectId: "item-78" })).not.toBe(pipelineEventKey(e));
     expect(pipelineEventKey({ ...e, eventId: "ev-0002" })).not.toBe(pipelineEventKey(e));
     // версия и попытка в ключ НЕ входят: повтор доставки того же события не должен стать «новым»
-    expect(pipelineEventKey({ ...e, attempt: 2, version: 5 })).toBe(pipelineEventKey(e));
+    const again: PipelineEvent = { ...e, attempt: 2, version: 5 };
+    expect(pipelineEventKey(again)).toBe(pipelineEventKey(e));
   });
 
   it("время для порядка: разные пояса — одно время; позже — больше", () => {
