@@ -146,6 +146,8 @@ describe.skipIf(!URL)("пакет партнёра: восстановление
     expect([await kinds(a), await kinds(b)]).toEqual([["reserve"], ["reserve"]]); // итога нет
     expect(await itog()).toBe(0);
     expect(await messages()).toEqual([]);
+    expect(await L.settle.settleIfOn(L.dbm.db(), sql`${a}`), "сбой расчёта при смене статуса сообщается (false), а не прячется").toBe(false);
+    expect(await kinds(a)).toEqual(["reserve"]);                                  // и половины итога после него нет
     expect(await vid("p-r1")).toMatchObject({ remaining: 8, reserved: 2 });      // оба резерва висят
     await pochinit();
 
