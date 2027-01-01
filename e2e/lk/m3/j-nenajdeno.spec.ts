@@ -90,7 +90,11 @@ test.describe("M3 · журнал просмотров · «Ничего не н
     await expect(o.nichego).toHaveCount(0);
     await expect(o.sbros).toHaveCount(0);
     await o.poisk.fill(NET_TAKOGO);
+    await expect(o.deistvie).toHaveValue("all");
+    await o.deistvie.selectOption("open");      // действие — не «Все»: сброс обязан вернуть и его (круг 3, p8: j8/j6)
+    await expect(o.deistvie).toHaveValue("open");
     await expect(o.nichego).toBeVisible();   // поиск ждёт 350 мс, дальше запрос — ожидание автоматическое
+    await expect(o.poisk).toHaveValue(NET_TAKOGO);
     await expect(page.getByText("Измените номер или действие — или сбросьте фильтры.").filter({ visible: true })).toBeVisible();
     await expect(page.getByText("Показано 0", { exact: true })).toBeVisible();
     await expect(page.getByRole("table", { name: "Журнал просмотров" })).toHaveCount(0);      // строк нет
@@ -99,6 +103,7 @@ test.describe("M3 · журнал просмотров · «Ничего не н
     await o.sbros.click();
     await expect(o.poisk).toHaveValue("");
     await expect(o.deistvie).toHaveValue("all");
+    await expect(o.deistvie.locator("option:checked")).toHaveText("Все действия");
     await expect(o.nichego).toHaveCount(0);
     await expect(o.sbros).toHaveCount(0);
     await ctx.close();
