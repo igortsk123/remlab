@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 ETAPY = ('sdana', 'pass', 'sobrana', 'proverena', 'u_c1', 'v_main')
 ETAP_RU = {'sdana': 'сдана', 'pass': 'PASS', 'sobrana': 'пачка собрана', 'proverena': 'проверена', 'u_c1': 'у c1', 'v_main': 'в main'}
-SOST_V_ETAP = {'proveryaetsya': 'sobrana', 'odobrena': 'proverena', 'u_c1': 'u_c1', 'v_main': 'v_main', 'zakryta': 'v_main'}      # sobiraetsya — пачка ещё не собрана, этапа нет
+SOST_V_ETAP = {'proveryaetsya': 'sobrana', 'odobrena': 'proverena', 'u_c1': 'u_c1', 'v_main': 'v_main'}      # zakryta — отдельно (`_dostig_vmain`): закрыта бывает и после влива, и при ОТМЕНЕ; sobiraetsya — пачка ещё не собрана, этапа нет
 VIDY_SOBYTIJ = ('delenie', 'konflikt', 'zhdet')
 POROG_MIN = 60      # цель: PASS → main не дольше этого (минут)
 DB_PO_UMOLCHANIYU = '~/.local/share/remlab/ochered-rabochih.sqlite'
@@ -115,12 +115,40 @@ def _odobrennye(c):
     return list(out.values())
 
 
-def _pachka_z(c, z):
-    """Последняя по номеру пачка, где есть Z (активная или уже закрытая) → dict(id, sost, napr, sozd_t, izm_t) или None."""
+def _dostig_vmain(c, p):
+    """Пачка (dict строки pachki) дошла до main? v_main — да; zakryta — да ТОЛЬКО если был влив: запись v_main в журнале этапов, либо заполнено `vliv_t` (pachka_uchet, p3),
+    либо нет причины отмены в `pachki.prichina`. Иначе это ОТМЕНА (pachka_uchet.otmenit: «закрыта» с причиной, без влива): задача в main не попала. Остальные состояния — нет."""
+    if p['sost'] == 'v_main':
+        return True
+    if p['sost'] != 'zakryta':
+        return False
+    if _tablica(c, 'pachka_etapy') and c.execute("SELECT 1 FROM pachka_etapy WHERE pachka=? AND vid='v_main' LIMIT 1", (p['id'],)).fetchone():
+        return True
+    if p.get('vliv_t') is not None:
+        return True
+    return not str(p.get('prichina') or '').strip()
+
+
+def _otmenena(c, p):
+    """Пачка закрыта без влива (отменена) — её Z снова свободны и ждут новой пачки."""
+    return p['sost'] == 'zakryta' and not _dostig_vmain(c, p)
+
+
+def _pachki_z(c, z):
+    """Все пачки, где есть Z (активные и закрытые), новые первыми → [dict(строка pachki)]."""
     if not (_tablica(c, 'pachki') and _tablica(c, 'pachka_z')):
-        return None
-    r = c.execute('SELECT p.* FROM pachka_z pz JOIN pachki p ON p.id=pz.pachka WHERE pz.z=? ORDER BY p.id DESC LIMIT 1', (z,)).fetchone()
-    return dict(r) if r else None
+        return []
+    return [dict(r) for r in c.execute('SELECT DISTINCT p.* FROM pachka_z pz JOIN pachki p ON p.id=pz.pachka WHERE pz.z=? ORDER BY p.id DESC', (z,))]
+
+
+def _pachka_z(c, z):
+    """(пачка, отменённая): пачка — последняя НЕотменённая с Z (активная или влитая) или None; отменённая — последняя отменённая, только если живой пачки нет."""
+    vse = _pachki_z(c, z)
+    zhivaya = next((p for p in vse if not _otmenena(c, p)), None)
+    otm = next((p for p in vse if _otmenena(c, p)), None)
+    if zhivaya:      # есть живая (в работе или влитая) — отмена, даже более новая, задачу не касается
+        otm = None
+    return zhivaya, otm
 
 
 def _etapy_pachki(c, n):
@@ -134,13 +162,19 @@ def _etapy_pachki(c, n):
                 for pozdnyj in ETAPY[ETAPY.index(e) + 1:]:      # этап начался заново (состав сменился, одобрение снято) — прежние поздние этапы не считаются
                     res.pop(pozdnyj, None)
                 res[e] = int(r['t'])
-    p = c.execute('SELECT sost, izm_t FROM pachki WHERE id=?', (n,)).fetchone()
+    r = c.execute('SELECT * FROM pachki WHERE id=?', (n,)).fetchone()
+    p = dict(r) if r else None
     if p and p['sost'] in SOST_V_ETAP:
         res.setdefault(SOST_V_ETAP[p['sost']], int(p['izm_t']))      # журнал не успели пополнить — хотя бы время последнего перехода
+    elif p and _dostig_vmain(c, p):      # закрыта после влива, а запись v_main в журнал не попала — время влива (vliv_t), иначе закрытия
+        res.setdefault('v_main', int(p.get('vliv_t') or p['izm_t']))
     return res
 
 
-def _prichina_ozhidaniya(c, pachka, sost):
+def _prichina_ozhidaniya(c, pachka, sost, otmenena=None):
+    if otmenena and not pachka:
+        return (f'пачка №{otmenena["id"]} отменена' + (f' ({str(otmenena.get("prichina") or "").strip()})' if str(otmenena.get("prichina") or "").strip() else '')
+                + ': задача ждёт новой пачки')
     if pachka and _tablica(c, 'pachka_etapy'):
         r = c.execute("SELECT prichina FROM pachka_etapy WHERE pachka=? AND vid='zhdet' AND prichina<>'' ORDER BY id DESC LIMIT 1", (pachka,)).fetchone()
         if r:
@@ -150,13 +184,13 @@ def _prichina_ozhidaniya(c, pachka, sost):
 
 def hronologiya(c, teper=None, napr=None):
     """По каждой одобренной задаче: время каждого этапа, где она сейчас, сколько там, причина ожидания, «долго» (PASS → main > 60 мин). Порядок: долгие, затем по возрасту PASS.
-    → [dict(z, napr, pachka, sost_pachki, t={этап: время|None}, etap, na_etape_min, pass_min, v_main, dolgo, prichina)]. Только чтение."""
+    → [dict(z, napr, pachka, sost_pachki, t={этап: время|None}, etap, na_etape_min, pass_min, v_main, dolgo, otmenena_pachka, prichina)]. Пачка, закрытая ОТМЕНОЙ (без влива), задаче не в счёт: она снова «PASS без пачки». Только чтение."""
     now = int(teper if teper is not None else time.time())
     rows = []
     for x in _odobrennye(c):
         if napr is not None and str(x['napr']) != str(napr):
             continue
-        p = _pachka_z(c, x['z'])
+        p, otm = _pachka_z(c, x['z'])
         t = {e: None for e in ETAPY}
         t['sdana'], t['pass'] = x['sdana_t'], x['pass_t']
         if p:
@@ -169,8 +203,8 @@ def hronologiya(c, teper=None, napr=None):
         konec = t['v_main'] if v_main else now
         pass_min = max(0, int((konec - x['pass_t']) // 60))
         rows.append(dict(z=x['z'], napr=x['napr'], pachka=p['id'] if p else None, sost_pachki=p['sost'] if p else None, t=t, etap=etap, na_etape_min=max(0, int((now - ot) // 60)),
-                         pass_min=pass_min, v_main=v_main, dolgo=(not v_main) and pass_min > POROG_MIN,
-                         prichina='' if v_main else _prichina_ozhidaniya(c, p['id'] if p else None, p['sost'] if p else None)))
+                         pass_min=pass_min, v_main=v_main, dolgo=(not v_main) and pass_min > POROG_MIN, otmenena_pachka=otm['id'] if otm else None,
+                         prichina='' if v_main else _prichina_ozhidaniya(c, p['id'] if p else None, p['sost'] if p else None, otm)))
     rows.sort(key=lambda r: (not r['dolgo'], r['v_main'], -r['pass_min'], r['z']))
     return rows
 
@@ -191,18 +225,20 @@ def svodka(c, teper=None, napr=None):
     now = int(teper if teper is not None else time.time())
     rows = hronologiya(c, now, napr)
     res = dict(teper=now, pachek=0, po_napr={}, po_sost={}, zadach_na_pachku=dict(min=0, mediana=0, max=0), delenij=0, konfliktov=0, povtornyh_proverok_pachek=0,
-               povtornyh_proverok_zadach=0, odobrennyh=len(rows), v_main=sum(1 for r in rows if r['v_main']), dolgo=[r['z'] for r in rows if r['dolgo']], intervaly=intervaly(rows))
+               povtornyh_proverok_zadach=0, otmeneno=0, odobrennyh=len(rows), v_main=sum(1 for r in rows if r['v_main']), dolgo=[r['z'] for r in rows if r['dolgo']], intervaly=intervaly(rows))
     if _tablica(c, 'priemka_proverka'):
         for r in rows:      # по каждой Z: проверок приёмки больше одной — это повтор (возврат и новая сдача)
             n = c.execute("SELECT COUNT(*) FROM priemka_proverka WHERE z=? AND status='zakryta'", (r['z'],)).fetchone()[0]
             res['povtornyh_proverok_zadach'] += max(0, n - 1)
     if _tablica(c, 'pachki'):
         usl, arg = ('WHERE napr=?', (int(napr),)) if napr is not None else ('', ())
-        pachki = c.execute(f'SELECT id, napr, sost FROM pachki {usl}', arg).fetchall()
+        pachki = [dict(r) for r in c.execute(f'SELECT * FROM pachki {usl}', arg)]
         res['pachek'] = len(pachki)
         for p in pachki:
             res['po_napr'][p['napr']] = res['po_napr'].get(p['napr'], 0) + 1
             res['po_sost'][p['sost']] = res['po_sost'].get(p['sost'], 0) + 1
+            if _otmenena(c, p):      # закрыта без влива — считаем отдельно, в «в main» она не входит
+                res['otmeneno'] += 1
         if pachki and _tablica(c, 'pachka_z'):
             razmery = [c.execute('SELECT COUNT(*) FROM pachka_z WHERE pachka=?', (p['id'],)).fetchone()[0] for p in pachki]
             res['zadach_na_pachku'] = dict(min=min(razmery), mediana=statistics.median(razmery), max=max(razmery))
@@ -228,9 +264,10 @@ def stroka_direktoru(s, rows=None):
     napr = ', '.join(f'напр.{n}: {k}' for n, k in sorted(s['po_napr'].items())) or 'нет'
     z = s['zadach_na_pachku']
     mediana = int(z['mediana']) if float(z['mediana']).is_integer() else z['mediana']
+    otm = f', отменено пачек {s["otmeneno"]}' if s['otmeneno'] else ''
     dolgo = f'; ждут влива > {POROG_MIN} мин: {len(s["dolgo"])} ({", ".join(s["dolgo"])})' if s['dolgo'] else f'; дольше {POROG_MIN} мин без влива никого'
     return (f'пачек к {hm}: {s["pachek"]} ({napr}); одобрено задач {s["odobrennyh"]}, в main {s["v_main"]}; задач на пачку {mediana} (от {z["min"]} до {z["max"]}); '
-            f'делений {s["delenij"]}, конфликтов {s["konfliktov"]}, повторных проверок пачек {s["povtornyh_proverok_pachek"]}{dolgo}')
+            f'делений {s["delenij"]}, конфликтов {s["konfliktov"]}, повторных проверок пачек {s["povtornyh_proverok_pachek"]}{otm}{dolgo}')
 
 
 def main(argv=None, pech=print):

@@ -206,6 +206,90 @@ def test_prichina_ozhidaniya_iz_zhurnala_pobezhdaet_poslednyaya(c):
     assert kak(c, 'Z1', 30)['prichina'] == 'c1 ждёт CI'
 
 
+# ---------- отмена пачки: «закрыта» без влива — в main не попала (CHANGES p9, r13 №1 01:25) ----------
+
+def otmenit(c, n, prichina='не прошла проверку', izm=40):
+    """Как pachka_uchet.otmenit: состояние zakryta + причина, Z свободны (aktivna=0), влива нет."""
+    c.execute("UPDATE pachki SET sost='zakryta', prichina=?, izm_t=? WHERE id=?", (prichina, BASE + izm * MIN, n))
+    c.execute('UPDATE pachka_z SET aktivna=0 WHERE pachka=?', (n,))
+
+
+def test_otmenennaya_pachka_ne_schitaetsya_vlitoj_i_zaderzhka_govorit(c):
+    zad(c, 'Z1', pass_t=10)
+    n = pachka(c, ['Z1'], sost='proveryaetsya', sozd=12, izm=15)
+    K.sinhronizirovat(c)
+    otmenit(c, n)
+    K.sinhronizirovat(c)      # журнал получил «zakryta» — этапом «в main» это быть не должно
+    r = kak(c, 'Z1', 100)
+    assert r['v_main'] is False and r['pachka'] is None and r['etap'] == 'pass' and r['t']['v_main'] is None and r['t']['sobrana'] is None
+    assert r['dolgo'] is True and r['pass_min'] == 90 and r['otmenena_pachka'] == n
+    assert 'отменена' in r['prichina'] and 'не прошла проверку' in r['prichina'] and 'новой пачки' in r['prichina'] and f'№{n}' in r['prichina']
+    pred = K.preduprezhdeniya(K.hronologiya(c, BASE + 100 * MIN))
+    assert len(pred) == 1 and pred[0].startswith('⚠ Z1 ') and 'отменена' in pred[0]
+
+
+def test_otmena_v_svodke_otdelno_i_ne_v_main(c):
+    zad(c, 'Z1', pass_t=10)
+    zad(c, 'Z2', pass_t=10)
+    n = pachka(c, ['Z1'], sost='proveryaetsya')
+    otmenit(c, n)
+    pachka(c, ['Z2'], sost='v_main', izm=30)
+    s = K.svodka(c, BASE + 100 * MIN)
+    assert s['otmeneno'] == 1 and s['v_main'] == 1 and s['dolgo'] == ['Z1'] and s['pachek'] == 2
+    assert ', отменено пачек 1;' in K.stroka_direktoru(s)
+    s0 = K.svodka(c, BASE + 100 * MIN, napr=9)
+    assert s0['otmeneno'] == 0 and 'отменено' not in K.stroka_direktoru(s0)
+
+
+def test_posle_otmeny_zadacha_v_novoj_pachke(c):
+    zad(c, 'Z1', pass_t=10)
+    n1 = pachka(c, ['Z1'], sost='proveryaetsya', sozd=12, izm=15)
+    otmenit(c, n1, izm=30)
+    n2 = pachka(c, ['Z1'], sost='odobrena', sozd=35, izm=50)
+    r = kak(c, 'Z1', 60)
+    assert r['pachka'] == n2 and r['otmenena_pachka'] is None and r['etap'] == 'proverena' and 'отменена' not in r['prichina']
+
+
+def test_otmena_posle_novoj_pachki_tozhe_ne_v_main(c):
+    zad(c, 'Z1', pass_t=10)
+    n1 = pachka(c, ['Z1'], sost='v_main', sozd=12, izm=20)      # была влита, потом Z ушла ещё в одну пачку, и ту отменили
+    n2 = pachka(c, ['Z1'], sost='proveryaetsya', sozd=30, izm=31)
+    otmenit(c, n2, izm=40)
+    r = kak(c, 'Z1', 100)
+    assert r['pachka'] == n1 and r['v_main'] is True and r['otmenena_pachka'] is None
+
+
+def test_zakryta_posle_vliva_s_vliv_t_i_prichinoj_vsyo_ravno_v_main(c):
+    c.execute('ALTER TABLE pachki ADD COLUMN vliv_t INTEGER')      # столбец добавляет pachka_uchet (p3)
+    zad(c, 'Z1', pass_t=10)
+    n = pachka(c, ['Z1'], sost='zakryta', sozd=12, izm=100)
+    c.execute("UPDATE pachki SET prichina='служебная пометка', vliv_t=? WHERE id=?", (BASE + 50 * MIN, n))
+    r = kak(c, 'Z1', 300)
+    assert r['v_main'] is True and r['t']['v_main'] == BASE + 50 * MIN and r['pass_min'] == 40 and r['otmenena_pachka'] is None
+
+
+def test_zakryta_s_zapisyu_v_main_v_zhurnale_tozhe_v_main(c):
+    zad(c, 'Z1', pass_t=10)
+    n = pachka(c, ['Z1'], sost='zakryta', sozd=12, izm=100)
+    c.execute("UPDATE pachki SET prichina='закрыта вручную' WHERE id=?", (n,))
+    K.migraciya(c)
+    c.execute("INSERT INTO pachka_etapy (pachka, vid, t) VALUES (?,?,?)", (n, 'v_main', BASE + 45 * MIN))
+    r = kak(c, 'Z1', 300)
+    assert r['v_main'] is True and r['t']['v_main'] == BASE + 45 * MIN and r['pass_min'] == 35
+
+
+def test_zakryta_posle_vliva_vremya_vliva_iz_zhurnala_a_ne_zakrytiya(c):
+    zad(c, 'Z1', pass_t=10)
+    n = pachka(c, ['Z1'], sost='u_c1', sozd=12, izm=40)
+    K.sinhronizirovat(c)
+    c.execute("UPDATE pachki SET sost='v_main', izm_t=? WHERE id=?", (BASE + 50 * MIN, n))
+    K.sinhronizirovat(c)
+    c.execute("UPDATE pachki SET sost='zakryta', izm_t=? WHERE id=?", (BASE + 120 * MIN, n))      # закрыта позже, prichina пуста
+    K.sinhronizirovat(c)
+    r = kak(c, 'Z1', 300)
+    assert r['v_main'] is True and r['t']['v_main'] == BASE + 50 * MIN and r['pass_min'] == 40 and K.svodka(c, BASE + 300 * MIN)['otmeneno'] == 0
+
+
 # ---------- предупреждения ----------
 
 def test_preduprezhdenie_tolko_dlya_dolgih_ne_v_main(c):
