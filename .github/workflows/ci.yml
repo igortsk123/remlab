@@ -1081,6 +1081,8 @@ jobs:
       - run: python -m pytest tools/ops/tests -q -p no:cacheprovider $PYTEST_POTOKI
         env:
           PYTEST_POTOKI: -n auto
+      # Z180-pachka-p3 (01.01): учёт пачек приёмки и передача c1 (tools/direktor/ad2/pachka_uchet.py) — тесты своей папки; без этой строки они в CI не запускались (п. 9 приёмки p9)
+      - run: python -m pytest tools/direktor/ad2/tests -q -p no:cacheprovider
       # Z102 (22.12): перенос логов на HDD — `*.hddmove-old` не кандидат (остаток не растёт суффиксами) и серия сбоев бэкапа (первая осечка — директору, вторая подряд — владельцу).
       # Нужны rsync и ionice (есть на ubuntu-latest): их нет — шаг красный, а не «пропущен» (SKIPPED не зелёный, п. 8 приёмки); -rs показывает причины пропусков.
       - run: command -v rsync && command -v ionice && python -m pytest tools/ops/tests/test_bekap_hdd_logi.py tools/ops/tests/test_backup_pull.py -q -p no:cacheprovider -rs
