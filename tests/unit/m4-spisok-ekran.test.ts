@@ -44,6 +44,8 @@ describe("M4 · Магазины · spisok — настоящая страниц
     const iH = t.indexOf("Магазины"), iL = t.indexOf(V.SHOPS_LEAD), iF = t.indexOf("Данные на"), iS = t.indexOf("Товаров");
     expect([iH >= 0, iL > iH, iF > iL, iS > iF], "порядок: заголовок → подпись → свежесть → плитки").toEqual([true, true, true, true]);
     expect(t.split(V.SHOPS_LEAD).length - 1, "подпись одна").toBe(1);
+    // подпись — ОДНА общая у всех страниц магазинов (`PageHead`): вид и testid те же, что у подписи магазина («фид принят не полностью»)
+    expect(list(), "подпись «Магазинов»: text-sm text-tertiary и testid shop-lead, как у подписи страницы магазина").toContain(`<p class="text-sm text-tertiary" data-testid="shop-lead">${V.SHOPS_LEAD}</p>`);
     expect(t).toContain(num(DATA.itogo.tovarov));
     expect(t).toContain(num(DATA.itogo.model_est));
     // подпись и на загрузке, и на ошибке — шапка не прыгает
