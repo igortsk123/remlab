@@ -264,7 +264,14 @@ export async function editGate(tx: Tx, id: string): Promise<{ ok: true; active: 
 
 /** Пересборка `edit` под принятую правку: ждущая (`editGate`) — она и есть, иначе новая строка. */
 export async function queueEdit(tx: Tx, id: string, requestId: string, version: number, active: { id: string } | null): Promise<{ id: string; status: string }> {
-  if (active) return { id: active.id, status: "queued" };
+  if (active) {
+    // номер правки, что поехала с ждущей пересборкой, — в её журнал (`progress.seen`): строка комнаты/проёма его затрёт следующей правкой, а
+    // повтор этого нажатия должен остаться повтором (`seenRequest`, Z4391); храним последние 200 — больше правок на одну пересборку не бывает
+    await tx.execute(sql`update trial_rebuilds set progress = jsonb_set(coalesce(progress, '{}'::jsonb), '{seen}',
+        (case when jsonb_array_length(coalesce(progress->'seen', '[]'::jsonb)) >= 200 then coalesce(progress->'seen', '[]'::jsonb) - 0
+          else coalesce(progress->'seen', '[]'::jsonb) end) || to_jsonb(${requestId}::text)) where id = ${active.id}`);
+    return { id: active.id, status: "queued" };
+  }
   const rid = randomToken();
   await tx.execute(sql`insert into trial_rebuilds (id, job_id, request_id, rooms, base_version, kind)
       values (${rid}, ${id}, ${requestId}, '[]'::jsonb, ${version}, 'edit')`);

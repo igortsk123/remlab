@@ -20,11 +20,16 @@ export type RoomDraft = {
   removed?: boolean;
 };
 
-/** Был ли уже такой `request_id` у правки (подтверждённой или черновика) этого задания. */
+/** Был ли уже такой `request_id` у правки (подтверждённой или черновика) этого задания.
+ *  Номер в строке правки затирает следующая правка той же комнаты/проёма — повтор СТАРОЙ правки по одной строке не узнать (Z4391). Поэтому
+ *  смотрим ещё и журнал пересборок `edit` (без миграции): `request_id` пересборки — правка, что её создала, `progress.seen` — правки, что
+ *  поехали с ней (`queueEdit`). Черновик пересборки не имеет — журнала для него пока нет (см. `tests/unit/_trial-room-edit-replay-db.ts`). */
 export async function seenRequest(tx: Tx, table: "room" | "opening", id: string, requestId: string): Promise<boolean> {
   const t = table === "room" ? sql`trial_room_edits` : sql`trial_opening_edits`;
   const [hit] = await q<{ one: number }>(tx, sql`select 1 as one from ${t} where job_id = ${id}
-      and (request_id = ${requestId} or draft->>'request_id' = ${requestId}) limit 1`);
+      and (request_id = ${requestId} or draft->>'request_id' = ${requestId})
+    union all select 1 as one from trial_rebuilds where job_id = ${id} and kind = 'edit'
+      and (request_id = ${requestId} or coalesce(progress->'seen', '[]'::jsonb) @> to_jsonb(${requestId}::text)) limit 1`);
   return !!hit;
 }
 

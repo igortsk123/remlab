@@ -26,6 +26,7 @@ import { reissueDbTests } from "./_trial-reissue-db";
 import { reparseDbTests } from "./_trial-reparse-db";
 import { openingEditDbTests } from "./_trial-opening-edit-db";
 import { roomEditDbTests } from "./_trial-room-edit-db";
+import { roomEditReplayDbTests } from "./_trial-room-edit-replay-db";
 import { sourceDbTests } from "./_trial-source-db";
 import { queueDbTests } from "./_trial-queue-db";
 import { ozhidanieDbTests } from "./_trial-ozhidanie-db";
@@ -568,6 +569,7 @@ describe.skipIf(!URL)("очередь пробы (real postgres)", () => {
   reissueDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   reparseDbTests(() => ({ pg, repo: L.repo, seed, row, dir: DIR, token: TOKEN }));
   roomEditDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
+  roomEditReplayDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR }));
   openingEditDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   confirmDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
   fonSaveDbTests(() => ({ pg, repo: L.repo, seed, dir: DIR, token: TOKEN }));
