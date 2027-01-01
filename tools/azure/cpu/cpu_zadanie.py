@@ -49,6 +49,15 @@ SHM = '/dev/shm'
 SHM_PODPAPKA = 'na-azure'
 SHM_MIN_SVOBODNO_GB = 25                  # свободно в SHM меньше — TMPDIR остаётся на диске (общий потолок ≈20 ГБ из 63)
 SHA_RX = re.compile(r'^[0-9a-f]{40}$')
+# Z3947: сама КОПИЯ кода задания (`git worktree`, сотни МБ; с .next/node_modules — гигабайты) — в ОЗУ, а не на системный диск (замер 01.01 08:49: nvme0n1 %util 99,5, запись 568 оп/с, jobs/ — 26 ГБ).
+# Копия создаётся по-настоящему в <SHM>/na-azure-jobs/<окно>/<job>, а на привычном месте <КОРЕНЬ>/jobs/<окно>/<job> лежит ССЫЛКА на неё — реестр, уборка и `ochistit` ходят по старому адресу.
+# В ОЗУ — только если на cpu1 доступно ≥ KOPII_MIN_OZU_GB (MemAvailable) и общий размер копий в ОЗУ меньше KOPII_PREDEL_MB МБ (на момент создания; растущую копию не урезаем); иначе — на диск, как раньше.
+SHM_KOPII = 'na-azure-jobs'
+KOPII_MIN_OZU_GB = 30
+KOPII_PREDEL_MB = 20 * 1024
+KOREN_BOEVOJ = '/home/remlab'             # «в ОЗУ» включено только на боевой cpu1 (корень задан не подменённым) или принудительно (тесты); NA_AZURE_KOPII_NA_DISK=1 — выключить (разбор)
+KOPII_V_OZU_PRINUD = False
+MEMINFO = '/proc/meminfo'
 
 # что НЕ едет на cpu1: каталоги — по имени на любом уровне; файлы — по маске имени
 KATALOGI = ('.git', '.next', 'node_modules', '.venv', 'venv', '__pycache__', '.cache', '.pytest_cache', '.claude', 'secrets', '.ruff_cache', '.mypy_cache')
@@ -243,13 +252,44 @@ def _postroit_bundle(koren: str, tmp: str, ud: str, transport, refs: dict, sha: 
     return bundle, vyhod_nuzhna, prer
 
 
+def kopii_v_ozu_vkl() -> bool:
+    """Z3947: можно ли вообще класть копии заданий в ОЗУ (на боевом корне — да, если не выключено NA_AZURE_KOPII_NA_DISK=1; в тестах — только принудительно)."""
+    if os.environ.get('NA_AZURE_KOPII_NA_DISK') == '1':
+        return False
+    return KOPII_V_OZU_PRINUD or KOREN == KOREN_BOEVOJ
+
+
+def shm_kopiya(okno: str, job: str) -> str:
+    """Настоящий адрес копии, когда она в ОЗУ: <SHM>/na-azure-jobs/<окно>/<job> (имена проверены IMYA_RX — ни «/», ни «..»)."""
+    proverit_imya(okno, 'окно')
+    proverit_imya(job, 'job-id')
+    return f'{SHM}/{SHM_KOPII}/{okno}/{job}'
+
+
+def _vybor_mesta(okno: str, job: str) -> str:
+    """Кусок удалённой команды (ПОД замком базы): `T` — куда ставить копию. Пусто — на диск (ОЗУ мало, предел копий в ОЗУ выбран, выключено). Проверки и создание каталога — тут, чтобы два окна не перебрали предел."""
+    if not kopii_v_ozu_vkl():
+        return 'T=; '
+    kat = f'{SHM}/{SHM_KOPII}'
+    return (f'T=; mem=$(awk \'/^MemAvailable:/ {{print int($2/1048576)}}\' {_q(MEMINFO)} 2>/dev/null); used=$(du -sm {_q(kat)} 2>/dev/null | cut -f1); '
+            f'if [ "${{mem:-0}}" -ge {KOPII_MIN_OZU_GB} ] && [ "${{used:-0}}" -lt {KOPII_PREDEL_MB} ] && mkdir -p {_q(kat + "/" + okno)}; then T={_q(shm_kopiya(okno, job))}; fi; ')
+
+
+def _snyat_polukopiyu(okno: str, job: str, D: str, B: str) -> str:
+    """Удалённый кусок: убрать остаток прошлой попытки — копию (по ссылке на месте `D` и в ОЗУ по адресу задания), ссылку, записи git (D и B уже в кавычках)."""
+    s = f'git -C "{B}" worktree remove --force {D} 2>/dev/null || true; '
+    if kopii_v_ozu_vkl():
+        s += f'git -C "{B}" worktree remove --force {_q(shm_kopiya(okno, job))} 2>/dev/null || true; '
+    return s + f'[ ! -L {D} ] || rm -f -- {D}; git -C "{B}" worktree prune; '
+
+
 def _komanda_kopii(okno: str, job: str, sha: str, glav: str | None, ud: str, bundle: str | None, refs: dict, koren: str, prer: list, zerkalo: str, popytka: int) -> str:
     """ОДНА удалённая команда под замком базы: (при пакете от ^mirror) сверить MIRROR → fetch → worktree add → ссылки → сдвинуть refs/mirror/main ТОЛЬКО вперёд (потомок текущего).
     Коды: 6 — MIRROR уже другой (в выводе `MIRROR_SDVINUL <новый>`), 7 — замок не взят за ZAMOK_S с."""
     D, B = _q(put_zadaniya(okno, job)), _q(_p(BAZA))
     s = f'set -e; B={B}; {zamok_cmd("$B")}{LECHENIE_BITYH}'
     if popytka:                                      # прошлая попытка могла оставить полу-копию: убрать до повтора
-        s += f'git -C "$B" worktree remove --force {D} 2>/dev/null || true; git -C "$B" worktree prune; '
+        s += _snyat_polukopiyu(okno, job, D, '$B')
     if prer:                                         # пакет построен от ^zerkalo: тот же mirror должен быть в базе сейчас, под замком, и объект на месте
         s += (f'cur=$(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -); [ "$cur" = {_q(zerkalo)} ] || {{ echo "MIRROR_SDVINUL $cur"; exit 6; }}; '
               f'git -C "$B" cat-file -e {_q(zerkalo)}^{{commit}} 2>/dev/null || {{ echo "MIRROR_SDVINUL -"; exit 6; }}; ')
@@ -257,7 +297,10 @@ def _komanda_kopii(okno: str, job: str, sha: str, glav: str | None, ud: str, bun
         est = {x.split()[1] for x in _git(koren, 'bundle', 'list-heads', bundle).decode().splitlines() if len(x.split()) > 1}
         specs = [f'{r}:refs/jobs/{okno}/{job}/{r.rsplit("/", 1)[1]}' for r in refs if r in est]
         s += f'git -C "$B" fetch -q {_q(ud + "/" + os.path.basename(bundle))} ' + ' '.join(_q(x) for x in specs) + '; '
-    s += f'git -C "$B" worktree add -q --detach {D} {sha}; git -C "$B" update-ref refs/jobs/{okno}/{job}/code {sha}; '
+    # Z3947: место выбирается ПОД замком (предел копий в ОЗУ не перебрать двум окнам сразу): T — копия в ОЗУ + ссылка на привычном месте, пусто — на диск, как раньше
+    s += (_vybor_mesta(okno, job)
+          + f'if [ -n "$T" ]; then git -C "$B" worktree add -q --detach "$T" {sha}; ln -s "$T" {D}; else git -C "$B" worktree add -q --detach {D} {sha}; fi; '
+          f'git -C "$B" update-ref refs/jobs/{okno}/{job}/code {sha}; echo "KOPIYA ${{T:-{put_zadaniya(okno, job)}}}"; ')
     if glav:                                         # mirror — только вперёд: нет его, или он предок нашего origin/main; иначе не трогаем (другое окно с другим main)
         s += (f'cur=$(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -); '
               f'if [ "$cur" = - ] || git -C "$B" merge-base --is-ancestor "$cur" {glav}; then git -C "$B" update-ref refs/mirror/main {glav}; fi; ')
@@ -291,7 +334,7 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
         try:
             rc, out = transport.run(
                 f'set -e; B={_q(_p(BAZA))}; [ -d "$B" ] || {{ git init --bare -q "$B"; git -C "$B" config gc.auto 0; }}; mkdir -p {_q(_p(JOBS, okno))} {_q(_p(REESTR))} {_q(_p(VHOD))} {_q(ud)}; '
-                f'[ ! -e {_q(put_zadaniya(okno, job))} ] || {{ echo EXISTS; exit 3; }}; '
+                f'[ ! -e {_q(put_zadaniya(okno, job))} ] && [ ! -L {_q(put_zadaniya(okno, job))} ] || {{ echo EXISTS; exit 3; }}; '       # ссылка на копию в ОЗУ (Z3947) — тоже «уже есть», даже если сама копия пропала
                 f'free=$(df --output=avail -BG {_q(KOREN)} | tail -1 | tr -dc 0-9); [ "${{free:-0}}" -ge {MIN_SVOBODNO_GB} ] || {{ echo "DISK $free"; exit 4; }}; '
                 f'echo "MIRROR $(git -C "$B" rev-parse -q --verify refs/mirror/main || echo -)"')
             if rc == 3:
@@ -325,6 +368,8 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
             while True:
                 rc, out = transport.run(_komanda_kopii(okno, job, sha, glav, ud, bundle, refs, koren, prer, zerkalo, popytka), timeout=ZAMOK_S + 120)
                 if rc == 0:
+                    plan['put'] = next((x.split(None, 1)[1].strip() for x in out.splitlines() if x.startswith('KOPIYA ')), plan['put'])      # Z3947: настоящий адрес копии (ОЗУ или диск)
+                    plan['v_ozu'] = plan['put'] != put_zadaniya(okno, job)
                     break
                 tekst = out.strip()
                 if rc == 7:
@@ -382,11 +427,13 @@ def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False, baza: s
     reg = '' if (_posle_sboya or bez_reestra) else f'[ -f {R} ] || {{ echo NET_V_REESTRE; exit 3; }}; '
     if bez_reestra:
         reg = f'git -C {B} worktree list --porcelain | grep -qxF "worktree "{dp} || {{ echo NET_V_BAZE; exit 3; }}; '
-    zan = '' if _posle_sboya else (f'busy=$(for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || true; case "$c" in {dp}|{dp}/*) echo x;; esac; done | wc -l); '
+    # Z3947: на привычном месте может лежать ссылка на копию в ОЗУ — настоящий адрес (REAL) читаем здесь; процессы сидят в настоящей папке (cwd в /proc — без ссылок), поэтому ищем по обоим адресам
+    real = f'REAL=$(readlink -f {D} 2>/dev/null || echo {D}); '
+    zan = '' if _posle_sboya else (f'busy=$(for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || true; case "$c" in {dp}|{dp}/*|"$REAL"|"$REAL"/*) echo x;; esac; done | wc -l); '
                                    '[ "${busy:-0}" = 0 ] || { echo "ZANYATO $busy"; exit 5; }; ')
     rc, out = transport.run(
-        f'set -e; B={B}; {zamok_cmd("$B")}{reg}{zan}'
-        f'git -C {B} worktree remove --force {D}; '
+        f'set -e; B={B}; {zamok_cmd("$B")}{reg}{real}{zan}'
+        f'if [ -d "$REAL" ]; then git -C {B} worktree remove --force "$REAL"; else git -C {B} worktree prune; fi; [ ! -L {D} ] || rm -f -- {D}; '       # копии в ОЗУ не стало (перезагрузка) — только записи git и ссылка
         f'rm -rf -- {_q(shm_dir(okno, job))}; '        # страховка Z3807: каталог временных файлов ЭТОЙ копии в ОЗУ (штатно его снимает сам запуск)
         f'for r in $(git -C {B} for-each-ref --format="%(refname)" refs/jobs/{okno}/{job}/); do git -C {B} update-ref -d "$r"; done; '
         + (f'git -C {B} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null || true; ' if bez_reestra else '')   # у старого диспетчера ссылка — сам refs/jobs/<окно>/<job>
