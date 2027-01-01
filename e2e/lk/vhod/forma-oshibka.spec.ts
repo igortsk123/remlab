@@ -1,4 +1,9 @@
-import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { expect as baseExpect, test, type Page, type TestInfo } from "@playwright/test";
+
+// Z3905: на холодном старте сервера (первый заход сразу после сборки, загруженная cpu1) первый запрос к странице идёт долго — ожидания 5 с по умолчанию краснели сами по себе.
+// Запас по времени на ожидания и тест; плюс один прогрев страницы входа до всех проверок (beforeAll), чтобы холодный старт не достался первой проверке.
+const expect = baseExpect.configure({ timeout: 15_000 });
+test.setTimeout(60_000);
 
 // Z3145 (план Астры, задача 843, тип В): независимая e2e-проверка УЖЕ РАБОТАЮЩЕГО экрана «Вход в Админ», состояние «Форма: номер не подходит» (макет vhod, forma-oshibka).
 // Код экрана не трогаем (app/admin/vhod/page.tsx, components/lk/LoginForm.tsx). Надписи — с настоящего экрана; что в макете есть, а на экране нет, — test.fixme с причиной (в конце файла).
@@ -14,10 +19,32 @@ const KNOPKA = "Получить код в Телеграме";
 const SHIRINY = [375, 768, 1600, 1920] as const;
 
 async function otkryt(page: Page) {
-  const r = await page.goto(URL_VHOD, { waitUntil: "networkidle" });
+  const r = await page.goto(URL_VHOD, { waitUntil: "networkidle", timeout: 45_000 });
   expect(r?.status(), "страница входа отвечает 200").toBe(200);
   await expect(page.getByRole("heading", { level: 1, name: "Вход в «Админ»" })).toBeVisible();
+  // форма готова: поле и кнопка на месте и страница догрузилась (без этого первый клик бывает раньше, чем форма ожила)
+  await expect(page.getByLabel("Телефон")).toBeVisible();
+  await expect(page.getByRole("button", { name: KNOPKA })).toBeEnabled();
+  await page.waitForLoadState("load");
 }
+
+/** Прогрев: страница входа отвечает 200 (до 60 с, повтор раз в секунду) — холодный сервер просыпается здесь, а не на первой проверке. */
+test.beforeAll(async () => {
+  test.setTimeout(90_000);
+  const baza = `http://127.0.0.1:${Number(process.env.E2E_PORT) || 3000}`;      // тот же порт, что в playwright.config.ts
+  const konec = Date.now() + 60_000;
+  let status = 0;
+  while (Date.now() < konec) {
+    try {
+      status = (await fetch(baza + URL_VHOD, { signal: AbortSignal.timeout(15_000) })).status;
+      if (status === 200) return;
+    } catch {
+      status = 0;
+    }
+    await new Promise((res) => setTimeout(res, 1000));
+  }
+  throw new Error(`страница входа не ответила 200 за 60 с прогрева (последний статус ${status})`);
+});
 
 /** Состояние «номер не подходит»: вписать неполный номер и нажать кнопку. Возвращает список запросов к серверу, ушедших за это время. */
 async function sdelatOshibku(page: Page, nomer: string = NOMER_NEPOLNYJ): Promise<string[]> {
