@@ -95,7 +95,7 @@ const enterBtn = (page: Page) => page.getByRole("button", { name: "Войти", 
 test.describe("что на экране", () => {
   test("шаг открывается ссылкой: заголовок, подпись, два поля, кнопка, ссылка назад, «Нет доступа»", async ({ page }) => {
     await openPerm(page);
-    await expect(page.getByText("RemLab Админ")).toBeVisible();
+    await expect(page.getByText("RemLab Админ", { exact: true })).toBeVisible();
     await expect(page.getByText("Телефон и постоянный код из 6 цифр, который вам выдали. Бот не нужен.")).toBeVisible();
     await expect(phoneBox(page)).toHaveAttribute("placeholder", "+7 900 123-45-67");
     await expect(codeBox(page)).toHaveAttribute("placeholder", "6 цифр");
@@ -154,7 +154,7 @@ test.describe("действия", () => {
     await codeBox(page).fill("");                 // то же значение поверх прежнего поле не считает изменением — сперва очищаем
     await codeBox(page).fill(WRONG);
     await expect(own).toHaveText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");   // по ответу не видно, есть ли такой телефон
-    expect((await context.cookies(BASE)).some((c) => c.name === "lk_admin")).toBe(false);
+    expect((await context.cookies()).some((c) => c.name === "lk_admin")).toBe(false);   // без адреса: в сборке (production) кука с Secure на http по адресу не отдаётся, и проверка шла бы вхолостую
     await expect(page).toHaveURL(`${BASE}/admin/vhod`);
   });
 
@@ -163,7 +163,7 @@ test.describe("действия", () => {
     await phoneBox(page).fill(PHONE);
     await codeBox(page).fill(CODE);
     await page.waitForURL(`${BASE}/admin/partners`);
-    const c = (await context.cookies(BASE)).find((x) => x.name === "lk_admin");
+    const c = (await context.cookies()).find((x) => x.name === "lk_admin");
     expect(c, "кука входа «Админ»").toBeTruthy();
     expect(c!.httpOnly).toBe(true);
     expect(c!.value).not.toContain(PHONE.replace(/\D/g, ""));       // полного номера в куке нет, только маска
