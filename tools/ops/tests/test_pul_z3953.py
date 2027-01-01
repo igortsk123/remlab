@@ -250,6 +250,37 @@ def test_dopusk_okna_osvob_tekushchej_popytki_sama_v_oboih_rezhimah(rezhim):    
     assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a1', st) == (False, 'sama')
 
 
+@pytest.mark.parametrize('rezhim', ['vzyat', 'pul'])
+def test_dopusk_okna_vozvrat_drugoj_z_ne_snimaet_zapret(rezhim):      # Z4256 CHANGES r7 (поломка N2: подзапрос без v.z=?): возврат ЧУЖОЙ задачи не открывает новую попытку этой
+    c = Q.otkryt()
+    dobavit(c, 'Z500')
+    dobavit(c, 'Z501')
+    Q.vzyat_z(c, 'a1', 'Z500', teper=_t(3, 1))
+    Q.osvobodit(c, 'Z500', 'a1', 'не моя', teper=_t(3, 2))
+    Q.vzyat_z(c, 'a1', 'Z501', teper=_t(3, 3))
+    Q.sdat(c, 'Z501', 'a1', 'готово', teper=_t(3, 5))
+    Q.vernut(c, 'Z501', 'a2', 'замечание к Z501', teper=_t(3, 10))      # вернули ДРУГУЮ задачу — позже освобождения Z500
+    st = dict(teper=_t(3, 15), rezhim=rezhim, predel=False, osvob_min=60)
+    assert Q.osvob_nazad(c, 'Z500', 'a1', _t(3, 15), 60) == 13
+    assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a1', st) == (False, 'sama')
+
+
+@pytest.mark.parametrize('rezhim', ['vzyat', 'pul'])
+def test_dopusk_okna_dva_vozvrata_schitaetsya_poslednij(rezhim):      # Z4256 CHANGES r7 (поломка N3: MIN(v.id) вместо MAX): граница попытки — ПОСЛЕДНИЙ возврат
+    c = Q.otkryt()
+    vernut_avtoru(c)      # 3:02 a1 освободила, 3:10 — первый возврат
+    Q.vzyat_z(c, 'a1', 'Z500', teper=_t(3, 12))      # новая попытка: взяла
+    Q.osvobodit(c, 'Z500', 'a1', 'опять не моя', teper=_t(3, 13))      # и снова освободила — уже после первого возврата
+    Q.vzyat_z(c, 'a3', 'Z500', teper=_t(3, 14))
+    Q.sdat(c, 'Z500', 'a3', 'готово', teper=_t(3, 16))
+    Q.vernut(c, 'Z500', 'a2', 'ещё замечание', teper=_t(3, 18))      # второй возврат — ещё одна новая попытка
+    st = dict(teper=_t(3, 20), rezhim=rezhim, predel=False, osvob_min=60)
+    assert Q.osvob_nazad(c, 'Z500', 'a1', _t(3, 20), 60) is None      # освобождение 3:13 — до последнего возврата 3:18: прошлая попытка
+    # вернули автору последней сдачи a3: a1 не пускает правило возврата («vozvrat»), но НЕ запрет своей освобождённой («sama»)
+    assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a1', st) == (False, 'vozvrat')
+    assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a3', dict(st)) == (True, '')
+
+
 def _s(okno_=1):
     return okno_s(A(okno_))
 
