@@ -138,6 +138,29 @@ test.describe("M6 · кабинет партнёра · «Задания» · «
     await ctx.close();
   });
 
+  // Макет (izvlecheno.json → m6.states["zadaniya-oshibka"], как записала p18; файла макета в репозитории нет, r22 его не сверяла): «Не получилось загрузить.», «Планировки не пропали.»
+  // и кнопка «＋ Загрузить планировку» в шапке даже при ошибке. Экран (PlansView.tsx:123, 138-147) показывает «Не получилось загрузить задания» / «Проверьте соединение и попробуйте ещё раз.»
+  // и кнопки при ошибке не рисует. Код экрана в этой задаче не меняется — расхождение оформлено как fixme; решение (менять экран или макет) — за дизайном/директором.
+  test.fixme("расхождение с макетом: при ошибке — тексты «Не получилось загрузить.» / «Планировки не пропали.» и кнопка «Загрузить планировку» в шапке", async ({ browser }) => {
+    const { ctx, page } = await vojti(browser);
+    await slomat(page, "500");
+    await page.goto(BASE + PATH);
+    await expect(page.getByText("Не получилось загрузить.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Планировки не пропали.", { exact: true })).toBeVisible();
+    await expect(okno(page).zagruzit).toBeVisible();
+    await ctx.close();
+  });
+
+  test("сессия кончилась при открытой странице: список ответил 401 → экран уводит на вход, а не показывает «Не получилось загрузить»", async ({ browser }) => {
+    const { ctx, page } = await vojti(browser);
+    await page.route(PLANS, (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) }));
+    // вошедшего со страницы входа могут вернуть назад — ловим сам запрос на /lk/vhod, а не конечный адрес
+    const naVhod = page.waitForRequest((r) => new URL(r.url()).pathname === "/lk/vhod", { timeout: 15_000 });
+    await page.goto(BASE + PATH).catch(() => undefined);
+    await naVhod;
+    await ctx.close();
+  });
+
   test("состояние: обрыв соединения (запрос не дошёл) выглядит так же, как 500", async ({ browser }) => {
     const { ctx, page } = await vojti(browser);
     await slomat(page, "obryv");
