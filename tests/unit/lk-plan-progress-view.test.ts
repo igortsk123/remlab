@@ -142,11 +142,13 @@ describe("как выглядит на экране (статическая ра
     const h = html(ready({ furniture: "none", photos: "none" }), 30);
     expect((h.match(/data-state="skipped"/g) ?? []).length).toBe(2);
   });
-  it("список этапов без номеров наружу: у ol есть list-none и нет list-inside/list-decimal (на странице номера 1. 2. 3. торчали за край и слипались с текстом, Z4170 круг 2)", () => {
+  it("список этапов без номеров наружу: у ol есть важный !list-none и нет list-inside/list-decimal (на странице номера 1. 2. 3. торчали за край и слипались с текстом, Z4170 круг 2)", () => {
     const ol = /<ol\b[^>]*>/.exec(html(reading(), 3))?.[0] ?? "";
     expect(ol, "список этапов должен быть в разметке").not.toBe("");
     const classes = (/class="([^"]*)"/.exec(ol)?.[1] ?? "").split(/\s+/);
-    expect(classes).toContain("list-none");
+    // в app/globals.css правило «ol { list-style: decimal }» стоит ВНЕ слоёв и перебивает обычный list-none из слоя utilities: нужен «важный» list-none (!list-none)
+    expect(readFileSync("app/globals.css", "utf8")).toMatch(/^ol \{ list-style: decimal; \}/m);
+    expect(classes.some((c) => c === "!list-none" || c === "list-none!"), "list-none должен быть важным, иначе его перебивает ol в globals.css").toBe(true);
     expect(classes.filter((c) => /^list-(inside|outside|decimal|disc)$/.test(c))).toEqual([]);
     // галочки ✓ ● ○ — состояние этапа, они есть в каждой строке: номер им не нужен
     expect((html(reading(), 3).match(/aria-hidden="true">[✓●○—] </g) ?? []).length).toBe(7);

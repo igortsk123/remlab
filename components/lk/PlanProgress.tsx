@@ -85,7 +85,7 @@ export function PlanProgress({ pipeline, now }: { pipeline: PlanPipeline; now: D
       {v.delay && <p role="status" className="text-warning-primary" data-testid="plan-progress-delay">{v.delay}</p>}
       {v.rooms && <p className="text-secondary" data-testid="plan-progress-rooms">{v.rooms}</p>}
       {v.updated && <p className="text-secondary" data-testid="plan-progress-updated">{v.updated}</p>}
-      <ol className="flex list-none flex-wrap gap-x-3 gap-y-0.5 text-xs text-tertiary" aria-label="Этапы задания" data-testid="plan-progress-steps">
+      <ol className="flex !list-none flex-wrap gap-x-3 gap-y-0.5 text-xs text-tertiary" aria-label="Этапы задания" data-testid="plan-progress-steps">
         {v.steps.map((st) => (
           <li key={st.id} data-state={st.state} aria-current={st.state === "now" ? "step" : undefined} className={st.state === "now" ? "font-semibold text-primary" : undefined}>
             <span aria-hidden>{STEP_MARK[st.state]} </span>
