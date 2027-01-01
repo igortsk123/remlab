@@ -11,7 +11,7 @@
 // Компании теста — с приставкой «e2e4244-», в конце удаляются.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
@@ -75,7 +75,10 @@ test.describe("M7 · v-vladelec · «Проверка подключения» �
     const port = await freePort();
     base = `http://127.0.0.1:${port}`;
     const next = createRequire(path.join(process.cwd(), "package.json")).resolve("next/dist/bin/next");
-    child = spawn(process.execPath, [next, "dev", "-p", String(port), "-H", "127.0.0.1"], {
+    // Есть сборка (.next/BUILD_ID, как в CI) — `next start`; нет — `next dev` (локально). `next dev` переписывает общую .next, и общий сервер CI
+    // (`next start`) после этой спеки отдаёт страницы без рабочих скриптов: в e2e (2) поезда 4 упали 18 спеков после неё (bot.spec и др.). Правило как у postoyannyj.spec.ts.
+    const built = existsSync(path.join(process.cwd(), ".next/BUILD_ID"));
+    child = spawn(process.execPath, [next, built ? "start" : "dev", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
