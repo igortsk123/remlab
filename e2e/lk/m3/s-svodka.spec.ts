@@ -188,8 +188,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       const p = new URL(u).searchParams;
       return Math.round((Date.parse(p.get("to")!) - Date.parse(p.get("from")!)) / 86_400_000);
     };
-    expect(span7(asked[asked.length - 1]!), "запрос за 7 дней (6–7 суток между краями окна)").toBeLessThanOrEqual(7);
-    expect(span7(asked[asked.length - 1]!)).toBeGreaterThanOrEqual(6);
+    expect(span7(asked[asked.length - 1]!), "запрос за 7 дней: между краями окна ровно 6 суток (оба края входят)").toBe(6);
     await page.getByText("Считать тестовые", { exact: true }).click();   // react-aria прячет сам input — нажимаем на подпись, как человек
     await expect(page.getByRole("checkbox", { name: "Считать тестовые" })).toBeChecked();
     await expect.poll(() => asked.some((u) => new URL(u).searchParams.get("test") === "1"), "запрос с test=1").toBe(true);
