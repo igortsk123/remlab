@@ -122,6 +122,18 @@ export function rowActions(perms: readonly Perm[], p: { status: PlanStatus; lega
 /** Показывать ли «Загрузить планировку»: право на загрузку в кабинете, компания не остановлена. */
 export const canUploadHere = (perms: readonly Perm[], readOnly: boolean): boolean => !readOnly && perms.includes("plans.create.lk");
 
+/**
+ * Красная полоса «Пакет закончился» на «Заданиях» (Z1976, находка Z545-s2): что показать и можно ли по ней что-то сделать. ЕДИНСТВЕННОЕ место правила.
+ *  • `topup` — есть экран «Лимит» (право finance.view: администратор, бухгалтер) и договор есть → кнопка «Пополнить пакет» ведёт на него;
+ *  • `topup-blocked` — экран «Лимит» есть, но договора нет → та же кнопка неактивна, подпись «Счёт выставим после договора» (как на самом «Лимите», Z177-n46);
+ *  • `ask-admin` — экрана «Лимит» нет (агент) → без кнопки, текст «Попросите администратора компании пополнить пакет» (кнопка вела бы на редирект).
+ */
+export type BannerAction = "topup" | "topup-blocked" | "ask-admin";
+export function bannerAction(perms: readonly Perm[], needContract: boolean): BannerAction {
+  if (!perms.includes("finance.view")) return "ask-admin";
+  return needContract ? "topup-blocked" : "topup";
+}
+
 /** «Автор» и «Канал» нужны тому, кто видит чужие задания (администратор, бухгалтер); у агента — только свои. */
 export const showWho = (perms: readonly Perm[]): boolean => perms.includes("plans.view.all");
 

@@ -10,6 +10,7 @@ import { authorOf } from "@/lib/admin/uploads-view";
 import { PER_PAGE, buyerLink, shortId, type PlanFilter, type PlanStatus, type PlansQuery } from "@/lib/lk/plans-view";
 import { tourPageUrl } from "@/lib/http/origin";
 import { tryLoginOn } from "@/lib/partner-api/switch";
+import { dogovorOf } from "@/lib/partner/dogovor";
 
 export type PlanItem = {
   id: string;
@@ -54,6 +55,8 @@ export type PlansResult = {
   exhausted: boolean;
   /** Сколько планировок осталось в пакете: окно «Продлить тур» говорит, что спишется 1 и сколько останется. */
   remaining: number;
+  /** Договора нет (то же `dogovorOf`, что на «Лимите»): «Пополнить пакет» в красной полосе неактивна (Z1976). */
+  needContract: boolean;
   /** Партнёр остановлен: список только для чтения — без «Снять», «Продлить», «Ваш номер» и «Пополнить»; готовое смотрят и скачивают до конца срока. */
   readOnly: boolean;
 };
@@ -92,7 +95,7 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
   const [{ n } = { n: 0 }] = await rows<{ n: number }>(sql`select count(*)::int as n from trial_jobs j ${w}`);
   const pages = Math.max(1, Math.ceil(n / PER_PAGE));
   const page = Math.min(q.page, pages);
-  const [list, cnt, lim] = await Promise.all([
+  const [list, cnt, lim, own] = await Promise.all([
     rows<Raw>(sql`select j.id, j.partner_label as label, coalesce(j.partner_ref, '') as ref, ${iso(sql`j.created_at`)} as created_at, ${STATUS} as status, j.legacy as legacy,
         j.source_channel as channel, nullif(trim(coalesce(s.name, '')), '') as staff_name, s.phone as staff_phone, j.created_by_staff_id as staff_id, ${CONFIRMED_SQL} as confirmed,
         case when ${STATUS} in ('done', 'expired') then ${iso(sql`j.result_expires_at`)} end as until,
@@ -106,6 +109,7 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
       from trial_jobs j where j.partner_id = ${partnerId} and ${scope}`),
     rows<{ remaining: number; total: number }>(sql`select coalesce(sum(qty), 0)::int as remaining,
         coalesce(sum(qty) filter (where ${NACHISLENO}), 0)::int as total from partner_limit_ledger where partner_id = ${partnerId}`),
+    rows<{ contract_no: string | null; contract_date: string | null }>(sql`select contract_no, to_char(contract_date, 'YYYY-MM-DD') as contract_date from partners where id = ${partnerId}`),
   ]);
   const tryLogin = tryLoginOn();
   const items = list.map((x): PlanItem => {
@@ -139,6 +143,7 @@ export async function listPlans(partnerId: string, q: PlansQuery, readOnly = fal
     counts: cnt[0] ?? { all: 0, done: 0, busy: 0, failed: 0, expired: 0 },
     exhausted: !readOnly && (lim[0]?.total ?? 0) > 0 && (lim[0]?.remaining ?? 0) <= 0,
     remaining: Math.max(0, lim[0]?.remaining ?? 0),
+    needContract: dogovorOf(own[0]?.contract_no, own[0]?.contract_date) === null,
     readOnly,
   };
 }

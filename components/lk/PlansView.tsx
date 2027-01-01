@@ -18,9 +18,10 @@ import { ExtendDialog, LabelDialog, RevokeDialog } from "@/components/lk/PlanDia
 import { UploadPlanDialog, VectorDialog, type VectorTarget } from "@/components/lk/PlanUploadDialogs";
 import { Pill, type Color } from "@/components/lk/upload-bits";
 import { num } from "@/lib/admin/partners-view";
+import { NO_CONTRACT_TEXT } from "@/lib/lk/limit-view";
 import type { Perm } from "@/lib/access/roles";
 import type { PlanItem as PlanItemBase, PlansResult as PlansResultBase } from "@/lib/lk/plans";
-import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, wrapLong, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
+import { DEFAULT_QUERY, FILTERS, FILTER_LABEL, STATUS_LABEL, authorText, bannerAction, canUploadHere, channelText, editorHref, fmtCreated, fmtDate, isFiltered, leftText, rowActions, showWho, toParams, wrapLong, type PlanStatus, type PlanWho, type PlansQuery } from "@/lib/lk/plans-view";
 
 type PlanItem = PlanItemBase & PlanWho;
 type PlansResult = Omit<PlansResultBase, "items"> & { items: PlanItem[] };
@@ -47,15 +48,23 @@ function Tour({ p, wrap = false, left: alignLeft = false }: { p: PlanItem; wrap?
   );
 }
 
-function Banner() {
+/** Правило «что показать» — `bannerAction` (lib/lk/plans-view.ts): агенту без «Лимита» — просьба к администратору и без кнопки; без договора — кнопка неактивна, как на «Лимите». */
+function Banner({ perms, needContract }: { perms: readonly Perm[]; needContract: boolean }) {
+  const action = bannerAction(perms, needContract);
   return (
-    <div role="alert" className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-primary md:flex-row md:items-center md:gap-4">
+    <div role="alert" data-testid="lk-plans-banner" data-action={action} className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-primary md:flex-row md:items-center md:gap-4">
       <AlertTriangle aria-hidden className="size-5 shrink-0 text-error-primary" />
       <div className="min-w-0 flex-1 text-sm">
         <p className="font-semibold">Пакет закончился</p>
-        <p className="mt-0.5">Новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет.</p>
+        <p className="mt-0.5">
+          {action === "ask-admin"
+            ? "Новые планировки не принимаются, принятые обрабатываются. Попросите администратора компании пополнить пакет."
+            : "Новые планировки не принимаются, принятые обрабатываются. Чтобы продолжить, пополните пакет."}
+        </p>
+        {action === "topup-blocked" && <p className="mt-0.5 text-tertiary" data-testid="lk-nuzhen-dogovor">{NO_CONTRACT_TEXT.ru}</p>}
       </div>
-      <Button size="sm" color="primary" href="/lk/limit" className="w-full md:w-auto">Пополнить пакет</Button>
+      {action === "topup" && <Button size="sm" color="primary" href="/lk/limit" className="w-full md:w-auto">Пополнить пакет</Button>}
+      {action === "topup-blocked" && <Button size="sm" color="primary" isDisabled className="w-full md:w-auto">Пополнить пакет</Button>}
     </div>
   );
 }
@@ -176,7 +185,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
     return (
       <div className="flex flex-col gap-6">
         {headerUp}
-        {data.exhausted && <Banner />}
+        {data.exhausted && <Banner perms={perms} needContract={data.needContract} />}
         {notice && <p role="status" className="note">{notice}</p>}
         <section aria-label="Заданий пока нет" className="card flex flex-col gap-2">
           <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Заданий пока нет</div>
@@ -211,7 +220,7 @@ export function PlansView({ perms }: { perms: readonly Perm[] }) {
   return (
     <div className="flex flex-col gap-6">
       {headerUp}
-      {data.exhausted && <Banner />}
+      {data.exhausted && <Banner perms={perms} needContract={data.needContract} />}
       {notice && <p role="status" className="note">{notice}</p>}
       {manual && <ManualCopyField text={manual.text} label="Ссылка покупателя" onClose={closeManual} />}
 
