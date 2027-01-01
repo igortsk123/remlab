@@ -55,9 +55,30 @@ async function otkryt(page: Page, shirina: number): Promise<void> {
   }
 }
 
-/** Горизонтальной прокрутки у страницы нет: ширина документа не больше окна (1 px — на округление). */
-async function bezGorizontalnojProkrutki(page: Page): Promise<{ doc: number; okno: number }> {
-  return page.evaluate(() => ({ doc: document.documentElement.scrollWidth, okno: window.innerWidth }));
+/**
+ * Горизонтальной прокрутки у страницы нет: ширина документа не больше окна (1 px — на округление), И ни один видимый заголовок, кнопка, ссылка, абзац или поле не
+ * вылезает за край окна (рамка «Админ» прячет лишнюю ширину внутри себя — проверки одного документа мало; проверено поломкой: страница в 2600 px прежней проверкой не ловилась).
+ * Полосы, которые прокручиваются нарочно (меню-полоса на телефоне), не считаются: у них есть предок с `overflow-x: auto | scroll`.
+ */
+async function bezGorizontalnojProkrutki(page: Page): Promise<{ doc: number; okno: number; vylezli: string[] }> {
+  return page.evaluate(() => {
+    const okno = window.innerWidth;
+    const vylezli: string[] = [];
+    const naRolike = (e: Element): boolean => {
+      for (let p = e.parentElement; p; p = p.parentElement) {
+        const ox = getComputedStyle(p).overflowX;
+        if (ox === "auto" || ox === "scroll") return true;
+      }
+      return false;
+    };
+    for (const e of Array.from(document.querySelectorAll<HTMLElement>("h1, h2, h3, button, a[href], p, input, select"))) {
+      const st = getComputedStyle(e);
+      const r = e.getBoundingClientRect();
+      if (st.display === "none" || st.visibility === "hidden" || r.width === 0 || r.height === 0) continue;
+      if ((r.right > okno + 1 || r.left < -1) && !naRolike(e)) vylezli.push(`${e.tagName.toLowerCase()} «${(e.textContent ?? "").trim().slice(0, 30)}» ${Math.round(r.left)}…${Math.round(r.right)}`);
+    }
+    return { doc: document.documentElement.scrollWidth, okno, vylezli: vylezli.slice(0, 5) };
+  });
 }
 
 test.describe("q70 · Проверка мешей · права", () => {
@@ -98,6 +119,7 @@ test.describe("q70 · Проверка мешей · ширины и досту�
       await otkryt(page, w);
       const m = await bezGorizontalnojProkrutki(page);
       expect(m.doc, `страница шире окна: документ ${m.doc} px при окне ${m.okno} px`).toBeLessThanOrEqual(m.okno + 1);
+      expect(m.vylezli, `за край окна ${m.okno} px вылезают: ${m.vylezli.join("; ")}`).toEqual([]);
       const dir = join(OUT, "kadry");
       mkdirSync(dir, { recursive: true });
       await page.screenshot({ path: join(dir, `q70-netdannyh-${w}.png`), fullPage: true });
