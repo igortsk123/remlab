@@ -79,18 +79,19 @@ test.describe("M9b lk-spisok · права: кто видит «Подключе
     await expect(page.getByRole("button", { name: "Создать ключ" })).toBeEnabled();
   });
 
-  test("бухгалтер, агент, остановленная компания и гость страницу не видят — уводит на свой «дом»", async ({ page }) => {
-    await otkryt(page, "accountant");
-    expect(pathOf(page), "бухгалтер → «Лимит»").toBe("/lk/limit");
-    await expect(zagolovok(page)).toHaveCount(0);
-    await otkryt(page, "agent");
-    expect(pathOf(page), "агент без /try → «Задания»").toBe("/lk/zadaniya");
-    await expect(zagolovok(page)).toHaveCount(0);
-    await otkryt(page, "stopped");
-    expect(pathOf(page), "остановленная компания → только чтение, «Задания»").toBe("/lk/zadaniya");
-    await expect(zagolovok(page)).toHaveCount(0);
-    await otkryt(page, null);
-    expect(pathOf(page), "без входа → вход").toBe("/lk/vhod");
+  test("бухгалтер, агент, остановленная компания и гость страницу не видят — уводит на свой «дом»", async ({ context }) => {
+    // у каждого входа — своя вкладка: переход на «дом» идёт ещё и со стороны страницы, и следующий goto в той же вкладке обрывал его (net::ERR_ABORTED)
+    const kuda = async (who: Who | null) => {
+      const page = await context.newPage();
+      await otkryt(page, who);
+      const itog = { path: pathOf(page), zagolovok: await zagolovok(page).count() };
+      await page.close();
+      return itog;
+    };
+    expect(await kuda("accountant"), "бухгалтер → «Лимит»").toEqual({ path: "/lk/limit", zagolovok: 0 });
+    expect(await kuda("agent"), "агент без /try → «Задания»").toEqual({ path: "/lk/zadaniya", zagolovok: 0 });
+    expect(await kuda("stopped"), "остановленная компания → только чтение, «Задания»").toEqual({ path: "/lk/zadaniya", zagolovok: 0 });
+    expect(await kuda(null), "без входа → вход").toEqual({ path: "/lk/vhod", zagolovok: 0 });
   });
 
   test("то же на сервере: список ключей отдаётся только администратору", async ({ request }) => {
