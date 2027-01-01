@@ -286,3 +286,192 @@ def test_vladelcu_v_gruppu_bez_zvuka_token_ne_v_argumentah():
     assert len(zv) == 1 and zv[0][0][0] == 'ssh' and 'chat_id=-1005835219050' in zv[0][0][-1] and zv[0][1] == 'строка'
     with pytest.raises((TypeError, ValueError)):
         VL.skript('1; rm -rf x')
+
+import shlex  # noqa: E402
+
+
+# ─── Z3963, круг 2 (возврат r20: 9 поломок из 25 выжили): тесты на границы, которые раньше не ловили поломку ───────────────────────────────────
+
+def _ok(stdout=''):
+    import subprocess
+    return subprocess.CompletedProcess([], 0, stdout, '')
+
+
+def _bad(code=3, stderr='сбой'):
+    import subprocess
+    return subprocess.CompletedProcess([], code, '', stderr)
+
+
+def _db(tmp_path, snimki=(), sobytiya=(), zadachi=()):
+    db = tmp_path / 'q2.sqlite'
+    c = sqlite3.connect(db)
+    c.executescript("CREATE TABLE snimki(t, mashina, okno, napr, rol, vid, minuty); CREATE TABLE sobytiya(id INTEGER PRIMARY KEY, t, z, napr, kto, dejstvie, tekst);"
+                    "CREATE TABLE zadachi(z, sost, zhdet_prichina);")
+    c.executemany('INSERT INTO snimki VALUES(?,?,?,?,?,?,?)', list(snimki))
+    c.executemany('INSERT INTO sobytiya(t, z, napr, kto, dejstvie, tekst) VALUES(?,?,?,?,?,?)', list(sobytiya))
+    c.executemany('INSERT INTO zadachi VALUES(?,?,?)', list(zadachi))
+    c.commit()
+    c.close()
+    return str(db)
+
+
+def _pusto(tmp_path):
+    return dict(pul=str(tmp_path / 'net.jsonl'), vladelec=str(tmp_path / 'net2.jsonl'), gruppa=str(tmp_path / 'net.tsv'))
+
+
+# (1) боевые вызовы: аргументы команд, а не заглушка
+
+def test_boevye_astra_sessiya_0_effort_high_papka(tmp_path):
+    vyz = []
+
+    def run(cmd, **kw):
+        vyz.append((cmd, kw))
+        (tmp_path / 'otvet.md').write_text('ответ Астры', encoding='utf-8')
+        return _ok('вывод')
+    rc, otv, _ = A.Boevye(run=run).astra('/x/vopros.md', str(tmp_path))
+    cmd, kw = vyz[0]
+    skript = os.path.join(os.path.dirname(os.path.abspath(A.__file__)), 'astra', 'astra-napravlenie.sh')
+    assert cmd == ['bash', skript, '0', '/x/vopros.md', str(tmp_path)] and os.path.isfile(skript)      # сессия 0 = общая сессия директора
+    assert kw['env']['ASTRA_EFFORT'] == 'high' and kw['timeout'] == 2400
+    assert (rc, otv) == (0, 'ответ Астры')
+
+
+def test_boevye_zadacha_ot_astra_kak_v_ochered():
+    vyz = []
+
+    def run(cmd, **kw):
+        vyz.append((cmd, kw))
+        return _ok('Z991 добавлена: направление 4\n')
+    tekst = "ускорить 'вливание'; rm -rf x"
+    assert A.Boevye(run=run).dobavit(4, tekst) == 'Z991 добавлена: направление 4'
+    sh = vyz[0][0][-1]
+    assert sh.startswith(f'cd {A.PROEKT_ROUTER} && python3 tools/direktor/ochered_rabochih.py dobavit 4 --kto astra --prior 2 --tekst ')
+    assert shlex.split(sh.split('--tekst ', 1)[1]) == [tekst]      # текст ушёл одним аргументом, кавычки не прорвались
+    assert A.PROEKT_ROUTER == '/home/pakar/igor/remlab'
+    assert A.Boevye(run=lambda c, **k: _bad(3, 'нет связи')).dobavit(4, 'текст задачи ровно') == 'не добавлена: код 3 нет связи'
+
+
+def test_boevye_hod_v_nuzhnyj_fajl_dopisyvaet(tmp_path, monkeypatch):
+    assert A.HOD == '/home/pakar/remlab-logs/T-20261225-proverka/hod.txt'
+    f = tmp_path / 'hod.txt'
+    f.write_text('прежнее\n', encoding='utf-8')
+    monkeypatch.setattr(A, 'HOD', str(f))
+    A.Boevye().hod('[13:05] строка')
+    A.Boevye().hod('вторая')
+    assert f.read_text(encoding='utf-8') == 'прежнее\n[13:05] строка\nвторая\n'
+
+
+def test_boevye_ostatok_gpt_komanda():
+    vyz = []
+
+    def run(cmd, **kw):
+        vyz.append(cmd)
+        return _ok('a\nрасход 3 из 100')
+    assert A.Boevye(run=run).ostatok_gpt() == (True, ['расход 3 из 100'])
+    assert vyz[0] == ['python3', '-I', A.RASHOD, 'pered'] and A.RASHOD == '/home/pakar/remlab-logs/T-20261224-ad2-astra/codex-azure/astra-rashod.py'
+    assert A.Boevye(run=lambda c, **k: _bad(1, 'СТОП')).ostatok_gpt()[0] is False
+
+
+def test_boevye_sbor_po_ssh_kod_na_stdin():
+    vyz = []
+
+    def run(cmd, **kw):
+        vyz.append((cmd, kw))
+        return _ok(json.dumps({'do': 123}))
+    assert A.Boevye(run=run).sbor(123) == {'do': 123}
+    cmd, kw = vyz[0]
+    assert cmd == ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'common@192.168.0.195', 'python3 -I - sbor --do 123'] and A.ROUTER == 'common@192.168.0.195'
+    assert kw['input'] == open(A.__file__, encoding='utf-8').read()
+    with pytest.raises(RuntimeError):
+        A.Boevye(run=lambda c, **k: _bad(255, 'Connection refused')).sbor(123)
+
+
+def test_boevye_direktoru_i_vladelcu_argumenty():
+    vyz = []
+
+    def run(cmd, **kw):
+        vyz.append((cmd, kw))
+        return _ok()
+    b = A.Boevye(run=run)
+    assert b.direktoru('строка директору') == ''
+    assert vyz[0][1]['input'] == 'строка директору' and '[авто-Астра] ' in vyz[0][0][-1]
+    assert b.vladelcu('строка владельцу', -1005835219050, True) == ''
+    sh = vyz[1][0][-1]
+    assert vyz[1][1]['input'] == 'строка владельцу' and 'chat_id=-1005835219050' in sh and 'disable_notification=true' in sh
+    assert b.vladelcu('ещё', -1005835219050, False) == ''
+    assert 'disable_notification' not in vyz[2][0][-1]
+
+
+# (2) сбор — только чтение
+
+def test_sbor_otkryvaet_tolko_mode_ro(tmp_path, monkeypatch):
+    db = _db(tmp_path)
+    nastoyashchij, vyz = sqlite3.connect, []
+
+    def shpion(*a, **k):
+        c = nastoyashchij(*a, **k)
+        vyz.append((a, k, c))
+        return c
+    monkeypatch.setattr(A.sqlite3, 'connect', shpion)
+    s = A.sobrat(DO, db=db, **_pusto(tmp_path))
+    assert s['oshibki'] and len(vyz) == 1
+    a, k, c = vyz[0]
+    assert a[0] == f'file:{db}?mode=ro' and k.get('uri') is True
+    with pytest.raises(sqlite3.OperationalError):
+        c.execute('CREATE TABLE zapis(x)')                  # запись через это соединение невозможна
+
+
+# (3) граница «принято_min»
+
+def test_prinyato_rovno_min_srabatyvaet_a_menshe_net(tmp_path):
+    pr = [dict(sha=GOLOVA, status='completed', vyvod='failure', konec=DO - 30 * 60)]       # ничего не влито
+    prinyato = dannye()['prinyato']
+    assert POROGI['prinyato_min'] == 2
+    r, _ = pusk(dannye(prinyato=prinyato[:2]), pr, suho=True, tmp_path=tmp_path)
+    assert r['chisla']['prinyato_3'] == 2 and 'vlito' in [k for k, _ in r['srab']]          # ровно prinyato_min — порог действует
+    r, _ = pusk(dannye(prinyato=prinyato[:1]), pr, suho=True, tmp_path=tmp_path)
+    assert r['chisla']['prinyato_3'] == 1 and 'vlito' not in [k for k, _ in r['srab']]      # меньше — молчим
+    p0 = dict(POROGI, prinyato_min=0)
+    r, _ = pusk(dannye(prinyato=[]), pr, suho=True, porogi=p0, tmp_path=tmp_path)
+    assert r['chisla']['prinyato_3'] == 0 and 'vlito' not in [k for k, _ in r['srab']]      # нулевой порог: 0 принято — не порог (0 < 0,5 × 0 — нет)
+    r, _ = pusk(dannye(prinyato=prinyato[:1]), pr, suho=True, porogi=p0, tmp_path=tmp_path)
+    assert 'vlito' in [k for k, _ in r['srab']]                                              # нулевой порог: 1 принято, 0 влито — срабатывает
+
+
+# (4) «жду cpu1»: слово azure, регистр, состояние
+
+def test_zhdut_cpu1_slova_azure_cpu1_v_lyubom_registre(tmp_path):
+    db = _db(tmp_path, zadachi=[('Z2', 'vzyata', 'жду: cpu1 занята'), ('Z5', 'vzyata', 'жду: Azure не отвечает'), ('Z6', 'vzyata', 'жду ответа владельца'),
+                                ('Z7', 'gotova', 'жду: Azure'), ('Z8', 'vzyata', ''), ('Z9', 'vzyata', 'Жду: CPU1 слот'), ('Z10', 'vzyata', 'ЖДУ AZURE')])
+    s = A.sobrat(DO, db=db, **_pusto(tmp_path))
+    assert [z for z, _ in s['zhdut']] == ['Z2', 'Z5', 'Z9', 'Z10']
+
+
+# (5) влив до принятия не засчитывается
+
+def test_vliv_do_prinyatiya_ne_schitaetsya_a_posle_da():
+    t = DO - 2 * H
+    prinyato = [['Z900', t, 'сдано, коммит a1b2c3d4e5']]
+    do_prinyatiya = dict(sha=GOLOVA, status='completed', vyvod='success', konec=t - 60)
+    posle = dict(sha=GOLOVA, status='completed', vyvod='success', konec=t + 600)
+    assert A.vlivy(prinyato, [do_prinyatiya], Okr([])) == {}                           # зелёный прогон ДО принятия — не влив
+    assert A.vlivy(prinyato, [posle], Okr([])) == {'Z900': t + 600}
+    assert A.vlivy(prinyato, [do_prinyatiya, posle], Okr([])) == {'Z900': t + 600}     # считается первый зелёный ПОСЛЕ принятия
+    assert A.vlivy(prinyato, [dict(posle, konec=t)], Okr([])) == {'Z900': t}           # в ту же секунду — засчитывается
+    assert A.vlivy(prinyato, [dict(posle, vyvod='failure')], Okr([])) == {}
+
+
+# (6) отменённый CI — не красный
+
+def test_ci_otmenennyj_ne_krasnyj_i_ne_sbrasyvaet_zelenyj():
+    def p(v, k, st='completed'):
+        return dict(sha='9' * 40, status=st, vyvod=v, konec=k)
+    assert A.ci_krasnyj_min([p('success', DO - 2 * H), p('cancelled', DO - H)], DO) == 0           # зелёный, потом отменённый — не красный
+    assert A.ci_krasnyj_min([p('cancelled', DO - H)], DO) is None                                  # одни отменённые — нет данных
+    assert A.ci_krasnyj_min([p('success', DO - 3 * H), p('failure', DO - 2 * H), p('cancelled', DO - H)], DO) == 120
+    assert A.ci_krasnyj_min([p('failure', DO - H)], DO) == 60
+    assert A.ci_krasnyj_min([p('success', DO - 2 * H), p('failure', DO + 600)], DO) == 0          # прогон после момента расчёта не виден
+    assert A.ci_krasnyj_min([p('success', DO - 2 * H), p('failure', DO - H, st='in_progress')], DO) == 0
+    for v in A.KRASNYJ:
+        assert A.ci_krasnyj_min([p('success', DO - 2 * H), p(v, DO - H)], DO) == 60
+    assert 'cancelled' not in A.KRASNYJ and 'success' not in A.KRASNYJ
