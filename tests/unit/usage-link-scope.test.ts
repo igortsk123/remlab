@@ -134,6 +134,22 @@ describe("своя ссылка: сотрудник или менеджер ст
   });
 });
 
+describe("зритель из другой компании: всё считается от его компании, а не от первой попавшейся", () => {
+  const v2 = viewer(false, { companyId: "partner-2", staffId: "43", managerId: null });
+  it("его собственная ссылка в его компании — своя; сотрудник 43 из partner-1 (тот же номер, другая компания) — не его", () => {
+    expect(relationOf(v2, staffOwner("43", "partner-2"))).toBe("own");
+    expect(relationOf(v2, staffOwner("43", "partner-1"))).toBeNull();
+  });
+
+  it("список зрителя из partner-2 содержит только ссылки partner-2, итоги — по ним", () => {
+    const r = scopeLinks(v2, ALL);
+    expect(ids(r.rows)).toEqual(["other-company"]);
+    expect(r.totals.visits).toBe(1000);
+    const withFlag = scopeLinks({ ...v2, flags: { view_dept: true } }, ALL);
+    expect(ids(withFlag.rows)).toEqual(["other-company"]);
+  });
+});
+
 describe("исход: менять можно только у своей ссылки", () => {
   it("у ссылок отдела canOutcome = false, у своих = true (с флагом и без)", () => {
     for (const flag of [false, true]) {
