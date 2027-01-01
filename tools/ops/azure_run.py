@@ -767,7 +767,7 @@ def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -
 def shm_prelyudiya(kor: str) -> str:
     """Z3807: кусок скрипта для cpu1 — временные файлы теста в ОЗУ (/dev/shm/na-azure/<окно>-<job>), а не на журналируемый ext4 `/` (io-давление).
     Только если в /dev/shm свободно ≥ Z.SHM_MIN_SVOBODNO_GB (иначе строка в stderr и TMPDIR остаётся прежним); каталог снимает сам запуск на любом выходе
-    (trap EXIT; HUP/INT/TERM → exit → тот же trap); страховка — Z.ochistit при снятии копии. NA_AZURE_BEZ_SHM=1 — не переносить (разбор).
+    (trap EXIT: bash запускает его и при SIGHUP/SIGINT/SIGTERM — проверено тестом); страховка — Z.ochistit при снятии копии. NA_AZURE_BEZ_SHM=1 — не переносить (разбор).
     Имя каталога — из пути копии <КОРЕНЬ>/jobs/<окно>/<job>; не подошло под IMYA_RX — не переносим."""
     if os.environ.get('NA_AZURE_BEZ_SHM') == '1':
         return 'echo "azure_run: NA_AZURE_BEZ_SHM=1 — временные файлы на диске" >&2; '
@@ -779,7 +779,7 @@ def shm_prelyudiya(kor: str) -> str:
     mb = Z.SHM_MIN_SVOBODNO_GB * 1024
     return (f'shm={kq}; mb=$(df -BM --output=avail {shq} 2>/dev/null | tail -n 1 | tr -dc 0-9); '
             f'if [ -n "$mb" ] && [ "$mb" -ge {mb} ] && mkdir -p -- "$shm"; then '
-            f'trap \'case "$shm" in {koren}/?*) rm -rf -- "$shm";; esac\' EXIT; trap "exit 129" HUP; trap "exit 130" INT; trap "exit 143" TERM; '
+            f'trap \'case "$shm" in {koren}/?*) rm -rf -- "$shm";; esac\' EXIT; '
             f'export TMPDIR="$shm" TEMP="$shm" TMP="$shm" PYTEST_DEBUG_TEMPROOT="$shm"; '
             f'else echo "azure_run: {Z.SHM}: свободно ${{mb:-?}} МБ (нужно ≥ {mb}) или каталог не создан — временные файлы остаются на диске" >&2; fi; ')
 
