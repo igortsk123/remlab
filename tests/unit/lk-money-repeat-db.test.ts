@@ -252,6 +252,10 @@ describe.skipIf(!URL)("повтор задания: тот же номер не 
     expect(await m.sql`select id from trial_jobs where partner_id = ${id}`).toHaveLength(0);
     expect(await m.sql`select id from partner_staff where partner_id = ${id}`).toHaveLength(0);
     await expect(m.wipe()).resolves.toBeUndefined();      // повторная очистка пустого — тоже без ошибок
+    // остаток считает и сотрудников: компания + один сотрудник — ровно две наши строки
+    const id2 = await m.company(`w${++n}`);
+    await m.staff(id2, "admin");
+    expect(await m.leftovers()).toBe(2);
   });
 
   // НАЙДЕН ДЕФЕКТ приёма (Z4155, не исправлен — задача «только тест»): `acceptPartnerUpload` кладёт строку задания с пустым автором и только потом ставит автора (`update … created_by_staff_id`);
