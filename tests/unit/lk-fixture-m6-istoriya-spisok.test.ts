@@ -237,3 +237,83 @@ describe("M6 istoriya-spisok: испорченный вход не проход�
     expect(povtor.join("|")).toContain("повторяется");
   });
 });
+
+// Z3341, возврат приёмки r18 (круг 1): границы допустимого — ровно на границе проходит, шаг за границу — нет; 8 поломок, выживших после первого круга.
+describe("M6 istoriya-spisok: границы допустимого (возврат r18)", () => {
+  it("минуты: 59 читается, 60 — нет (граница mi > 59)", () => {
+    expect(minuty("30 дек, 12:59")).not.toBeNull();
+    expect(minuty("30 дек, 12:60")).toBeNull();
+    expect(minuty("30 дек, 12:00")).not.toBeNull();
+  });
+
+  it("день: 1 читается, 0 — нет (граница den < 1); 31 читается, 32 — нет", () => {
+    expect(minuty("1 янв, 10:00")).not.toBeNull();
+    expect(minuty("0 янв, 10:00")).toBeNull();
+    expect(minuty("31 дек, 10:00")).not.toBeNull();
+    expect(minuty("32 дек, 10:00")).toBeNull();
+  });
+
+  it("«всего»: дробное — ошибка, ноль допустим только при пустом списке (здесь — ошибка «показано больше»), целое в допуске — чисто", () => {
+    const b = bedy((x) => { x.vsego = 19.5; });
+    expect(b).toHaveLength(1);
+    expect(b[0]).toContain("всего движений: 19.5");
+    expect(bedy((x) => { x.vsego = -1; }).join("|")).toContain("всего движений: -1");
+    expect(bedy((x) => { x.vsego = 19; })).toEqual([]);
+  });
+
+  it("цена покупки: NaN и бесконечность — ошибка, как и ноль; обычная цена — чисто", () => {
+    const pokupka = (pravka: (d: { paket: number; tsenaRub: number }) => void) =>
+      bedy((x) => pravka(x.dvizheniya[5] as unknown as { paket: number; tsenaRub: number }));
+    expect(pokupka((d) => { d.tsenaRub = Number.NaN; }).join("|")).toContain("цена в покупке");
+    expect(pokupka((d) => { d.tsenaRub = Number.POSITIVE_INFINITY; }).join("|")).toContain("цена в покупке");
+    expect(pokupka((d) => { d.tsenaRub = 0.5; })).toEqual([]);
+  });
+
+  it("номер плана: «A-» без цифр, с лишними знаками после цифр и с пробелом — ошибка; «A-1» — чисто", () => {
+    const plan = (p: string) => bedy((x) => { (x.dvizheniya[0] as { plan: string }).plan = p; });
+    expect(plan("A-").join("|")).toContain("номер плана «A-»");
+    expect(plan("A-12x").join("|")).toContain("номер плана «A-12x»");
+    expect(plan("A-12 ").join("|")).toContain("номер плана «A-12 »");
+    expect(plan("a-12").join("|")).toContain("номер плана «a-12»");
+    expect(plan("A-1")).toEqual([]);
+  });
+
+  it("повтор: списание и возврат по одному плану в одну минуту — не задвоение (разные виды)", () => {
+    // возврат 27 дек 09:40 переносим на 09:15 — ту же минуту, что у списания по тому же плану A-4790
+    const b = bedy((x) => { x.dvizheniya[3]!.kogda = "27 дек, 09:15"; });
+    expect(b).toEqual([]);
+  });
+
+  it("повтор: два списания по одному плану в РАЗНОЕ время — не задвоение; в то же время — задвоение", () => {
+    expect(bedy((x) => {
+      (x.dvizheniya[0] as { plan: string }).plan = "A-4817";           // строки 0 (12:20) и 1 (11:02) — оба списания по A-4817
+    })).toEqual([]);
+    const v = bedy((x) => {
+      (x.dvizheniya[0] as { plan: string }).plan = "A-4817";
+      x.dvizheniya[0]!.kogda = "30 дек, 11:02";                       // теперь и время то же → задвоение
+    });
+    expect(v.join("|")).toContain("«30 дек, 11:02» по плану A-4817 повторяется");
+  });
+
+  it("остаток ровно 0 — допустим (последнее списание забрало последнюю планировку); −1 — нет", () => {
+    const odna = (ost: number) => bedy((x) => {
+      x.dvizheniya = [{ kogda: "30 дек, 12:20", vid: "spisanie", plan: "A-4821", sub: "Диван в гостиной" }];
+      x.vsego = 1;
+      x.vPakete = ost;
+    });
+    expect(odna(0)).toEqual([]);                                          // после строки 0, до строки 1 — ничего не отрицательно
+    const v: IstoriyaVhod = { filtr: "vse", vsego: 1, vPakete: 0, dvizheniya: [{ kogda: "30 дек, 12:20", vid: "spisanie", plan: "A-4821", sub: "Диван в гостиной" }] };
+    expect(ostatkiPoStrokam(v)).toEqual([0]);
+    expect(sobratIstoriyuSpisok(v).tablica.rows[0]!.ostatok).toBe("0");
+    // Остаток после строки ровно 0 при нескольких строках: списание, ещё списание — «сейчас» 0, до них 2
+    const dve: IstoriyaVhod = {
+      filtr: "vse", vsego: 2, vPakete: 0,
+      dvizheniya: [
+        { kogda: "30 дек, 12:20", vid: "spisanie", plan: "A-1", sub: "x" },
+        { kogda: "30 дек, 11:02", vid: "spisanie", plan: "A-2", sub: "y" },
+      ],
+    };
+    expect(nesoglasovannosti(dve)).toEqual([]);
+    expect(ostatkiPoStrokam(dve)).toEqual([0, 1]);
+  });
+});
