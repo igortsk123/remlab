@@ -257,6 +257,65 @@ describe.skipIf(!URL)("публикация замены товара: верс�
     expect(await files.jobRelease(DIR, id), "закрепление не удалось — страница осталась прежней, рабочей").toBe(RELEASE1);
   });
 
+  it("первая публикация с теми же байтами, что у текущей версии: версия не растёт (повтор), новой версии, файла и фотографий нет, страница закрепляется как обычно", async () => {
+    const { id } = await tour();
+    await confirmedFirst(id);                                          // версия 2 = сцена со старым диваном + пробел
+    const v2 = scene(id, OLD_SOFA) + " ";
+    const tasksBefore = await tasks(id);
+    const l = await queue(id, 2);
+    const calls: PinCall[] = [];
+    expect(await publish(l, v2, recordingPin(calls))).toMatchObject({ version: 2, repeated: true, release: "exists" });   // тот же хэш, что у версии 2, — это ПЕРВАЯ публикация этой замены, не повтор закрытой
+    expect(await jobRow(id)).toMatchObject({ status: "done", bundle_version: 2, result_version: 2, bundle_hash: sha(v2) });
+    expect(await rebuildRow(l.id)).toMatchObject({ status: "done", result_version: 2 });
+    expect(await bundles.readBundle(DIR, id, 3), "третьей версии нет: сцена не менялась").toBeNull();
+    expect(await bundles.readBundle(DIR, id, 2)).toBe(v2);
+    expect(await tasks(id), "новых задач фото нет: комнаты уже сняты в этой расстановке").toEqual(tasksBefore);
+    expect(calls).toEqual([{ jobId: id, versionAtCall: 2 }]);
+  });
+
+  it("пока шла сборка, страница успела смениться (stale): публикации нет, замена failed с кодом stale, версия, страница и фото не тронуты; свежая замена потом проходит", async () => {
+    const { id, editKey } = await tour();
+    const l = await queue(id, 1);                                      // замена собирается на версии 1
+    const other = scene(id, OLD_SOFA) + "   ";                         // пока она собиралась, страницу опубликовали иначе — версия 2
+    await bundles.writeBundle(DIR, id, 2, other);
+    await pg`update trial_jobs set bundle_version = 2, result_version = 2, bundle_hash = ${sha(other)} where id = ${id}`;
+    const working = await jobRow(id);
+    const batchesBefore = await batches(id);
+    expect(await publish(l, scene(id, NEW_SOFA))).toBe("stale");
+    expect(await rebuildRow(l.id)).toMatchObject({ status: "failed", error_code: "stale" });
+    expect(await jobRow(id)).toEqual(working);
+    expect(await jobRow(id)).toMatchObject({ bundle_version: 2, edit_key_hash: editKey });
+    expect(await bundles.readBundle(DIR, id, 3), "устаревшую сборку не публикуют").toBeNull();
+    expect(await bundles.readBundle(DIR, id, 2)).toBe(other);
+    expect(await files.jobRelease(DIR, id)).toBe(RELEASE1);
+    expect(await batches(id)).toEqual(batchesBefore);
+    expect(await tasks(id)).toHaveLength(0);
+    const fresh = await queue(id, 2);                                  // замена, собранная уже на версии 2, публикуется
+    expect(await publish(fresh, scene(id, NEW_SOFA))).toMatchObject({ version: 3, repeated: false });
+  });
+
+  it("задание перестало быть «готово» (снято, ушло из готовых), пока шла сборка: публикации нет, замена failed с кодом stale, версия и файлы не тронуты", async () => {
+    const { id } = await tour();
+    const l = await queue(id, 1);
+    await pg`update trial_jobs set status = 'failed' where id = ${id}`;
+    expect(await publish(l, scene(id, NEW_SOFA))).toBe("stale");
+    expect(await rebuildRow(l.id)).toMatchObject({ status: "failed", error_code: "stale" });
+    expect(await jobRow(id)).toMatchObject({ status: "failed", bundle_version: 1, result_version: 1, bundle_hash: sha(scene(id, OLD_SOFA)) });
+    expect(await bundles.readBundle(DIR, id, 2)).toBeNull();
+    expect(await files.jobRelease(DIR, id)).toBe(RELEASE1);
+  });
+
+  it("публикация с чужим заданием (строка очереди относится к другому туру): lease_lost, оба тура не тронуты, замена остаётся в работе; своя публикация проходит", async () => {
+    const a = await tour(), b = await tour();
+    const l = await queue(a.id, 1);
+    expect(await publish({ ...l, jobId: b.id }, scene(b.id, NEW_SOFA))).toBe("lease_lost");
+    expect(await jobRow(a.id)).toMatchObject({ bundle_version: 1, result_version: 1 });
+    expect(await jobRow(b.id)).toMatchObject({ bundle_version: 1, result_version: 1 });
+    expect(await bundles.readBundle(DIR, b.id, 2), "у чужого тура новой версии нет").toBeNull();
+    expect(await rebuildRow(l.id)).toMatchObject({ status: "running" });
+    expect(await publish(l, scene(a.id, NEW_SOFA))).toMatchObject({ version: 2, repeated: false });
+  });
+
   it("замена бесплатная: журнал пакета партнёра до и после не меняется — ни при успешной, ни при неудавшейся, ни при повторе; фото платит не пакет партнёра", async () => {
     const { id, partner } = await tour(true);
     const before = await ledgerOf(partner!);
