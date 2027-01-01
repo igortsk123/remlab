@@ -72,6 +72,24 @@ describe.skipIf(!URL)("резерв и завершение: платное за
     expect(await view(c)).toMatchObject({ remaining: 9, total: 10, reserved: 1 });
   });
 
+  // Z2977 круг 5 (возврат c2, поломка r25 «07»): основной платный путь кабинета — загрузка СОТРУДНИКОМ: приём с автором (`staffId`) идёт отдельной веткой `reserve`
+  // (строка журнала со `staff_id`). С ключом API автора нет — `staffId = null`, та же ветка, колонка пустая. Каждая ветка — ровно одна строка резерва −1.
+  it.each([
+    ["сотрудник компании (загрузка в кабинете)", "staff"],
+    ["ключ API (автора нет, null)", "null"],
+  ] as const)("приём с автором — %s: одна строка резерва −1 с этим автором, остаток 9, придержана одна", async (_imya, kto) => {
+    const c = await company(10);
+    const staffId = kto === "staff" ? await m.staff(c) : null;
+    const jobId = await m.job(c, `s-${kto}`, { status: "queued", staffId });
+    const r = await L.dbMod.db().transaction((tx) => L.limit.reserve(tx, c, jobId, staffId));
+    expect(r).toEqual({ ok: true, remaining: 9, low: false });
+    const rows = (await m.sql`select kind, qty, staff_id::int as staff_id from partner_limit_ledger where job_id = ${jobId} order by id`) as unknown as { kind: string; qty: number; staff_id: number | null }[];
+    expect(rows).toEqual([{ kind: "reserve", qty: -1, staff_id: staffId === null ? null : Number(staffId) }]);   // номер сотрудника приходит из базы строкой (bigint) — сверяем числом
+    if (staffId !== null) expect(Number(staffId)).toBeGreaterThan(0);
+    expect(await m.balance(c)).toBe(9);
+    expect(await view(c)).toMatchObject({ remaining: 9, total: 10, reserved: 1 });
+  });
+
   it("пока планировка не закончена (в очереди, в работе) расчёта нет: резерв держится, расхода и возврата нет", async () => {
     const c = await company(10);
     const a = await accept(c, "q1", "queued");
