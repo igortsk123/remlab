@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS pachka_z (
 def c(tmp_path):
     con = sqlite3.connect(str(tmp_path / 'o.sqlite'), isolation_level=None)
     con.row_factory = sqlite3.Row
+    con.execute('PRAGMA synchronous=OFF')      # на диске cpu1 fsync дорог; данные одноразовые
+    con.execute('PRAGMA journal_mode=MEMORY')
     con.executescript(Q.SCHEMA)
     con.executescript(PACHKI_SCHEMA)
     return con
@@ -276,6 +278,8 @@ def baza(tmp_path, zadachi_min):
     p = tmp_path / 'cli.sqlite'
     con = sqlite3.connect(str(p), isolation_level=None)
     con.row_factory = sqlite3.Row
+    con.execute('PRAGMA synchronous=OFF')
+    con.execute('PRAGMA journal_mode=MEMORY')
     con.executescript(Q.SCHEMA)
     con.executescript(PACHKI_SCHEMA)
     for z, m in zadachi_min:
