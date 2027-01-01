@@ -179,7 +179,7 @@ def test_z_v_kommite_starshe_okna_ne_schitaetsya(repo):
 
 
 def test_puti_testov():
-    t = 'тест tests/unit/a.test.ts и tools/ops/tests/test_b.py, ещё tools/ops/foo.py, ~/remlab-logs/T-1/test_c.py, /home/pakar/tests/d.py, e2e/lk/x.spec.ts; https://h/tests/z.py'
+    t = 'тест tests/unit/a.test.ts и tools/ops/tests/test_b.py, ещё tools/ops/foo.py, ~/remlab-logs/T-1/test_c.py, /home/pakar/tests/d.py, e2e/lk/x.spec.ts; https://h/tests/z.py, remlab-logs/T-2/test_e.py'
     assert H.puti_testov(t) == ['tests/unit/a.test.ts', 'tools/ops/tests/test_b.py', 'e2e/lk/x.spec.ts']        # не тест, ~/remlab-logs, абсолютный путь и ссылка — не берутся
 
 
@@ -389,6 +389,39 @@ def test_chitat_ochered_po_ssh_kogda_fajla_net(tmp_path):
 
 
 # --- только чтение ------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def test_chitat_ochered_otkryvaet_tolko_mode_ro(tmp_path, monkeypatch):
+    put = ochered(tmp_path, [('Z1', 1, 'prinyata')], [(TEPER - 10, 'Z1', 'sdana', 'SHA aaaaaaa1')])
+    zapis = []
+    nastoyashchij = sqlite3.connect
+
+    def podmena(*a, **kw):
+        zapis.append((a, kw))
+        return nastoyashchij(*a, **kw)
+    monkeypatch.setattr(sqlite3, 'connect', podmena)
+    H.chitat_ochered(TEPER - 86400, None, put=str(put))
+    assert len(zapis) == 1 and zapis[0][1].get('uri') is True and zapis[0][0][0].endswith('?mode=ro')
+    assert 'mode=ro' in H.skript_vygruzki(str(put), 1, None) and 'PRAGMA query_only=1' in H.skript_vygruzki(str(put), 1, None)
+
+
+def test_svoi_kommity_bolshe_predela_ne_razbiraem(repo, monkeypatch):
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    kommit(repo, 'x.txt', 'x\n', 'раз')
+    sha = kommit(repo, 'y.txt', 'y\n', 'два')
+    git = H.Git(str(repo))
+    assert len(git.svoi_kommity(sha)) == 2
+    monkeypatch.setattr(H, 'MAX_KOMMITOV_SDACHI', 1)
+    assert git.svoi_kommity(sha) is None
+
+
+def test_fajl_dobavlen_dvazhdy_prizemlenie_po_pervomu_dobavleniyu(repo):
+    pervyj = kommit(repo, 'tests/t.test.ts', 'v1\n', 'добавлен')
+    g(repo, 'rm', '-q', 'tests/t.test.ts')
+    g(repo, 'commit', '-q', '-m', 'убран')
+    kommit(repo, 'tests/t.test.ts', 'v2\n', 'добавлен снова')
+    opublikovat(repo)
+    assert H.Git(str(repo)).kommit_dobavivshij('tests/t.test.ts') == pervyj
+
 
 def test_git_i_gh_zovut_tolko_chitayushchie_komandy(repo):
     zvany = []
