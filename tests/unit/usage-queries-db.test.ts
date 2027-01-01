@@ -121,7 +121,7 @@ describe.skipIf(!URL)("использование: запросы и сверк�
 
   ix("деньги — из журнала лимита; товары — открытия, переходы и домены; 14 дней — созданные и визиты", async () => {
     expect(await Q.moneyFacts(scopeA(), win)).toEqual({ reserved: 3, used: 1, refunded: 1, open: 1 });
-    expect(await Q.productFacts(scopeA(), win)).toEqual([{ itemId: "sku1", opens: 1, clicks: 1, replaces: 0, hosts: ["shop.example"] }]);
+    expect(await Q.productFacts(scopeA(), win)).toEqual([{ itemId: "sku1", opens: 1, clicks: 1, replaces: 0, replacedAway: 0, hosts: ["shop.example"] }]);
     const days = await Q.dayFacts(scopeA(), NOW, "Europe/London");
     expect(days).toHaveLength(14);
     expect(days.at(-1)).toMatchObject({ created: 3, visits: 2 });

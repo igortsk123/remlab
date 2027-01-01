@@ -1,7 +1,7 @@
 /* Маяк использования (Z177, зона З; kontrakt-z.md § 3.1). Один файл без зависимостей: подключается на странице тура покупателя и страницы агента.
  * Покупатель: RemlabUsage.init({ job: "<id задания>" }) — сам шлёт «открыл», пульс раз в 60 с (пока вкладка видна) и переходы в магазин.
  *   Метки в разметке: <a data-item="<id товара>" href="https://магазин/..."> — нажатие уходит как shop.click (в событие идёт только домен).
- *   Вручную: RemlabUsage.room(key), .photo(key, n), .view3d(), .product(itemId), .replace(itemId, fromId).
+ *   Вручную: RemlabUsage.room(key), .photo(key, n), .view3d(), .product(itemId[, roomKey]), .replace(itemId, fromId[, auto]).
  * Агент (ключ правки в адресе ?k=): RemlabUsage.init({ job, k, agent: true }) — вручную .copied() («ссылка скопирована»), .editor().
  * Без IP, без имён, без cookie: sid — случайный, живёт в sessionStorage вкладки. Режим просмотра агентом/владельцем: init({ preview: true }) — ничего не шлёт. */
 (function (w) {
@@ -23,7 +23,7 @@
     try { (net ? net.fetch : w.fetch.bind(w))(url, { method: "POST", body: body, keepalive: true, headers: { "content-type": "text/plain" } }).catch(function () {}); } catch { /* статистика не ломает страницу */ }
   }
   function send(ev, extra) {
-    if (!cfg || cfg.preview) return;
+    if (!cfg || cfg.preview || cfg.agent) return;   // просмотр и страница агента/владельца в покупательские события не пишут
     var o = { job: cfg.job, sid: sid, ev: ev }, k;
     for (k in extra) if (extra[k] !== undefined && extra[k] !== null) o[k] = extra[k];
     post(cfg.buyerUrl, o);
@@ -60,8 +60,8 @@
     room: function (key) { send("room", { room: key }); },
     photo: function (key, n) { send("photo", { room: key, n: n }); },
     view3d: function () { send("view3d"); },
-    product: function (item) { send("product", { item: item }); },
-    replace: function (item, from) { send("replace", { item: item, from: from }); },
+    product: function (item, room) { send("product", { item: item, room: room }); },
+    replace: function (item, from, auto) { send("replace", { item: item, from: from, auto: auto ? true : undefined }); },   // auto — замена системой, сервер её не считает
     copied: function () { if (cfg && cfg.agent && !cfg.preview) post(cfg.agentUrl, { job: cfg.job, k: cfg.k, ev: "copied" }); },
     editor: function () { if (cfg && cfg.agent && !cfg.preview) post(cfg.agentUrl, { job: cfg.job, k: cfg.k, ev: "editor" }); }
   };

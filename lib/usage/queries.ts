@@ -48,7 +48,8 @@ export async function visitFacts(s: Scope, w: Win, cap = VISITS_CAP): Promise<Vi
   return r.map((x) => ({ jobId: x.job_id, n: x.n, activeSec: x.sec }));
 }
 
-export type ProductFact = { itemId: string; opens: number; clicks: number; replaces: number; hosts: string[] };
+/** `replaces` — «заменили НА этот» (itemId события), `replacedAway` — «заменили ЭТОТ на другой» (поле from): два разных числа (план Астры № 3, § 2, правила подсчёта). */
+export type ProductFact = { itemId: string; opens: number; clicks: number; replaces: number; replacedAway: number; hosts: string[] };
 /** Товары: сколько раз открыты карточки, переходы в магазин (по домену), замены. Первые 20 по переходам. */
 export async function productFacts(s: Scope, w: Win): Promise<ProductFact[]> {
   const r = await rows<{ item_id: string; opens: number; clicks: number; replaces: number; hosts: string[] | null }>(sql`select e.item_id,
@@ -57,7 +58,11 @@ export async function productFacts(s: Scope, w: Win): Promise<ProductFact[]> {
       array_agg(distinct e.meta->>'host') filter (where e.meta->>'host' is not null) as hosts
     from usage_events e where e.item_id is not null and e.job_id in (select v.job_id ${FROM} where ${scopeWhere(s, w)})
     group by e.item_id order by clicks desc, opens desc, e.item_id limit 20`);
-  return r.map((x) => ({ itemId: x.item_id, opens: x.opens, clicks: x.clicks, replaces: x.replaces, hosts: x.hosts ?? [] }));
+  const ids = r.map((x) => x.item_id);
+  const away = ids.length ? await rows<{ item: string; n: number }>(sql`select e.meta->>'from' as item, count(*)::int as n from usage_events e
+    where e.event = 'product.replace' and e.meta->>'from' in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) and e.job_id in (select v.job_id ${FROM} where ${scopeWhere(s, w)}) group by 1`) : [];
+  const awayOf = new Map(away.map((a) => [a.item, a.n]));
+  return r.map((x) => ({ itemId: x.item_id, opens: x.opens, clicks: x.clicks, replaces: x.replaces, replacedAway: awayOf.get(x.item_id) ?? 0, hosts: x.hosts ?? [] }));
 }
 
 export type MoneyFact = { reserved: number; used: number; refunded: number; open: number };

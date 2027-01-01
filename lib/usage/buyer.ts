@@ -26,6 +26,8 @@ export const buyerIn = z.object({
   ev: z.enum(Object.keys(BUYER_EV) as [string, ...string[]]),
   room: z.string().regex(/^[A-Za-z0-9_.:-]{1,40}$/).optional(),
   item: id.optional(), from: id.optional(),
+  /** Замена сделана самой системой (автоподбор при пересборке), не покупателем: в покупательские показатели не идёт (Z4281, план Астры № 3, § 2). */
+  auto: z.boolean().optional(),
   n: z.number().int().min(0).max(999).optional(),
   activeSec: z.number().min(0).optional(),
   lang: z.string().regex(/^[a-z]{2}(-[A-Za-z]{2})?$/).optional(),
@@ -43,6 +45,7 @@ export async function recordBuyer(b: BuyerIn, ua: string | null, now = new Date(
   const job = await store.job(b.job);
   if (!job || !job.open || !buyerTrackOn(job.partnerId, env)) return "skipped";
   const name = BUYER_EV[b.ev]!;
+  if (name === "product.replace" && b.auto) return "skipped";   // автозамена — не действие покупателя
   const visit = await store.visit(b.job, b.sid);
   if (visit.rows >= MAX_ROWS_PER_VISIT) return "skipped";
   const detail: Record<string, unknown> = {};
@@ -56,6 +59,7 @@ export async function recordBuyer(b: BuyerIn, ua: string | null, now = new Date(
   if (name === "buyer.room_view" || name === "buyer.photo_view") { if (!b.room) return "skipped"; roomKey = b.room; }
   if (name === "buyer.photo_view" && b.n !== undefined) detail.n = b.n;
   if (name === "product.open" || name === "product.replace" || name === "shop.click") { if (!b.item) return "skipped"; itemId = b.item; }
+  if (name === "product.open" && b.room) roomKey = b.room;   // карточку открыли в этой комнате (план Астры: «itemId, комната, время»)
   if (name === "product.replace" && b.from) detail.from = b.from;
   if (name === "shop.click") { if (!b.host) return "skipped"; detail.host = b.host; }
   const before = usageStats.failed;
