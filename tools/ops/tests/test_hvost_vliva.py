@@ -151,6 +151,7 @@ def test_patch_id_sdacha_iz_dvuh_kommitov_prizemlyaetsya_po_poslednemu(repo):
     k1 = kommit(repo, 'x.txt', 'x\n', 'первый')
     k2 = kommit(repo, 'y.txt', 'y\n', 'второй')
     g(repo, 'checkout', '-q', 'main')
+    kommit(repo, 'w.txt', 'w\n', 'чужое до них')         # иначе cherry-pick k1 даёт тот же хеш и k1 уже «предок main»
     g(repo, 'cherry-pick', k1)
     kommit(repo, 'z.txt', 'z\n', 'чужое между ними')
     g(repo, 'cherry-pick', k2)
@@ -167,6 +168,7 @@ def test_bajty_ne_utf8_v_diffe_ne_valyat_otchet(repo):
     g(repo, 'commit', '-q', '-m', 'файл не в UTF-8')
     sha = g(repo, 'rev-parse', 'HEAD')
     g(repo, 'checkout', '-q', 'main')
+    kommit(repo, 'w.txt', 'w\n', 'чужое до')              # иначе cherry-pick даёт тот же хеш → «предок main»
     g(repo, 'cherry-pick', sha)
     opublikovat(repo)
     assert razbor(repo, [zadacha('Z16', f'Z16 SHA {sha}')], [])['Z16']['priznak'] == 'тот же patch-id'      # раньше: UnicodeDecodeError на живом main
