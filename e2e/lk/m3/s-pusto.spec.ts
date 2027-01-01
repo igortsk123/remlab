@@ -6,7 +6,8 @@
 //   сервер — собранное приложение (`pnpm build` в копии) с переменными: TRIAL_OWN_KEY (≥ 32 знаков, любая случайная строка), ADMIN_PHONES=<тестовый телефон>,
 //   ADMIN_CODES=<тот же телефон>:<6 цифр>, DATABASE_URL — пустая база с `db/init/*.sql`; сам тест берёт пару из LK_E2E_ADMIN_PAIR="<телефон>:<6 цифр>".
 //   `E2E_PORT=<свой порт> LK_E2E_ADMIN_PAIR=… pnpm exec playwright test e2e/lk/m3/s-pusto.spec.ts`
-// Не задана пара — тест ПАДАЕТ с понятной причиной (а не «пропущен»: пропуск не считается зелёным, review-checklist п. 8).
+// Не задана пара — файл ПРОПУСКАЕТСЯ (test.skip с причиной, как j-spisok и остальные e2e/lk на своей базе): общий CI (e2e/** по долям) не даёт ни своей базы, ни пары входа, красным он становиться не должен.
+// Пропуск не считается зелёным (review-checklist п. 8): приёмщик гоняет файл на cpu1 с парой и смотрит «passed», а не «skipped».
 
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 
@@ -67,6 +68,8 @@ const snap = async (page: Page, testInfo: TestInfo, w: number) => {
   await page.screenshot({ path, fullPage: true });
   await testInfo.attach(`s-pusto-${w}`, { path, contentType: "image/png" });
 };
+
+test.skip(!process.env.LK_E2E_ADMIN_PAIR, "нет LK_E2E_ADMIN_PAIR=<телефон>:<6 цифр>: нужен свой сервер Админа на пустой тестовой базе (см. шапку файла); пропуск ≠ зелёный");
 
 test.describe("M3 «Ссылки покупателей» · s-pusto (визитов пока нет)", () => {
   test("права: без входа и с чужой cookie экрана и отчёта нет (404), неверный код не пускает, верный — пускает", async ({ browser, baseURL }) => {
