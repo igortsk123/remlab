@@ -158,18 +158,18 @@ describe("воркер зовёт именно это", () => {
 });
 
 // ─────────── настоящая Postgres: строка в usage_events, уникальный ключ дублей ───────────
-const URL = process.env.TEST_DATABASE_URL;
+const DB_URL = process.env.TEST_DATABASE_URL;
 const P = "rbev-";
 const DBJOB = `${P}job-1`.padEnd(22, "x");
 
-describe.skipIf(!URL)("события пересборки в таблице usage_events (real postgres)", () => {
+describe.skipIf(!DB_URL)("события пересборки в таблице usage_events (real postgres)", () => {
   let pg: postgresT.Sql;
   let dbLock: TrialDbLock | undefined;
   beforeAll(async () => {
-    dbLock = await lockTrialDb(URL!);
-    process.env.DATABASE_URL = URL;
+    dbLock = await lockTrialDb(DB_URL!);
+    process.env.DATABASE_URL = DB_URL;
     const postgres = (await import("postgres")).default;
-    pg = postgres(URL!, { max: 2, onnotice: () => undefined });
+    pg = postgres(DB_URL!, { max: 2, onnotice: () => undefined });
     const initDir = path.join(process.cwd(), "db/init");
     await pg.begin(async (tx) => {
       await tx`select pg_advisory_xact_lock(2026110999)`;
