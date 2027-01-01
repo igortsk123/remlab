@@ -12,7 +12,10 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
 import kopii_ochered as KO  # noqa: E402
+import obhod_rabochie as O  # noqa: E402
 import ochered_rabochih as Q  # noqa: E402
+import raspredelenie_okon as R  # noqa: E402
+import vydacha_pula as VP  # noqa: E402
 
 BRIEF = 'сделать X · файлы: a.py'
 T0 = 1_800_000_000
@@ -179,3 +182,82 @@ def test_vse_mesta_vydachi_prosyat_proverku_kopij():
     for fajl, n in (('vydacha_pula.py', 1), ('obhod_rabochie.py', 2), ('ochered_rabochih.py', 2)):
         tekst = open(os.path.join(d, fajl), encoding='utf-8').read()
         assert tekst.count('kopii=True') == n, (fajl, tekst.count('kopii=True'))
+
+
+# ───────────── Z4368 круг 2 (CHANGES p24): выжившие поломки Q3, Q7, Q11, Q9 ─────────────
+def test_q3_ssh_komanda_cat_sost_json_i_zapasnoe_echo_pustoj_json(monkeypatch):
+    """Без «2>/dev/null || echo {}» на pakardev без sost.json каждая выдача давала бы ложное «не проверен» (cat падает → код ≠ 0)."""
+    uvideno = []
+
+    def f(cmd, **kw):
+        uvideno.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, '{}', '')
+    assert KO.zapret_udalenno(f) == (False, '')
+    cmd = uvideno[0]
+    assert cmd[0] == 'ssh' and 'pakar@192.168.0.44' in cmd and cmd[-1].startswith('cat ~/.local/state/uborka-kopij-v3/sost.json')
+    assert cmd[-1].endswith('2>/dev/null || echo {}') and cmd[-1] == 'cat ~/.local/state/uborka-kopij-v3/sost.json 2>/dev/null || echo {}'
+    assert 'BatchMode=yes' in cmd and 'ConnectTimeout=4' in cmd
+    # ssh-команда выполняется на pakardev оболочкой: без файла — «{}» и код 0, а не ошибка
+    r = subprocess.run(['sh', '-c', cmd[-1].replace('~/.local/state/uborka-kopij-v3/sost.json', '/nonexistent/sost.json')], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == '{}'
+
+
+def test_q7_cli_vzyat_pechataet_stroku_kopii_pered_rezultatom(monkeypatch, capsys):
+    c = ochered('Z900')
+    podmena(monkeypatch, (None, 'pakardev не ответил за 5 с'))
+    rc = Q.main(['vzyat', '--kto', 'p9', '--napr', '3'])
+    hod = [x for x in capsys.readouterr().out.splitlines() if x.startswith('строка в ХОД: ')]
+    assert rc in (0, None) and len(hod) == 2
+    assert hod[0] == 'строка в ХОД: ❗ запрет копий не проверен: pakardev не ответил за 5 с' and 'ВЗЯЛ Z900' in hod[1]
+    assert [x['z'] for x in Q.spisok(c) if x['sost'] == 'vzyata'] == ['Z900']
+
+
+def test_q7_cli_sdat_dalshe_pechataet_stroku_kopii_pered_rezultatom(monkeypatch, capsys):
+    c = ochered('Z900', 'Z901')
+    Q.vzyat(c, 'p9', napr=3)      # без kopii — у p9 уже взята Z900, сдаём её и берём следующую
+    podmena(monkeypatch, (None, 'ssh до pakardev: код 255'))
+    rc = Q.main(['sdat', 'Z900', '--kto', 'p9', '--dalshe', '--napr', '3', 'сделано'])
+    out = capsys.readouterr().out.splitlines()
+    hod = [x for x in out if x.startswith('строка в ХОД: ')]
+    assert rc == 0 and len(hod) == 2 and 'Z900: sdat — записано' in out
+    assert hod[0] == 'строка в ХОД: ❗ запрет копий не проверен: ssh до pakardev: код 255' and 'ВЗЯЛ Z901' in hod[1]
+
+
+def test_q11_pul_vydacha_stroka_v_hod_s_pometkoj_i_s_kopii_stroka(tmp_path, monkeypatch):
+    monkeypatch.setenv('ZALIVKA_ZAMOK', str(tmp_path / 'zalivka.lock'))
+    monkeypatch.setattr(R, 'VKL', str(tmp_path / 'pul.txt'))
+    monkeypatch.setattr(O, 'VYDACHA_VKL', str(tmp_path / 'napr.txt'))
+    (tmp_path / 'pul.txt').write_text('on\n', encoding='utf-8')
+    ved = {'3': ('common', 'common:remlab-c2')}
+    res = R.razobrat_limity('algor    10 %, сброс 6 января · данные 30 среда, 11:13 | рабочих окон 5, в ходе 0 | ОЗУ своб 3 ГБ\n')
+    konf = R.proverit_konfig({})
+    c = ochered('Z900', 'Z901')
+    calls = []
+
+    def zapusk(m, k, v=''):
+        calls.append(k)
+        return 0
+
+    def krug(okno, teper):
+        s = dict(mashina='algor', okno='work:remlab-' + okno, vid='prostoj', minuty=12, last='', z='Z177', napravlenie='3', vedN='3')
+        return VP.vydacha_pula([s], ved, {}, '[07:05] c2 → директору: готово\n', zapusk, {}, teper, suho=False, vkl={'3'}, Q=Q, c=c, konf=konf, resursy=res, zamok=None, karta=None)
+    # 1) запрет: пометка в строке, которую получает окно, и в строке ВЫДАЧА
+    podmena(monkeypatch, (True, ''))
+    r1 = [r for r in krug('a1', T0) if r['itog'] == 'выдана']
+    assert len(r1) == 1 and KO.ZAPRET_POMETKA[:30] in r1[0]['hod'] and '❗' not in r1[0]['hod'] and KO.ZAPRET_POMETKA[:30] in calls[0]
+    # 2) не проверен (спустя больше минуты — кеш протух): выдача идёт, строка ❗ в конце строки ВЫДАЧА
+    podmena(monkeypatch, (None, 'pakardev не ответил за 5 с'))
+    r2 = [r for r in krug('a8', T0 + 120) if r['itog'] == 'выдана']
+    assert len(r2) == 1 and r2[0]['hod'].startswith('ВЫДАЧА a8: Z901') and r2[0]['hod'].endswith(' · ❗ запрет копий не проверен: pakardev не ответил за 5 с')
+    assert KO.ZAPRET_POMETKA[:30] not in r2[0]['hod']
+
+
+def test_q9_kesh_60_s_cherez_61_s_vtoroj_ssh_cherez_59_net(monkeypatch):
+    c = ochered('Z900', 'Z901', 'Z902')
+    vyz = podmena(monkeypatch, (False, ''))
+    Q.vzyat(c, 'p1', napr=3, teper=T0, kopii=True)
+    Q.vzyat(c, 'p2', napr=3, teper=T0 + 59, kopii=True)
+    assert len(vyz) == 1      # 59 с — ответ из кеша
+    Q.vzyat(c, 'p3', napr=3, teper=T0 + 61, kopii=True)
+    assert len(vyz) == 2      # 61 с — кеш протух, ssh идёт снова
+    assert Q.KOPII_KESH_S == 60
