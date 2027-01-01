@@ -17,6 +17,7 @@ const WIDTHS = [375, 768, 1600, 1920] as const;
 const HEIGHT = 900;
 const NET_TAKOJ = "e2e-m3-net-takoj-0";   // по виду — обычный номер загрузки, а в базе такого нет
 const EST = "e2e-m3-est-takaya-1";        // для сравнения: такая загрузка есть
+const estW = (w: number) => `e2e-m3-est-takaya-w${w}`;   // своя на каждую ширину: журнал не пишет то же действие по той же загрузке чаще раза в минуту
 const KEY = "k".repeat(10) + "Z3308" + "x".repeat(7);
 
 test.describe.configure({ timeout: 120_000 });
@@ -26,9 +27,11 @@ let pg: ReturnType<typeof postgres>;
 test.beforeAll(async () => {
   expect(process.env.DATABASE_URL, "нужна одноразовая тестовая база (DATABASE_URL)").toBeTruthy();
   pg = postgres(process.env.DATABASE_URL!, { max: 2, onnotice: () => undefined });
-  await pg`insert into trial_jobs (id, status, partner_ref, edit_key_hash, edit_key_enc, input_mime, input_bytes, listing_text, result_expires_at, started_at, finished_at)
-    values (${EST}, 'done', 'obj-est', ${editKeyHash(KEY)}, ${sealEditKey(EST, KEY)}, 'image/png', 10, 'условный текст объявления', now() + interval '300 days', now() - interval '1 minute', now())
-    on conflict (id) do nothing`;
+  for (const id of [EST, ...WIDTHS.map(estW)]) {
+    await pg`insert into trial_jobs (id, status, partner_ref, edit_key_hash, edit_key_enc, input_mime, input_bytes, listing_text, result_expires_at, started_at, finished_at)
+      values (${id}, 'done', 'obj-est', ${editKeyHash(KEY)}, ${sealEditKey(id, KEY)}, 'image/png', 10, 'условный текст объявления', now() + interval '300 days', now() - interval '1 minute', now())
+      on conflict (id) do nothing`;
+  }
   const [n] = await pg`select count(*)::int as n from trial_jobs where id = ${NET_TAKOJ}`;
   expect(n!.n, "номера «нет такой» в базе быть не должно").toBe(0);
 });
@@ -57,8 +60,8 @@ const koltsoFokusa = (page: Page) =>
     const s = getComputedStyle(e);
     return { tag: e.tagName, outline: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0, shadow: s.boxShadow !== "none" };
   });
-const zapisiZhurnala = async () => {
-  const [r] = await pg`select count(*)::int as n from admin_audit_log where action like 'uploads.%'`;
+const zapisiZhurnala = async (id: string) => {
+  const [r] = await pg`select count(*)::int as n from admin_audit_log where action like 'uploads.%' and detail->>'job' = ${id}`;
   return r!.n as number;
 };
 async function otkrytNetTakoj(page: Page, id = NET_TAKOJ) {
@@ -116,13 +119,15 @@ for (const w of WIDTHS) {
     });
 
     test("открытие несуществующей загрузки ничего не пишет в журнал просмотров (у существующей — пишет)", async ({ page }) => {
-      const before = await zapisiZhurnala();
-      await otkrytNetTakoj(page, `e2e-m3-net-takoj-z${w}`);
+      const netId = `e2e-m3-net-takoj-z${w}`;
+      await otkrytNetTakoj(page, netId);
       await page.waitForTimeout(500);
-      expect(await zapisiZhurnala(), "несуществующая загрузка в журнал не попадает").toBe(before);
-      await page.goto(`/admin/uploads/${EST}`);   // контроль: существующая — пишется, значит сама проверка журнала работает
+      expect(await zapisiZhurnala(netId), "несуществующая загрузка в журнал не попадает").toBe(0);
+      const est = estW(w);
+      expect(await zapisiZhurnala(est)).toBe(0);
+      await page.goto(`/admin/uploads/${est}`);   // контроль: существующая — пишется, значит сама проверка журнала работает
       await expect(page.getByRole("heading", { level: 1, name: /^Загрузка / })).toBeVisible({ timeout: 30_000 });
-      await expect.poll(zapisiZhurnala, { timeout: 15_000, message: "у существующей загрузки открытие записано" }).toBeGreaterThan(before);
+      await expect.poll(() => zapisiZhurnala(est), { timeout: 15_000, message: "у существующей загрузки открытие записано" }).toBeGreaterThan(0);
     });
   });
 }
@@ -143,13 +148,16 @@ test.describe("M3 · c-net-takoj · права: кто видит, кто нет
     }
   });
 
-  test("вошедший владелец: ручка несуществующей — 404, существующей — 200; мусорные номера — 404; экран «нет такой» и для короткого номера", async ({ page, baseURL }) => {
+  test("вошедший владелец: ручка несуществующей — 404, существующей — 200; мусорные номера — 404; самый короткий допустимый номер — экран «нет такой»; короче — 404", async ({ page, baseURL }) => {
     await vojti(page, baseURL, 1600);
     expect((await page.request.get(`/api/admin/uploads/${NET_TAKOJ}`)).status()).toBe(404);
     expect((await page.request.get(`/api/admin/uploads/${EST}`)).status()).toBe(200);
     expect((await page.request.get("/api/admin/uploads/a%20b")).status(), "номер с пробелом").toBe(404);
     expect((await page.request.get("/api/admin/uploads/коротко")).status(), "с русскими буквами").toBe(404);
     expect((await page.request.get(`/api/admin/uploads/${"z".repeat(41)}`)).status(), "слишком длинный номер").toBe(404);
-    await otkrytNetTakoj(page, "x1");   // короче допустимого — тоже «Такой загрузки нет», а не пустая страница
+    await otkrytNetTakoj(page, "abcdef");   // самый короткий допустимый номер: загрузки нет — тот же экран
+    const r = await page.goto("/admin/uploads/x1");   // короче допустимого: не экран «нет такой», а обычная страница 404 (номер проверяет сама страница)
+    expect(r?.status(), "слишком короткий номер — 404").toBe(404);
+    await expect(page.getByRole("heading", { level: 1, name: /^Загрузка / })).toHaveCount(0);
   });
 });
