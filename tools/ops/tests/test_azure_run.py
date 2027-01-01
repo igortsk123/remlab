@@ -13,6 +13,12 @@ A = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(A)
 
 
+@pytest.fixture(autouse=True)
+def _bez_byudzheta_cpu(monkeypatch):
+    """Z3949: эти тесты проверяют выбор места и отказы, не очередь; бюджет CPU (na_azure_byudzhet) проверяет test_na_azure_byudzhet_z3949 — здесь без него, без записей в ~/remlab-logs"""
+    monkeypatch.setenv('NA_AZURE_BEZ_BYUDZHETA', '1')
+
+
 @pytest.mark.parametrize('cmd', [
     'git status', 'git log --oneline -3 origin/main', 'git grep -n foo -- tools', 'cat ~/remlab-logs/x.md | head -5', 'ls tools/ops && wc -l a.txt',
     'cd ~/remlab-wt/a && git diff --stat', 'printf "%s\\n" x >> hod.txt', 'git -c user.email=a commit -m x',
