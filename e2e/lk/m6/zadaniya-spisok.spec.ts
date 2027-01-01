@@ -244,12 +244,22 @@ test.describe("список: что на экране и как работают
     for (const s of ["A-4817", "A-4790"] as const) {
       await expect(byLabel(page, `Изменить ваш номер у задания ${s}`)).toBeVisible();
       await expect(byLabel(page, `Чертёж ${s}`)).toHaveCount(0);
+      await expect(byLabel(page, `Открыть редактор ${s}`)).toHaveCount(0);
       await expect(byLabel(page, `Продлить тур ${s} на 365 дней`)).toHaveCount(0);
       await expect(byLabel(page, `Снять публикацию ${s}`)).toHaveCount(0);
     }
     // в макете у A-4702 есть «Продлить», но сервер продлевает только готовое (ответ «срок тура вышел» — not_done): экран по коду кнопки не показывает
     await expect(byLabel(page, "Изменить ваш номер у задания A-4702")).toBeVisible();
     await expect(byLabel(page, "Продлить тур A-4702 на 365 дней")).toHaveCount(0);
+    await expect(byLabel(page, "Открыть редактор A-4702")).toHaveCount(0); // срок тура вышел — редактор не предлагается
+  });
+
+  test("порядок: новые сверху — первой A-4821 (30 дек), последней A-4702 (декабрь прошлого года)", async ({ page }) => {
+    await open(page);
+    await expect(rows(page)).toHaveCount(5);
+    await expect(rows(page).first()).toContainText("A-4821");
+    await expect(rows(page).nth(1)).toContainText("A-4817");
+    await expect(rows(page).last()).toContainText("A-4702");
   });
 
   test("фильтр «Готово» оставляет 2 задания, поиск по номеру находит одно, «Сбросить фильтры» возвращает все пять", async ({ page }) => {
@@ -264,8 +274,11 @@ test.describe("список: что на экране и как работают
     await page.getByRole("textbox", { name: "Номер задания или ваш номер" }).fill("A-4790");
     await expect(rows(page)).toHaveCount(1);
     await expect(rowOf(page, "A-4790")).toContainText("Кухня 12 м²");
+    await page.getByRole("textbox", { name: "Номер задания или ваш номер" }).fill("нет-такого-номера");
+    await expect(page.getByText("Ничего не найдено").locator("visible=true")).toBeVisible(); // список пуст — прежний не считается
     await page.getByRole("textbox", { name: "Номер задания или ваш номер" }).fill("Кухня");
-    await expect(rows(page)).toHaveCount(1); // поиск и по «Вашему номеру»
+    await expect(rowOf(page, "A-4790")).toContainText("Кухня 12 м²"); // поиск и по «Вашему номеру»
+    await expect(rows(page)).toHaveCount(1);
     await page.getByRole("textbox", { name: "Номер задания или ваш номер" }).fill("нет-такого-номера");
     await expect(page.getByText("Ничего не найдено").locator("visible=true")).toBeVisible();
     await page.getByRole("button", { name: "Сбросить фильтры" }).click();
@@ -292,6 +305,35 @@ test.describe("список: что на экране и как работают
     await dlg.getByRole("button", { name: "Сохранить" }).click();
     await expect(rowOf(page, "A-4821")).toContainText("ref-A-4821");
     expect((await dbJob("A-4821")).partner_label).toBeNull();
+  });
+
+  test("поиск по нашему номеру находит задание, даже если «Ваш номер» и номер от сайта — другие слова", async ({ page }) => {
+    await pg`update trial_jobs set partner_label = 'Заказ 7714', partner_ref = 'zz-vneshnij' where id = ${jid("A-4809")}`;
+    await open(page);
+    const box = page.getByRole("textbox", { name: "Номер задания или ваш номер" });
+    await box.fill("нет-такого-номера");
+    await expect(page.getByText("Ничего не найдено").locator("visible=true")).toBeVisible();
+    await box.fill("A-4809");
+    await expect(rowOf(page, "A-4809")).toContainText("Заказ 7714");
+    await expect(rows(page)).toHaveCount(1);
+  });
+
+  test("«Изменить»: «Ваш номер» из 65 знаков не принимается (кнопка закрыта, сервер отвечает 400), из 64 — принимается", async ({ page }) => {
+    await open(page);
+    await byLabel(page, "Изменить ваш номер у задания A-4809").click();
+    const dlg = page.getByRole("dialog", { name: "Ваш номер" });
+    await dlg.getByRole("textbox", { name: "Ваш номер" }).fill("н".repeat(65));
+    await expect(dlg.getByRole("button", { name: "Сохранить" })).toBeDisabled();
+    await dlg.getByRole("textbox", { name: "Ваш номер" }).fill("н".repeat(64));
+    await expect(dlg.getByRole("button", { name: "Сохранить" })).toBeEnabled();
+    await dlg.getByRole("button", { name: "Отмена" }).click();
+    const a = api(page, "admin");
+    const long = await a.request.patch(`${BASE}/api/lk/plans/${jid("A-4809")}`, { headers: a.headers, data: { label: "н".repeat(65) } });
+    expect(long.status()).toBe(400);
+    expect((await dbJob("A-4809")).partner_label).toBe("Спальня, Анна");
+    const ok = await a.request.patch(`${BASE}/api/lk/plans/${jid("A-4809")}`, { headers: a.headers, data: { label: "н".repeat(64) } });
+    expect(ok.status()).toBe(200);
+    expect((await dbJob("A-4809")).partner_label).toBe("н".repeat(64));
   });
 
   test("«Изменить»: знаки < > не принимаются — кнопка «Сохранить» закрыта, в базу ничего не уходит", async ({ page }) => {
