@@ -183,6 +183,7 @@ for (const w of WIDTHS) {
     const oblast = w >= 768 ? page.locator('[aria-label="Товары магазина"]') : page.locator("div.md\\:hidden").filter({ has: page.locator("a[href*='/tovar/']") }).first();
     await oblast.evaluate((el) => el.scrollIntoView({ block: "start" }));
     await page.evaluate(() => window.scrollBy(0, -72)); // чуть выше, чтобы над списком остался заголовок и не прятаться под липкой шапкой
+    console.log("DBG", w, JSON.stringify({ row: await pervaya.boundingBox(), area: await oblast.boundingBox(), y: await page.evaluate(() => [window.scrollY, window.innerHeight, document.documentElement.scrollHeight]), sticky: await page.evaluate(() => Array.from(document.querySelectorAll("*")).filter((e) => ["sticky", "fixed"].includes(getComputedStyle(e).position)).map((e) => [e.tagName, String(e.className).slice(0, 40), Math.round(e.getBoundingClientRect().top), Math.round(e.getBoundingClientRect().height)]).slice(0, 8) ) }));
     await expect(pervaya, `ширина ${w}: первая строка списка видна на кадре`).toBeInViewport({ ratio: 0.9 });
     const papka = join(OUT, "kadry");
     mkdirSync(papka, { recursive: true });
