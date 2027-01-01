@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CODE_LENGTH, CODE_MINUTES, CODE_STEP_TEXT, CodeStep, codeInput, codeStepModel, type CodeStepProps } from "@/components/lk/login/CodeStep";
+import type { CodeStepProps } from "@/components/lk/login/CodeStep";
 import { LOCK_FALLBACK_SEC, LOGIN_ERRORS, RESEND_SEC, initialLoginState, loginView, reduceLogin, type LoginEvent, type LoginState } from "@/lib/lk/login-state";
 
 // Z3854 · план Астры №034: общий шаг «Введите код» — повтор и истечение соответствуют ответу сервера; тест отличает правильное от неправильного.
 // Файл назван `.test.ts`, а не `.test.tsx`, как у Z3172: vitest здесь берёт только `tests/unit/**/*.test.ts`; разметка строится через `createElement`.
+
+// tsconfig держит `jsx: preserve` (Next), а vitest собирает tsx «классически»: компоненту нужен глобальный React — так же делает copy-button.test.ts.
+(globalThis as { React?: unknown }).React = React;
+const { CODE_LENGTH, CODE_MINUTES, CODE_STEP_TEXT, CodeStep, codeInput, codeStepModel } = await import("@/components/lk/login/CodeStep");
 
 const T0 = 1_800_000_000_000; // «сейчас» — фиксированная метка, не часы машины
 const SERVER = readFileSync(new URL("../../lib/lk/login-code.ts", import.meta.url), "utf8");
