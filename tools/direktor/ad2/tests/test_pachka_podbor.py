@@ -319,9 +319,19 @@ def karta(c, osnova, suffiks, tekst_sdachi, t, avtor='a77'):
     """Сданная карточка приёмки «<Z>-priemka[N]» (как заводят ведущие: текст с «[приёмка]»); её сдача — вердикт текстом (канал s3)."""
     zk = osnova + '-priemka' + suffiks
     Q.dobavit(c, zk, 1, kto='dir', tekst='[приёмка] принять ' + osnova, teper=t - 100)
-    assert Q.vzyat_z(c, avtor, zk, teper=t - 50)
+    vzyat(c, avtor, zk, t - 50)
     Q.sdat(c, zk, avtor, tekst_sdachi, teper=t)
     return zk
+
+
+def vzyat(c, okno, zk, t):
+    """Выдать карточку приёмки окну. С Z3560 карточку версии, у которой уже есть проверка старым путём (s5), не выдают — а в живой очереди такие пары
+    (s5 + карточка s3) остались с прежних дней, и подбор пачки обязан их читать. Тогда пишем выдачу напрямую, как было до Z3560 — и только по этой причине."""
+    if Q.vzyat_z(c, okno, zk, teper=t):
+        return
+    assert Q.proverka_starym_putem_dlya_karty(c, zk), zk      # иная причина отказа — настоящая ошибка теста
+    r = Q._zadacha(c, zk)
+    assert Q._vzyat_stroku(c, okno, r['id'], t) == 1
 
 
 def s5_vruchnuyu(c, z, itog, sha, t, proveryayushchij='b7'):
@@ -354,7 +364,7 @@ def test_imya_priemki_ne_zavisit_ot_naprav_i_suffiksa(c):
     odobrena(c, 'Z1')
     for zk in ('Z1-priemka', 'Z1-priemka2'):
         Q.dobavit(c, zk, 1, kto='dir', tekst='[приёмка] принять Z1', teper=T0 - 500)
-        Q.vzyat_z(c, 'a77', zk, teper=T0 - 400)
+        vzyat(c, 'a77', zk, T0 - 400)
         Q.sdat(c, zk, 'a77', 'SHA cafe123', teper=T0 - 300)
         s5_vruchnuyu(c, zk, 'PASS', 'cafe123', T0 - 200)
     assert [x['z'] for x in P.odobrennye(c)] == ['Z1']
