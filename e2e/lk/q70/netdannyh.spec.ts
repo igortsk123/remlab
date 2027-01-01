@@ -55,8 +55,14 @@ test.describe("q70 · Проверка мешей · права", () => {
 
   test("неверный код доступа не пускает: видно «Неверный код», список не открылся", async ({ page }) => {
     await page.goto(`${BASE}${URL_PAGE}`, { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Код доступа").fill("не-тот-код-q70");
-    await page.getByRole("button", { name: "Войти" }).click();
+    const pole = page.getByLabel("Код доступа");
+    const vojtiKnopka = page.getByRole("button", { name: "Войти" });
+    // страница ещё «оживает» (dev-сборка): пока она не готова, ввод не доходит до состояния и кнопка остаётся выключенной — вводим заново, пока не включится
+    await expect(async () => {
+      await pole.fill("не-тот-код-q70");
+      await expect(vojtiKnopka).toBeEnabled({ timeout: 1_500 });
+    }).toPass({ timeout: 40_000 });
+    await vojtiKnopka.click();
     await expect(page.getByText(/Неверный код|Вход недоступен/)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(PUSTO)).toHaveCount(0);
   });
