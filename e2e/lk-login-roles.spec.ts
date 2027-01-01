@@ -124,7 +124,7 @@ test.describe("Сквозной вход · постоянный код", () => 
     await zapolnit(page, phoneOf(admin), permOf(admin));
     await page.waitForURL(`${B}/lk/limit`);
     await expect(page.getByRole("heading", { level: 1, name: "Лимит" })).toBeVisible();
-    const cookies = await context.cookies(B);
+    const cookies = await context.cookies();
     expect(cookies.find((c) => c.name === LK_COOKIE)?.httpOnly, "cookie входа закрыта от скриптов страницы").toBe(true);
     const whoami = await page.request.get(`${B}/api/lk/session`);
     expect(whoami.status()).toBe(200);
@@ -252,7 +252,7 @@ test.describe("Сквозной вход · ошибки", () => {
     await zapolnit(page, phoneOf(admin), "000002");
     await expect(page.locator("form [role=\"alert\"]")).toContainText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");
     await expect(page).toHaveURL(`${B}/lk/vhod`);
-    expect((await context.cookies(B)).find((c) => c.name === LK_COOKIE), "cookie входа не выдана").toBeUndefined();
+    expect((await context.cookies()).find((c) => c.name === LK_COOKIE), "cookie входа не выдана").toBeUndefined();
     await page.goto(`${B}/lk/limit`);
     await expect(page, "закрытая страница без входа гонит на вход").toHaveURL(`${B}/lk/vhod`);
     expect((await kto(null)).status, "ручка «кто вошёл» без входа").toBe(401);
@@ -358,7 +358,7 @@ test.describe("Сквозной вход · выход", () => {
     await page.getByRole("button", { name: "Выйти" }).first().focus();
     await page.keyboard.press("Enter");
     await page.waitForURL(`${B}/lk/vhod`);
-    expect((await context.cookies(B)).find((c) => c.name === LK_COOKIE && c.value !== ""), "cookie входа погашена").toBeUndefined();
+    expect((await context.cookies()).find((c) => c.name === LK_COOKIE && c.value !== ""), "cookie входа погашена").toBeUndefined();
     expect((await page.request.get(`${B}/api/lk/session`)).status(), "ручка «кто вошёл» после выхода").toBe(401);
     await page.goto(`${B}/lk/limit`);
     await expect(page, "закрытая страница после выхода").toHaveURL(`${B}/lk/vhod`);
