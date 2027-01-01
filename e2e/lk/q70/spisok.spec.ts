@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // q70 «Проверка мешей», состояние `spisok` (список карточек на странице `/lab/mesh-check`; Z3110, план Астры №360, тип В — независимая проверка уже работающего экрана).
 // Состав состояния — из `maket-vse/sverka-en-dannye/izvlecheno.json` (ключ q70, spisok): заголовок «Проверка мешей», «Проверено N из M», разделы по типу товара, фильтр
@@ -35,7 +35,7 @@ const counts = countSections(items.map((i) => ({ role: i.role, checked: i.mark =
 createRoot(document.getElementById("root")).render(
   <div className="bg-secondary">
     <MeshCheckReviewer>
-      <MeshCheckBoard items={items} counts={counts} section="all" filter="all" page={1} pages={3} modelUrls={{}} firstRank={1} seen={3} seenTotal={60} />
+      <MeshCheckBoard items={items} counts={counts} section="all" filter="all" page={Number(new URLSearchParams(location.search).get("p")) || 1} pages={3} modelUrls={{}} firstRank={1} seen={3} seenTotal={60} />
     </MeshCheckReviewer>
   </div>,
 );
@@ -97,6 +97,16 @@ async function itemFull(page: Page, patch: { id: number } & Record<string, unkno
 }
 
 const karta = (page: Page, n: number) => page.locator("section[data-sku]").nth(n - 1);
+// цель для пальца не меньше 44×44: все ссылки/кнопки из списка (их ровно `skolkoVsego`, чтобы пропавшая ссылка не «проходила» проверку)
+async function malenkie(page: Page, gruppy: Locator[], skolkoVsego: number) {
+  const razmery: { imya: string; w: number; h: number }[] = [];
+  for (const g of gruppy) for (const el of await g.all()) {
+    const r = (await el.boundingBox())!;
+    razmery.push({ imya: ((await el.textContent()) ?? "").replace(/\s+/g, " ").trim(), w: Math.round(r.width), h: Math.round(r.height) });
+  }
+  expect(razmery.length, `целей: ${JSON.stringify(razmery)}`).toBe(skolkoVsego);
+  expect(razmery.filter((x) => x.w < 44 || x.h < 44), "меньше 44 px").toEqual([]);
+}
 const skolko = (page: Page) => page.getByText(/проверено \d+ из \d+ · \d+ %/).first();
 
 test.describe("q70 · spisok: список карточек", () => {
@@ -193,6 +203,13 @@ test.describe("q70 · spisok: список карточек", () => {
         expect(r.height, `высота «${name}»`).toBeGreaterThanOrEqual(44);
         expect(r.width, `ширина «${name}» не меньше 44`).toBeGreaterThanOrEqual(44);
       }
+      // и всё, что нажимают пальцем в шапке и внизу: вкладки разделов, фильтр, «следующие 20 →» (Z3892: раньше мерились только «Ок/Брак»)
+      await expect(page.getByRole("navigation", { name: "Разделы" }).getByRole("link")).toHaveCount(3);   // «Все товары», «Диваны», «Стулья»
+      await malenkie(page, [
+        page.getByRole("navigation", { name: "Разделы" }).getByRole("link"),
+        page.getByRole("group", { name: "Фильтр" }).getByRole("link"),
+        page.getByRole("navigation", { name: "Страницы" }).getByRole("link"),
+      ], 7);   // 3 раздела + 3 фильтра + «следующие 20 →»
       // половины карточки (фото и окно меша): на телефоне друг под другом, на ПК рядом и одной высоты
       const [f, m] = await Promise.all([karta(page, 1).locator("[data-half=photo]").boundingBox(), karta(page, 1).locator("[data-half=model]").boundingBox()]);
       if (w >= 640) { expect(Math.abs(f!.y - m!.y), "рядом").toBeLessThan(2); expect(m!.width, "окно меша шире фото").toBeGreaterThan(f!.width); }
@@ -200,6 +217,10 @@ test.describe("q70 · spisok: список карточек", () => {
       const png = await page.screenshot({ fullPage: true });
       await testInfo.attach(`q70-spisok-${w}.png`, { body: png, contentType: "image/png" });
       await page.screenshot({ path: testInfo.outputPath(`q70-spisok-${w}.png`), fullPage: true });
+      // страница 2 из 3: «← назад» и «следующие 20 →» — тоже не меньше 44 px
+      await page.goto(`${BASE}/?p=2`);
+      await expect(page.getByRole("navigation", { name: "Страницы" })).toContainText("2 из 3");
+      await malenkie(page, [page.getByRole("navigation", { name: "Страницы" }).getByRole("link")], 2);
     });
   }
 });
