@@ -47,12 +47,14 @@ describe.skipIf(!URL)("M7 v-vladelec: «Проверять от имени» —
     expect(await ours()).toEqual([]);
   });
 
-  it("две компании в базе — обе в списке, с названием и id из базы", async () => {
-    await add("b", "Ромашка Б", "test");
-    await add("a", "Ромашка А", "test");
+  it("три компании в базе — все в списке, с названием и id из базы, по названию", async () => {
+    // Порядок названий не совпадает ни с id по возрастанию (a, b, c), ни с id по убыванию (c, b, a): названия по алфавиту — c, a, b (круг 3, m2 и M5)
+    await add("a", "Ромашка Б", "test");
+    await add("b", "Ромашка Я", "test");
+    await add("c", "Ромашка А", "test");
     const list = await ours();
-    expect(list.map((c) => c.id)).toEqual([`${P}a`, `${P}b`]);                    // по названию
-    expect(list.map((c) => c.name)).toEqual(["Ромашка А", "Ромашка Б"]);
+    expect(list.map((c) => c.id)).toEqual([`${P}c`, `${P}a`, `${P}b`]);           // по названию, не по id
+    expect(list.map((c) => c.name)).toEqual(["Ромашка А", "Ромашка Б", "Ромашка Я"]);
     expect(list.every((c) => c.stopped === false)).toBe(true);
   });
 

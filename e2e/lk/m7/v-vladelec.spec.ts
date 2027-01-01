@@ -55,6 +55,7 @@ async function ownerPage(browser: Browser, width: number): Promise<{ ctx: Browse
 const noHScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 async function shot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
   const p = testInfo.outputPath(`${name}.png`);
+  await page.addStyleTag({ content: "nextjs-portal { display: none !important; }" });   // значок «Issue» dev-сервера Next в кадр для показа не нужен
   await page.screenshot({ path: p, fullPage: true });
   await testInfo.attach(name, { path: p, contentType: "image/png" });
   if (process.env.E2E_KADRY) {
