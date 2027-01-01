@@ -230,6 +230,26 @@ def test_osvobozhdenie_posle_vozvrata_tozhe_schitaetsya():      # вернули
     assert Q.vzyat(c, 'a1', napr=3, teper=_t(3, 20)) is None
 
 
+@pytest.mark.parametrize('rezhim', ['vzyat', 'pul'])
+def test_dopusk_okna_osvob_proshloj_popytki_ne_sama_v_oboih_rezhimah(rezhim):      # Z4256: после перебазы на Z3365 «своя освобождённая» решается в osvob_nazad — одно условие для vzyat и пула
+    c = Q.otkryt()
+    vernut_avtoru(c)      # 3:02 a1 сама освободила Z500, 3:10 — возврат (новая попытка)
+    st = dict(teper=_t(3, 15), rezhim=rezhim, predel=False, osvob_min=60)
+    assert Q.osvob_nazad(c, 'Z500', 'a1', _t(3, 15), 60) is None
+    assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a1', st) == (True, '')
+
+
+@pytest.mark.parametrize('rezhim', ['vzyat', 'pul'])
+def test_dopusk_okna_osvob_tekushchej_popytki_sama_v_oboih_rezhimah(rezhim):      # контроль: без возврата освобождение держит 60 мин и в vzyat, и в пуле
+    c = Q.otkryt()
+    dobavit(c, 'Z500')
+    Q.vzyat_z(c, 'a1', 'Z500', teper=_t(3, 1))
+    Q.osvobodit(c, 'Z500', 'a1', 'не моя', teper=_t(3, 2))
+    st = dict(teper=_t(3, 15), rezhim=rezhim, predel=False, osvob_min=60)
+    assert Q.osvob_nazad(c, 'Z500', 'a1', _t(3, 15), 60) == 13
+    assert Q.dopusk_okna(c, Q._zadacha(c, 'Z500'), 'a1', st) == (False, 'sama')
+
+
 def _s(okno_=1):
     return okno_s(A(okno_))
 
@@ -320,13 +340,18 @@ def test_petlya_posle_changes_ne_vyklyuchaet_pul(mir):      # Z3560 ночью: 
     assert pul(mir) == 'on' and not any('ПУЛ ВЫКЛЮЧЕН САМ' in r['itog'] for r in rows)
 
 
-def test_petlya_bez_vozvrata_po_prezhnemu_vyklyuchaet_pul(mir):      # контроль: та же пара дважды БЕЗ возврата — настоящая петля
+def test_petlya_bez_vozvrata_po_prezhnemu_petlya_para_v_karantin(mir):      # контроль: та же пара дважды БЕЗ возврата — настоящая петля
+    # Z4256 (перебаза на main): с Z2715 петля пары пул не выключает, а ставит пару (окно, Z) в карантин на 60 мин — было «пул off», стало «пул on + пара в карантине»
     c = Q.otkryt()
     dobavit(c, 'Z500')
     obh([_s(1)], teper=_t(3, 40))
     Q.osvobodit(c, 'Z500', 'obhod', 'окно не взяло', teper=_t(3, 42))
+    assert not {zz for _, zz in Q.karantin_chitat(_t(3, 43))}      # до повтора пары карантина нет
     rows, _ = obh([_s(1)], teper=_t(3, 50))
-    assert pul(mir) == 'off' and any('петля' in r['itog'] for r in rows)
+    hod = [r['hod'] for r in rows if r.get('hod')]
+    assert any('петля' in h and 'карантин' in h for h in hod), hod      # петля поймана, строка в ХОД
+    assert pul(mir) == 'on'
+    assert 'Z500' in {zz for _, zz in Q.karantin_chitat(_t(3, 51))}
 
 
 # ───────────── (3) нет свободных окон — ожидание, пул не выключается ─────────────
