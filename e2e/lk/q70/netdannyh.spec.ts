@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import { skipWithoutDb, startOwnServer, type OwnServer } from "../support/own-server";
 
 // Z3120 · задача плана Астры №375 (тип В, макет q70 «Проверка мешей», состояние «netdannyh»): независимая e2e-проверка уже работающего экрана `/lab/mesh-check`
 // (`app/lab/mesh-check/page.tsx`, `components/lab/MeshCheckBoard.tsx`). Код экрана не меняется.
@@ -10,23 +11,31 @@ import { test, expect, type BrowserContext, type Page } from "@playwright/test";
 // чтобы получить товар без снимка, в пустую тестовую базу пришлось бы класть выдуманную строку `mesh_audit_items`. Поэтому проверки самого состояния оформлены как `test.fixme`
 // с причиной (см. конец файла), а не подогнаны. Всё остальное по заданию — права, ширины 375/768/1600/1920 без горизонтальной прокрутки, доступность, кадр на каждую ширину —
 // проверено на том состоянии экрана, которое реально получается на пустой тестовой базе: страница открыта, разделов с моделями нет («В этом разделе моделей пока нет.»).
-// Окружение (без него файл пропускается — общий прогон CI не страдает): приложение на ПУСТОЙ тестовой базе, `LAB_OPEN_FOR_ADMIN=1`, вход администратора по телефону и постоянному коду:
-//   Q70_BASE_URL — адрес приложения; Q70_ADMIN — «телефон:код» администратора (в ADMIN_PHONES и ADMIN_CODES); Q70_OUT — папка отчёта (по умолчанию .data/e2e-lk-q70).
+// Окружение (Z4394): без TEST_DATABASE_URL файл пропускается целиком — общий прогон CI не страдает. С ней помощник `e2e/lk/support/own-server.ts` (Z4330) сам поднимает СВОЙ сервер
+// на СВОЕЙ пустой базе (схема db/init), с `LAB_OPEN_FOR_ADMIN=1` и выдуманной парой Админа, входит ею и в конце гасит сервер и удаляет базу. Q70_OUT — папка отчёта (по умолчанию .data/e2e-lk-q70).
 // Телефон и код в отчёты и кадры не попадают.
 
-const BASE = process.env.Q70_BASE_URL ?? "";
-const ADMIN = process.env.Q70_ADMIN ?? "";
+let BASE = "";   // адрес своего сервера: известен после beforeAll
+let srv: OwnServer | null = null;
 const OUT = process.env.Q70_OUT ?? ".data/e2e-lk-q70";
 const URL_PAGE = "/lab/mesh-check";
 const WIDTHS = [375, 768, 1600, 1920] as const;
 
 test.describe.configure({ mode: "serial" });
-test.skip(!BASE || !ADMIN.includes(":"), "нет Q70_BASE_URL / Q70_ADMIN — приложение со входом не поднято, экран не проверяется");
+skipWithoutDb();
+
+test.beforeAll(async () => {
+  srv = await startOwnServer({ tag: "q70nd", env: { LAB_OPEN_FOR_ADMIN: "1" } });
+  BASE = srv.baseURL;
+});
+test.afterAll(async () => {
+  await srv?.stop();
+});
 
 const PUSTO = "В этом разделе моделей пока нет.";
 
 async function vojti(context: BrowserContext): Promise<void> {
-  const [phone, code] = ADMIN.split(":");
+  const { phone, code } = srv!;   // выдуманная пара Админа своего сервера
   const r = await context.request.post(`${BASE}/admin/enter`, { headers: { "content-type": "application/json", origin: new URL(BASE).origin }, data: { action: "verify", phone, code, kind: "perm" } });
   expect(r.status(), "вход по телефону и постоянному коду").toBe(200);
 }

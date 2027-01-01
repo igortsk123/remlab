@@ -2,15 +2,19 @@
 // Что считается «ошибкой» на этом экране (из исходников): (1) нажатие «✓ Ок» / «✕ Брак» не дошло до сервера — под карточкой красная строка с причиной, кнопки снова доступны
 // (`components/lab/useMeshPress.ts`, `MeshCheckCard.tsx`); (2) комментарий не сохранился — подпись «не сохранилось, повторю» (`MeshCheckNote.tsx`); (3) вход закрыт — без куки
 // проверяющего страница показывает только форму «Код доступа», карточек нет (`MeshAuditLogin`).
-// Запуск (только Azure cpu1): MESH_REVIEW_SECRET=<любой тестовый секрет> bash ~/remlab-logs/na-azure pnpm exec playwright test e2e/lk/q70/oshibka.spec.ts
-// Секрет нужен и серверу, и тесту (сервер e2e наследует окружение): без него проверки входа «с кукой» получить нельзя — они помечены test.fixme с причиной.
+// Запуск (только Azure cpu1, Z4394): TEST_DATABASE_URL=<пустая база> bash ~/remlab-logs/na-azure pnpm exec playwright test e2e/lk/q70/oshibka.spec.ts. Блок «проверяющий» сам поднимает свой сервер на своей пустой базе
+// (помощник e2e/lk/support/own-server.ts) с выдуманным секретом; без TEST_DATABASE_URL он пропускается, блок «без входа» идёт на общем сервере как раньше.
 // Карточки берутся только из настоящей базы: выдуманные товары в базу не кладём — нет карточек, значит проверки ошибок нажатия/комментария помечены test.fixme.
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { skipWithoutDb, startOwnServer, type OwnServer } from "../support/own-server";
 
 const URL_CHECK = "/lab/mesh-check";
 const WIDTHS = [375, 768, 1600, 1920] as const;
-const SECRET = process.env.MESH_REVIEW_SECRET ?? "";
+// Z4394: секрет проверяющего — ВЫДУМАННЫЙ, только для своего сервера блока «проверяющий» (его поднимает помощник own-server.ts на своей пустой базе; без TEST_DATABASE_URL блок пропускается).
+const SECRET = "q70-oshibka-only-test-secret-0123456789abcdef";
+let BASE = "";
+let srv: OwnServer | null = null;
 const COOKIE = { name: "mesh_review", value: SECRET ? createHmac("sha256", SECRET).update("mesh-review-ok").digest("hex") : "" };
 
 async function noHorizontalScroll(page: Page): Promise<void> {
@@ -71,20 +75,28 @@ test.describe("q70 oshibka · без входа", () => {
 
 // ───── права: кто видит, и состояние ошибки нажатия/комментария ─────
 test.describe("q70 oshibka · проверяющий", () => {
-  test.beforeEach(async ({ page, baseURL }) => {
-    test.fixme(!SECRET, "MESH_REVIEW_SECRET не задан: без секрета сервер не отличит проверяющего (fail-closed, lib/mesh-review/auth.ts) — запустить с MESH_REVIEW_SECRET=…");
-    await asReviewer(page, baseURL);
+  skipWithoutDb();
+  test.describe.configure({ mode: "serial" });
+  test.beforeAll(async () => {
+    srv = await startOwnServer({ tag: "q70osh", env: { MESH_REVIEW_SECRET: SECRET } });   // секрет нужен серверу, иначе он не отличит проверяющего (fail-closed, lib/mesh-review/auth.ts)
+    BASE = srv.baseURL;
+  });
+  test.afterAll(async () => {
+    await srv?.stop();
+  });
+  test.beforeEach(async ({ page }) => {
+    await asReviewer(page, BASE);
   });
 
   /** Страница с карточками или причина, почему их нет на этой базе. */
   async function openWithCards(page: Page): Promise<boolean> {
-    const resp = await page.goto(URL_CHECK);
+    const resp = await page.goto(BASE + URL_CHECK);
     if (!resp || resp.status() >= 500) return false;      // тестовая база не подключена — экран не открывается
     return (await page.getByTestId("mesh-check-list").count()) > 0 && (await page.getByTestId("mesh-check-list").locator("section").count()) > 0;
   }
 
   test("вошедший проверяющий не видит форму входа", async ({ page }) => {
-    const resp = await page.goto(URL_CHECK);
+    const resp = await page.goto(BASE + URL_CHECK);
     test.fixme(!resp || resp.status() >= 500, "экран не открывается без тестовой базы (sectionCounts читает Postgres) — нужна TEST_DATABASE_URL с настоящими mesh_audit_items");
     await expect(page.getByRole("heading", { name: "Приёмка мешей — вход" })).toHaveCount(0);
     await expect(page.getByLabel("Код доступа")).toHaveCount(0);
