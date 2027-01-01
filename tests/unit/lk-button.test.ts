@@ -137,3 +137,79 @@ describe("К1 кнопка: клавиатура", () => {
     expect(html({ "aria-label": "Закрыть" }, null)).toContain('aria-label="Закрыть"');
   });
 });
+
+// Z3487 (замечание p16 при приёмке Z3170): цвета кнопки по спеке контраста `sostoyaniya-komponentov` § 1. Тест считает отношение яркостей (WCAG 2.x) из токенов `styles/brand.css`
+// и смотрит на итоговые классы в разметке (после twMerge с классами боевой кнопки), а не на исходные строки: вернувшийся `opacity-50` или прежняя рамка роняют тест.
+const BRAND_CSS = readFileSync("styles/brand.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+type Rgb = [number, number, number];
+function token(name: string, depth = 0): Rgb {
+  const m = new RegExp(`--${name}:\\s*([^;]+);`).exec(BRAND_CSS);
+  if (!m || depth > 5) throw new Error(`нет токена --${name} в styles/brand.css`);
+  const v = (m[1] as string).trim();
+  const ref = /^var\(--([\w-]+)\)$/.exec(v);
+  if (ref) return token(ref[1] as string, depth + 1);
+  const rgb = /^rgb\((\d+)\s+(\d+)\s+(\d+)\)$/.exec(v);
+  if (!rgb) throw new Error(`токен --${name}: непонятное значение «${v}»`);
+  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+}
+const lum = ([r, g, b]: Rgb) => {
+  const f = (v: number) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+};
+const ratio = (a: Rgb, b: Rgb) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number]; return (x + 0.05) / (y + 0.05); };
+const classOf = (m: string) => (/class="([^"]*)"/.exec(m)?.[1] ?? "").split(/\s+/);
+/** Имя токена у утилиты `<вариант><утилита>-(color:--токен)` среди итоговых классов; null — такого класса нет. */
+const colorToken = (cls: string[], utility: string, variant = "") => {
+  for (const c of cls) { const m = new RegExp(`^${variant.replace(/[:*]/g, "\\$&")}${utility}-\\(color:--([\\w-]+)\\)$`).exec(c); if (m) return m[1] as string; }
+  return null;
+};
+const BG = token("color-bg-primary");
+
+describe("К1 кнопка: контраст цветов по спеке (Z3487)", () => {
+  it("обычная: рамка — токен кабинета, контраст с фоном bg-primary не меньше 3,33:1 (было 1,19:1 от border-secondary); прежней рамки ring-primary в итоговых классах нет", () => {
+    const cls = classOf(html({}));
+    const t = colorToken(cls, "ring");
+    expect(t).not.toBeNull();
+    expect(cls).toContain("bg-primary");
+    expect(cls).not.toContain("ring-primary");
+    expect(ratio(token(t as string), BG)).toBeGreaterThanOrEqual(3.33);
+  });
+
+  it("опасная: белый фон, рамка не меньше 3,33:1 (спека 3,76), текст не меньше 6,5:1 (спека 6,57; было около 4,5); прежних ring-error_subtle и text-error-primary нет", () => {
+    const cls = classOf(html({ kind: "danger" }));
+    const bg = token(colorToken(cls, "bg") as string);
+    expect(bg).toEqual([255, 255, 255]);
+    expect(ratio(token(colorToken(cls, "ring") as string), bg)).toBeGreaterThanOrEqual(3.33);
+    expect(ratio(token(colorToken(cls, "text") as string), bg)).toBeGreaterThanOrEqual(6.5);
+    expect(cls).not.toContain("ring-error_subtle");
+    expect(cls).not.toContain("text-error-primary");
+  });
+
+  it("недоступная (кнопка и ссылка, все виды): свой фон и текст не меньше 6,1:1 (спека 6,11 — точнее 6,106), рамки и тени нет; opacity-50 в итоговых классах нет", () => {
+    for (const kind of ["plain", "main", "danger"] as const) {
+      for (const p of [{ kind, disabled: true }, { kind, disabled: true, href: "/lk/limit" }] as ButtonProps[]) {
+        const cls = classOf(html(p));
+        for (const v of ["disabled:", "data-disabled:"]) {
+          const bg = colorToken(cls, "bg", v), tx = colorToken(cls, "text", v);
+          expect(bg, `${kind} ${v}`).not.toBeNull();
+          expect(tx, `${kind} ${v}`).not.toBeNull();
+          expect(ratio(token(tx as string), token(bg as string)), `${kind} ${v}`).toBeGreaterThanOrEqual(6.1);
+          expect(cls, `${kind} ${v}`).toContain(`${v}opacity-100`);
+          expect(cls, `${kind} ${v}`).toContain(`${v}ring-transparent`);
+          expect(cls, `${kind} ${v}`).toContain(`${v}shadow-none`);
+          expect(colorToken(cls, "bg", `${v}hover:`), `${kind} ${v}hover`).toBe(bg);
+        }
+        expect(cls, kind).not.toContain("disabled:opacity-50");
+      }
+    }
+  });
+
+  it("главная кнопка не изменилась: цвет даёт боевой bg-brand-solid (токен Z2843), токенов обычной и опасной на ней нет", () => {
+    const cls = classOf(html({ kind: "main" }));
+    expect(cls).toContain("bg-brand-solid");
+    expect(cls).toContain("text-white");
+    expect(colorToken(cls, "ring")).toBeNull();
+    expect(colorToken(cls, "bg")).toBeNull();
+    expect(colorToken(cls, "text")).toBeNull();
+  });
+});

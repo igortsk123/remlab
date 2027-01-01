@@ -57,6 +57,18 @@
     --color-lk-accent: rgb(167 101 70);
     --color-lk-accent_hover: var(--color-brand-600);
 }
+/* Кнопка кабинета К1 (Z3487, замечание p16 при приёмке Z3170; спека sostoyaniya-komponentov § 1): цвета, которых не было в теме.
+   Считано по WCAG 2.x; проверяет tests/unit/lk-button.test.ts — любое ослабление контраста роняет тест.
+   Рамка вторичной 143 135 128 на bg-primary — 3,33:1 (была border-secondary — 1,19:1); опасная на белом: рамка 240 68 56 — 3,76:1, текст 180 35 24 — 6,57:1;
+   недоступная: фон 236 229 220, текст neutral-600 — 6,11:1 (вместо opacity-50: 2,57:1 у вторичной и 2,05:1 у главной). */
+:root {
+    --color-lk-control-border: rgb(143 135 128);
+    --color-lk-danger-bg: rgb(255 255 255);
+    --color-lk-danger-border: rgb(240 68 56);
+    --color-lk-danger-text: rgb(180 35 24);
+    --color-lk-disabled-bg: rgb(236 229 220);
+    --color-lk-disabled-text: var(--color-neutral-600);
+}
 :root:has([data-celi44]) {
     --color-bg-brand-solid: var(--color-lk-accent);
     --color-bg-brand-solid_hover: var(--color-lk-accent_hover);

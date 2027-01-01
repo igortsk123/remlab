@@ -20,6 +20,23 @@ export const KIND_COLOR = { plain: "secondary", main: "primary", danger: "second
 /** Общий вид: цель ≥ 44×44 на ПК и телефоне, отступ 16 по бокам, шрифт 15/600, без переноса; кольцо фокуса 2 px цветом brand-700 (контраст с фоном 7,17:1) с отступом 2 px. */
 export const BUTTON_CLASS = "min-h-11 min-w-11 px-4 text-[15px] font-semibold whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand-700)";
 
+/** Цвета вида поверх боевой кнопки — только токены кабинета (`styles/brand.css`, спека § 1), записанных цветов здесь нет.
+ *  Обычная: рамка 3,33:1 (у боевой secondary — 1,19:1). Опасная: белый фон, рамка 3,76:1, текст 6,57:1. Главная — как у боевой (вид не меняем). */
+export const KIND_CLASS = {
+    plain: "ring-(color:--color-lk-control-border)",
+    main: "",
+    danger: "bg-(color:--color-lk-danger-bg) text-(color:--color-lk-danger-text) ring-(color:--color-lk-danger-border)",
+} as const;
+
+/** Недоступная — не «полупрозрачная» (opacity-50 давал 2,57:1 у обычной и 2,05:1 у главной), а свой фон и текст: 6,11:1, без рамки и тени, в наведении не меняется.
+ *  И `disabled:` (кнопка), и `data-disabled:` (ссылка React Aria). */
+export const DISABLED_CLASS = [
+    "disabled:opacity-100 disabled:bg-(color:--color-lk-disabled-bg) disabled:text-(color:--color-lk-disabled-text) disabled:ring-transparent disabled:shadow-none disabled:before:border-transparent",
+    "disabled:hover:bg-(color:--color-lk-disabled-bg) disabled:hover:text-(color:--color-lk-disabled-text) disabled:*:data-icon:text-(color:--color-lk-disabled-text)",
+    "data-disabled:opacity-100 data-disabled:bg-(color:--color-lk-disabled-bg) data-disabled:text-(color:--color-lk-disabled-text) data-disabled:ring-transparent data-disabled:shadow-none data-disabled:before:border-transparent",
+    "data-disabled:hover:bg-(color:--color-lk-disabled-bg) data-disabled:hover:text-(color:--color-lk-disabled-text) data-disabled:*:data-icon:text-(color:--color-lk-disabled-text)",
+].join(" ");
+
 export type ButtonProps = {
     kind?: ButtonKind;
     /** Ожидание ответа: рисует спиннер, повторное нажатие и повторная отправка формы не проходят; фокус остаётся на кнопке. */
@@ -56,7 +73,7 @@ export function buttonProps(p: ButtonProps) {
         // В ожидании «submit» превращается в «button»: Enter и клик больше не отправляют форму второй раз.
         type: pending ? ("button" as const) : (p.type ?? ("button" as const)),
         onPress: busy ? undefined : p.onPress,
-        className: cx(BUTTON_CLASS, p.className),
+        className: cx(BUTTON_CLASS, KIND_CLASS[p.kind ?? "plain"], DISABLED_CLASS, p.className),
     };
 }
 
