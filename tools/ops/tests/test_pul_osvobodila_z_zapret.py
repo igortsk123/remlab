@@ -71,6 +71,8 @@ def test_krug_ne_vydaet_z_osvobodivshemu_oknu_a_drugomu_vydaet(c):
 def test_cherez_61_min_vydaetsya_i_etomu_oknu(c):
     osvobodila(c)
     assert vydano(krug_pula(c, [stroka_okna(P18)], T0 + 59 * MIN)) == {}      # внутри срока — нет
+    assert Q.osvob_nazad(c, 'Z3201', 'p18', T0 + 60 * MIN) == 60      # граница: ровно 60 мин — ещё нельзя (как было у vzyat до Z3365)
+    assert Q.osvob_nazad(c, 'Z3201', 'p18', T0 + 60 * MIN + 1) is None
     assert vydano(krug_pula(c, [stroka_okna(P18)], T0 + 61 * MIN)) == {'algor ' + P18: 'Z3201'}      # после — любому, в том числе этому
 
 

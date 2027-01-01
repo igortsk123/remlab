@@ -756,7 +756,7 @@ def osvob_nazad(c, z, kto, t, minuty=None):
     m = OSVOB_ZAPRET_MIN if minuty is None else minuty
     if not kto or not m or m <= 0:
         return None
-    for e in c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND kto=? AND t>? AND t<=? ORDER BY id DESC", (str(z), kto, t - m * 60, t)):
+    for e in c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND kto=? AND t>=? AND t<=? ORDER BY id DESC", (str(z), kto, t - m * 60, t)):
         tx = str(e['tekst'] or '')
         prichina = tx.split('; ', 1)[1] if tx.startswith('была у ') and '; ' in tx else tx      # текст события: «была у <окно>; <причина>» (osvobodit)
         if PAUZA_ZHDU_RE.match(prichina):
