@@ -76,6 +76,7 @@ export type MoneyDb = {
 };
 
 const like = `${MONEY_PREFIX}%`;
+const STAFF_TABLE = "partner_staff";
 const at = (v?: Date | string): Date => (v === undefined ? new Date() : v instanceof Date ? v : new Date(v));
 
 /**
@@ -115,9 +116,11 @@ export async function openMoneyDb(url: string | undefined = moneyDbUrl()): Promi
       where c.table_schema = current_schema() and c.column_name = 'partner_id' and c.table_name <> 'partners' order by c.table_name`).map((r) => String(r.table_name));
 
   const wipe = async (): Promise<void> => {
-    // Порядок внешних ключей — проходами: что не удалилось (нужные дети ещё живы) — в следующий проход;
-    // зависшее после всех проходов — ошибка, а не тихий хвост.
-    let pending = await partnerTables();
+    // Порядок: сперва всё, что ссылается на сотрудников (задания, журнал, счета, ключи…), сотрудники — последними, потом компании.
+    // Иначе сотрудник стирается раньше заданий, связь задания с ним обнуляется («сотрудника удалили — автор пуст»), и два задания разных сотрудников
+    // с одним номером совпадают по уникальному ключу (партнёр, автор 0, номер) — очистка падает (23505) и оставляет хвост.
+    // Прочие внешние ключи — проходами: что не удалилось (нужные дети ещё живы) — в следующий проход; зависшее после всех проходов — ошибка, а не тихий хвост.
+    let pending = (await partnerTables()).sort((a, b) => Number(a === STAFF_TABLE) - Number(b === STAFF_TABLE));
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       const next: string[] = [];
       for (const t of pending) {

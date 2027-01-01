@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { FURNITURE_MARK } from "@/contracts/partner-api";
 import type { ApiPartner } from "@/lib/partner-api/keys";
-import { MONEY_PREFIX, moneyDbUrl, openMoneyDb, type MoneyDb } from "./lk-money-fixture";
+import { moneyDbUrl, openMoneyDb, type MoneyDb } from "./lk-money-fixture";
 import { png } from "./_trial-helpers";
 
 // Z4155 (план Астры №68, «О5 Схема, лимит, деньги»): повтор задания. «Повтор с тем же номером не создаёт второй резерв и второй итог.»
@@ -43,20 +43,13 @@ describe.skipIf(!URL)("повтор задания: тот же номер не 
     await fs.mkdir(DIR, { recursive: true });
     L = { acc: await import("@/lib/partner-api/repo"), settle: await import("@/lib/partner-api/settle"), dbMod: await import("@/lib/db"), token: await import("@/lib/token") };
   }, 660_000);
-  /** Задания наших компаний — ДО общей очистки заготовки. Общая очистка стирает сотрудников раньше заданий, а связь задания с сотрудником при этом обнуляется («сотрудника удалили — автор пуст»);
-   *  два задания разных сотрудников с одним номером после обнуления совпали бы по уникальному ключу (партнёр, автор 0, номер) — очистка упала бы. Только строки с нашей приставкой. */
-  const dropJobs = async (): Promise<void> => {
-    await m.sql`delete from trial_jobs where partner_id like ${MONEY_PREFIX + "%"}`;
-  };
   afterAll(async () => {
     if (m) {
-      await dropJobs().catch(() => undefined);
       await m.close();
     }
     await fs.rm(DIR, { recursive: true, force: true }).catch(() => undefined);
   });
   beforeEach(async () => {
-    await dropJobs();
     await m.wipe();
   });
 
@@ -239,6 +232,26 @@ describe.skipIf(!URL)("повтор задания: тот же номер не 
     expect(later).not.toBe(first);
     expect(await m.balance(c.id)).toBe(7);
     expect((await ledger(c.id)).filter((r) => r.kind === "reserve")).toHaveLength(3);
+  });
+
+  // Z4406: очистка заготовки не зависит от порядка строк. Сотрудники стираются ПОСЛЕДНИМИ (после заданий, журнала, счетов): иначе связь задания с сотрудником обнуляется,
+  // и два задания разных сотрудников с одним номером совпадают по ключу (партнёр, автор 0, номер) — очистка падает с 23505. Раньше это обходил `dropJobs` в самом тесте.
+  it("очистка заготовки: два сотрудника с одним номером задания, журнал и счёт с их номерами — очистка не падает на ключах и не оставляет ни строки", async () => {
+    const id = await m.company(`w${++n}`, { mode: "live" });
+    const s1 = await m.staff(id, "agent");
+    const s2 = await m.staff(id, "accountant");
+    await m.pack(id, { qty: 5, kind: "paid", staffId: s1 });
+    const j1 = await m.job(id, `w${n}a`, { ref: "same-ref", staffId: s1 });
+    const j2 = await m.job(id, `w${n}b`, { ref: "same-ref", staffId: s2 });
+    await m.reserve(id, j1);
+    await m.reserve(id, j2);
+    await m.invoice(id, { qty: 3, unitRub: 100, staffId: s2 });
+    expect(await m.leftovers()).toBeGreaterThan(0);
+    await expect(m.wipe()).resolves.toBeUndefined();
+    expect(await m.leftovers()).toBe(0);
+    expect(await m.sql`select id from trial_jobs where partner_id = ${id}`).toHaveLength(0);
+    expect(await m.sql`select id from partner_staff where partner_id = ${id}`).toHaveLength(0);
+    await expect(m.wipe()).resolves.toBeUndefined();      // повторная очистка пустого — тоже без ошибок
   });
 
   // НАЙДЕН ДЕФЕКТ приёма (Z4155, не исправлен — задача «только тест»): `acceptPartnerUpload` кладёт строку задания с пустым автором и только потом ставит автора (`update … created_by_staff_id`);
