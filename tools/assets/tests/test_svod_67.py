@@ -265,3 +265,10 @@ def test_q_po_chastyam_znamenatel_vklyuchaet_tovary_bez_protokola(tmp_path):
     r.write_text("id\tchast\tsemya\tgruppy_zamechanij\tnazvanie\n" + "".join("n%02d\t%s\ta\tG\tx\n" % (i, "nastroika45" if i <= 45 else "proverka22") for i in range(1, 68)), encoding="utf-8")
     s = S.svod(str(tmp_path), razdelenie=str(r))
     assert s["Q_po_chastyam"]["nastroika45"]["iz"] == 45 and s["Q_po_chastyam"]["proverka22"]["iz"] == 22
+
+
+def test_podtverzhdenie_tolko_esli_proverki_OK_a_ne_KEEP(tmp_path):
+    polozhit(tmp_path, "n1", protokol("n1", [etap("cvet", "KEEP"), etap("proverki", "KEEP")]))
+    polozhit(tmp_path, "n2", protokol("n2", [etap("cvet", "KEEP"), etap("proverki", "OK")]))
+    s = S.svod(str(tmp_path))
+    assert s["Q"]["n"] == 2 and s["doli"]["podtverzhdeno_nezavisimoj_proverkoj"]["n"] == 1
