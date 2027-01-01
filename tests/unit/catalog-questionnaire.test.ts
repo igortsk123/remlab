@@ -46,6 +46,18 @@ describe("анкета: четыре вида принимаются", () => {
     for (const kod of ["otvet_pustoj", "otvet_nechitaem", "tajm_aut", "nedostupno"]) expect(ok({ ...oshibka, kod })).toBe(true);
     expect(ok({ ...oshibka, tekst: null })).toBe(true);
   });
+  it("закрытые списки отклоняют чужое: неизвестная причина отсутствия и неизвестный код ошибки — отказ контракта", () => {
+    for (const prichina of ["ne_izvestno", "NET_FOTO", "net foto", "", " net_foto", "net_foto ", null, 1])
+      expect(ok({ vid: "otsutstvie", prichina })).toBe(false);
+    for (const kod of ["ne_izvestno", "TAJM_AUT", "tajm-aut", "", " tajm_aut", "tajm_aut ", null, 500])
+      expect(ok({ ...oshibka, kod })).toBe(false);
+    // код ошибки и причина отсутствия — разные списки: значение одного в другом не проходит
+    expect(ok({ vid: "otsutstvie", prichina: "tajm_aut" })).toBe(false);
+    expect(ok({ ...oshibka, kod: "net_foto" })).toBe(false);
+    // поле не опускается
+    expect(ok({ vid: "otsutstvie", prichina: undefined })).toBe(false);
+    expect(ok(Object.fromEntries(Object.entries(oshibka).filter(([k]) => k !== "kod")))).toBe(false);
+  });
 });
 
 describe("анкета: виды не подменяют друг друга", () => {
