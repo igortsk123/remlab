@@ -104,7 +104,7 @@ export function StampText({ stamp, className }: { stamp: Stamp; className?: stri
 /** Вкладки магазина и товара на телефоне — цель нажатия не ниже 44 px (c5, 375); на ПК прежняя высота. */
 export const TABS_44 = "[&_[role=tab]]:min-h-11 [&_[role=tab]]:items-end md:[&_[role=tab]]:min-h-0";
 
-export function PageHead({ back, backHref, title, tags, action }: { back?: string; backHref?: string; title: string; tags?: ReactNode; action?: ReactNode }) {
+export function PageHead({ back, backHref, title, lead, tags, action }: { back?: string; backHref?: string; title: string; /** Строка под названием («фид принят не полностью»). */ lead?: string; tags?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
       <div className="flex min-w-0 flex-col gap-2">
@@ -114,6 +114,7 @@ export function PageHead({ back, backHref, title, tags, action }: { back?: strin
           </Button>
         )}
         <div role="heading" aria-level={1} className="break-words text-display-xs font-semibold text-primary md:text-display-sm">{title}</div>
+        {lead && <p className="text-sm text-tertiary" data-testid="shop-lead">{lead}</p>}
         {tags && <div className="flex flex-wrap items-center gap-2">{tags}</div>}
       </div>
       {action && <div className="flex shrink-0 flex-col gap-2 md:flex-row [&>*]:min-h-11 md:[&>*]:min-h-0">{action}</div>}
