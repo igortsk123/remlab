@@ -35,7 +35,8 @@ ZAMOK = '~/.local/state/remlab/zalivka.lock'
 ZAMOK_HOST = '~/.local/state/remlab/zalivka-host.txt'     # Z180-f3-zamok-c1 (❓50): первая строка — ssh-адрес машины с замком (pakardev); нет файла/пусто — замок на этой машине
 ZAMOK_UDAL = '$HOME/.local/state/remlab/zalivka.lock'      # путь замка на той машине (её shell раскрывает $HOME)
 LIMITY_KOM = '~/.local/bin/limity-mashin'      # на pakardev; строка на машину (проценты, ОЗУ, окно 5 ч)
-POVTOR_V_KRUGE = 2      # Z2534: сколько раз за круг пересчитать назначение окнам, у которых назначенная Z не взялась (взята другим, лимит проверяющих, запрет пары) — следующая совместимая Z в том же круге
+OKNO_NE_GOTOVO_RC = (5,)      # Z3913: код ответа окна «не готово к вводу (занято или сжимает контекст)» (obhod_rabochie.ITOG_KOD[5]) — отказ окна, не пула: в «круг без выдач» мерила не идёт
+POVTOR_V_KRUGE = 2     # Z2534: сколько раз за круг пересчитать назначение окнам, у которых назначенная Z не взялась (взята другим, лимит проверяющих, запрет пары) — следующая совместимая Z в том же круге
 
 
 def put_zamka():
@@ -338,7 +339,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             kesh = {}
 
             def dopusk(zz, kto_, naznacheno=()):
-                return Q.dopusk_okna(c, zz, kto_, dict(teper=int(teper), rezhim='pul', naznacheno=naznacheno, isklyucheno=isklyucheno, kesh=kesh, predel=False, osvob_min=konf.get('osvob_zapret_min'), prichiny=sama_okno))      # предел взятых s17 — не отсев в расчёте: его причину («предел 3…») окно видит в строке отказа vzyat_z
+                return Q.dopusk_okna(c, zz, kto_, dict(teper=int(teper), rezhim='pul', naznacheno=naznacheno, isklyucheno=isklyucheno, kesh=kesh, predel=True, osvob_min=konf.get('osvob_zapret_min'), prichiny=sama_okno))      # Z3913: предел взятых s17 — отсев в расчёте (тот же счёт, что в отказе «у окна уже N взятых» у vzyat_z); Z3365: срок запрета своей освобождённой — из конфига, причины — в строки круга
             return zad_, vmesto_, s5_, R.raspredelit(zad_, kand, ved, resursy, konf, propusk=propusk, dopusk=dopusk)
         zad, vmesto_z, s5_po_imeni, plan = raschet(gody)
         svodka.update(kandidatov=len(gody), gotovyh=sum(1 for r in zad if r['sost'] in R.GOTOVYE), nazn=len(plan['naznacheniya']),
@@ -370,6 +371,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 except Q.OcheredError as e:
                     row['itog'] = f'не выдана: {e}'
                     row['z'] = None
+                    if isinstance(e, Q.PredelVzyatyhError):
+                        row['okno_ne_gotovo'] = 'predel'      # Z3913: состояние окна (взятых ≥ предела), не сбой пула
                     if isinstance(e, Q.UzheVzyataError):
                         sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                         return False
@@ -395,6 +398,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             except Q.OcheredError as e:
                 row['itog'] = f'не выдана: {e}'
                 row['z'] = None
+                if isinstance(e, Q.PredelVzyatyhError):
+                    row['okno_ne_gotovo'] = 'predel'      # Z3913
                 if isinstance(e, Q.UzheVzyataError):
                     sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                     return False
@@ -468,8 +473,10 @@ def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpus
         row['itog'] = 'выдана'
         row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из пула окон, направление {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}'
     else:
+        if rc in OKNO_NE_GOTOVO_RC:
+            row['okno_ne_gotovo'] = 'ne_gotovo_k_vvodu'      # Z3913: окно не приняло ввод — не «круг без выдач» для мерила
         try:
-            vernut(f'выдача по пулу не дошла: {O.ITOG_KOD.get(rc, f"код {rc}")}')
+            vernut(f'выдача по пулу не дошла:{O.ITOG_KOD.get(rc, f"код {rc}")}')
         except Q.OcheredError as e:
             row['itog'] = f'не дошла и не освобождена: {e}'
             return

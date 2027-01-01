@@ -6,7 +6,7 @@
   • выдано из назначенных расчётом (цель ≥ 90 %); при ≥ 8 назначениях за круг — выдано ≥ 7;
   • дубли (одна Z двум окнам за круг), петли (одна пара окно+Z выдана ≥ 2 раз за окно мерила; повторная выдача после возврата задачи на доработку — vozvrashchena между выдачами — НЕ петля, Z2288), вторые активные у окна (SQLite), назначения окну ведущего (цель — 0).
 ОТКАТ (пул сам пишет `off` в vydacha-pul.txt — та же одна команда, что у директора; журнал и закрепления в SQLite НЕ трогаются; выдача идёт по-старому):
-  первый дубль, назначение ведущему, вторая активная у окна, петля — сразу; два круга подряд без единой выдачи при включённой выдаче направлений, назначенной работе и свободных окнах.
+  первый дубль, назначение ведущему, вторая активная у окна, петля — сразу; два круга подряд без единой выдачи при включённой выдаче направлений, назначенной работе и свободных окнах (Z3913: назначение, не выданное из-за состояния окна — предел взятых, «не готово к вводу», — не в счёт: поле круга nevina).
 Журнал — `~/.local/state/remlab/pul-zhurnal.jsonl` (PUL_ZHURNAL), по строке на круг: t, окон, с результатом, кандидатов, готовых, назначено, выдано, пары, ПРИЧИНЫ (Z180-ochered-s33): otkazy=[{okno, z, prichina}] — каждое невыданное назначение, otsev=[{okno, prichina}] — окна вне выдачи; запись «otkat» отсекает прежние круги (после повторного
 включения счёт идёт заново, иначе старые круги откатили бы пул сразу).
 Не доказано кодом: «подходящая работа» = назначение расчёта raspredelit (если расчёт не нашёл работы окну, это не считается невыдачей)."""
@@ -78,7 +78,9 @@ def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False, ot=None):
     vyd = vydannye(rows)
     zs = Counter(r['z'] for r in vyd)
     otkazy, otsev = prichiny_kruga(rows, suho)
-    return dict(t=int(teper), okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
+    vyd_id = {id(r) for r in vyd}
+    nevina = sum(1 for r in rows if r.get('nazn') and r.get('okno_ne_gotovo') and id(r) not in vyd_id)      # Z3913: назначения, не выданные из-за состояния окна (предел взятых, «не готово к вводу») — не вина пула
+    return dict(t=int(teper), nevina=nevina, okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
                 nazn=svodka.get('nazn', 0), vkl=bool(svodka.get('vkl')), vydano=len(vyd),
                 dubli=sorted(z for z, k in zs.items() if k > 1), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
                 pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd), otkazy=otkazy, otsev=otsev,
@@ -144,7 +146,7 @@ def proverka(zap, ran, c=None):
         petli = [p for p in petli if p not in starye]
     if petli:
         prich.append('петля (пара окно+Z выдана повторно): ' + ', '.join(petli[:3]))
-    if len(vse) >= 2 and all(r.get('vkl') and r.get('nazn', 0) > 0 and r.get('vydano', 0) == 0 for r in vse[-2:]):
+    if len(vse) >= 2 and all(r.get('vkl') and r.get('nazn', 0) - r.get('nevina', 0) > 0 and r.get('vydano', 0) == 0 for r in vse[-2:]):      # Z3913: назначения, упавшие на состоянии окна (nevina), круг «без выдач» не делают
         prich.append('два круга подряд без выдач при свободных окнах и назначенной работе')
     okon = sum(r['okon'] for r in vse)
     nazn = sum(r['nazn'] for r in vse)
