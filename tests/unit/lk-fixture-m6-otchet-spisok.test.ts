@@ -208,6 +208,28 @@ describe("Z3357 · M6 «Отчёт для акта» · otchet-spisok", () => {
     expect(nesoglasovannosti(den)).toEqual([]);
   });
 
+  it("границы, найденные поломками: начало сбора ровно 14 дней назад и завтра, 15 дней, пробелы в канале, дробные повторные, месяц 13, день 0", () => {
+    // сбор начат 16 дек — это уже 14-й день назад (окно 0…13): отклоняется; 17 дек — ещё годно
+    const sboru14 = ispravit((x) => { x.sborSDnya = { god: 2026, mes: 12, den: 16 }; });
+    expect(nesoglasovannosti(sboru14).join(" | ")).toContain("вне окна");
+    expect(nesoglasovannosti(ispravit((x) => { x.sborSDnya = { god: 2026, mes: 12, den: 17 }; }))).toEqual([]);
+    // сбор начат завтра
+    const zavtra = ispravit((x) => { x.sborSDnya = { god: 2026, mes: 12, den: 31 }; });
+    expect(nesoglasovannosti(zavtra).join(" | ")).toContain("вне окна");
+    // канал из одних пробелов
+    expect(nesoglasovannosti(ispravit((x) => { x.ofisy[0]!.kanal = "   "; })).join(" | ")).toContain("канал пустой");
+    // 15 дней вместо 14
+    expect(nesoglasovannosti(ispravit((x) => { x.vizity.poDnyam = [0, ...x.vizity.poDnyam]; })).join(" | ")).toContain("дней 15");
+    // повторные и переходы: дробное и отрицательное
+    expect(nesoglasovannosti(ispravit((x) => { x.vizity.povtornyh = 1.5; })).join(" | ")).toContain("повторных 1.5");
+    expect(nesoglasovannosti(ispravit((x) => { x.vizity.povtornyh = -1; })).join(" | ")).toContain("повторных -1");
+    expect(nesoglasovannosti(ispravit((x) => { x.vizity.perehodov = -1; })).join(" | ")).toContain("переходов в магазин -1");
+    // месяц 13 и день 0 не существуют
+    expect(nesoglasovannosti(ispravit((x) => { x.period.s = { god: 2026, mes: 13, den: 1 }; })).join(" | ")).toContain("не существует");
+    expect(nesoglasovannosti(ispravit((x) => { x.period.s = { god: 2026, mes: 12, den: 0 }; })).join(" | ")).toContain("не существует");
+    expect(nesoglasovannosti(ispravit((x) => { x.period.s = { god: 2026, mes: 0, den: 5 }; })).join(" | ")).toContain("не существует");
+  });
+
   it("високосный год: 29 февраля существует, в обычном году — нет", () => {
     const v = ispravit((x) => { x.period.s = { god: 2028, mes: 2, den: 29 }; x.period.po = { god: 2028, mes: 3, den: 1 }; x.segodnya = { god: 2028, mes: 3, den: 1 }; x.sborSDnya = { god: 2028, mes: 2, den: 27 }; x.vizity.poDnyam = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3]; x.vizity.povtornyh = 1; x.vizity.perehodov = 1; });
     expect(nesoglasovannosti(v)).toEqual([]);
