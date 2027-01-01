@@ -240,17 +240,17 @@ def test_svodka_chisla(c):
 
 
 def test_intervaly_po_vlitym(c):
-    for z, p, sb, pr, u, vm in [('Z1', 10, 20, 30, 40, 60), ('Z2', 10, 25, 35, 55, 100)]:
+    for z, p, sb, pr, u, vm in [('Z1', 10, 20, 30, 40, 60), ('Z2', 10, 25, 35, 55, 100), ('Z3', 10, 22, 40, 60, 200)]:
         zad(c, z, sdana=0, pass_t=p)
         n = pachka(c, [z], sost='v_main', sozd=sb - 1, izm=vm)
         K.migraciya(c)
         for vid, t in [('sobiraetsya', sb - 1), ('proveryaetsya', sb), ('odobrena', pr), ('u_c1', u), ('v_main', vm)]:
             c.execute('INSERT INTO pachka_etapy (pachka, vid, t) VALUES (?,?,?)', (n, vid, BASE + t * MIN))
-    iv = K.intervaly(K.hronologiya(c, BASE + 200 * MIN))
-    assert iv['PASS → в main'] == dict(n=2, mediana=70.0, max=90.0)      # 50 и 90
-    assert iv['PASS → пачка собрана'] == dict(n=2, mediana=12.5, max=15.0)      # 10 и 15
-    assert iv['у c1 → в main'] == dict(n=2, mediana=32.5, max=45.0)      # 20 и 45
-    assert iv['сдана → PASS'] == dict(n=2, mediana=10.0, max=10.0)
+    iv = K.intervaly(K.hronologiya(c, BASE + 300 * MIN))
+    assert iv['PASS → в main'] == dict(n=3, mediana=90.0, max=190.0)      # 50, 90, 190 (среднее было бы 110)
+    assert iv['PASS → пачка собрана'] == dict(n=3, mediana=12.0, max=15.0)      # 10, 12, 15
+    assert iv['у c1 → в main'] == dict(n=3, mediana=45.0, max=140.0)      # 20, 45, 140
+    assert iv['сдана → PASS'] == dict(n=3, mediana=10.0, max=10.0)
 
 
 @pytest.mark.parametrize('epoch,hm', [(BASE + 50 * MIN, '00:50'), (1814443200, '13:00')])      # 2027-01-01 00:50 UTC = 00:50; 2027-07-01 12:00 UTC = 13:00 (BST)
