@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import postgres from "postgres";
+import { ADMIN_TTL_MS, signAdminToken } from "../../../lib/admin/session";
 
 // Z3161 (план Астры № 867, тип В): независимая e2e-проверка УЖЕ работающего экрана «Вход в Админ», состояние «постоянный код» (макет M16/vhod, ключ postoyannyj-podskazka).
 // Действия: шаг открывается ссылкой «Войти постоянным кодом», пустые и кривые значения, неверный код, верный вход и повторный заход, возврат к коду из Телеграма.
@@ -181,15 +182,26 @@ test.describe("права: кто видит форму, кто нет", () => {
     expect((await request.get(`${BASE}/admin/partners`, { maxRedirects: 0 })).status()).toBe(404);   // без входа Админ не показывает, что он есть
   });
 
-  test("чужая, битая и просроченная кука — форма, не «Партнёры»", async ({ page, context }) => {
+  test("чужая, битая и просроченная кука — форма, не «Партнёры»; годная до срока — уводит на «Партнёры»", async ({ page, context }) => {
     await seen(page);
-    for (const value of ["0".repeat(64), `${Date.now() + 3_600_000}.${"0".repeat(64)}`, `${Date.now() - 3_600_000}.${"a".repeat(64)}`]) {
+    // просроченная — НАСТОЯЩЕЙ подписью (ключ тот же, что у сервера): иначе её отбила бы сверка подписи, и «срок не проверяется» осталось бы зелёным
+    const env: NodeJS.ProcessEnv = { ...process.env, TRIAL_OWN_KEY: OWN_KEY };
+    const prosrochena = signAdminToken(Date.now() - ADMIN_TTL_MS - 3_600_000, env);
+    const godnaya = signAdminToken(Date.now(), env);
+    expect(prosrochena, "подпись просроченной куки получена").toBeTruthy();
+    expect(godnaya, "подпись годной куки получена").toBeTruthy();
+    for (const value of ["0".repeat(64), `${Date.now() + 3_600_000}.${"0".repeat(64)}`, prosrochena!]) {
       await context.clearCookies();
       await context.addCookies([{ name: "lk_admin", value, url: BASE }]);
       await page.goto(`${BASE}/admin/vhod`);
       await expect(page.getByRole("heading", { level: 1, name: "Вход в «Админ»" })).toBeVisible();
       await expect(page).toHaveURL(`${BASE}/admin/vhod`);
     }
+    // парная проверка: подпись настоящая и срок не вышел — страница входа уводит на «Партнёры» (значит, просроченная выше отбита именно сроком)
+    await context.clearCookies();
+    await context.addCookies([{ name: "lk_admin", value: godnaya!, url: BASE }]);
+    await page.goto(`${BASE}/admin/vhod`);
+    await expect(page).toHaveURL(`${BASE}/admin/partners`);
   });
 
   test("чужой Origin у ручки входа — 403, без куки", async ({ request }) => {
