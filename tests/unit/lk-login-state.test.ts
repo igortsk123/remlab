@@ -201,6 +201,39 @@ describe("вход: два других шага и порядок показа"
   });
 });
 
+// Z3846 (доработка Z2845 по вердикту p23): три дыры, которые не видел прежний тест.
+describe("вход: код ровно из шести цифр, срок блокировки и ошибка при закрытии", () => {
+  it("код длиннее шести цифр — «Код — это 6 цифр», запрос не уходит; ровно шесть — уходит", () => {
+    for (const code of ["1234567", "12345678", "0000000", "1234567890"]) {
+      const s = reduceLogin(atCode(), { type: "submit-code", code, now: T0 });
+      expect(s.waiting).toBe(false);
+      expect(loginView(s, T0)).toMatchObject({ view: "error", error: "badCode", message: LOGIN_ERRORS.badCode });
+    }
+    expect(reduceLogin(atCode(), { type: "submit-code", code: "123456", now: T0 }).waiting).toBe(true);
+  });
+
+  it("срок из ответа меньше секунды или отрицательный — вход всё равно закрыт минимум на секунду", () => {
+    const sent = run([{ type: "submit-phone", phoneText: OK_PHONE, now: T0 }]);
+    for (const retryAfterSec of [-5, 0.4]) {
+      const s = reduceLogin(sent, { type: "failed", status: 429, now: T0, retryAfterSec });
+      expect(s.blockedUntil).toBe(T0 + 1000);
+      expect(loginView(s, T0)).toEqual({ view: "blocked", secondsLeft: 1 });
+      expect(reduceLogin(s, { type: "submit-phone", phoneText: OK_PHONE, now: T0 })).toBe(s);
+    }
+  });
+
+  it("429 снимает прежнюю ошибку поля: после открытия входа старый текст ошибки не возвращается", () => {
+    const withError = reduceLogin(atCode(), { type: "submit-code", code: "12", now: T0 });
+    expect(withError.error).toBe("badCode");
+    const closed = reduceLogin(withError, { type: "failed", status: 429, now: T0, retryAfterSec: 5 });
+    expect(closed.error).toBeNull();
+    expect(loginView(closed, T0 + 1000)).toEqual({ view: "blocked", secondsLeft: 4 });
+    const open = reduceLogin(closed, { type: "tick", now: T0 + 5000 });
+    // тик уменьшает и счётчик повтора (60 → 59), и проверяет часы; главное — вид «код», а не «ошибка»
+    expect(loginView(open, T0 + 5000)).toEqual({ view: "code", resendIn: RESEND_SEC - 1 });
+  });
+});
+
 describe("вход: слова и числа совпадают с формой", () => {
   const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
   it("каждое слово ошибки есть в `LoginForm.tsx` (правка слов в одном месте не расходится с экраном)", () => {
