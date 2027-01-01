@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
@@ -78,7 +79,10 @@ test.describe("Вход в Админ · состояние «postoyannyj» (Z31
     const port = await freePort();
     base = `http://127.0.0.1:${port}`;
     const next = createRequire(path.join(process.cwd(), "package.json")).resolve("next/dist/bin/next");
-    child = spawn(process.execPath, [next, "dev", "-p", String(port), "-H", "127.0.0.1"], {
+    // Есть сборка (.next/BUILD_ID, как в CI) — `next start`: `next dev` в той же папке переписывает общую `.next`, и уже запущенные
+    // `next start` соседних проверок (/try на 3001–3003) перестают отвечать — так упали 2 e2e /try в части 3 после Z3826 (сборная 451). Правило — как у `e2e/lk/m4/pusto.spec.ts`.
+    const built = existsSync(path.join(process.cwd(), ".next/BUILD_ID"));
+    child = spawn(process.execPath, [next, built ? "start" : "dev", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
