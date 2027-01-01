@@ -243,3 +243,135 @@ def test_tekst_i_kod_vozvrata():
     itog = dict(main_sha='a' * 40, itogovoe_derevo='b' * 40, vse_ok=False, rezultat={'Z1': dict(status='ok', prichina='', sha='s'), 'Z2': dict(status='konflikt', prichina='obshchee.txt', sha='t')}, zamechanie='', kopij_ostalos=[])
     t = P.tekst(itog)
     assert 'Z2: konflikt — obshchee.txt' in t and 'ЕСТЬ ПРОБЛЕМЫ' in t and P.kod_vozvrata(itog) == 1
+
+
+
+# ── Z180-pachka-p2, круг 2 (CR p17): настоящий remote, состав из базы, ссылка на дерево, «нечего запускать» ──────────────────────────────
+import sqlite3  # noqa: E402
+
+
+@pytest.fixture
+def s_remote(repo, tmp_path):
+    """repo с НАСТОЯЩИМ origin (локальный bare-репо): origin/main существует. → (repo, путь к bare)."""
+    bare = str(tmp_path / 'origin.git')
+    g(str(tmp_path), 'clone', '-q', '--bare', repo, bare)
+    g(repo, 'remote', 'add', 'origin', bare)
+    g(repo, 'fetch', '-q', 'origin')
+    return repo, bare
+
+
+def test_fetch_beret_svezhij_main_s_nastoyashchego_remote(s_remote, tmp_path):
+    repo, bare = s_remote
+    staryj = g(repo, 'rev-parse', 'origin/main')
+    drugoj = str(tmp_path / 'drugoj')
+    g(str(tmp_path), 'clone', '-q', bare, drugoj)
+    with open(os.path.join(drugoj, 'novoe.txt'), 'w') as h:
+        h.write('n\n')
+    g(drugoj, 'add', '.')
+    g(drugoj, 'commit', '-q', '-m', 'novyj main')
+    novyj = g(drugoj, 'rev-parse', 'HEAD')
+    g(drugoj, 'push', '-q', 'origin', 'HEAD:main')
+    a = vetka(repo, 'za', {'tests/test_a.py': 'a\n'}, ot='origin/main')
+    itog = P.Proverka(repo, 'origin/main', fetch=True, koren=str(tmp_path / 'kopii'), runner=Runner(), log=lambda s: None).proverit([('Z1', a)])
+    assert novyj != staryj and itog['main_sha'] == novyj        # свежий main подтянут, а не старый origin/main
+
+
+def test_fetch_upal_pri_sushchestvuyushchej_ssylke_origin_main_otkaz(s_remote, tmp_path):
+    repo, bare = s_remote
+    a = vetka(repo, 'za', {'tests/test_a.py': 'a\n'}, ot='origin/main')
+    assert g(repo, 'rev-parse', '--verify', 'origin/main')      # СТАРАЯ ссылка на месте
+    os.rename(bare, bare + '-udalen')                             # remote пропал после клона: fetch упадёт
+    r = Runner()
+    with pytest.raises(P.PachkaProverkaError, match='fetch'):
+        P.Proverka(repo, 'origin/main', fetch=True, koren=str(tmp_path / 'kopii'), runner=r, log=lambda s: None).proverit([('Z1', a)])
+    assert r.zvanyh == 0                                          # старый origin/main не взят, ничего не запускалось
+    assert not (tmp_path / 'kopii').exists() or not os.listdir(tmp_path / 'kopii')
+
+
+def _baza(tmp_path, stroki=None, tablica=True):
+    f = str(tmp_path / 'ochered.sqlite')
+    c = sqlite3.connect(f)
+    if tablica:
+        c.execute('CREATE TABLE pachka_z (pachka INTEGER, z TEXT, sha TEXT, aktivna INTEGER, poryadok INTEGER)')
+        c.executemany('INSERT INTO pachka_z VALUES (?,?,?,?,?)', stroki or [])
+    c.commit()
+    c.close()
+    return f
+
+
+def test_sostav_iz_bazy_po_poryadku_tolko_aktivnye(tmp_path):
+    f = _baza(tmp_path, [(1, 'Z2', 'bb', 1, 2), (1, 'Z1', 'aa', 1, 1), (1, 'Z3', 'cc', 0, 3), (2, 'Z9', 'dd', 1, 1)])
+    assert P.sostav_iz_bazy(f, 1) == [('Z1', 'aa'), ('Z2', 'bb')]
+
+
+def test_net_tablicy_pachka_z_ponyatnyj_otkaz_kod_3_bez_trassirovki(tmp_path, capsys):
+    f = _baza(tmp_path, tablica=False)
+    with pytest.raises(P.PachkaProverkaError, match='pachka_z'):
+        P.sostav_iz_bazy(f, 1)
+    assert P.main(['proverit', '--pachka', '1', '--db', f]) == 3
+    err = capsys.readouterr().err
+    assert '❗' in err and 'pachka_z' in err and 'Traceback' not in err
+
+
+def test_net_bazy_otkaz_kod_3_i_pustoj_fajl_ne_sozdan(tmp_path, capsys):
+    f = str(tmp_path / 'net-takoj.sqlite')
+    assert P.main(['proverit', '--pachka', '1', '--db', f]) == 3
+    assert not os.path.exists(f)                                  # чтение не создаёт пустую базу
+    assert 'Traceback' not in capsys.readouterr().err
+
+
+def test_itogovoe_derevo_derzhitsya_ssylkoj_posle_uborki_kopii_i_gc(repo, tmp_path):
+    a = vetka(repo, 'za', {'tests/test_a.py': 'a\n'})
+    b = vetka(repo, 'zb', {'tests/test_b.py': 'b\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', a), ('Z2', b)])
+    derevo = itog['itogovoe_derevo']
+    assert itog['ssylka_dereva'] == f'refs/pachka-proverka/{derevo}'
+    assert g(repo, 'rev-parse', itog['ssylka_dereva']) == derevo
+    g(repo, 'reflog', 'expire', '--expire=now', '--all')
+    g(repo, 'gc', '-q', '--prune=now')
+    g(repo, 'cat-file', '-e', derevo + '^{commit}')               # копия убрана, gc прошёл — c1 всё ещё может взять дерево по SHA
+    assert net_kopij(repo, tmp_path)
+
+
+def test_ssylka_tolko_pri_zelenom_itogovom_dereve(repo, tmp_path):
+    a = vetka(repo, 'za', {'tests/test_a.py': 'a\n'})
+    b = vetka(repo, 'zb', {'bad.flag': 'x\n', 'tests/test_b.py': 'b\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', a), ('Z2', b)])
+    assert itog['rezultat']['Z2']['status'] == 'upala'
+    assert itog['itog_ok'] and itog['ssylka_dereva']              # итоговое дерево ok-задач (Z1) зелёное — ссылка есть
+    assert itog['ssylka_dereva'].endswith(itog['itogovoe_derevo'])
+    plohoj = proverka(repo, Runner(), tmp_path).proverit([('Z2', b)])
+    assert not plohoj['itog_ok'] and plohoj['ssylka_dereva'] is None
+
+
+def test_nechego_zapuskat_otdelnyj_priznak_ne_ok(repo, tmp_path):
+    a = vetka(repo, 'za', {'README.md': 'tolko tekst\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', a)])
+    assert itog['rezultat']['Z1']['status'] == P.NECHEGO == 'nechego_zapuskat'
+    assert itog['rezultat']['Z1']['status'] != 'ok'
+    assert itog['nechego_zapuskat'] == ['Z1']
+    assert 'ничего не запускалось' in P.tekst(itog) and 'Z1' in P.tekst(itog)
+
+
+def test_plan_obshchij_na_pachku_nechego_tolko_kogda_net_ni_odnoj_proverki(repo, tmp_path):
+    a = vetka(repo, 'za', {'tests/test_a.py': 'a\n'})
+    b = vetka(repo, 'zb', {'README.md': 'tolko tekst\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', a), ('Z2', b)])
+    assert itog['rezultat']['Z1']['status'] == 'ok' and itog['rezultat']['Z2']['status'] == 'ok'     # прогон один на всю пачку: тест Z1 покрывает и дерево с Z2
+    assert itog['nechego_zapuskat'] == []
+
+
+def test_nechego_zapuskat_ne_lomaet_itog_kod_vozvrata_nol(repo, tmp_path):
+    a = vetka(repo, 'za', {'README.md': 'tolko tekst\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', a)])
+    assert itog['vse_ok'] and itog['itog_ok'] and P.kod_vozvrata(itog) == 0      # не упала и не в конфликте — но признак отдельный (см. выше)
+
+
+def test_nechego_zapuskat_vhodit_v_itogovyj_nabor_posle_deleniya(repo, tmp_path):
+    bad = vetka(repo, 'zbad', {'bad.flag': 'x\n', 'tests/test_bad.py': 'b\n'})
+    doc = vetka(repo, 'zdoc', {'README.md': 'tolko tekst\n'})
+    itog = proverka(repo, Runner(), tmp_path).proverit([('Z1', bad), ('Z2', doc)])
+    assert itog['rezultat']['Z1']['status'] == 'upala'
+    assert itog['rezultat']['Z2']['status'] == P.NECHEGO          # в одиночку у README проверять нечего
+    assert itog['itog_ok'] and itog['itogovoe_derevo']            # итоговый набор — не пустой: в него входит и Z2
+    assert itog['ssylka_dereva'].endswith(itog['itogovoe_derevo'])

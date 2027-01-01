@@ -15,7 +15,8 @@
 
     python pachka_proverka.py proverit --z Z1=SHA1 --z Z2=SHA2 [--main origin/main] [--bez-fetch] [--koren ДИР] [--json ФАЙЛ]
     python pachka_proverka.py proverit --pachka N [--db ФАЙЛ]      # состав из таблицы pachka_z (создаёт pachka_podbor.py)
-Код возврата: 0 — все ok; 1 — есть upala/konflikt; 2 — cpu1 недоступна (ничего не проверено).
+Код возврата: 0 — все ok (или «нечего запускать» — отдельный признак nechego_zapuskat, не ok); 1 — есть upala/konflikt; 2 — cpu1 недоступна (ничего не проверено);
+3 — отказ до прогона (fetch не удался, пачка пуста, нет базы/таблицы pachka_z). Итоговое дерево держится ссылкой refs/pachka-proverka/<SHA> (переживает worktree remove и gc).
 """
 import argparse
 import json
@@ -26,12 +27,16 @@ import sqlite3
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 
 MAX_DELENIJ = 2                    # «делит пополам ≤ 2 раза», потом по одной
 NA_AZURE = os.path.expanduser('~/remlab-logs/na-azure')
 PY_CPU1 = '/home/remlab/venvs/scout/bin/python'      # как в na-azure: pytest на cpu1
 SKRIPT = '.pachka-proverka.sh'      # лежит в копии (не в индексе) — едет на cpu1 вместе с ней
 KOREN_KOPIJ = '~/remlab-wt'
+NECHEGO = 'nechego_zapuskat'        # признак: слияние чистое, но проверять нечем (в diff нет ни тестов, ни ts) — НЕ «ok»
+REF_DEREVA = 'refs/pachka-proverka'    # итоговое дерево держим ссылкой, чтобы оно не пропало после worktree remove (c1 берёт по SHA)
+ZELENYE = ('ok', NECHEGO)              # статусы «не упала, не в конфликте»
 NEDOSTUPNO_RC = (125, 126)          # код azure_run «cpu1 недоступна / нет места»
 DB_PO_UMOLCHANIYU = '~/.local/share/remlab/ochered-rabochih.sqlite'
 _GIT = ['git', '-c', 'user.name=pachka-proverka', '-c', 'user.email=pachka@localhost', '-c', 'commit.gpgsign=false']
@@ -137,6 +142,13 @@ def svezhij_main(repo, main_ref, fetch):
     return git(repo, 'rev-parse', '--verify', main_ref + '^{commit}').stdout.strip()
 
 
+def derzhat_derevo(repo, derevo):
+    """Ссылка refs/pachka-proverka/<SHA> на итоговое дерево: переживает worktree remove и gc. Возвращает имя ссылки."""
+    ref = f'{REF_DEREVA}/{derevo}'
+    git(repo, 'update-ref', ref, derevo)
+    return ref
+
+
 def sdelat_kopiyu(repo, main_sha, koren, metka):
     koren = os.path.expanduser(koren)
     os.makedirs(koren, exist_ok=True)
@@ -219,8 +231,13 @@ class Proverka:
                 self.kopij_ostalos.append(put)
 
     def _otmetit_ok(self, r, primechanie=''):
+        plan = r.get('plan')
+        nechego = bool(plan) and not (plan['typecheck'] or plan['pytest'] or plan['vitest'])
         for z, sha in r['vlity']:
-            self._mark(z, sha, 'ok', primechanie or ('нечего запускать (в diff нет ни тестов, ни ts)' if r.get('plan') and not (r['plan']['typecheck'] or r['plan']['pytest'] or r['plan']['vitest']) else ''))
+            if nechego:       # ничего не запускалось: это не «ok» (зелёный тест), а отдельный признак
+                self._mark(z, sha, NECHEGO, primechanie or 'нечего запускать (в diff нет ни тестов, ни ts)')
+            else:
+                self._mark(z, sha, 'ok', primechanie)
 
     def _razbit(self, gruppa, glubina):
         """gruppa (список (z, sha)) УЖЕ упала целиком. Делим пополам, пока glubina < MAX_DELENIJ; дальше — по одной."""
@@ -245,7 +262,7 @@ class Proverka:
                 elif ostalis and not r.get('pusto'):
                     self._prichina = self._opisat(r)
                     self._razbit(ostalis, glubina + 1)
-        if all(self.rez.get(z, {}).get('status') == 'ok' for z, _ in gruppa):      # группа упала целиком, а все её части по отдельности зелёные — это взаимодействие задач
+        if all(self.rez.get(z, {}).get('status') in ZELENYE for z, _ in gruppa):      # группа упала целиком, а все её части по отдельности зелёные — это взаимодействие задач
             for z, _ in gruppa:
                 self.rez[z]['prichina'] = (self.rez[z]['prichina'] + ' ' if self.rez[z]['prichina'] else '') + 'по частям зелёная, вместе с соседями падала — взаимодействие задач'
             self.vzaimodejstvie = True
@@ -277,10 +294,10 @@ class Proverka:
                 self._razbit(ostalis, 0)
         except Nedostupno as e:
             for z, s in items:
-                if z not in self.rez or self.rez[z]['status'] not in ('konflikt', 'ok', 'upala'):
+                if z not in self.rez or self.rez[z]['status'] not in ('konflikt', 'upala') + ZELENYE:
                     self._mark(z, s, 'ne_proveryeno', f'cpu1 недоступна: {e}; задача не виновата — повторить позже')
             return self._itog(None, False)
-        oki = [(z, s) for z, s in items if self.rez.get(z, {}).get('status') == 'ok']
+        oki = [(z, s) for z, s in items if self.rez.get(z, {}).get('status') in ZELENYE]
         if r['ok']:      # первый прогон зелёный: его дерево — и есть итоговое (конфликтные в него не входили)
             return self._itog(derevo_polnoe, True)
         if not oki:
@@ -297,9 +314,13 @@ class Proverka:
         return self._itog(None, False, 'итоговое дерево не проверялось (final выключен)')
 
     def _itog(self, derevo, ok, zamechanie=''):
-        vse_ok = ok and all(v['status'] == 'ok' for v in self.rez.values())
+        vse_ok = ok and all(v['status'] in ZELENYE for v in self.rez.values())
+        ref = None
+        if ok and derevo:      # c1 берёт дерево по SHA: держим его ссылкой, иначе после worktree remove оно недостижимо и уйдёт при gc
+            ref = derzhat_derevo(self.repo, derevo)
         return dict(main_sha=self.main_sha, itogovoe_derevo=derevo, itog_ok=ok, vse_ok=vse_ok, rezultat=self.rez, progony=self.progony,
-                    kopij_ostalos=self.kopij_ostalos, vzaimodejstvie=self.vzaimodejstvie, zamechanie=zamechanie)
+                    kopij_ostalos=self.kopij_ostalos, vzaimodejstvie=self.vzaimodejstvie, zamechanie=zamechanie, ssylka_dereva=ref,
+                    nechego_zapuskat=[z for z, v in self.rez.items() if v['status'] == NECHEGO])
 
 
 def kod_vozvrata(itog):
@@ -313,6 +334,10 @@ def tekst(itog):
     s = [f'main {itog["main_sha"][:9]} · итоговое дерево {itog["itogovoe_derevo"] or "—"} · ' + ('ВСЁ ЗЕЛЁНОЕ' if itog['vse_ok'] else 'ЕСТЬ ПРОБЛЕМЫ')]
     for z, v in itog['rezultat'].items():
         s.append(f'  {z}: {v["status"]}' + (f' — {v["prichina"]}' if v['prichina'] else ''))
+    if itog.get('nechego_zapuskat'):
+        s.append('  ❗ ничего не запускалось (в diff нет ни тестов, ни ts): ' + ', '.join(itog['nechego_zapuskat']) + ' — это не «ok», проверять глазами')
+    if itog.get('ssylka_dereva'):
+        s.append('  итоговое дерево держится ссылкой ' + itog['ssylka_dereva'])
     if itog.get('zamechanie'):
         s.append('  ❗ ' + itog['zamechanie'])
     if itog.get('kopij_ostalos'):
@@ -321,11 +346,18 @@ def tekst(itog):
 
 
 def sostav_iz_bazy(put, n):
-    c = sqlite3.connect(os.path.expanduser(put or os.environ.get('OCHERED_DB') or DB_PO_UMOLCHANIYU), timeout=30)
+    """Состав пачки из таблицы pachka_z. Базу открываем только на чтение (нет файла — не создаём пустой); нет таблицы/базы — понятный отказ, а не трассировка sqlite."""
+    fajl = os.path.expanduser(put or os.environ.get('OCHERED_DB') or DB_PO_UMOLCHANIYU)
+    if not os.path.isfile(fajl):
+        raise PachkaProverkaError(f'базы {fajl} нет — состав пачки {n} взять неоткуда')
     try:
-        return [(r[0], r[1]) for r in c.execute('SELECT z, sha FROM pachka_z WHERE pachka=? AND aktivna=1 ORDER BY poryadok', (int(n),))]
-    finally:
-        c.close()
+        c = sqlite3.connect('file:' + quote(fajl) + '?mode=ro', uri=True, timeout=30)
+        try:
+            return [(r[0], r[1]) for r in c.execute('SELECT z, sha FROM pachka_z WHERE pachka=? AND aktivna=1 ORDER BY poryadok', (int(n),))]
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        raise PachkaProverkaError(f'состав пачки {n} из {fajl} не прочитан: {e} (таблицу pachka_z создаёт часть 1 — pachka_uchet; пока её нет, пачку задают --z Z=SHA)')
 
 
 def main(argv=None):
@@ -343,14 +375,18 @@ def main(argv=None):
     p.add_argument('--bez-final', action='store_true')
     p.add_argument('--json')
     a = ap.parse_args(argv)
-    if a.pachka is not None:
-        items = sostav_iz_bazy(a.db, a.pachka)
-    else:
-        items = []
-        for x in a.z:
-            if '=' not in x:
-                ap.error(f'--z {x}: нужно Z=SHA')
-            items.append(tuple(x.split('=', 1)))
+    try:
+        if a.pachka is not None:
+            items = sostav_iz_bazy(a.db, a.pachka)
+        else:
+            items = []
+            for x in a.z:
+                if '=' not in x:
+                    ap.error(f'--z {x}: нужно Z=SHA')
+                items.append(tuple(x.split('=', 1)))
+    except PachkaProverkaError as e:
+        print(f'❗ {e}', file=sys.stderr)
+        return 3
     repo = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip() or os.getcwd()
     try:
         itog = Proverka(repo, a.main, not a.bez_fetch, a.koren, a.okno, a.timeout, final=not a.bez_final).proverit(items)
