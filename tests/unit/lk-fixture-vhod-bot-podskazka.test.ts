@@ -8,7 +8,25 @@ import {
   botStepView,
 } from "./fixtures/lk/vhod/bot-podskazka";
 
+// Тексты состояний — ПРЯМАЯ копия `maket-vse/sverka-en-dannye/izvlecheno.json` (ключ vhod, состояния bot и bot-podskazka): все записи по порядку, в том числе «R», data-tip и «Подсказка».
+const IZVLECHENO_BOT = ["R", "RemLab Админ", "Подключите бота", "Один раз, чтобы получать коды", "Откройте в Телеграме бота «RemLab ЛК».", "Нажмите «Запустить».", "Нажмите «Поделиться номером».", "Открыть бота", "Готово — получить код", "Изменить номер", "Войти постоянным кодом", "Макет · данные условные", "Номер в боте должен совпадать с тем, который вы дали нам.", "Подсказка"]; // 14
+const IZVLECHENO_BOT_PODSKAZKA = [...IZVLECHENO_BOT.slice(0, 12), "Номер в боте должен совпадать с тем, который вы дали нам.", ...IZVLECHENO_BOT.slice(12)]; // 15: перед data-tip ещё раскрытая подсказка (qpop)
+
 describe("вход в Админ: состояние bot-podskazka", () => {
+  it("счёт текстов — как в izvlecheno.json: 15 у bot-podskazka, 14 у bot; список совпадает с макетом строка в строку", () => {
+    const open = botStepView({ botName: "RemLab ЛК", hintOpen: true });
+    const closed = botStepView({ botName: "RemLab ЛК", hintOpen: false });
+    expect(open.texts).toEqual(IZVLECHENO_BOT_PODSKAZKA);
+    expect(closed.texts).toEqual(IZVLECHENO_BOT);
+    expect(open.counts.texts).toBe(15);
+    expect(closed.counts.texts).toBe(14);
+    // число — длина списка, а не отдельная цифра: меняется список — меняется счёт
+    for (const v of [open, closed]) expect(v.counts.texts).toBe(v.texts.length);
+    // «Подсказка» (aria-label) и data-tip считаются и у закрытой подсказки
+    expect(closed.texts.slice(-2)).toEqual([BOT_STEP_TEXTS.hint, BOT_STEP_TEXTS.hintButtonLabel]);
+    expect(closed.texts[0]).toBe("R");
+  });
+
   it("из известного входа получается ровно этот вид (слова макета, порядок, подсказка раскрыта)", () => {
     expect(botStepView({ botName: "RemLab ЛК", hintOpen: true })).toEqual({
       state: "bot-podskazka",
@@ -31,7 +49,8 @@ describe("вход в Админ: состояние bot-podskazka", () => {
       ],
       hint: { open: true, text: "Номер в боте должен совпадать с тем, который вы дали нам.", buttonLabel: "Подсказка" },
       demoNote: "Макет · данные условные",
-      counts: { steps: 3, buttons: 2, links: 2, texts: 13 },
+      texts: IZVLECHENO_BOT_PODSKAZKA,
+      counts: { steps: 3, buttons: 2, links: 2, texts: 15 },
     });
     expect(botPodskazkaView()).toEqual(botStepView(BOT_PODSKAZKA_INPUT));
   });
@@ -55,7 +74,7 @@ describe("вход в Админ: состояние bot-podskazka", () => {
     expect(closed.state).toBe("bot");
     expect(closed.hint).toEqual({ open: false, text: null, buttonLabel: "Подсказка" });
     expect(closed.counts.texts).toBe(open.counts.texts - 1);
-    expect({ ...closed, state: open.state, hint: open.hint, counts: open.counts }).toEqual(open);
+    expect({ ...closed, state: open.state, hint: open.hint, counts: open.counts, texts: open.texts }).toEqual(open);
     // подсказка — про номер: слова те же, что в форме (`LoginForm.tsx`, шаг bot): номер в боте должен совпадать с данным нам
     expect(BOT_STEP_TEXTS.hint).toContain("Номер в боте должен совпадать");
   });

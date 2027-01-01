@@ -4,6 +4,7 @@
 
 /** Слова макета на шаге «Подключите бота» (ровно как в макете; страница их пока не использует). */
 export const BOT_STEP_TEXTS = {
+  logo: "R",
   brand: "RemLab Админ",
   heading: "Подключите бота",
   lead: "Один раз, чтобы получать коды",
@@ -38,7 +39,10 @@ export type BotStepView = {
   /** Подсказка у значка «?»: текст показан, только когда она раскрыта. */
   hint: { open: boolean; text: string | null; buttonLabel: string };
   demoNote: string;
-  /** Счётчики для проверки состава экрана. */
+  /** Все тексты экрана по порядку — ровно как в `izvlecheno.json` (макет `vhod`, состояния `bot` и `bot-podskazka`): значок «R», марка, заголовок, пояснение, шаги, кнопки, ссылки,
+   *  метка макета, раскрытая подсказка (только в `bot-podskazka`), текст подсказки у значка «?» (data-tip) и его подпись «Подсказка» (aria-label) — последние два есть всегда. */
+  texts: string[];
+  /** Счётчики для проверки состава экрана; `texts` — длина списка `texts` (14 у `bot`, 15 у `bot-podskazka`, как в макете). */
   counts: { steps: number; buttons: number; links: number; texts: number };
 };
 
@@ -61,8 +65,20 @@ export function botStepView(input: BotStepInput): BotStepView {
     { kind: "permanent-code" as const, label: T.permanentCode },
   ];
   const hint = { open: input.hintOpen, text: input.hintOpen ? T.hint : null, buttonLabel: T.hintButtonLabel };
-  // Тексты на экране: марка, заголовок, пояснение, шаги, кнопки, ссылки, метка макета и (если раскрыта) подсказка.
-  const texts = 2 + 1 + steps.length + buttons.length + links.length + 1 + (input.hintOpen ? 1 : 0) + 1;
+  // Правило счёта одно, как у соседних фикстур «Вход в Админ» и в `izvlecheno.json`: считается каждый текст и каждая подпись, в том числе «R», data-tip и «Подсказка».
+  const texts = [
+    T.logo,
+    T.brand,
+    T.heading,
+    T.lead,
+    ...steps.map((s) => s.text),
+    ...buttons.map((b) => b.label),
+    ...links.map((l) => l.label),
+    T.demoNote,
+    ...(input.hintOpen ? [T.hint] : []),
+    T.hint,
+    T.hintButtonLabel,
+  ];
   return {
     state: input.hintOpen ? "bot-podskazka" : "bot",
     step: "bot",
@@ -74,7 +90,8 @@ export function botStepView(input: BotStepInput): BotStepView {
     links,
     hint,
     demoNote: T.demoNote,
-    counts: { steps: steps.length, buttons: buttons.length, links: links.length, texts },
+    texts,
+    counts: { steps: steps.length, buttons: buttons.length, links: links.length, texts: texts.length },
   };
 }
 
