@@ -16,7 +16,7 @@ test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 test.describe.configure({ mode: "serial" });
 
 const BASE = TRIAL_ETAZHI_BASE;
-const ENV = { TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY } as NodeJS.ProcessEnv;
+const ENV = { TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY } as unknown as NodeJS.ProcessEnv;
 const METKA = `e2e-m9b-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 const WIDTHS = [{ w: 375, h: 667 }, { w: 768, h: 1024 }, { w: 1600, h: 900 }, { w: 1920, h: 1080 }] as const;
 
