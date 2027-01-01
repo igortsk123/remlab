@@ -125,9 +125,9 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
     note("copy_buyer");
   };
 
-  const copyTour = async () => {   // адрес тура — та же ссылка покупателя: в журнале просмотров это «скопировал ссылку покупателя»
-    if (!card?.buyerUrl) return;
-    if (await copy(card.buyerUrl, "tour")) setMsg(null);
+  // Блок «Результат» (№485): адрес тура — та же ссылка покупателя, в журнале просмотров это «скопировал ссылку покупателя». Адрес даёт сам блок (кнопка есть только при нём).
+  const copyTour = async (tourUrl: string) => {
+    if (await copy(tourUrl, "tour")) setMsg(null);
     note("copy_buyer");
   };
 
@@ -198,7 +198,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       {msg && <p role="status" className="note">{msg}</p>}
 
       {/* План Астры №485: автор, состояние и доступный результат — сверху, из настоящих данных карточки. */}
-      <UploadResult r={cardResult(c)} copied={copied === "tour"} onCopy={() => void copyTour()} onOpen={() => note("open_buyer")} />
+      <UploadResult r={cardResult(c)} copied={copied === "tour"} onCopy={(u) => void copyTour(u)} onOpen={() => note("open_buyer")} />
 
       {/* Карточки одного ряда — одной высоты (владелец, TG 5181): на ПК пять карточек стоят рядами по две, на телефоне — одним столбцом. */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">

@@ -5,7 +5,8 @@
 import type { CardData } from "@/lib/admin/card-view";
 import type { UploadStatus } from "@/lib/admin/uploads-view";
 
-export type ResultTone = "ok" | "gray" | "bad";
+/** `warn` — тур собран, но покупатель его ещё не видит (ссылка не активирована): жёлтым, не зелёным. */
+export type ResultTone = "ok" | "gray" | "warn" | "bad";
 
 export type CardResult = {
   /** Автор: кто загрузил; у задания до миграции 095 автора нет — «нет данных» серым. */
@@ -39,10 +40,15 @@ const STATE_TEXT: Record<UploadStatus, string> = {
   revoked: "Снято",
 };
 
-export function cardResult(c: Pick<CardData, "author" | "status" | "buyerUrl">): CardResult {
+/** Тур собран, а ссылка покупателя ещё закрыта (агент не нажал «Подтвердить планировку», `activation: "no"`): результата у покупателя нет — без кнопок. */
+export const NOT_ACTIVE_RESULT = "Тур собран, но покупатель его ещё не видит — ссылка не активирована";
+
+export function cardResult(c: Pick<CardData, "author" | "status" | "buyerUrl" | "activation">): CardResult {
   const author = c.author ? { text: c.author, tone: "ok" as const } : { text: NO_DATA, tone: "gray" as const };
   const tour = c.status === "done" && c.buyerUrl ? c.buyerUrl : null;
   const state = { text: STATE_TEXT[c.status], tone: (c.status === "done" ? "ok" : c.status === "failed" ? "bad" : "gray") as ResultTone };
+  // «Открыто» (`open`, задание без ключа агента) и «активирована» (`yes`) — тур покупатель видит; «не активирована» (`no`) — ещё нет.
+  if (tour && c.activation === "no") return { author, state: { text: "Ждёт подтверждения", tone: "warn" }, result: { text: NOT_ACTIVE_RESULT, tone: "warn", tourUrl: null } };
   if (tour) return { author, state, result: { text: "Тур 3D готов — можно открыть и скопировать адрес", tone: "ok", tourUrl: tour } };
   return { author, state: c.status === "done" ? { text: "Истёк срок", tone: "gray" } : state, result: { ...NO_RESULT[c.status], tourUrl: null } };
 }

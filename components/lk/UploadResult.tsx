@@ -7,9 +7,12 @@ import { Button } from "@/components/base/buttons/button";
 import { Pill, type Color } from "@/components/lk/upload-bits";
 import type { CardResult, ResultTone } from "@/lib/admin/card-result";
 
-const COLOR: Record<ResultTone, Color> = { ok: "success", gray: "gray", bad: "error" };
+const COLOR: Record<ResultTone, Color> = { ok: "success", gray: "gray", warn: "warning", bad: "error" };
+const TEXT: Record<ResultTone, string> = { ok: "text-primary", gray: "text-tertiary", warn: "text-warning-primary", bad: "text-error-primary" };
 
-export function UploadResult({ r, copied, onCopy, onOpen }: { r: CardResult; copied: boolean; onCopy: () => void; onOpen: () => void }) {
+/** `onCopy` получает адрес тура из самого блока: кнопка есть только при адресе, отдельной проверки «адреса нет» у вызывающего не нужно. */
+export function UploadResult({ r, copied, onCopy, onOpen }: { r: CardResult; copied: boolean; onCopy: (tourUrl: string) => void; onOpen: () => void }) {
+  const tourUrl = r.result.tourUrl;
   return (
     <section className="card flex min-w-0 flex-col gap-3" data-testid="card-result">
       <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Результат</div>
@@ -24,11 +27,11 @@ export function UploadResult({ r, copied, onCopy, onOpen }: { r: CardResult; cop
         </div>
       </dl>
       <div className="flex flex-col gap-3 rounded-lg bg-secondary px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <p data-testid="card-result-text" data-tone={r.result.tone} className={`min-w-0 text-sm ${r.result.tone === "ok" ? "text-primary" : r.result.tone === "bad" ? "text-error-primary" : "text-tertiary"}`}>{r.result.text}</p>
-        {r.result.tourUrl && (
+        <p data-testid="card-result-text" data-tone={r.result.tone} className={`min-w-0 text-sm ${TEXT[r.result.tone]}`}>{r.result.text}</p>
+        {tourUrl && (
           <div className="flex shrink-0 flex-wrap gap-2">
-            <Button size="sm" color="secondary" onPress={onCopy}>{copied ? "Скопировано ✓" : "Скопировать адрес тура"}</Button>
-            <Button size="sm" color="primary" href={r.result.tourUrl} target="_blank" rel="noopener noreferrer" onPress={onOpen}>Открыть тур</Button>
+            <Button size="sm" color="secondary" onPress={() => onCopy(tourUrl)}>{copied ? "Скопировано ✓" : "Скопировать адрес тура"}</Button>
+            <Button size="sm" color="primary" href={tourUrl} target="_blank" rel="noopener noreferrer" onPress={onOpen}>Открыть тур</Button>
           </div>
         )}
       </div>

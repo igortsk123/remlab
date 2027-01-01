@@ -4,18 +4,19 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { NO_DATA, cardResult } from "@/lib/admin/card-result";
-import type { UploadStatus } from "@/lib/admin/uploads-view";
+import { NOT_ACTIVE_RESULT, NO_DATA, cardResult } from "@/lib/admin/card-result";
+import { BUYER_NOT_ACTIVE, type Activation, type UploadStatus } from "@/lib/admin/uploads-view";
 
 // Компоненты кабинета собираются без автоподключения React: как в соседних тестах (copy-button.test.ts), отдаём его глобально до загрузки страницы.
 (globalThis as { React?: unknown }).React = React;
 const { UploadResult } = await import("@/components/lk/UploadResult");
 
 const URL_BUYER = "https://remont-lab.online/t/7F3K-2Q";
-const card = (status: UploadStatus, over: { author?: string | null; buyerUrl?: string | null } = {}) => ({
+const card = (status: UploadStatus, over: { author?: string | null; buyerUrl?: string | null; activation?: Activation } = {}) => ({
   author: over.author === undefined ? "Иванова А. · API партнёра" : over.author,
   status,
   buyerUrl: over.buyerUrl === undefined ? URL_BUYER : over.buyerUrl,
+  activation: over.activation ?? ("yes" as Activation),
 });
 const STATUSES: UploadStatus[] = ["queued", "running", "done", "failed", "cancelled", "expired", "revoked"];
 
@@ -53,6 +54,18 @@ describe("cardResult: автор, состояние, результат", () =>
     expect(r.state).toEqual({ text: "Ошибка", tone: "bad" });
   });
 
+  it("ссылка покупателя не активирована (агент не нажал «Подтвердить планировку»): не зелёным, без адреса тура — жёлтым «не видит»", () => {
+    const r = cardResult(card("done", { activation: "no" }));
+    expect(r.result).toEqual({ text: "Тур собран, но покупатель его ещё не видит — ссылка не активирована", tone: "warn", tourUrl: null });
+    expect(r.state).toEqual({ text: "Ждёт подтверждения", tone: "warn" });
+    expect(NOT_ACTIVE_RESULT).toBe(r.result.text);
+    // задание без ключа агента (`open`) и подтверждённое (`yes`) — тур покупатель видит
+    for (const activation of ["open", "yes"] as Activation[]) expect(cardResult(card("done", { activation })).result.tourUrl, activation).toBe(URL_BUYER);
+    // не активирована, а срок вышел или ошибка — решает статус, не активация
+    expect(cardResult(card("done", { activation: "no", buyerUrl: null })).result.text).toBe("Срок тура вышел — результата больше нет");
+    expect(cardResult(card("failed", { activation: "no" })).result.tone).toBe("bad");
+  });
+
   it("нет автора (задание до миграции 095): «нет данных» серым, не зелёным и не пустое место", () => {
     for (const author of [null, ""]) expect(cardResult(card("done", { author })).author).toEqual({ text: NO_DATA, tone: "gray" });
     expect(NO_DATA).toBe("нет данных");
@@ -62,6 +75,16 @@ describe("cardResult: автор, состояние, результат", () =>
 describe("блок на странице", () => {
   const html = (status: UploadStatus, over: Parameters<typeof card>[1] = {}, copied = false) =>
     renderToStaticMarkup(createElement(UploadResult, { r: cardResult(card(status, over)), copied, onCopy: () => undefined, onOpen: () => undefined }));
+
+  it("не активирована: ни «Открыть тур», ни «Скопировать адрес тура», текст жёлтым", () => {
+    const h = html("done", { activation: "no" });
+    expect(h).not.toContain("Открыть тур");
+    expect(h).not.toContain("Скопировать адрес тура");
+    expect(h).not.toContain(URL_BUYER);
+    expect(h).toContain('data-testid="card-result-text" data-tone="warn"');
+    expect(h).toContain("text-warning-primary");
+    expect(BUYER_NOT_ACTIVE).toContain("не активирована");   // та же причина, что у строки под ссылками карточки
+  });
 
   it("готовый тур: обе кнопки, «Открыть тур» ведёт на адрес тура в новой вкладке", () => {
     const h = html("done");
@@ -93,11 +116,10 @@ describe("блок на странице", () => {
 
 describe("карточка загрузки подключает блок", () => {
   const src = readFileSync("components/lk/UploadCard.tsx", "utf8");
-  it("берёт слова у cardResult и пишет копирование и открытие в журнал просмотров; второго экрана нет", () => {
+  // Копирование («Скопировано ✓», запись в журнал просмотров, поле «Адрес тура», когда копировать не дали) и открытие проверяет e2e на настоящей странице:
+  // e2e/lk/m3/c-kartochka-rezultat.spec.ts (поиск строки в файле их не отличает — поломки M9/M11/M12 приёмки p5 такой проверкой не ловились).
+  it("блок берёт слова у cardResult; второго экрана нет", () => {
     expect(src).toContain("<UploadResult r={cardResult(c)}");
-    expect(src).toContain('copy(card.buyerUrl, "tour")');
-    expect(src).toContain('onOpen={() => note("open_buyer")}');
-    expect(src).toContain("note(\"copy_buyer\")");
   });
   it("прежние блоки на месте: ссылки, загрузка, подтверждение, путь задания, журнал", () => {
     for (const t of ['title="Ссылки"', 'title="Загрузка"', 'title="Подтверждение"', 'title="Путь задания"', 'title="Журнал просмотров"']) expect(src).toContain(t);
