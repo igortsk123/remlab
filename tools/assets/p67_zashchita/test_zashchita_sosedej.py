@@ -104,7 +104,8 @@ def test_stik_s_razreshennoj_ne_schitaetsya_i_vyvoditsya():
     obiv = reg(0, 200, 100, 200)
     rows = Z.ocenit(izm(obiv), {'d0': d0, '': obiv}, z)
     r0 = {r['id']: r for r in rows}['d0']
-    assert r0['status'] == 'ok' and r0['stik_tekselej'] == 5000 and r0['tekselej'] == 5000
+    assert r0['status'] == 'ok' and r0['stik_tekselej'] == 5000
+    assert r0['kajma_tekselej'] == 200 and r0['tekselej'] == 4800           # 2 px вдоль шва (100 строк × 2) — кайма, не оценивается (Z4308)
 
 
 def test_obshchij_uv_ne_ok():

@@ -12,7 +12,7 @@
 
 Запуск (cpu1): python3 -I -B zerno_ostrova.py proverka --spisok список.tsv --w /mnt/a2/n41k/n60 --out itog.tsv
                python3 -I -B zerno_ostrova.py ispravit --id nNN --glb вход.glb --w /mnt/a2/n41k/n60 --out новая.glb --cap БАЙТ [--ne-trogat d0,s0.0] [--png папка]
-  список.tsv — колонки id, glb. TKAN_KOD=/mnt/a2/n41k/n60 (там n60_glb_zamena.py), tkan_ne_na_metall.py лежит рядом."""
+  список.tsv — колонки id, glb. TKAN_KOD=/mnt/a2/n41k/n60 (там n60_glb_zamena.py); tkan_ne_na_metall.py — в репо, tools/assets/p67_tkan/ (Z4308)."""
 import argparse
 import csv
 import hashlib
@@ -151,6 +151,7 @@ def vyrovnyat_detal(rgb, own, znach, polnaya, keep, g):
 def maski_modeli(path, nid, W):
     sys.path.insert(0, os.environ.get('TKAN_KOD', '/mnt/a2/n41k/n60'))
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'p67_tkan'))      # один источник — в репо (Z4308)
     import tkan_ne_na_metall as T
     a = T.atlas(path)
     geo, det, zam = T.geometriya_i_detali(W, nid)

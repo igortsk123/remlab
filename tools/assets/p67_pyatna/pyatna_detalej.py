@@ -206,6 +206,7 @@ def edinica(novyj, m, part, r, pravit=True):
 
 def obrabotat(pasport_path, glb_in, nid, W, glb_out, cap, protokol_out, pravit=True):
     sys.path.insert(0, os.environ.get('TKAN_KOD', '/mnt/a2/n41k/n60'))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'p67_tkan'))      # один источник — в репо (Z4308)
     from n60_glb_zamena import Glb
     from PIL import Image
     import tkan_ne_na_metall as T

@@ -9,6 +9,9 @@
      деталь без оцениваемых текселей — `malo_obyazat`, итог модели UNKNOWN, не «чисто»; заметно изменённая мелочь (>= MALO_FAIL_MIN текселей, доля > MALO_FAIL_DOLYA) — FAIL;
   3. форма: хеш треугольников/вершин до/после через gate_nanesenie.geom (строже габарита 0,1 % из R05: любое движение вершин — FAIL); нельзя сверить — UNKNOWN;
   4. итог модели: FAIL | UNKNOWN | OK; OK только когда ВСЕ защищаемые детали оценены и чисты и оценена хотя бы одна.
+  5. (Z4308, Астра №11 «ножки чистые») кайма KAJMA_PX = 2 px вокруг разрешённых деталей не оценивается (шов атласа и сглаживание ΔE заходят на соседа на 1–2 px);
+     всё, что изменено дальше каймы на защищаемой детали (металл, дерево, пластик, остальное не-ткань), считается; число текселей каймы выводится (`kajma_tekselej`).
+     Код проверки `tkan_ne_na_metall.py` лежит в репо рядом (tools/assets/p67_tkan/), один источник.
 Пороги — рабочие, старт; под результат не менять (в правилах проекта их нет): доля изменённых текселей ≤ 1 % за вычетом шума контрольного пересжатия."""
 import csv
 import hashlib
@@ -26,6 +29,7 @@ MIN_TEKSELEJ = 200        # меньше оцениваемых текселей
 MALO_FAIL_MIN = 20        # у «мало»: от стольких текселей уже можно сказать «изменена»…
 OBSHCHIJ_MAX = 0.5        # доля общих с разрешённой деталью текселей, выше которой «ok» не ставим (UNKNOWN: общий UV)
 MALO_FAIL_DOLYA = 0.5    # …если изменено больше этой доли — FAIL, не «мало»
+KAJMA_PX = 2             # кайма вокруг разрешённых деталей, px: не оценивается (Z4308)
 
 ETAPY = {'tkan': 'fabric', 'derevo': 'wood', 'metall': 'metal', 'zerkalo': 'mirror', 'steklo': 'glass', 'kozha': 'leather'}
 PREF = (('wood', 'wood'), ('panel', 'wood'), ('chrome', 'metal'), ('black_metal', 'metal'), ('metal', 'metal'), ('mirror', 'mirror'), ('glass', 'glass'),
@@ -81,13 +85,23 @@ def _rang(material):
     return len(RANG_PRIORITET) + (1 if semejstvo(m) == 'fabric' else 0)
 
 
-def ocenit(izm, masks, zash, izm_kontrol=None, dolya_max=DOLYA_MAX, min_t=MIN_TEKSELEJ):
+def rasshirit(mask, px):
+    """маска, расширенная на px пикселей во все стороны (по шагу 3×3, как расстояние Чебышёва); px=0 — как есть"""
+    m = mask.copy()
+    for _ in range(int(px)):
+        p = np.pad(m, 1)
+        m = (p[:-2, :-2] | p[:-2, 1:-1] | p[:-2, 2:] | p[1:-1, :-2] | p[1:-1, 1:-1] | p[1:-1, 2:] | p[2:, :-2] | p[2:, 1:-1] | p[2:, 2:])
+    return m
+
+
+def ocenit(izm, masks, zash, izm_kontrol=None, dolya_max=DOLYA_MAX, min_t=MIN_TEKSELEJ, kajma=KAJMA_PX):
     """izm — bool-карта «изменено» до/после; masks — {ключ: bool-маска детали}; zash — результат zashchishchennye; izm_kontrol — та же карта «Было против пересжатого Было» (шум).
-    Зона защищаемой детали = её маска минус тексели, где есть любая РАЗРЕШЁННАЯ деталь. → строки по деталям."""
+    Зона защищаемой детали = её маска минус тексели, где есть любая РАЗРЕШЁННАЯ деталь, минус кайма kajma px вокруг разрешённых (Z4308). → строки по деталям."""
     razresh = np.zeros(izm.shape, bool)
     for k, z in zash.items():
         if not z['zashch'] and k in masks:
             razresh |= masks[k]
+    razresh_k = rasshirit(razresh, kajma)      # разрешённые + кайма
     zash = dict(zash)
     for k in masks:
         if k not in zash:      # ключ маски, которого нет в паспорте: деталь модели без записи — ЗАЩИЩЕНА, любое изменение (> допуска) — FAIL (дыра p20: раньше не оценивалась)
@@ -101,9 +115,10 @@ def ocenit(izm, masks, zash, izm_kontrol=None, dolya_max=DOLYA_MAX, min_t=MIN_TE
             row.update(status='netu_maski' if z['zashch'] else 'razresheno', tekselej=0, stik_tekselej=0, izm_chistaya=None)
             rows.append(row)
             continue
-        zona = m & ~razresh
+        zona = m & ~razresh_k
         n = int(zona.sum())
         stik = int((m & razresh).sum())
+        kajma_t = int((m & razresh_k & ~razresh).sum())
         if not z['zashch']:
             row.update(status='razresheno', tekselej=n, stik_tekselej=stik, izm_chistaya=None)
             rows.append(row)
@@ -117,9 +132,9 @@ def ocenit(izm, masks, zash, izm_kontrol=None, dolya_max=DOLYA_MAX, min_t=MIN_TE
             st = 'FAIL' if (n >= MALO_FAIL_MIN and chist > MALO_FAIL_DOLYA) else 'malo_obyazat'
         else:
             st = 'FAIL' if chist > dolya_max else 'ok'
-        if st == 'ok' and stik > OBSHCHIJ_MAX * (stik + n):
+        if st == 'ok' and stik > OBSHCHIJ_MAX * (stik + n + kajma_t):
             st = 'obshchij_uv'       # большая часть детали делит тексели с разрешённой: изменение там не отличить от законного (S05) — не «ok»
-        row.update(status=st, tekselej=n, stik_tekselej=stik, izm_dolya=dol, kontrol_dolya=kd, izm_chistaya=chist)
+        row.update(status=st, tekselej=n, stik_tekselej=stik, kajma_tekselej=kajma_t, izm_dolya=dol, kontrol_dolya=kd, izm_chistaya=chist)
         rows.append(row)
     return rows
 
@@ -156,7 +171,7 @@ def itog(rows, forma=None):
 
 # ───────────────────────── ввод-вывод (cpu1) ─────────────────────────
 def _tkan():
-    sys.path.insert(0, os.environ.get('TKAN_KOD') or HERE)
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'p67_tkan'))      # один источник — в репо (Z4308), не /mnt/a2
     import tkan_ne_na_metall as T
     return T
 
