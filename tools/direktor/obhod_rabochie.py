@@ -1584,9 +1584,9 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
             continue
         try:
             if bany:      # были недоставки: берём конкретную Z вне запрета, а не «верхнюю»
-                z = Q.vzyat_z(c, kto, dostupnye[0]['z'], teper=int(teper), metka=Q.METKA_VYDACHA)
+                z = Q.vzyat_z(c, kto, dostupnye[0]['z'], teper=int(teper), metka=Q.METKA_VYDACHA, kopii=True)
             else:
-                z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA)
+                z = Q.vzyat(c, kto, napr=napr, teper=int(teper), metka=Q.METKA_VYDACHA, kopii=True)
         except Q.OcheredError as e:
             row['itog'] = f'не выдана: {e}'
             if isinstance(e, (Q.UzheVzyataError, Q.PetlyaError)) and not suho:
@@ -1612,7 +1612,7 @@ def vydacha_kruga(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), 
         elif rc == 0:
             sost[k] = teper
             row['itog'] = 'выдана'
-            row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из очереди направления {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}'
+            row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из очереди направления {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}' + (f' · {z["kopii_stroka"]}' if z.get('kopii_stroka') else '')      # Z4368
         else:
             try:
                 Q.osvobodit(c, z['z'], 'obhod', f'выдача не дошла: {ITOG_KOD.get(rc, f"код {rc}")}', teper=int(teper))

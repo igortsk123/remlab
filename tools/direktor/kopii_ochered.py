@@ -31,6 +31,31 @@ SVOBODNA = ('prinyata', 'snyata')
 ZHURNAL = 'kopii-ochered.jsonl'
 
 
+PAKARDEV_SSH = os.environ.get('KOPII_PAKARDEV_SSH') or 'pakar@192.168.0.44'      # Z4368: флаг запрета читает выдача очереди (router) на pakardev, где живёт уборщик Z4339
+SOST_UDALENNO = '~/.local/state/uborka-kopij-v3/sost.json'
+TAJMAUT_SSH_S = 5
+ZAPRET_POMETKA = 'без новой копии: работать в своей существующей (место < 20 ГБ)'
+
+
+def zapret_udalenno(zapusk=subprocess.run, host=None, tajmaut=TAJMAUT_SSH_S):
+    """Z4368: флаг «новые копии запрещены» (sost.json уборщика) с pakardev — ОДНО место ssh (BatchMode, ConnectTimeout, общий предел tajmaut с).
+    → (True|False|None, причина): None — не проверен (ssh не ответил/ошибка/ответ не разобран); файла ещё нет — запрета нет (как у chitat_sost)."""
+    try:
+        r = zapusk(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', host or PAKARDEV_SSH, 'cat %s 2>/dev/null || echo {}' % SOST_UDALENNO],
+                   capture_output=True, text=True, timeout=tajmaut)
+    except subprocess.TimeoutExpired:
+        return None, 'pakardev не ответил за %d с' % tajmaut
+    except OSError as e:
+        return None, 'ssh не запустился: %s' % str(e)[:80]
+    if r.returncode != 0:
+        return None, 'ssh до pakardev: код %s' % r.returncode
+    try:
+        s = json.loads(r.stdout or '{}')
+    except ValueError:
+        return None, 'ответ pakardev не разобран'
+    return (bool(s.get('zapret')) if isinstance(s, dict) else False), ''
+
+
 def zapisi_ochered(spisok):
     """`spisok --json` (список или {'zadachi'|'spisok': [...]}) → {'Z4310': запись}. Записи «-priemka» — отдельные задачи со своим номером, копий не имеют."""
     if isinstance(spisok, dict):

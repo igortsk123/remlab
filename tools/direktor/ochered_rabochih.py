@@ -907,7 +907,49 @@ def _otkaz_propusk(kto):
 VEDUSHCHIJ_VZYAL = 'vedushchij_vzyal'      # Z180-ochered-s39: событие — ведущий взял задачу ПО ИМЕНИ (vzyat_z); обход пишет в ХОД «ведущий <окно> взял по имени <Z>»
 
 
-def vzyat(c, kto, napr=None, teper=None, metka=''):
+KOPII_KESH_S = 60      # Z4368: ответ pakardev про запрет копий держим на круг выдачи (пул берёт подряд десятки окон) — не чаще одного ssh в минуту
+KOPII_HOD_MIN = 30     # Z4368: строку «запрет копий не проверен» в ХОД — не чаще раза в 30 мин
+KOPII_NE_PROVEREN = 'kopii_ne_proveren'
+BEZ_KOPII = 'bez_kopii'
+_kopii_kesh = {}
+
+
+def _zapret_kopij(t):
+    """Z4368: ЕДИНСТВЕННОЕ место, где выдача спрашивает pakardev про запрет новых копий (ssh ≤5 с, кеш KOPII_KESH_S). → (True|False|None, причина); None — не проверен (fail-open)."""
+    if os.environ.get('OCHERED_KOPII_OFF'):      # выключатель (директор/тесты): не спрашивать pakardev, считать «запрета нет»
+        return False, ''
+    k = _kopii_kesh.get('v')
+    if k and 0 <= t - k[0] < KOPII_KESH_S:
+        return k[1], k[2]
+    try:
+        import kopii_ochered as KO
+        zapret, prichina = KO.zapret_udalenno()
+    except Exception as e:      # noqa: BLE001 — выдачу не валим никогда
+        zapret, prichina = None, f'проверка не запустилась: {type(e).__name__}'
+    _kopii_kesh['v'] = (t, zapret, prichina)
+    return zapret, prichina
+
+
+def _pometka_kopii(c, res, kto, t):
+    """Z4368: после взятия (вне транзакции взятия) — запрет новых копий на pakardev → пометка в ТЕКСТЕ выдачи (в начале: тексты режутся по длине) и событие bez_kopii;
+    не проверен → выдача идёт (fail-open), res['kopii_stroka'] — «❗ запрет копий не проверен…» для ХОД, не чаще раза в KOPII_HOD_MIN мин. В БД текст задачи не меняется."""
+    zapret, prichina = _zapret_kopij(t)
+    if zapret:
+        import kopii_ochered as KO
+        res['tekst'] = f'{KO.ZAPRET_POMETKA} · {res.get("tekst") or ""}'.rstrip(' ·')
+        res['bez_novoj_kopii'] = True
+        with _Tx(c):
+            _log(c, t, res['z'], res['napr'], kto, BEZ_KOPII, KO.ZAPRET_POMETKA)
+    elif zapret is None:
+        with _Tx(c):
+            if not c.execute('SELECT 1 FROM sobytiya WHERE dejstvie=? AND t>? LIMIT 1', (KOPII_NE_PROVEREN, t - KOPII_HOD_MIN * 60)).fetchone():
+                stroka = f'❗ запрет копий не проверен: {prichina}'
+                _log(c, t, res['z'], res['napr'], kto, KOPII_NE_PROVEREN, stroka)
+                res['kopii_stroka'] = stroka
+    return res
+
+
+def vzyat(c, kto, napr=None, teper=None, metka='', kopii=False):
     """Рабочий берёт следующую готовую (или возвращённую) задачу СВОЕГО направления (--napr обязателен: чужое направление не берём); неделимо. Своя взятая без пометки «жду» — сначала её (отказ).
     → задача (dict; у возвращённой — причина в поле vozvrat) или None, если брать нечего."""
     t = int(teper if teper is not None else time.time())
@@ -957,7 +999,8 @@ def vzyat(c, kto, napr=None, teper=None, metka=''):
     if pauza:
         raise PetlyaError(f'{kto}: петля: пауза {PETLYA_PAUZA_MIN} мин (ещё {-(-pauza // 60)} мин) — {PETLYA_N} и более освобождений за {PETLYA_OKNO_S // 60} мин; '
                           'не бери и не освобождай по кругу: чужая задача «для aN» — оставь её адресату и возьми следующую свою, нет своей — сообщи ведущему')
-    return dict(_zadacha(c, r['z']))
+    res = dict(_zadacha(c, r['z']))
+    return _pometka_kopii(c, res, kto, t) if kopii else res      # Z4368
 
 
 def _vzyat_stroku(c, kto, id_, t):
@@ -968,7 +1011,7 @@ def _vzyat_stroku(c, kto, id_, t):
         raise UzheVzyataError(f'{kto}: уже взята другая задача — сначала сдай её (sdat) или пометь ожидание (zhdet)') from None
 
 
-def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
+def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None, kopii=False):
     """Закрепить КОНКРЕТНУЮ готовую задачу за окном одной транзакцией (общий пул окон: решает расчёт, а не «первая в направлении»). → задача | None (её уже взяли или она не готова).
     Окно с взятой без «жду» — UzheVzyataError; двойной выдачи быть не может: UPDATE срабатывает только из gotova/vozvrashchena, у окна — уникальный индекс."""
     t = int(teper if teper is not None else time.time())
@@ -1001,7 +1044,7 @@ def vzyat_z(c, kto, z, teper=None, metka='', vmesto=None):
     res = dict(_zadacha(c, r['z']))
     if (kto, r['z']) in prichiny:      # Z3365: ручная выдача не блокируется — строка-предупреждение (её видно в ответе vzyat_z)
         res['preduprezhdenie'] = f'{r["z"]} освобождена этим окном {prichiny[(kto, r["z"])]} мин назад — выдано вручную, пул так не выдаёт'
-    return res
+    return _pometka_kopii(c, res, kto, t) if kopii else res      # Z4368
 
 
 def _svoya(c, z, kto, sost):
@@ -1132,7 +1175,7 @@ def sdat_i_vzyat(c, z, kto, rezultat, napr=None, teper=None):
     n = str(napr) if napr else str(_zadacha(c, z)['napr'])
     zad, prichina, itog = None, '', 'pusto'
     try:
-        zad = vzyat(c, kto, napr=n, teper=t)
+        zad = vzyat(c, kto, napr=n, teper=t, kopii=True)
         itog = 'vzyata' if zad else 'pusto'
     except OcheredError as e:      # UzheVzyataError — тоже OcheredError: окно с активной задачей; чужое/неверное направление — «укажи --napr N»
         itog, prichina = 'otkaz', str(e)
@@ -2061,7 +2104,7 @@ def main(argv=None):
                 print(pred + (' — записано в ХОД' if zapisano else ' — в ХОД не записано'))
         elif kom == 'vzyat':
             napr_v = _arg(a, '--napr')
-            r = vzyat(c, kto, napr=napr_v)
+            r = vzyat(c, kto, napr=napr_v, kopii=True)      # Z4368: запрет новых копий — пометка в тексте
             if not r:
                 print('строка в ХОД: ' + stroka_rezultata(kto, napr_v, 'pusto'))      # Z180-ochered-s15: «очередь пуста» — результат очереди
                 print('нет готовых задач — работу не придумываем; бери первый незакрытый пункт плана направления (ХОД за час)')
@@ -2069,6 +2112,8 @@ def main(argv=None):
             print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
             if stroka_kontekst(c, r['z']):
                 print(stroka_kontekst(c, r['z']))      # Z180-ochered-s52: контекст прежнего исполнителя — вместе с брифом
+            if r.get('kopii_stroka'):
+                print('строка в ХОД: ' + r['kopii_stroka'])      # Z4368: запрет копий не проверен — не чаще раза в 30 мин
             print('строка в ХОД: ' + stroka_rezultata(kto, r['napr'], 'vzyata', z=r['z'], srok=r['srok'] or ''))
         elif kom == 'vzyat-priemku':
             suho = '--suho' in a
@@ -2099,6 +2144,8 @@ def main(argv=None):
                 print(f'{r["z"]}\tнаправление {r["napr"]}\t{r["tekst"] or ""}\tсрок {r["srok"] or "—"}' + (f'\tвозвращена: {r["vozvrat"]}' if r.get('vozvrat') else ''))
                 if stroka_kontekst(c, r['z']):
                     print(stroka_kontekst(c, r['z']))      # Z180-ochered-s52
+                if r.get('kopii_stroka'):
+                    print('строка в ХОД: ' + r['kopii_stroka'])      # Z4368
             print('строка в ХОД: ' + o['stroka'])
             return {'vzyata': 0, 'pusto': 3}.get(o['itog'], 4)
         elif kom in ('shag', 'sdat', 'vernut', 'zhdet', 'prinyat'):

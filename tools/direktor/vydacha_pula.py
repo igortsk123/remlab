@@ -394,7 +394,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                         row['s3_oshibka'] = f'{type(e).__name__}: {e}'[:200]
                 return False
             try:
-                z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA, vmesto=vmesto_z.get(a['z']))
+                z = Q.vzyat_z(c, kto, a['z'], teper=int(teper), metka=Q.METKA_VYDACHA, vmesto=vmesto_z.get(a['z']), kopii=True)
             except Q.OcheredError as e:
                 row['itog'] = f'не выдана: {e}'
                 row['z'] = None
@@ -491,7 +491,7 @@ def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpus
     elif rc == 0:
         sost[k] = teper
         row['itog'] = 'выдана'
-        row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из пула окон, направление {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}'
+        row['hod'] = f'ВЫДАЧА {kto}: {z["z"]} (из пула окон, направление {napr}, обход) — {" ".join(str(z.get("tekst") or "").split())[:140]}' + (f' · {z["kopii_stroka"]}' if z.get('kopii_stroka') else '')      # Z4368
     else:
         if rc in OKNO_NE_GOTOVO_RC:
             row['okno_ne_gotovo'] = 'ne_gotovo_k_vvodu'      # Z3913: окно не приняло ввод — не «круг без выдач» для мерила

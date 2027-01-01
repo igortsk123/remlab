@@ -119,6 +119,13 @@ def prava_dlya_ochistki_v_konce(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _kopii_ne_sprashivat_pakardev(monkeypatch):
+    """Z4368: выдача очереди спрашивает у pakardev флаг запрета новых копий по ssh; тесты других файлов этого не ждут (строки событий, ссыльная сеть) — по умолчанию выключено,
+    проверку включают только тесты `test_kopii_vydacha.py` (delenv)."""
+    monkeypatch.setenv('OCHERED_KOPII_OFF', '1')
+
+
+@pytest.fixture(autouse=True)
 def _bot_azure_bez_fona(monkeypatch):
     """Бот расходов Azure по умолчанию читает Azure в фоне (владелец TG 768); тесты других файлов ждут прежнего «читаем тут же» —
     фоновый режим включают только свои тесты (`test_azure_bot_klyuch.py::test_fon_*`)."""
