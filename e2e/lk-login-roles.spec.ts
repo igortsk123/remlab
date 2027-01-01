@@ -142,10 +142,10 @@ test.describe("Сквозной вход · постоянный код", () => 
     await page.getByRole("button", { name: "Войти постоянным кодом" }).click();
     await page.getByLabel("Телефон").fill(`+${phoneOf(admin)}`);
     await page.getByRole("button", { name: "Войти", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Введите 6 цифр кода.");
+    await expect(page.locator("form [role=\"alert\"]")).toContainText("Введите 6 цифр кода.");
     await page.getByLabel("Постоянный код").fill("12345");
     await page.getByRole("button", { name: "Войти", exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("Код — это 6 цифр.");
+    await expect(page.locator("form [role=\"alert\"]")).toContainText("Код — это 6 цифр.");
     expect(zaprosov, "пока код не из шести цифр, на сервер ничего не уходит").toBe(0);
     await context.close();
   });
@@ -250,7 +250,7 @@ test.describe("Сквозной вход · ошибки", () => {
     const context = await kontekst(browser);
     const page = await context.newPage();
     await zapolnit(page, phoneOf(admin), "000002");
-    await expect(page.getByRole("alert")).toContainText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");
+    await expect(page.locator("form [role=\"alert\"]")).toContainText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");
     await expect(page).toHaveURL(`${B}/lk/vhod`);
     expect((await context.cookies(B)).find((c) => c.name === LK_COOKIE), "cookie входа не выдана").toBeUndefined();
     await page.goto(`${B}/lk/limit`);
