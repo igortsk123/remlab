@@ -7,8 +7,9 @@
 //   сервер — собранное приложение (`pnpm build` в копии) с переменными: TRIAL_OWN_KEY (≥ 32 знаков, любая случайная строка), ADMIN_PHONES=<тестовый телефон>,
 //   ADMIN_CODES=<тот же телефон>:<6 цифр>, DATABASE_URL — пустая база с `db/init/*.sql`; сам тест берёт пару из LK_E2E_ADMIN_PAIR="<телефон>:<6 цифр>".
 //   `E2E_PORT=<свой порт> LK_E2E_ADMIN_PAIR=… pnpm exec playwright test e2e/lk/m3/j-spisok.spec.ts`
-// Не задана пара — тест ПАДАЕТ с понятной причиной (а не «пропущен»: пропуск не считается зелёным, review-checklist п. 8).
-// Выгрузок на один прогон файла — не больше 3 (потолок ручки — 10 за 10 минут с одного адреса).
+// Не задана пара — файл ПРОПУСКАЕТСЯ (test.skip с причиной, как остальные e2e/lk на своей базе): общий CI (e2e/** по долям) не даёт ни своей базы, ни пары входа, красным он становиться не должен.
+// Пропуск не считается зелёным (review-checklist п. 8): приёмщик гоняет файл на cpu1 с парой и смотрит «passed», а не «skipped».
+// Выгрузок на один прогон файла — не больше 4 (потолок ручки — 10 за 10 минут с одного адреса).
 
 import { expect, test, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 
@@ -97,6 +98,7 @@ const snap = async (page: Page, testInfo: TestInfo, w: number) => {
 };
 
 test.describe.configure({ mode: "serial" });
+test.skip(!process.env.LK_E2E_ADMIN_PAIR, "нет LK_E2E_ADMIN_PAIR=<телефон>:<6 цифр>: нужен свой сервер Админа на пустой тестовой базе (см. шапку файла); пропуск ≠ зелёный");
 
 test.describe("M3 «Журнал просмотров» · j-spisok (список записей)", () => {
   test("права: без входа и с чужой cookie ни страницы, ни ручки нет (404), неверный код не пускает, верный — пускает", async ({ browser, baseURL }) => {
@@ -122,18 +124,26 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     await ok.close();
   });
 
-  test("данные: выгрузка в Excel пишет запись; в ответе журнала — действие export, без загрузки и партнёра, число строк 0; новые записи сверху", async ({ context, baseURL }) => {
+  test("данные: выгрузка в Excel пишет запись; в ответе журнала — действие export, без загрузки и партнёра, число строк 0; новые записи сверху (на нескольких записях)", async ({ context, baseURL }) => {
     const base = baseURL!;
     await loginAdmin(context, base);
-    const before = (await journal(context, base)).total;
+    // порядок проверяем, когда записей НЕ меньше двух: на одной записи «новые сверху» пусто (выживал разворот order by at asc)
+    await seedJournal(context, base);
+    const prior = await journal(context, base);
+    expect(prior.items.length, "для проверки порядка нужно 2 и больше записей").toBeGreaterThanOrEqual(2);
+    const maxBefore = Math.max(...prior.items.map((i) => i.id));
+    const before = prior.total;
     const r = await authGet(context, `${base}/api/admin/uploads/export`);
     expect(r.status(), "выгрузка в Excel").toBe(200);
     const after = await journal(context, base);
     expect(after.total, "запись добавилась ровно одна").toBe(before + 1);
     expect(after.items[0], "новая запись — первая").toMatchObject({ action: "export", jobId: null, short: null, partnerName: null, count: 0 });
+    expect(after.items[0]!.id, "первая — самая новая: её номер больше всех прежних").toBeGreaterThan(maxBefore);
+    const ids = after.items.map((i) => i.id);
+    expect(ids, "номера записей строго убывают (от новых к старым)").toEqual([...ids].sort((a, b) => b - a));
+    expect(new Set(ids).size, "номера не повторяются").toBe(ids.length);
     const times = after.items.map((i) => Date.parse(i.at));
-    expect(times, "записи идут от новых к старым").toEqual([...times].sort((a, b) => b - a));
-    await seedJournal(context, base);
+    expect(times, "время записей не растёт сверху вниз").toEqual([...times].sort((a, b) => b - a));
     // фильтр по действию в ручке: «export» оставляет выгрузки, «open» — ни одной (карточек никто не открывал)
     const onlyExport = await journal(context, base, "?action=export");
     expect(onlyExport.items.length).toBeGreaterThan(0);
@@ -234,6 +244,24 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
     }
+  });
+
+  // Сверка с макетом (maket-vse/sverka-en-dannye/izvlecheno.json, ключ m3, состояние j-spisok): слова экрана выше взяты с настоящего экрана, макет говорит иначе.
+  // Сами слова экрана не менялись (решение дизайна — не автора спеки), поэтому различия записаны как test.fixme с причиной; когда макет и экран сойдутся — включить проверку слов макета.
+  test.fixme("макет: подпись под заголовком «Кто и когда смотрел ссылки.» (на экране: «Кто и когда смотрел ссылки и ключи загрузок»)", async () => {
+    /* причина: экран и макет расходятся — решение дизайна */
+  });
+  test.fixme("макет: действие «Показал ссылку менеджера» (на экране: «Показал ссылку агента»)", async () => {
+    /* причина: экран и макет расходятся — решение дизайна */
+  });
+  test.fixme("макет: список действий подписан «Действие: все» (на экране: «Все действия»)", async () => {
+    /* причина: экран и макет расходятся — решение дизайна */
+  });
+  test.fixme("макет: счётчик «1–20 из 342» (на экране: «Показано 1–20 из 342»)", async () => {
+    /* причина: экран и макет расходятся — решение дизайна */
+  });
+  test.fixme("макет: в колонке «Кто» пример «Админ · Ольга» и внизу «Назад / 1 из 18 / Вперёд» (на экране: «Владелец» и «Показано …» без кнопок страниц на малом списке)", async () => {
+    /* причина: пример данных и страницы по 20 — экран и макет расходятся, 21+ запись без выдуманных данных не получить */
   });
 
   // На пустой тестовой базе нет ни одной загрузки, а строку «с загрузкой» (открыл карточку, показал ссылку, скопировал) пишет только работа с настоящей загрузкой.
