@@ -64,6 +64,45 @@ describe("pipeline-history: история товара", () => {
     expect(h.stages[0]!.reasons[0]).toMatchObject({ version: 1, attempt: 3, reason: "старый сбой" });
   });
 
+  it("«сейчас» (current) — этап самого позднего события, а не этап с большим номером попытки или версии (круг 2, вердикт p6: H4, H4b)", () => {
+    // A: старый этап с попыткой 3 (версия 1) раньше по времени, чем новый этап с попыткой 1 (версия 2) — товар уже на model
+    const a = buildPipelineHistory("p-1", [
+      ev({ stage: "read", result: "failed", version: 1, attempt: 3, at: t(1), reason: "старый сбой" }),
+      ev({ stage: "model", result: "ok", version: 2, attempt: 1, at: t(20) }),
+    ]);
+    expect(a.current).toBe("model");
+    // A2: то же, но события пришли в обратном порядке — ответ тот же
+    expect(buildPipelineHistory("p-1", [
+      ev({ stage: "model", result: "ok", version: 2, attempt: 1, at: t(20) }),
+      ev({ stage: "read", result: "failed", version: 1, attempt: 3, at: t(1), reason: "старый сбой" }),
+    ]).current).toBe("model");
+    // B: более поздним по времени оказалось событие с МЕНЬШЕЙ версией и большей попыткой (старая версия дописалась позже) — «сейчас» по времени, не по версии
+    const b = buildPipelineHistory("p-1", [
+      ev({ stage: "read", result: "ok", version: 2, attempt: 1, at: t(1) }),
+      ev({ stage: "model", result: "failed", version: 1, attempt: 5, at: t(30), reason: "поздний сбой" }),
+    ]);
+    expect(b.current).toBe("model");
+    // C: позднее событие с меньшей попыткой и меньшей версией, чем у раннего в другом этапе
+    const c = buildPipelineHistory("p-1", [
+      ev({ stage: "model", result: "ok", version: 3, attempt: 4, at: t(1) }),
+      ev({ stage: "flat", result: "ok", version: 1, attempt: 1, at: t(2) }),
+    ]);
+    expect(c.current).toBe("flat");
+  });
+
+  it("попытка и причина сохраняют все поля целиком: источник, время, итог, номера (круг 2, вердикт p6: H17, H18)", () => {
+    const h = buildPipelineHistory("p-1", [
+      { eventId: "ev-77", source: "n2", objectId: "p-1", stage: "read", previousStage: null, version: 4, attempt: 2, at: "2027-01-01T10:07:00Z", result: "failed", reason: "нет фото" },
+    ]);
+    expect(h.stages[0]!.attempts).toEqual([
+      { eventId: "ev-77", source: "n2", version: 4, attempt: 2, at: "2027-01-01T10:07:00Z", result: "failed", reason: "нет фото" },
+    ]);
+    expect(h.stages[0]!.last).toEqual(h.stages[0]!.attempts[0]);
+    expect(h.stages[0]!.reasons).toEqual([
+      { version: 4, attempt: 2, at: "2027-01-01T10:07:00Z", result: "failed", reason: "нет фото" },
+    ]);
+  });
+
   it("повторная доставка того же события — один раз, и остаётся первая; число отброшенных видно", () => {
     const first = ev({ stage: "read", result: "failed", at: t(1), reason: "первая причина" });
     const again = { ...first, reason: "другая причина при повторе", at: t(30) };
