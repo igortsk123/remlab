@@ -39,13 +39,30 @@ describe("q70 · podskazka: макет воспроизводится досло
     expect(ok({ seenUndecided: 825, page: 3 }).warnings).toEqual(["seen_exceeds_unchecked"]);
   });
 
-  it("подписи макета совпадают с выгрузкой izvlecheno.json (q70 · podskazka), если файл лежит рядом (на cpu1 его нет — тогда тест помечен «пропущен», а не «зелёный»)", (ctx) => {
-    const p = path.join(process.env.HOME ?? "", "remlab-logs/T-20261230-z177/maket-vse/sverka-en-dannye/izvlecheno.json");
-    let raw: string | null = null;
-    try { raw = readFileSync(p, "utf8"); } catch { raw = null; }
-    if (raw === null) return ctx.skip();
-    const texts = new Set((JSON.parse(raw) as { q70: { states: { podskazka: { t: string }[] } } }).q70.states.podskazka.map((x) => x.t));
-    for (const t of [MAKET_TEXTS.tipStatus, MAKET_TEXTS.tipBatch, MAKET_TEXTS.batchLabel, MAKET_TEXTS.pager]) expect(texts.has(t), t).toBe(true);
+  // Z3897: прежняя сверка читала выгрузку по пути под HOME и в CI молча пропускалась. Теперь эталонные строки макета — литералом прямо в тесте
+  // (взяты из maket-vse/sverka-en-dannye/izvlecheno.json, ключ q70, состояние podskazka: «Проверено» / «из 1 236», подсказка-значок data-tip «Ок и Брак…»,
+  // «Партия 3 из 62», data-tip партии, «1–20 из 1 236»). Они записаны отдельно от MAKET_TEXTS фикстуры — иначе сверка сравнивала бы данные сами с собой.
+  // Менять — только вместе с выгрузкой макета. Числа «412» в выгрузке нет (цифра лежит в отдельном узле) — это входное число, проверяется как вход.
+  const MAKET_REF = {
+    summaryHead: "Проверено",
+    summaryTail: "из 1 236",
+    tipStatus: "«Ок» и «Брак» ставите вы. «Брак» сам уходит на переделку. Просмотрено, но не решено: 980. Проверено 33 %.",
+    batchLabel: "Партия 3 из 62",
+    tipBatch: "В партии 20 товаров: сейчас с 41 по 60 из 1 236. «3D на сервере» — модели партии уже загружены, их можно крутить.",
+    pager: "1–20 из 1 236",
+  } as const;
+
+  it("подписи макета совпадают с эталоном из выгрузки izvlecheno.json (q70 · podskazka) — литералом, без файла вне репозитория, тест не пропускается", () => {
+    expect(MAKET_TEXTS.tipStatus).toBe(MAKET_REF.tipStatus);
+    expect(MAKET_TEXTS.tipBatch).toBe(MAKET_REF.tipBatch);
+    expect(MAKET_TEXTS.batchLabel).toBe(MAKET_REF.batchLabel);
+    expect(MAKET_TEXTS.pager).toBe(MAKET_REF.pager);
+    expect(MAKET_TEXTS.summary).toBe(`${MAKET_REF.summaryHead} 412 ${MAKET_REF.summaryTail}`);
+    // и то, что реально выдаёт функция из входных чисел макета, — те же строки
+    const v = ok();
+    expect([v.summary, v.tipStatus, v.tipBatch, v.batchLabel, v.pager]).toEqual([
+      `${MAKET_REF.summaryHead} 412 ${MAKET_REF.summaryTail}`, MAKET_REF.tipStatus, MAKET_REF.tipBatch, MAKET_REF.batchLabel, MAKET_REF.pager,
+    ]);
   });
 });
 
