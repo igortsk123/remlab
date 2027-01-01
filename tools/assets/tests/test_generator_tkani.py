@@ -312,3 +312,9 @@ def test_bukle_po_umolchaniyu_glubina_shchelej_090_a_ne_prezhnie_062():
     prezhnij = G.sobrat('букле', seed=2, px=256, nejtral='svetlo-seryj', glubina=0.62)
     assert G.izmerit(o)['zerno_sko_L'] > G.izmerit(prezhnij)['zerno_sko_L'] * 1.3            # щели глубже: петля читается и в малом кадре
     assert (o['albedo'] == G.sobrat('букле', seed=2, px=256, nejtral='svetlo-seryj', glubina=0.90)['albedo']).all()
+
+
+def test_petlya_porogi_literalami_i_granitsa_v_millimetrah(monkeypatch):
+    assert G.PETLYA_MIN_PX_375 == 1.5 and G.MM_PX_375 == 6.7                                   # пороги названы, под результат не менять
+    assert not _proverit_petlya(monkeypatch, 'букле', 10.0)[0]                                 # 10,0 мм = 1,49 px на 375
+    assert _proverit_petlya(monkeypatch, 'букле', 10.1)[0]                                     # 10,1 мм = 1,51 px
