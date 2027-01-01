@@ -199,6 +199,48 @@ def test_foto_skopirovano_no_put_ne_poluchen_eto_nedostavka(mir):
     assert zapis(mir)['vlozheniya'] == []
 
 
+
+def ssh_pechataet(fajl_vyvoda):
+    """Z4317: ssh-подмена — копирование вложения идёт по-настоящему, но вместо его вывода машина «печатает» содержимое fajl_vyvoda (баннер, чужой путь, «~/…»)."""
+    return ('#!/usr/bin/env bash\nnast="$(dirname "$0")/ssh-nastoyashchij"\n'
+            f'case "$*" in *napravleniya/vlozheniya*) "$nast" "$@" > /dev/null; rc=$?; cat "{fajl_vyvoda}"; exit $rc ;; *) exec "$nast" "$@" ;; esac\n')
+
+
+def foto_s_vyvodom(mir, vyvod):
+    fajl = mir['tmp'] / 'ssh-vyvod.txt'
+    fajl.write_text(vyvod, encoding='utf-8')
+    sozdat(mir['tmp'] / 'bin' / 'ssh-nastoyashchij', SSH)
+    sozdat(mir['tmp'] / 'bin' / 'ssh', ssh_pechataet(fajl))
+    zapusti(mir, 'napr-prinyal', '4', '1')
+    r = vhod(mir, '--tekst', 'вот диван', '--foto', str(mir['tmp'] / 'foto.jpg'))
+    assert r.returncode == 0, r.stderr
+    return r, vstavki(mir)[0]
+
+
+@pytest.mark.parametrize('vyvod', [f'~/napravleniya/vlozheniya/{CHAT}_601-foto.jpg\n', f'napravleniya/vlozheniya/{CHAT}_601-foto.jpg\n'])
+def test_put_ne_ot_kornya_eto_nedostavka(mir, vyvod):
+    """Z4317 (p17 M05): «~/…» и относительный путь — ровно исходный дефект: ведущий на другой машине файл не найдёт."""
+    r, t = foto_s_vyvodom(mir, vyvod)
+    assert 'полный путь не получен' in r.stderr
+    assert '⚠ вложение foto.jpg до тебя не дошло' in t and '📎' not in t
+    assert zapis(mir)['vlozheniya'] == []
+
+
+def test_put_ot_kornya_no_chuzhoj_eto_nedostavka(mir):
+    """Z4317 (p17 M06): путь от «/», но не на …/napravleniya/vlozheniya/<имя файла> — не наш файл."""
+    r, t = foto_s_vyvodom(mir, f'{mir["tmp"]}/napravleniya/drugoe/{CHAT}_601-foto.jpg\n')
+    assert 'полный путь не получен' in r.stderr
+    assert '📎' not in t and zapis(mir)['vlozheniya'] == []
+
+
+def test_shum_pered_putem_berem_poslednyuyu_stroku(mir):
+    """Z4317 (p17 M07/M08): баннер ssh перед путём — в письмо идёт только последняя строка (полный путь), без шума."""
+    polnyj = f'{mir["tmp"]}/napravleniya/vlozheniya/{CHAT}_601-foto.jpg'
+    r, t = foto_s_vyvodom(mir, f'Welcome to common\nLast login: today\n{polnyj}\n')
+    assert f'📎 вложение (на common): {polnyj}' in t
+    assert 'Welcome' not in t and 'Last login' not in t
+    assert zapis(mir)['vlozheniya'] == [f'(на common): {polnyj}']
+
 def test_foto_ne_nashlos_slovo_vse_ravno_dostavleno_s_predupregdeniem(mir):
     zapusti(mir, 'napr-prinyal', '4', '1')
     r = vhod(mir, '--tekst', 'вот диван', '--foto', str(mir['tmp'] / 'net-takogo.jpg'))
