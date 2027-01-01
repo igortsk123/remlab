@@ -354,7 +354,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             napr = a['napr']
             row = dict(okno=a['okno'], napr=napr, z=a['z'], z_nazn=a['z'], itog='', hod=None, pusta=False, nazn=True)      # Z180-ochered-s33: z_nazn — назначенная Z; z потом обнуляется при отказе, а журналу нужна задача отказа
             rows.append(row)
-            if a['z'] in zapret_pary_okna(sost, s, teper):      # Z180-ochered-s21: недоставка < 15 мин назад — эту пару не повторяем
+            if a['z'] in zapret_pary_okna(sost, s, teper, c):      # Z180-ochered-s21: недоставка < 15 мин назад — эту пару не повторяем (Z3953: кроме новой попытки после vernut)
                 row['itog'] = f'не выдаю: пара окно+{a["z"]} в запрете {O.PARA_ZAPRET_MIN} мин (недоставка)'
                 row['z'] = None
                 row['molch'] = True
@@ -371,6 +371,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 except Q.OcheredError as e:
                     row['itog'] = f'не выдана: {e}'
                     row['z'] = None
+                    if okno_ne_svobodno(Q, e):
+                        row['okno_ne_gotovo'] = 'okno'      # Z3953: окно занято/в паузе — нет свободного окна, а не сбой пула
                     if isinstance(e, Q.UzheVzyataError):
                         sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                         return False
@@ -398,6 +400,8 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 row['z'] = None
                 if isinstance(e, Q.PredelVzyatyhError):
                     row['okno_ne_gotovo'] = 'predel'      # Z3913: состояние окна (взятых ≥ предела, гонка между расчётом и vzyat_z), не сбой пула; проверка приёмки предел не считает (_predel_vzyatyh)
+                elif okno_ne_svobodno(Q, e):
+                    row['okno_ne_gotovo'] = 'okno'      # Z3953: окно само заняло активную задачу / пауза окна / окно в пропуске — нет свободного окна = ожидание, круг без выдач не считается
                 if isinstance(e, Q.UzheVzyataError):
                     sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                     return False
@@ -445,8 +449,26 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
         return rows
 
 
-def zapret_pary_okna(sost, s, teper):
-    return O.zapret_pary(sost, s['mashina'], s['okno'], teper)
+def okno_ne_svobodno(Q, e):
+    """Z3953: отказ очереди — состояние ОКНА, а не сбой пула: у окна уже взята активная (в т.ч. предел взятых, гонка между расчётом и vzyat_z), пауза окна (петля) или окно в пропуске.
+    Нет свободных окон — ожидание: назначение с таким отказом в «круг без выдач» мерила не идёт (см. pul_merilo.zapis_kruga, поле nevina), пул не выключается."""
+    return isinstance(e, (Q.UzheVzyataError, Q.PetlyaError, Q.PropuskError))
+
+
+def zapret_pary_okna(sost, s, teper, c=None):
+    """Z окна, у которых недавно не дошла выдача (O.zapret_pary). Z3953: если после недоставки задачу вернули приёмщиком (vernut) — это НОВАЯ попытка, запрет прошлой на неё не действует
+    (c — очередь; без неё, как раньше, запрет по времени)."""
+    bany = O.zapret_pary(sost, s['mashina'], s['okno'], teper)
+    if c is None or not bany:
+        return bany
+    pref = f'par {s["mashina"]} {s["okno"]} '
+    try:
+        novye = {z for z in bany if c.execute("SELECT 1 FROM sobytiya WHERE z=? AND dejstvie='vozvrashchena' AND t>=?", (z, int(float(sost.get(pref + z) or 0)))).fetchone()}
+    except Exception:      # noqa: BLE001 — очередь не прочиталась: запрет остаётся (безопаснее не выдавать)
+        return bany
+    for z in novye:
+        sost.pop(pref + z, None)
+    return bany - novye
 
 
 def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpustit=None):

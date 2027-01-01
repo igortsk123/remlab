@@ -824,7 +824,9 @@ def osvob_nazad(c, z, kto, t, minuty=None):
     m = OSVOB_ZAPRET_MIN if minuty is None else minuty
     if not kto or not m or m <= 0:
         return None
-    for e in c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND kto=? AND t>=? AND t<=? ORDER BY id DESC", (str(z), kto, t - m * 60, t)):
+    # Z3953: освобождение ДО последнего возврата (vernut) — прошлая попытка; новую (после CHANGES) окно брать может — и в vzyat, и в пуле (одно условие)
+    for e in c.execute("SELECT t, tekst FROM sobytiya WHERE z=? AND dejstvie='osvobozhdena' AND kto=? AND t>=? AND t<=? "
+                       "AND id > COALESCE((SELECT MAX(v.id) FROM sobytiya v WHERE v.z=? AND v.dejstvie='vozvrashchena'), 0) ORDER BY id DESC", (str(z), kto, t - m * 60, t, str(z))):
         tx = str(e['tekst'] or '')
         prichina = tx.split('; ', 1)[1] if tx.startswith('была у ') and '; ' in tx else tx      # текст события: «была у <окно>; <причина>» (osvobodit)
         if PAUZA_ZHDU_RE.match(prichina):
@@ -1287,8 +1289,20 @@ def uborka_primenit(c, slovo, s_cr=False, teper=None):
     return dict(kopiya=kopiya, zakryto=len(zakryto), propusheno_cr=propusheno, spisok_zakrytyh=zakryto)
 
 
+def nachalo_popytki(c, z):
+    """Z3953: id последнего события «vozvrashchena» задачи z (0 — возвратов не было) — начало ТЕКУЩЕЙ попытки. Всё, что случилось с задачей раньше (освобождение самим окном, запрет пары после недоставки),
+    относится к прошлой попытке: возвращённая приёмщиком (vernut) задача выдаётся заново как новая, а не залипает на старых ограничениях."""
+    return int(c.execute("SELECT COALESCE(MAX(id), 0) FROM sobytiya WHERE z=? AND dejstvie='vozvrashchena'", (z,)).fetchone()[0])
+
+
+def nomer_popytki(c, z):
+    """Z3953: номер попытки задачи: 1 — ни разу не возвращалась приёмщиком, каждый vernut даёт +1."""
+    return 1 + int(c.execute("SELECT COUNT(*) FROM sobytiya WHERE z=? AND dejstvie='vozvrashchena'", (z,)).fetchone()[0])
+
+
 def vernut(c, z, kto, prichina, teper=None):
-    """Приёмщик возвращает задачу: она снова готова к взятию (кем угодно из направления), причина остаётся."""
+    """Приёмщик возвращает задачу: она снова готова к взятию (кем угодно из направления), причина остаётся.
+    Z3953: возврат открывает НОВУЮ попытку (nachalo_popytki/nomer_popytki): прежние освобождения окна и запрет пары окно+Z прошлой попытки на неё не действуют."""
     t = int(teper if teper is not None else time.time())
     with _Tx(c):
         r = _svoya(c, z, kto, 'na_priemke')
