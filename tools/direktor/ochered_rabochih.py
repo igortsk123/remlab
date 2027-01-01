@@ -119,12 +119,24 @@ def otkryt_chtenie(put=None):
     return c
 
 
+def _busy_ms():
+    """Z3922: одно ожидание замка записи (мс; sqlite сам повторяет попытки внутри него). Переменная OCHERED_BUSY_MS — для тестов."""
+    return int(os.environ.get('OCHERED_BUSY_MS') or 30000)
+
+
+def _povtor_s():
+    """Z3922: общий предел ожидания записи (с): после каждого «database is locked» BEGIN IMMEDIATE повторяется до этого срока. Под нагрузкой cpu1 (load > 100, 8 писателей, медленный fsync)
+    очередь из одних только 30-секундных ожиданий не успевала — хвост получал «locked». Переменная OCHERED_POVTOR_S — для тестов."""
+    return float(os.environ.get('OCHERED_POVTOR_S') or 300)
+
+
 def otkryt(put=None):
     p = put or put_db()
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    c = sqlite3.connect(p, timeout=30, isolation_level=None)
+    ms = _busy_ms()
+    c = sqlite3.connect(p, timeout=ms / 1000, isolation_level=None)
     c.row_factory = sqlite3.Row
-    c.execute('PRAGMA busy_timeout=30000')
+    c.execute(f'PRAGMA busy_timeout={ms}')
     try:
         c.execute('PRAGMA journal_mode=WAL')
     except sqlite3.DatabaseError:
@@ -154,8 +166,17 @@ class _Tx:
         self.c = c
 
     def __enter__(self):
-        self.c.execute('BEGIN IMMEDIATE')
-        return self.c
+        srok = time.monotonic() + _povtor_s()
+        while True:
+            try:
+                self.c.execute('BEGIN IMMEDIATE')
+                return self.c
+            except sqlite3.OperationalError as e:
+                if 'locked' not in str(e) and 'busy' not in str(e).lower():
+                    raise
+                if time.monotonic() >= srok:
+                    raise
+                time.sleep(0.05 + (os.getpid() % 10) * 0.01)      # разводим писателей, чтобы не бить в замок одновременно
 
     def __exit__(self, tp, ex, tb):
         self.c.execute('ROLLBACK' if tp else 'COMMIT')
