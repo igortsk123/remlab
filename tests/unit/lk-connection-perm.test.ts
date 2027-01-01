@@ -163,6 +163,28 @@ describe.skipIf(!URL)("права подключения: ключи сайта 
     expect(await keyCount(adm.id)).toBe(1);
   });
 
+  it("личный ключ администратора — только настоящему агенту своей компании: агент другой компании, выключенный агент, бухгалтер с правом API, несуществующий и кривой номер — 400 bad_staff, ключей 0 (возврат p23: C13–C15)", async () => {
+    const adm = await make("admin");
+    const foreign = await make("agent", { api: true });                                   // агент с правом API, но ДРУГОЙ компании
+    const off = await make("agent", { partner: adm.id, api: true });
+    await pg`update partner_staff set active = false where id = ${off.staffId}`;          // выключенный сотрудник
+    const acc = await make("accountant", { partner: adm.id, api: true });                 // не агент, право API у него отмечено
+    const good = await make("agent", { partner: adm.id, api: true });
+    const badIds: Array<[string, unknown]> = [["агент другой компании", foreign.staffId], ["выключенный агент", off.staffId], ["бухгалтер с правом API", acc.staffId],
+      ["несуществующий", 999999999], ["ноль", 0], ["отрицательный", -1], ["дробный", 1.5], ["строка", "abc"]];
+    for (const [name, staffId] of badIds) {
+      const res = await create(adm.cookie, { label: "личный", staffId });
+      expect([name, res.status, await res.json()]).toEqual([name, 400, { error: "bad_staff" }]);
+    }
+    expect(await keyCount(adm.id)).toBe(0);
+    expect(await keyCount(foreign.id)).toBe(0);                                           // и у чужой компании ключ не появился
+    const ok = await create(adm.cookie, { label: "личный", staffId: good.staffId });       // контроль: настоящему агенту — выпускается
+    expect(ok.status).toBe(200);
+    expect(await keyCount(adm.id)).toBe(1);
+    const [k] = await pg`select staff_id from partner_keys where partner_id = ${adm.id}`;
+    expect(Number(k!.staff_id)).toBe(good.staffId);
+  });
+
   it("без входа — 401 на список и выпуск, в том числе с битой сессией; ничего не создаётся", async () => {
     const c = await make("admin");
     expect((await list(null)).status).toBe(401);
