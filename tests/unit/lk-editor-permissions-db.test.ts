@@ -28,6 +28,8 @@ let initFiles: string[] = [];
 const initDir = path.join(process.cwd(), "db/init");
 
 const tokenOf = (staffId: number, at = Date.now()) => `${L.lk.LK_COOKIE}=${L.lk.signLkToken(staffId, at)!}`;
+/** Подделка подписи: последний знак (hex) заменяется ДРУГИМ. Замена «всегда на 0» в 1 случае из 16 возвращала настоящую подпись — тест мигал (вердикт p4, Z4094). */
+const forged = (t: string): string => t.replace(/.$/, (c) => (c === "0" ? "1" : "0"));
 const ip = () => `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
 
 /** Запрос агента к ручке правки: ссылка с ключом + вход. Метод по умолчанию — правка (POST). */
@@ -111,7 +113,34 @@ describe.skipIf(!URL)("кто правит задание и отзыв дост
     expect(await gate("mine", tokenOf(q.admin))).toBe("404 not_found");
     expect(await gate("mine", null)).toBe("401 login_required");
     expect(await gate("mine", tokenOf(a, Date.now() - 13 * 60 * 60 * 1000))).toBe("401 login_required");   // вход старше 12 часов
-    expect(await gate("mine", `${L.lk.LK_COOKIE}=${L.lk.signLkToken(a, Date.now())!.replace(/.$/, "0")}`)).toBe("401 login_required");   // подделка подписи
+    // подделка подписи — на настоящих входах, ищем нарочно и с последним знаком «0» (на нём прежняя замена «на 0» не меняла подпись), и с другим
+    const nul: string[] = [], drugoj: string[] = [];
+    for (let at = Date.now(), i = 0; (nul.length < 2 || drugoj.length < 2) && i < 5000; i++, at--) {
+      const t = L.lk.signLkToken(a, at)!;
+      (t.endsWith("0") ? nul : drugoj).push(t);
+    }
+    expect(nul.length).toBeGreaterThanOrEqual(2);
+    for (const t of [...nul.slice(0, 2), ...drugoj.slice(0, 2)]) {
+      expect(await gate("mine", `${L.lk.LK_COOKIE}=${t}`)).toBe("ok");                       // сами по себе настоящие
+      expect(await gate("mine", `${L.lk.LK_COOKIE}=${forged(t)}`)).toBe("401 login_required");   // подделка подписи
+    }
+  });
+
+  it("TRY_LOGIN выключен — ворота пустые, /try как раньше: чужой агент, без входа и подделка проходят; включили — отказы вернулись", async () => {
+    const p = await company();
+    const a = await staff(p.id, "agent"), b = await staff(p.id, "agent");
+    await job("mine", p.id, a);
+    expect(await gate("mine", tokenOf(b))).toBe("403 forbidden");
+    delete process.env.TRY_LOGIN;
+    try {
+      expect(await gate("mine", tokenOf(b))).toBe("ok");
+      expect(await gate("mine", null)).toBe("ok");
+      expect(await gate("mine", `${L.lk.LK_COOKIE}=${forged(L.lk.signLkToken(a, Date.now())!)}`)).toBe("ok");
+    } finally {
+      process.env.TRY_LOGIN = "1";
+    }
+    expect(await gate("mine", tokenOf(b))).toBe("403 forbidden");
+    expect(await gate("mine", null)).toBe("401 login_required");
   });
 
   it("закрытые каналы (api) и обычное задание /try воротами не решаются — как раньше, без запроса прав", async () => {
