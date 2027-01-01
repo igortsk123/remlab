@@ -172,7 +172,7 @@ export const overviewAlarm = z.object({ id: z.string().min(1), text: z.string().
 export type OverviewAlarm = z.infer<typeof overviewAlarm>;
 
 /** Состояние блока: данные есть / данных нет / блок не получился (остальные обновились — макет `obzor-oshibka`). */
-const blockState = z.enum(["ok", "empty", "error"]);
+export const blockState = z.enum(["ok", "empty", "error"]);
 
 const block = <T extends z.ZodTypeAny>(data: T) =>
   z.discriminatedUnion("state", [
