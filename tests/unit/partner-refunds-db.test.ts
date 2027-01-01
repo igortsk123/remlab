@@ -217,6 +217,7 @@ describe.skipIf(!URL)("возврат остатка: схема запросо�
       vozvratPlyus: await fails(line(P, "vozvrat", 1, pk, r)),
       otmenaMinus: await fails(line(P, "vozvrat_otmena", -1, pk, r)),
       bezPaketa: await fails(line(P, "vozvrat", -1, null, r)),
+      otmenaBezPaketa: await fails(line(P, "vozvrat_otmena", 1, null, r)),
       chuzhoj: await fails(line(P, "vozvrat", -1, pk, r2)),
       netTakogo: await fails(line(P, "vozvrat", -1, pk, 999_999_999)),
     };
@@ -226,15 +227,29 @@ describe.skipIf(!URL)("возврат остатка: схема запросо�
       vozvratPlyus: { code: "23514", constraint: "partner_limit_ledger_shape_ok" },
       otmenaMinus: { code: "23514", constraint: "partner_limit_ledger_shape_ok" },
       bezPaketa: { code: "23514", constraint: "partner_limit_ledger_shape_ok" },
+      otmenaBezPaketa: { code: "23514", constraint: "partner_limit_ledger_shape_ok" },
       chuzhoj: { code: "23503", constraint: "partner_limit_ledger_refund_request_fk" },
       netTakogo: { code: "23503", constraint: "partner_limit_ledger_refund_request_fk" },
     });
+    // повтор снятия или отмены по тому же запросу и пакету — отказ (иначе планировки вернутся дважды); другой пакет того же запроса — можно
+    expect({
+      dvojnayaOtmena: await fails(line(P, "vozvrat_otmena", 4, pk, r)),
+      dvojnoeSnyatie: await fails(line(P, "vozvrat", -4, pk, r)),
+    }).toEqual({
+      dvojnayaOtmena: { code: "23505", constraint: "partner_limit_ledger_vozvrat_uq" },
+      dvojnoeSnyatie: { code: "23505", constraint: "partner_limit_ledger_vozvrat_uq" },
+    });
+    const pk2 = await pack(P, 3);
+    await line(P, "vozvrat", -1, pk2, r);
+    expect([await balance(P), await left(pk), await left(pk2)]).toEqual([12, 10, 2]);
     // прежние виды живут как раньше: резерв и его возврат за задание — без запроса
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${P}, 'reserve', -1, 'z4015-job-1')`;
     await pg`insert into partner_limit_ledger (partner_id, kind, qty, job_id) values (${P}, 'refund', 1, 'z4015-job-1')`;
-    expect(await balance(P)).toBe(10);
+    expect(await balance(P)).toBe(12);
     // запрос, на который ссылается журнал, не удалить — деньги не теряют след
     expect(await fails(pg`delete from partner_refund_requests where id = ${r}`)).toMatchObject({ code: "23503" });
+    // и компанию с запросом о деньгах не удалить вместе с ним (без cascade)
+    expect(await fails(pg`delete from partners where id = ${P2}`)).toEqual({ code: "23503", constraint: "partner_refund_requests_partner_id_fkey" });
   });
 
   it("схема применяется второй раз поверх строк vozvrat — без ошибок, данные и проверки на месте (деплой не падает)", async () => {
@@ -257,9 +272,12 @@ describe.skipIf(!URL)("возврат остатка: схема запросо�
     const src = await fs.readFile(path.join(INIT, "110-partner-refunds.sql"), "utf8");
     const rollback = src
       .split("\n")
-      .filter((l) => /^--\s{3}(alter|drop) /.test(l))
+      .filter((l) => /^--\s{3}(alter|drop|update) /.test(l))
       .map((l) => l.replace(/^--\s+/, ""));
-    expect(rollback).toHaveLength(4);
+    expect(rollback).toHaveLength(5);
+    const pk = await pack(P, 10);
+    const r = await request(P, { qty: 3, sum_rub: 390 }, [{ pack_id: pk, qty: 3, unit_rub: 130 }]);
+    await line(P, "vozvrat", -3, pk, r);
     const old084 = (await fs.readFile(path.join(INIT, "084-partner-srok.sql"), "utf8"))
       .replace(", 'vozvrat', 'vozvrat_otmena'", "")
       .replace(/\n\s+or \(kind = 'vozvrat'[^\n]*\n\s+or \(kind = 'vozvrat_otmena'[^\n]*\)\);/, ");");
@@ -268,8 +286,12 @@ describe.skipIf(!URL)("возврат остатка: схема запросо�
     const seen: Record<string, unknown> = {};
     await expect(
       pg.begin(async (tx) => {
-        await tx`delete from partner_limit_ledger where kind in ('vozvrat', 'vozvrat_otmena')`;
         for (const s of rollback) await tx.unsafe(s);
+        // снятое по запросу не удалено, а стало корректировкой: остаток тот же
+        seen.balance = Number((await tx`select coalesce(sum(qty), 0)::int as n from partner_limit_ledger where partner_id = ${P}`)[0]!.n);
+        seen.adjust = (await tx`select kind, qty, note from partner_limit_ledger where partner_id = ${P} and kind <> 'paid'`).map(
+          (x) => `${x.kind} ${x.qty} ${x.note}`,
+        );
         seen.table = (await tx`select to_regclass('partner_refund_requests') as t`)[0]!.t;
         seen.column = Number((await tx`select count(*)::int as n from information_schema.columns where table_name = 'partner_limit_ledger' and column_name = 'refund_request_id'`)[0]!.n);
         await tx.unsafe(old084);
@@ -280,6 +302,9 @@ describe.skipIf(!URL)("возврат остатка: схема запросо�
         throw ROLLBACK; // ничего из пробы не остаётся в базе
       }),
     ).rejects.toBe(ROLLBACK);
+    expect(seen.balance).toBe(7);
+    expect(seen.adjust).toEqual([`adjust -3 возврат остатка, запрос № ${r}`]);
+    expect(await balance(P)).toBe(7); // проба откачена целиком: строка vozvrat на месте
     expect(seen.table).toBeNull();
     expect(seen.column).toBe(0);
     expect(String(seen.kinds)).not.toContain("vozvrat");

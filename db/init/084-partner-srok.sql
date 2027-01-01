@@ -10,7 +10,7 @@
 -- Этот файл — ЕДИНСТВЕННОЕ место списка видов строк журнала: он пересоздаёт обе проверки на каждом деплое, поэтому новый вид дописывается сюда, а не в файл
 -- с бо́льшим номером (иначе при первой же строке нового вида следующий деплой упадёт на `add constraint`). Виды `vozvrat` / `vozvrat_otmena` — возврат остатка
 -- деньгами (Z4015, спека q44 § 2.5): снятие по запросу и его отмена; их запрос и связь `refund_request_id` — в `110-partner-refunds.sql`.
--- Откат (только руками, после pg_dump и только когда в журнале нет строк `expire`):
+-- Откат (только руками, после pg_dump и только когда в журнале нет строк `expire`, `vozvrat`, `vozvrat_otmena` — последние две сперва снять откатом из шапки 110):
 --   drop table if exists partner_limit_notice;
 --   drop trigger if exists partner_limit_ledger_srok on partner_limit_ledger; drop function if exists partner_limit_ledger_srok();
 --   alter table partner_limit_ledger drop column if exists pack_id, drop column if exists expires_at;

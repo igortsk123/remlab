@@ -8,12 +8,14 @@
 --   podan / v_rabote → otklonen (Админ, причина обязательна); podan → otozvan (компания, только до «В работе»). Открытыми считаются podan и v_rabote.
 -- Реквизиты — данные компании, не секрет, но в логи приложения и трейс не пишутся (только номер запроса и последние 4 цифры счёта).
 -- Файл применяется на КАЖДОМ деплое — идемпотентно: таблица и индексы `if not exists`, проверки журнала снимаются по имени и ставятся заново. Данных не меняет.
--- Откат (только руками, после pg_dump; строки `vozvrat` / `vozvrat_otmena` в журнале перед этим убрать или перенести в `adjust` с причиной):
+-- Откат (только руками, после pg_dump). Строки `vozvrat` / `vozvrat_otmena` НЕ удалять: за снятое могли уже отправить деньги — удаление вернёт планировки даром.
+-- Они переводятся в `adjust` с той же qty и причиной (третья строка), остаток не меняется. Порядок важен: пока стоит vozvrat_ok, `adjust` с запросом не записать.
 --   alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_vozvrat_ok;
 --   alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_refund_request_fk;
+--   update partner_limit_ledger set kind = 'adjust', note = 'возврат остатка, запрос № ' || refund_request_id where kind in ('vozvrat', 'vozvrat_otmena');
 --   alter table partner_limit_ledger drop column if exists refund_request_id;
 --   drop table if exists partner_refund_requests;
---   затем в 084 убрать виды vozvrat / vozvrat_otmena из обоих списков и применить 084 заново.
+--   затем убрать этот файл из db/init (иначе следующий деплой поставит всё обратно), в 084 убрать виды vozvrat / vozvrat_otmena из обоих списков и применить 084.
 
 create table if not exists partner_refund_requests (
   id             bigserial primary key,
@@ -74,6 +76,10 @@ create index if not exists partner_refund_requests_open_idx on partner_refund_re
 -- Связь строк журнала лимита с запросом.
 alter table partner_limit_ledger add column if not exists refund_request_id bigint;
 create index if not exists partner_limit_ledger_refund_request_idx on partner_limit_ledger (refund_request_id) where refund_request_id is not null;
+-- На запрос и пакет — одно снятие и не больше одной отмены (как reserve_uq / settle_uq у заданий в 067): повтор кода или двойное нажатие
+-- не снимет дважды и не вернёт планировки дважды. Отмену после «Отправлено» держит код перехода (№967), не схема.
+create unique index if not exists partner_limit_ledger_vozvrat_uq on partner_limit_ledger (refund_request_id, pack_id, kind)
+  where kind in ('vozvrat', 'vozvrat_otmena');
 do $$
 begin
   if not exists (select 1 from pg_constraint where conrelid = 'partner_limit_ledger'::regclass and conname = 'partner_limit_ledger_refund_request_fk') then
