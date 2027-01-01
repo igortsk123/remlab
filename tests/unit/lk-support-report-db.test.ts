@@ -3,6 +3,8 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+import type { SaveOut } from "@/lib/lk/support-report";
+import { parseReport } from "@/lib/lk/support-scrub";
 
 // Z177-q20 (шаг Р2): «Отправить отчёт в поддержку» из «Проверки API» на НАСТОЯЩЕЙ Postgres. Выключатель; права (админ компании и владелец — да, бухгалтер/агент — 403, без входа — 401);
 // запись только из сессии (чужой `partnerId` в теле не слушаем); подложенный ключ не остаётся нигде (запись, ответ, уведомление); повтор того же окна и того же текста — без второй записи
@@ -246,5 +248,119 @@ describe.skipIf(!URL)("Z177-q20: отчёт партнёра в поддержк
     expect(await count(a.id)).toBe(2);
     expect(L.rep.supportDays({ SUPPORT_REPORTS_DAYS: "30" })).toBe(30);
     expect(L.rep.supportDays({ SUPPORT_REPORTS_DAYS: "0" })).toBe(90);
+  });
+
+  // Z3415 (план Астры №104): «один номер создаёт одну запись, повтор не дублирует отправку». Выше проверен повтор того же окна и того же текста; здесь — то, чего там нет:
+  // номер чужой компании, тот же номер с другим текстом, регистр номера, двойной щелчок одновременно, недоставленное уведомление и ограничение самой базы.
+  const parsed = (o: Record<string, unknown>) => {
+    const p = parseReport(o);
+    if (!p.ok) throw new Error(`отчёт не разобран: ${p.error}`);
+    return p.r;
+  };
+  const idOf = (s: SaveOut): number => ("id" in s ? s.id : -1);
+
+  it("номер отчёта считается внутри компании: тот же номер у другой компании — её собственная запись, чужой id не отдаётся", async () => {
+    const a = await company();
+    const b = await company();
+    const body = rep();
+    const ra = await send(a.admin, body);
+    const rb = await send(b.admin, body);
+    expect(ra).toMatchObject({ status: 200, body: { ok: true } });
+    expect(rb).toMatchObject({ status: 200, body: { ok: true } });
+    expect(ra.body.duplicate).toBeUndefined();
+    expect(rb.body.duplicate).toBeUndefined();
+    expect(rb.body.id).not.toBe(ra.body.id);
+    expect(await count(a.id)).toBe(1);
+    expect(await count(b.id)).toBe(1);
+  });
+
+  it("тот же номер с другим текстом — не вторая запись: «дубль» с id первой, запись не переписана, уведомление одно, лимит не тратится", async () => {
+    const a = await company();
+    await pg`insert into lk_tg_contacts (phone, chat_id) values (${A1}, 111)`;
+    const body = rep();
+    const first = await send(a.admin, body);
+    expect(first.body).toMatchObject({ ok: true, notified: true });
+    for (const t of ["правка один", "правка два"]) {
+      const r = await send(a.admin, { ...body, responseText: t, note: t });
+      expect(r.status).toBe(200);   // не 429: минутное окно первой отправки занято, а повтор его не считает
+      expect(r.body).toEqual({ ok: true, duplicate: true, id: first.body.id, notified: true });
+    }
+    expect(await count(a.id)).toBe(1);
+    expect((await lines()).length).toBe(1);
+    const [row] = await pg`select body::text as t from partner_support_reports where partner_id = ${a.id}`;
+    expect(String(row!.t)).toContain("not_plan");
+    expect(String(row!.t)).not.toContain("правка");
+  });
+
+  it("регистр номера не важен: тот же номер заглавными буквами — тот же отчёт, в базе номер строчными", async () => {
+    const a = await company();
+    const id = "a1b2c3d4-e5f6-4a78-8b9c-0d1e2f3a4b5c";
+    const first = await send(a.admin, rep({ reportId: id }));
+    expect(first.status).toBe(200);
+    const again = await send(a.admin, rep({ reportId: id.toUpperCase() }));
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, id: first.body.id });
+    expect(await count(a.id)).toBe(1);
+    const [row] = await pg`select report_id from partner_support_reports where partner_id = ${a.id}`;
+    expect(row!.report_id).toBe(id);
+  });
+
+  it("двойной щелчок: три одинаковых запроса одновременно — одна запись и одно уведомление; остальные «дубль» или 429, но не вторая запись", async () => {
+    const a = await company();
+    await pg`insert into lk_tg_contacts (phone, chat_id) values (${A1}, 111)`;
+    for (let i = 0; i < 5; i++) {
+      await clearRate();
+      const body = rep({ responseText: `одновременно ${i}` });   // текст у каждого круга свой: иначе дубль по тексту за 10 минут сработает уже на втором круге
+      const sent = (await lines()).length;
+      const out = await Promise.all([send(a.admin, body), send(a.admin, body), send(a.admin, body)]);
+      const codes = out.map((r) => r.status);
+      expect(codes.every((c) => c === 200 || c === 429), `круг ${i}: ${codes}`).toBe(true);
+      expect(out.filter((r) => r.status === 200 && r.body.duplicate !== true), `круг ${i}: новых записей`).toHaveLength(1);
+      for (const r of out.filter((x) => x.status === 200 && x.body.duplicate === true)) expect(r.body.id, `круг ${i}`).toBe(out.find((x) => x.status === 200 && x.body.duplicate !== true)!.body.id);
+      expect(await count(a.id), `круг ${i}: записей`).toBe(i + 1);
+      expect((await lines()).length, `круг ${i}: уведомлений`).toBe(sent + 1);
+    }
+  });
+
+  it("недоставленное уведомление повтором не досылается: первый раз чатов нет — notified:false; когда чат появился, повтор — «дубль» без отправки", async () => {
+    const a = await company();
+    const body = rep();
+    expect((await send(a.admin, body)).body).toMatchObject({ ok: true, notified: false });
+    await pg`insert into lk_tg_contacts (phone, chat_id) values (${A1}, 111)`;
+    const again = await send(a.admin, body);
+    expect(again.body).toMatchObject({ ok: true, duplicate: true, notified: false });
+    expect((await lines()).length).toBe(0);
+    expect(await count(a.id)).toBe(1);
+    const [row] = await pg`select notified_at from partner_support_reports where partner_id = ${a.id}`;
+    expect(row!.notified_at).toBeNull();
+  });
+
+  it("saveReport при гонке: тот же номер с другим текстом (слепок не совпал) — «дубль» с id первой записи, не ошибка и не вторая запись; параллельно — то же", async () => {
+    const a = await company();
+    const r1 = parsed(rep({ responseText: "один" }));
+    const s1 = await L.rep.saveReport(a.id, a.adminStaff, r1, "t");
+    const s2 = await L.rep.saveReport(a.id, a.adminStaff, { ...r1, responseText: "два" }, "t");
+    expect(s1).toMatchObject({ ok: true, duplicate: false });
+    expect(s2).toMatchObject({ ok: true, duplicate: true, id: idOf(s1) });
+    expect(await count(a.id)).toBe(1);
+    for (let i = 0; i < 5; i++) {
+      const base = parsed(rep({ responseText: `гонка а${i}` }));
+      const [x, y] = await Promise.all([L.rep.saveReport(a.id, a.adminStaff, base, "t"), L.rep.saveReport(a.id, a.adminStaff, { ...base, responseText: `гонка б${i}` }, "t")]);
+      const dups = [x, y].filter((s) => s.ok && s.duplicate);
+      expect(dups, `круг ${i}`).toHaveLength(1);
+      expect(idOf(x), `круг ${i}: один и тот же id`).toBe(idOf(y));
+      expect(await count(a.id), `круг ${i}`).toBe(i + 2);
+    }
+  });
+
+  it("ограничение самой базы: тот же номер в той же компании мимо кода не вставляется (23505), в другой компании — можно", async () => {
+    const a = await company();
+    const b = await company();
+    const id = uuid();
+    const ins = (pid: string, sha: string) => pg`insert into partner_support_reports (report_id, partner_id, body, body_sha, size_bytes) values (${id}, ${pid}, ${pg.json({ i: 1 })}, ${sha}, 10)`;
+    await ins(a.id, "s1");
+    await expect(ins(a.id, "s2")).rejects.toMatchObject({ code: "23505" });
+    await ins(b.id, "s3");
+    expect(await count(a.id)).toBe(1);
+    expect(await count(b.id)).toBe(1);
   });
 });
