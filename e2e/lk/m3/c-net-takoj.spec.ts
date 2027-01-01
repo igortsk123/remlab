@@ -30,6 +30,11 @@ test.describe.configure({ mode: "serial", timeout: 120_000 });   // один п�
 const PORT = Number(process.env.M3_NET_TAKOJ_PORT) || 3021;
 const BASE = `http://127.0.0.1:${PORT}`;
 test.use({ baseURL: BASE });
+// Ручки «Админ» ограничены 60 запросами в минуту с одного адреса (lib/ratelimit/index.ts, пресет admin; ключ — первый адрес из x-forwarded-for, счётчик в базе).
+// Вся спека с одного адреса делает больше 60 запросов за 15–20 секунд: последние тесты получали 429 и экран честно показывал «Не получилось открыть карточку».
+// Поэтому у каждой ширины и у блока прав — СВОЙ адрес, а первые два числа случайные на запуск: прежние запуски в той же базе счёт не переносят.
+const RUN = [1 + Math.floor(Math.random() * 250), 1 + Math.floor(Math.random() * 250)];
+const adres = (k: number) => `10.${RUN[0]}.${RUN[1]}.${k}`;
 const ENV = {
   ...process.env,
   DATABASE_URL: TRIAL_DB ?? "",
@@ -102,6 +107,7 @@ async function otkrytNetTakoj(page: Page, id = NET_TAKOJ) {
 
 for (const w of WIDTHS) {
   test.describe(`M3 · c-net-takoj · ${w} px`, () => {
+    test.use({ extraHTTPHeaders: { "x-forwarded-for": adres(10 + WIDTHS.indexOf(w)) } });
     test.beforeEach(async ({ page, baseURL }) => vojti(page, baseURL, w));
 
     test("экран как в макете: «Такой загрузки нет», подсказка, «Все загрузки» назад; карточки и ключей нет; без прокрутки вбок; кадр", async ({ page }, info) => {
@@ -164,6 +170,7 @@ for (const w of WIDTHS) {
 }
 
 test.describe("M3 · c-net-takoj · права: кто видит, кто нет", () => {
+  test.use({ extraHTTPHeaders: { "x-forwarded-for": adres(1) } });
   test("без входа страница и ручка — 404 одинаково для существующей и несуществующей: по ответу не узнать, есть ли загрузка; чужая и просроченная cookie — так же", async ({ page, request }) => {
     for (const id of [NET_TAKOJ, EST]) {
       expect((await request.get(`/api/admin/uploads/${id}`)).status(), `ручка без входа, ${id}`).toBe(404);
