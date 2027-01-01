@@ -10,9 +10,9 @@ const IZVLECHENO: string[] = [
   "RemLab Админ", "Вход в «Админ»", "Пришлём код в Телеграм", "Телефон", "Отправляем…", "Войти постоянным кодом", "Вход для партнёров", "Нет доступа? Попросите подключить ваш телефон.",
 ];
 
-const копия = (): FormaZagruzkaVhod => structuredClone(FORMA_ZAGRUZKA_VHOD);
-const глубокоЗамороженный = <T,>(x: T): T => {
-  if (x && typeof x === "object") { for (const v of Object.values(x)) глубокоЗамороженный(v); Object.freeze(x); }
+const kopiya = (): FormaZagruzkaVhod => structuredClone(FORMA_ZAGRUZKA_VHOD);
+const glubokoZamorozhennyj = <T,>(x: T): T => {
+  if (x && typeof x === "object") { for (const v of Object.values(x)) glubokoZamorozhennyj(v); Object.freeze(x); }
   return x;
 };
 
@@ -47,7 +47,7 @@ describe("Z3138 · состояние forma-zagruzka страницы «Вход
   });
 
   it("предсказуемость: тот же вход даёт тот же вид; вход не меняется; вид не делит ссылок со входом", () => {
-    const vhod = глубокоЗамороженный(копия());   // запись во вход упала бы здесь
+    const vhod = glubokoZamorozhennyj(kopiya());   // запись во вход упала бы здесь
     expect(formaZagruzka(vhod)).toEqual(formaZagruzka(vhod));
     expect(formaZagruzka(vhod)).toEqual(formaZagruzka());
     expect(vhod).toEqual(FORMA_ZAGRUZKA_VHOD);
@@ -58,7 +58,7 @@ describe("Z3138 · состояние forma-zagruzka страницы «Вход
   });
 
   it("другие входные — другой, заранее известный вид: другой условный номер попадает в значение поля и только туда", () => {
-    const vhod = копия(); vhod.telefon = "+7 900 123-00-11";
+    const vhod = kopiya(); vhod.telefon = "+7 900 123-00-11";
     const v = formaZagruzka(vhod);
     expect(v.pole.znachenie).toBe("+7 900 123-00-11");
     expect(v.pole.primer).toBe("+7 900 123-45-67");
@@ -67,28 +67,28 @@ describe("Z3138 · состояние forma-zagruzka страницы «Вход
   });
 
   it("запрос не идёт — это обычная форма, а не «Отправляем…»: ошибка", () => {
-    const vhod = копия(); vhod.zapros_idet = false;
+    const vhod = kopiya(); vhod.zapros_idet = false;
     expect(() => formaZagruzka(vhod)).toThrow(/обычная форма/);
   });
 
   it("номер не подходит (форма с ошибкой) — ошибка, а не «Отправляем…»: коротко, без «+7», без пробелов, буквы, пусто", () => {
     for (const telefon of ["+7 900 123-4", "89001234567", "+79001234567", "+7 900 123-45-6a", "", "   "]) {
-      const vhod = копия(); vhod.telefon = telefon;
+      const vhod = kopiya(); vhod.telefon = telefon;
       expect(() => formaZagruzka(vhod), JSON.stringify(telefon)).toThrow(/не вида \+7 900 123-45-67/);
     }
   });
 
   it("настоящих людей в данных нет: номер не из условного диапазона «+7 900 123-xx-xx» — ошибка", () => {
     for (const telefon of ["+7 916 555-12-34", "+7 900 124-45-67", "+7 901 123-45-67"]) {
-      const vhod = копия(); vhod.telefon = telefon;
+      const vhod = kopiya(); vhod.telefon = telefon;
       expect(() => formaZagruzka(vhod), telefon).toThrow(/не из условного диапазона/);
     }
     expect(FORMA_ZAGRUZKA_VHOD.telefon).toMatch(/^\+7 900 123-\d{2}-\d{2}$/);
   });
 
   it("в данных нет кодов, токенов, ключей, ссылок и почты", () => {
-    const всё = JSON.stringify([FORMA_ZAGRUZKA_VHOD, formaZagruzka()]);
-    expect(всё).not.toMatch(/https?:|@|token|secret|password|api[_-]?key|rl_(live|test)/i);
-    expect(всё).not.toMatch(/\b\d{6}\b/);   // шестизначного кода нет
+    const vse = JSON.stringify([FORMA_ZAGRUZKA_VHOD, formaZagruzka()]);
+    expect(vse).not.toMatch(/https?:|@|token|secret|password|api[_-]?key|rl_(live|test)/i);
+    expect(vse).not.toMatch(/\b\d{6}\b/);   // шестизначного кода нет
   });
 });
