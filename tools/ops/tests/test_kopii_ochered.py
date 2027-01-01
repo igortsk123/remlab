@@ -260,6 +260,60 @@ def test_cli_ochered_nedostupna(stend, monkeypatch, capsys):
     assert 'БЕЗ новой копии' in out and 'p9-Z11' not in out.split('строка в ХОД:')[1]
 
 
+# ───────────── возврат r17: выжившие поломки ─────────────
+def test_gotovaya_zadacha_kopiya_nuzhna(stend):
+    """'gotova' — задача вернулась в очередь (снята с окна), её копия ещё не принята: нужна, под новую работу не отдаётся."""
+    stend['kopiya']('p9-Z10')
+    assert 'gotova' in K.NUZHNA
+    t = po_imeni(K.tablica_kopij(stend['korn'], [zap('Z10', 'gotova', None)]))['p9-Z10']
+    assert t['kategoriya'] == 'gotova' and t['nuzhna'] is True and t['mozhno_zanovo'] is False and t['chistaya'] is None
+    r = vzyat(stend, [zap('Z10', 'gotova', None)], 10.0)
+    assert r['svobodnye_kopii'] == [] and r['ispolzovat'] is None
+
+
+def test_cennoe_ignoriruemoe_ne_chistaya(stend):
+    """Игнорируемое git-ом, но не восстановимое (вывод работы) — копия не «чистая»; восстановимое (node_modules, __pycache__) — не мешает."""
+    with open(os.path.join(str(stend['repo']), '.git', 'info', 'exclude'), 'a', encoding='utf-8') as f:
+        f.write('vyhod/\nnode_modules/\n')
+    d = stend['kopiya']('p9-Z11')
+    och = [zap('Z11', 'prinyata', 'p9')]
+    assert po_imeni(K.tablica_kopij(stend['korn'], och))['p9-Z11']['mozhno_zanovo'] is True
+    os.makedirs(d / 'node_modules')
+    (d / 'node_modules' / 'a.js').write_text('1\n')
+    assert po_imeni(K.tablica_kopij(stend['korn'], och))['p9-Z11']['mozhno_zanovo'] is True          # восстановимое
+    os.makedirs(d / 'vyhod')
+    (d / 'vyhod' / 'itog.txt').write_text('результат работы\n')
+    t = po_imeni(K.tablica_kopij(stend['korn'], och))['p9-Z11']
+    assert t['chistaya'] is False and t['mozhno_zanovo'] is False
+    assert vzyat(stend, och, 10.0)['ispolzovat'] is None
+
+
+def test_zamok_zanyat_zapret_vklyuchen(stend):
+    """Замок занят — состояние диска неизвестно: запрет считается включённым (поле zapret), а не «нет»."""
+    stend['kopiya']('p9-Z10')
+    with U.Zamok(stend['papka'], zhdat_s=0):
+        r = vzyat(stend, [zap('Z10', 'vzyata')], 100.0, zhdat_s=0)
+    assert r['kod'] == 7 and r['zapret'] is True and r['novaya_kopiya'] is False
+    assert not os.path.exists(os.path.join(stend['papka'], 'sost.json'))      # чужой замок — состояние не трогаю
+
+
+def test_poezd_ne_kopiya_okna(stend):
+    """Копии поезда c1 (и папки с чужими именами) не считаются копиями окна: ни в предел, ни в «копий из 3», ни в свободные."""
+    for n in ('c1-h1', 'c1-h2', 'c1-h3', 'z87-kopiya'):
+        stend['kopiya'](n)
+    och = []
+    r = vzyat(stend, och, 100.0, okno='c1', z='Z50')
+    assert r['kopij_u_okna'] == 0 and r['novaya_kopiya'] is True and r['kod'] == 0
+    r = vzyat(stend, och, 100.0, okno='z87', z='Z51')
+    assert r['kopij_u_okna'] == 0 and r['novaya_kopiya'] is True
+    o = K.zanyatost_okon(K.tablica_kopij(stend['korn'], och), och)
+    assert 'c1' not in o and 'z87' not in o
+    stend['kopiya']('c1-Z60')
+    tab = K.tablica_kopij(stend['korn'], [zap('Z60', 'prinyata', 'c1')])
+    assert po_imeni(tab)['c1-Z60']['kategoriya'] == 'poezd' and po_imeni(tab)['c1-Z60']['mozhno_zanovo'] is False
+    assert vzyat(stend, [zap('Z60', 'prinyata', 'c1')], 10.0, okno='c1', z='Z61')['svobodnye_kopii'] == []
+
+
 def test_tekst_tablicy_i_okon(stend):
     stend['kopiya']('p9-Z10')
     och = [zap('Z10', 'na_priemke', 'p12', 'ab' * 20)]
