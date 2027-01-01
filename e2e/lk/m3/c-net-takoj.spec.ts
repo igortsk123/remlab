@@ -1,0 +1,155 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { ADMIN_COOKIE, signAdminToken } from "../../../lib/admin/session";
+import { editKeyHash } from "../../../lib/trial/edit-key";
+import { sealEditKey } from "../../../lib/trial/key-box";
+
+// План Астры, задача 492 (Z3308): независимая проверка уже работающего экрана M3, состояние макета c-net-takoj («Такой загрузки нет»):
+// адрес карточки с номером, которого нет. Код экрана не менялся. Тексты — из макета (`maket-vse/sverka-en-dannye/izvlecheno.json`, ключ m3).
+// Данные — одна настоящая строка `trial_jobs` в ОДНОРАЗОВОЙ пустой базе запуска на cpu1 (нужна, чтобы показать, что права и журнал не выдают,
+// есть ли такая загрузка); номер, которого нет, в базе не заводится. Нужны переменные: DATABASE_URL, TRIAL_OWN_KEY, TRIAL_KEY_SECRET, TRIAL_ACCESS_LOG=1.
+// Кадры — в E2E_KADRY (по умолчанию test-results/m3-net-takoj-kadry).
+
+const KADRY = process.env.E2E_KADRY ?? join("test-results", "m3-net-takoj-kadry");
+const WIDTHS = [375, 768, 1600, 1920] as const;
+const HEIGHT = 900;
+const NET_TAKOJ = "e2e-m3-net-takoj-0";   // по виду — обычный номер загрузки, а в базе такого нет
+const EST = "e2e-m3-est-takaya-1";        // для сравнения: такая загрузка есть
+const KEY = "k".repeat(10) + "Z3308" + "x".repeat(7);
+
+test.describe.configure({ timeout: 120_000 });
+
+let pg: ReturnType<typeof postgres>;
+
+test.beforeAll(async () => {
+  expect(process.env.DATABASE_URL, "нужна одноразовая тестовая база (DATABASE_URL)").toBeTruthy();
+  pg = postgres(process.env.DATABASE_URL!, { max: 2, onnotice: () => undefined });
+  await pg`insert into trial_jobs (id, status, partner_ref, edit_key_hash, edit_key_enc, input_mime, input_bytes, listing_text, result_expires_at, started_at, finished_at)
+    values (${EST}, 'done', 'obj-est', ${editKeyHash(KEY)}, ${sealEditKey(EST, KEY)}, 'image/png', 10, 'условный текст объявления', now() + interval '300 days', now() - interval '1 minute', now())
+    on conflict (id) do nothing`;
+  const [n] = await pg`select count(*)::int as n from trial_jobs where id = ${NET_TAKOJ}`;
+  expect(n!.n, "номера «нет такой» в базе быть не должно").toBe(0);
+});
+test.afterAll(async () => {
+  await pg?.end();
+});
+
+async function vojti(page: Page, baseURL: string | undefined, width: number) {
+  await page.setViewportSize({ width, height: HEIGHT });
+  await page.context().addCookies([{ name: ADMIN_COOKIE, value: signAdminToken(Date.now())!, url: baseURL! }]);
+}
+const bezProkrutki = async (page: Page, chto: string) => {
+  const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+  expect(m.sw, `${chto}: страница не шире окна (${m.sw} > ${m.cw})`).toBeLessThanOrEqual(m.cw);
+};
+async function kadr(page: Page, imya: string, info: { attach: (n: string, o: { path: string; contentType: string }) => Promise<void> }) {
+  mkdirSync(KADRY, { recursive: true });
+  const path = join(KADRY, `${imya}.png`);
+  await page.screenshot({ path, fullPage: true });
+  await info.attach(imya, { path, contentType: "image/png" });
+}
+const koltsoFokusa = (page: Page) =>
+  page.evaluate(() => {
+    const e = document.activeElement as HTMLElement | null;
+    if (!e) return null;
+    const s = getComputedStyle(e);
+    return { tag: e.tagName, outline: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0, shadow: s.boxShadow !== "none" };
+  });
+const zapisiZhurnala = async () => {
+  const [r] = await pg`select count(*)::int as n from admin_audit_log where action like 'uploads.%'`;
+  return r!.n as number;
+};
+async function otkrytNetTakoj(page: Page, id = NET_TAKOJ) {
+  await page.goto(`/admin/uploads/${id}`);
+  await expect(page.getByText("Такой загрузки нет", { exact: true })).toBeVisible({ timeout: 30_000 });
+}
+
+for (const w of WIDTHS) {
+  test.describe(`M3 · c-net-takoj · ${w} px`, () => {
+    test.beforeEach(async ({ page, baseURL }) => vojti(page, baseURL, w));
+
+    test("экран как в макете: «Такой загрузки нет», подсказка, «Все загрузки» назад; карточки и ключей нет; без прокрутки вбок; кадр", async ({ page }, info) => {
+      await otkrytNetTakoj(page);
+      const main = page.locator("main");
+      await expect(main.getByText("Возможно, номер набран с ошибкой. Вернитесь к списку и найдите её по номеру или IP.")).toBeVisible();
+      await expect(main.getByRole("link", { name: "Все загрузки" }), "стрелка «назад» есть и ведёт к списку").toHaveAttribute("href", "/admin/uploads");
+      // карточки нет: ни заголовка «Загрузка …», ни блоков, ни кнопок с ссылками
+      await expect(page.getByRole("heading", { level: 1, name: /^Загрузка / })).toHaveCount(0);
+      for (const t of ["Ссылки", "Подтверждение", "Путь задания", "Журнал просмотров"]) await expect(main.getByText(t, { exact: true }), `блока «${t}» нет`).toHaveCount(0);
+      for (const n of ["Показать", "Открыть", "Копировать"]) await expect(main.getByRole("button", { name: n }).or(main.getByRole("link", { name: n, exact: true })), `кнопки «${n}» нет`).toHaveCount(0);
+      // в странице нет ни тестового ключа, ни номера существующей загрузки
+      await expect(page.locator("body")).not.toContainText(KEY);
+      await expect(page.locator("body")).not.toContainText(EST);
+      await bezProkrutki(page, "такой загрузки нет");
+      await kadr(page, `c-net-takoj-${w}`, info);
+    });
+
+    test("действие: «Все загрузки» возвращает к списку загрузок", async ({ page }) => {
+      await otkrytNetTakoj(page);
+      await page.locator("main").getByRole("link", { name: "Все загрузки" }).click();
+      await expect(page, "после «Все загрузки» — список").toHaveURL(/\/admin\/uploads\/?$/, { timeout: 30_000 });
+      await expect(page.getByRole("heading", { level: 1, name: "Все загрузки" })).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("доступность: у ссылок и кнопок на экране есть имя; клавиатурой доходит до «Все загрузки» с видимым кольцом фокуса", async ({ page }) => {
+      await otkrytNetTakoj(page);
+      const main = page.locator("main");
+      for (const k of await main.locator("a, button, [role=button]").all()) {
+        const imya = ((await k.getAttribute("aria-label")) ?? (await k.innerText()) ?? "").trim();
+        expect(imya, `у кнопки или ссылки нет имени: ${await k.evaluate((e) => e.outerHTML.slice(0, 120))}`).not.toBe("");
+      }
+      let dosh = false;
+      for (let i = 0; i < 40 && !dosh; i++) {
+        await page.keyboard.press("Tab");
+        const t = await page.evaluate(() => (document.activeElement as HTMLElement | null)?.closest("main") ? (document.activeElement as HTMLElement).innerText.trim() : "");
+        if (t === "Все загрузки") {
+          dosh = true;
+          const k = await koltsoFokusa(page);
+          expect(k?.outline || k?.shadow, "у «Все загрузки» нет видимого кольца фокуса").toBe(true);
+          await page.keyboard.press("Enter");
+          await expect(page).toHaveURL(/\/admin\/uploads\/?$/, { timeout: 30_000 });
+        }
+      }
+      expect(dosh, "Tab не дошёл до «Все загрузки» за 40 нажатий").toBe(true);
+    });
+
+    test("открытие несуществующей загрузки ничего не пишет в журнал просмотров (у существующей — пишет)", async ({ page }) => {
+      const before = await zapisiZhurnala();
+      await otkrytNetTakoj(page, `e2e-m3-net-takoj-z${w}`);
+      await page.waitForTimeout(500);
+      expect(await zapisiZhurnala(), "несуществующая загрузка в журнал не попадает").toBe(before);
+      await page.goto(`/admin/uploads/${EST}`);   // контроль: существующая — пишется, значит сама проверка журнала работает
+      await expect(page.getByRole("heading", { level: 1, name: /^Загрузка / })).toBeVisible({ timeout: 30_000 });
+      await expect.poll(zapisiZhurnala, { timeout: 15_000, message: "у существующей загрузки открытие записано" }).toBeGreaterThan(before);
+    });
+  });
+}
+
+test.describe("M3 · c-net-takoj · права: кто видит, кто нет", () => {
+  test("без входа страница и ручка — 404 одинаково для существующей и несуществующей: по ответу не узнать, есть ли загрузка; чужая и просроченная cookie — так же", async ({ page, request }) => {
+    for (const id of [NET_TAKOJ, EST]) {
+      expect((await request.get(`/api/admin/uploads/${id}`)).status(), `ручка без входа, ${id}`).toBe(404);
+      const r = await page.goto(`/admin/uploads/${id}`);
+      expect(r?.status(), `страница без входа, ${id}`).toBe(404);
+      await expect(page.getByText("Такой загрузки нет", { exact: true }), "без входа надписи «Такой загрузки нет» нет (раздела как бы нет)").toHaveCount(0);
+    }
+    for (const v of ["nonsense.token", `${Date.now() - 3 * 86_400_000}.${"0".repeat(64)}`]) {
+      for (const id of [NET_TAKOJ, EST]) {
+        const c = await request.get(`/api/admin/uploads/${id}`, { headers: { cookie: `${ADMIN_COOKIE}=${v}` } });
+        expect(c.status(), `чужая cookie, ${id}`).toBe(404);
+      }
+    }
+  });
+
+  test("вошедший владелец: ручка несуществующей — 404, существующей — 200; мусорные номера — 404; экран «нет такой» и для короткого номера", async ({ page, baseURL }) => {
+    await vojti(page, baseURL, 1600);
+    expect((await page.request.get(`/api/admin/uploads/${NET_TAKOJ}`)).status()).toBe(404);
+    expect((await page.request.get(`/api/admin/uploads/${EST}`)).status()).toBe(200);
+    expect((await page.request.get("/api/admin/uploads/a%20b")).status(), "номер с пробелом").toBe(404);
+    expect((await page.request.get("/api/admin/uploads/коротко")).status(), "с русскими буквами").toBe(404);
+    expect((await page.request.get(`/api/admin/uploads/${"z".repeat(41)}`)).status(), "слишком длинный номер").toBe(404);
+    await otkrytNetTakoj(page, "x1");   // короче допустимого — тоже «Такой загрузки нет», а не пустая страница
+  });
+});
