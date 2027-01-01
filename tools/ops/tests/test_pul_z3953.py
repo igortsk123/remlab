@@ -278,7 +278,10 @@ def test_pul_vydayot_vernutuyu_zadachu_oknu_s_zapretom_proshloj_popytki(mir):
     Q.vzyat_z(c, 'a1', 'Z500', teper=_t(3, 1))
     Q.sdat(c, 'Z500', 'a1', 'готово', teper=_t(3, 2))
     Q.vernut(c, 'Z500', 'a2', 'замечание', teper=_t(3, 30))      # автор a1 — возврат сперва ему
-    sost = {'par algor ' + A(1) + ' Z500': _t(3, 20)}      # недоставка 3:20, то есть ДО возврата
+    # недоставка 3:28 — ДО возврата (3:30), а на обходе 3:40 запрет по времени ещё действует (12 мин < PARA_ZAPRET_MIN = 15): снимает его только новая попытка.
+    # (3:20 было пустым: 20 мин > 15, запрет и так истёк — мутант zapret_pary_okna без очереди выживал, r14 CHANGES)
+    assert 40 - 28 < O.PARA_ZAPRET_MIN
+    sost = {'par algor ' + A(1) + ' Z500': _t(3, 28)}
     rows, _ = obh([_s(1)], teper=_t(3, 40), sost=sost)
     z = zhurnal(mir)[0]
     assert z['vydano'] == 1 and z['pary'] == ['algor ' + A(1) + ' Z500'], (z, [r['itog'] for r in rows])
