@@ -44,7 +44,7 @@ function hashOf(staffId: number, code: string): string {
 /** Постоянный код роли: шесть цифр, у каждой роли свой. */
 const permOf = (r: SeededLkRole): string => `41${String(LK_ROLE_CASES.findIndex((c) => c.id === r.id) + 1).padStart(4, "0")}`;
 
-let ipNo = 0;
+let ipNo = Math.floor(Math.random() * 20000) * 2;   // у каждого запуска свой отрезок адресов: счётчики частоты в базе от прежнего запуска (повтор в CI) не мешают
 /** Свой «адрес клиента» на каждую проверку: счётчики частоты и закрытия считаются по адресу, чужие проверки друг другу вход не закрывают. */
 const newIp = (): string => `10.48.${Math.floor(++ipNo / 200)}.${(ipNo % 200) + 1}`;
 
@@ -110,6 +110,8 @@ test.beforeEach(async () => {
   const ids = [...lk.byId.values()].map((r) => r.staffId);
   await pg`delete from lk_login_codes where staff_id = any(${ids})`;
   await pg`delete from lk_login_fails where who = any(${ids.map((i) => "s:" + i)})`;
+  await pg`delete from lk_login_fails where who like ${"p:%"}`;   // выдуманные телефоны (их счёт тоже копится от запуска к запуску)
+  await pg`delete from rate_limits where key like ${"lk-login:%"} or key like ${"lk-verify:%"} or key like ${"lk-code:%"}`;   // частота по адресам и запросам кода — с нуля
   await pg`update partners set stopped = false where id = any(${[ALFA, BETA]})`;
   for (const r of lk.byId.values()) await setPerm(r);
 });
