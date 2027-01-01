@@ -8,6 +8,7 @@ scope: Режим плана тура пробы у агента с ключом
 status: draft
 created: 2026-11-29
 updated: 2026-11-29
+review_after: 2027-01-15
 owner_source: TG 2366/2367/2368/2372 (владелец, голос 29.11 18:55–19:00); директор router 29.11
 importance: high
 ---

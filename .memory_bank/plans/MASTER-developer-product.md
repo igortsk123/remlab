@@ -9,7 +9,7 @@ completed:
 plan_kind: track_master
 parent_plan: MASTER-cost-first
 assignee: opus-5.5
-review_after: 2026-12-31
+review_after: 2027-01-15
 pause_reason: "живой мастер трека: 6 подпланов `b2b-04/05/09/10/11/13` partial, `b2b-00/02` — вопросы владельца (интервью, номер телефона, метрика пилота); фокус сейчас М5 (ADR-0187), к треку вернёмся после принятия демо партнёром"
 resume_trigger: принято демо М5 или владелец берёт интервью по b2b-00
 ---

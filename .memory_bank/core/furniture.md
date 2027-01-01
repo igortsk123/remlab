@@ -3,13 +3,13 @@ tier: 1
 topic: furniture
 scope: Мебель — сеты, визуализация
 tier2: "../domain/viz-fidelity-playbook.md"
-updated: 2026-12-29
+updated: 2027-01-01
 importance: high
 source: manual
 status: working
 source_of_truth: canonical
-last_verified: 2026-12-09
-review_after: 2027-01-09
+last_verified: 2027-01-01
+review_after: 2027-02-01
 ---
 
 # Мебельный трек — Tier 1 сводка
@@ -17,7 +17,7 @@ review_after: 2027-01-09
 **Статус:** разведка в `tools/scout/`; в app-слое — корзина сертификата `lib/basket/basket.ts` (demo-16), подбор сетов там не начат (ADR-0042); конфигуратор `/flat` — [[apartment-configurator]].
 
 - **Каталог**: dev-БД `remlab-devdb`, cron 10:40 UTC `refresh_daily.sh`. Состав/дыры — [[catalog]] (`../core/catalog.md`).
-- **Мебель от нейросети (08.12):** поле `furniture` ответа Opus /try; каталог покрывает 41 %; нет товара — серая коробка по размеру Opus (TG 4698).
+- **Мебель от нейросети (08.12):** поле `furniture` ответа Opus /try; каталог покрывал 41 % (замер 08.12); нет товара — серая коробка по размеру Opus (TG 4698).
 - **Сеты**: v2 «как дизайнер» (ADR-0044/0046); «сперва допустимость, потом красота» (ADR-0064..0066): пропорции и
   подтип жёстко фильтруют до скоринга (`proportions.json`, `item_function.py`), ковёр по двум схемам или его нет.
 - **Стили** (ADR-0047/0048): 6 паспортов + стиль-скор → `sets3.json`; судья, замены. `../domain/interior-styles.md`.

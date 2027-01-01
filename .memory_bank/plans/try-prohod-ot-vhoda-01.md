@@ -10,6 +10,7 @@ pause_reason: "Владелец 30.11 19:50 (TG 2778): «план опиши и 
 resume_trigger: "Слово владельца «делай» по этому плану"
 created: 2026-11-30
 updated: 2026-11-30
+review_after: 2027-01-15
 owner_source: TG 2772/2773 (ссылка remplanner-skills, «посмотри с советником»), TG 2778; ответ советника 124 (`~/remlab-logs/fable-1126/otvet-124-router.md`)
 importance: med
 ---
