@@ -2205,45 +2205,72 @@ def _gap_blizko(gap):
     return len(gap) <= SDAT_BLIZKO and not re.search(r'[;()]|\.\s', gap)
 
 
+# Z4122 (замечание 2 приёмки Z3974, p18): диапазон номеров «Z1983–Z1987 сданы», «сданы Z2266–2268», «Z1983-Z1987», «Z10…Z12» — ОДИН элемент списка, который разворачивается во все номера;
+# раньше «–» не входило в список, и начало диапазона терялось. Дефис — только «Z…-Z…» (у «Z3954-приёмка», «Z180-ochered-s55» дефис — часть имени задачи); длинное тире «—» — не диапазон (в ХОД
+# это «Z2648 — 3 поломки»). Диапазон задом наперёд или длиннее SDAT_DIAPAZON — не засчитывается целиком (ни один номер). Чужие номера из середины диапазона отсеет avtosdat: сдаёт только исполнитель.
+SDAT_DIAPAZON = 30
+HOD_Z_DIAPAZON = re.compile(r'\bZ(\d+)(?:(?:–|…|\.\.)Z?|\s*(?:–|…|\.\.)\s*Z|-Z)(\d+)\b', re.I)      # с пробелами вокруг тире — только с «Z» справа: «Z1983 – 5 поломок» не диапазон
+
+
+def _nomera_v_stroke(tek):
+    """Номера строки по порядку: [(начало, конец, [Z…])]. Диапазон — один элемент со всеми номерами (или пустым списком, если он негодный); остальные Z — как HOD_Z."""
+    el = []
+    for m in HOD_Z_DIAPAZON.finditer(tek):
+        a, b = m.group(1), m.group(2)
+        if len(b) < len(a):      # «Z2266–68» — конец без старших цифр
+            b = a[:len(a) - len(b)] + b
+        a, b = int(a), int(b)
+        el.append((m.start(), m.end(), [f'Z{n}' for n in range(a, b + 1)] if 0 < b - a <= SDAT_DIAPAZON else []))
+    zanyato = [(s, e) for s, e, _ in el]
+    for m in HOD_Z.finditer(tek):
+        if not any(s <= m.start() < e for s, e in zanyato):
+            el.append((m.start(), m.end(), ['Z' + m.group(0)[1:]]))
+    return sorted(el)
+
+
 def z_u_slova_sdachi(tek):
     """Номера Z, которые строка ХОД называет сданными. Z3974 (01.01 11:36, «Z3956 сдана, Z3912 в ожидании Z3911» засчитало сданной и Z3912): каждое слово сдачи берёт номера ОДНОГО списка рядом с собой,
     а не все Z в пределах 30 знаков. Причастие (СДАНА/СДАНО/СДАНЫ) согласуется с номером — ищем номера ДО слова, и только если их нет — сразу ПОСЛЕ («СДАНО Z458»); глагол (СДАЛ/СДАЛА/СДАЛИ) —
-    наоборот: «СДАЛ Z440», а без номера после — «Z430 СДАЛ». Список — номера через запятую/«и»/«/»/«+»; номер за другим текстом («Z3912 в ожидании») в список не входит. «не сдал», «частично сдано» — не сдача."""
+    наоборот: «СДАЛ Z440», а без номера после — «Z430 СДАЛ». Список — номера через запятую/«и»/«/»/«+»; номер за другим текстом («Z3912 в ожидании») в список не входит. «не сдал», «частично сдано» — не сдача.
+    Z4122 (замечание 1 приёмки Z3974, p18): причастие с номером ВПЛОТНУЮ справа («ВЗЯЛ Z500 · СДАНО Z430», «Z3912 в ожидании, сдана Z3956») берёт правый номер, если левый отделён от слова не только
+    пробелами — ближайший к слову сдачи, а не первый в строке; «Z430 сдана» / «Z430 и Z431 сданы Z432» (левый вплотную) — как раньше, левый. Диапазоны — см. _nomera_v_stroke."""
     itog = set()
-    zs = list(HOD_Z.finditer(tek))
+    zs = _nomera_v_stroke(tek)
     for mm in SDAT_SLOVO.finditer(tek):
         pre = tek[:mm.start()]
         if SDAT_NE.search(pre) or SDAT_CHASTICHNO.search(pre):
             continue
-        do = [z for z in zs if z.end() <= mm.start()]
-        posle = [z for z in zs if z.start() >= mm.end()]
+        do = [z for z in zs if z[1] <= mm.start()]
+        posle = [z for z in zs if z[0] >= mm.end()]
 
         def spisok_do():
-            if not do or not _gap_blizko(tek[do[-1].end():mm.start()]):
+            if not do or not _gap_blizko(tek[do[-1][1]:mm.start()]):
                 return []
             res, i = [do[-1]], len(do) - 2
-            while i >= 0 and SDAT_SPISOK.match(tek[do[i].end():res[-1].start()]):
+            while i >= 0 and SDAT_SPISOK.match(tek[do[i][1]:res[-1][0]]):
                 res.append(do[i])
                 i -= 1
             return res
 
         def spisok_posle():
-            if not posle or not _gap_blizko(tek[mm.end():posle[0].start()]):
+            if not posle or not _gap_blizko(tek[mm.end():posle[0][0]]):
                 return []
             res, i = [posle[0]], 1
-            while i < len(posle) and SDAT_SPISOK.match(tek[res[-1].end():posle[i].start()]):
+            while i < len(posle) and SDAT_SPISOK.match(tek[res[-1][1]:posle[i][0]]):
                 res.append(posle[i])
                 i += 1
             return res
 
         prichastie = mm.group(0).lower().startswith('сдан')
-        vplotnuyu = bool(posle) and not tek[mm.end():posle[0].start()].strip()      # «СДАЛ Z440» — номер сразу за глаголом (только пробелы)
+        vplotnuyu = bool(posle) and not tek[mm.end():posle[0][0]].strip()      # «СДАЛ Z440» — номер сразу за глаголом (только пробелы)
+        levyj_vplotnuyu = bool(do) and not tek[do[-1][1]:mm.start()].strip()      # «Z430 сдана» — номер сразу перед словом
         if prichastie:
-            vybor = spisok_do() or spisok_posle()
+            sprava_ryadom = bool(posle) and re.fullmatch(r'\s*:?\s*', tek[mm.end():posle[0][0]]) is not None      # «СДАНО Z430», «СДАНО: Z430»
+            vybor = (spisok_posle() if sprava_ryadom and not levyj_vplotnuyu else []) or spisok_do() or spisok_posle()
         else:
             vybor = (spisok_posle() if vplotnuyu else []) or spisok_do() or spisok_posle()
-        for mz in vybor:
-            itog.add('Z' + mz.group(0)[1:])
+        for el in vybor:
+            itog.update(el[2])
     return itog
 
 

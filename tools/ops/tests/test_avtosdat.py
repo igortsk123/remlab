@@ -246,3 +246,60 @@ def test_z3974_chuzhaya_stroka_ne_sdaet_zadachu_drugogo_okna(tmp_path):
     rows = sd(c, '[12:01] c8 Z3956 сдана, Z3912 в ожидании Z3911\n[12:02] c8 Z3912 сдана\n')
     assert [(r['okno'], r['z']) for r in rows] == [('c8', 'Z3956')]      # Z3912 взята p17, строка c8 её не сдаёт
     assert sost(c, 'Z3912')['sost'] == 'vzyata' and sost(c, 'Z3956')['sost'] == 'na_priemke'
+
+
+def test_z4122_prichastie_beret_nomer_blizhajshij_k_slovu_sdachi():
+    """Z4122 (замечание 1 приёмки Z3974, p18): «СДАНО Z430» после другого Z в строке — сдан правый номер, вплотную к слову, а не левый."""
+    z = O.z_u_slova_sdachi
+    assert z('ВЗЯЛ Z500 · СДАНО Z430') == {'Z430'}
+    assert z('Z3912 в ожидании, сдана Z3956') == {'Z3956'}      # зеркало живой строки c8 01.01 11:36
+    assert z('Z500 идёт, сдано Z430, Z431') == {'Z430', 'Z431'}
+    assert z('ВЗЯЛ Z500 · СДАНО: Z430') == {'Z430'}      # двоеточие после слова — номер всё равно рядом
+    assert z('ВЗЯЛ Z500 · СДАНО, отчёт Z430') == {'Z500'}      # справа не рядом — как раньше, левый в пределах 30 знаков
+    # левый номер вплотную к причастию — он и сдан, как до Z4122
+    assert z('Z430 сдана Z431') == {'Z430'}
+    assert z('Z430 и Z431 сданы') == {'Z430', 'Z431'}
+    assert z('СДАНО Z458') == {'Z458'}
+    assert z('Z3956 сдана, Z3912 в ожидании Z3911') == {'Z3956'}
+
+
+def test_z4122_diapazon_razvorachivaetsya_celikom():
+    """Z4122 (замечание 2 приёмки Z3974): «Z1983–Z1987 сданы» раньше давало только Z1987 — «–» не входило в список."""
+    z = O.z_u_slova_sdachi
+    pyat = {'Z1983', 'Z1984', 'Z1985', 'Z1986', 'Z1987'}
+    assert z('Z1983–Z1987 сданы') == pyat
+    assert z('сданы Z1983–Z1987') == pyat
+    assert z('Z1983 – Z1987 сданы') == pyat
+    assert z('Z1983-Z1987 сданы') == pyat
+    assert z('Z1983…Z1987 сданы') == pyat
+    assert z('Z2266–2268 сданы') == {'Z2266', 'Z2267', 'Z2268'}
+    assert z('Z2266–68 сданы') == {'Z2266', 'Z2267', 'Z2268'}
+    assert z('Z2266…2268 сданы') == {'Z2266', 'Z2267', 'Z2268'}
+    assert z('Z2020–Z2022, Z2030 сданы') == {'Z2020', 'Z2021', 'Z2022', 'Z2030'}
+    assert z('СДАЛ Z10–Z11 и Z15') == {'Z10', 'Z11', 'Z15'}
+
+
+def test_z4122_ne_diapazon_i_negodnyj_diapazon_ne_zaschityvayutsya():
+    z = O.z_u_slova_sdachi
+    assert z('Z3954-приёмка сдана') == {'Z3954-приёмка'}      # дефис — часть имени задачи
+    assert z('Z180-ochered-s55 сдано') == {'Z180-ochered-s55'}
+    assert z('сданы Z1983 – 5 поломок') == {'Z1983'}      # «– 5» с пробелами — не диапазон Z1983…Z1985
+    assert z('Z1987–Z1983 сданы') == set()      # задом наперёд — ни одного номера
+    assert z('Z1985–Z1985 сданы') == set()      # «от и до» одно и то же — не диапазон, не засчитываем
+    assert z('Z100–Z200 сданы') == set()      # длиннее 30 — не разворачиваем и не засчитываем
+    assert z('Z2648 — Z2650 сданы') == {'Z2650'}      # длинное тире — не диапазон
+
+
+def test_z4122_diapazon_sdaet_tolko_svoi_vzyatye(tmp_path):
+    """Из диапазона сдаётся только то, что взято автором строки; чужие номера середины — не засчитываются."""
+    c = baza(tmp_path, ('Z1984', 'p17'), ('Z1985', 'a12'))
+    rows = sd(c, '[12:01] a12 Z1983–Z1987 сданы\n')
+    assert [(r['okno'], r['z']) for r in rows] == [('a12', 'Z1985')]
+    assert sost(c, 'Z1984')['sost'] == 'vzyata' and sost(c, 'Z1985')['sost'] == 'na_priemke'
+
+
+def test_z4122_zhivaya_stroka_vzyal_i_sdano_sdaet_pravyj(tmp_path):
+    """«ВЗЯЛ Z500 · СДАНО Z430» от окна, которое держит обе: сдана только Z430 (до Z4122 — Z500, а Z430 терялась)."""
+    c = baza(tmp_path, ('Z430', 'a12'), ('Z500', 'p17'))
+    rows = sd(c, '[12:01] a12 ВЗЯЛ Z500 · СДАНО Z430\n')
+    assert [(r['okno'], r['z']) for r in rows] == [('a12', 'Z430')]
