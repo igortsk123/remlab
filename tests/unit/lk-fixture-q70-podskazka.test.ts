@@ -147,6 +147,8 @@ describe("q70 · podskazka: фикстура — чистые данные", () 
     expect(src.split("\n").filter((l) => /^\s*import\s|\brequire\(|\bfetch\(/.test(l))).toEqual([]);
     expect(src).not.toMatch(/Date\.now|new Date|Math\.random|process\.env|localStorage/);
     expect(src).not.toMatch(/\+?\d[\d\s()-]{9,}\d|@[a-z0-9-]+\.[a-z]{2,}|sk-[A-Za-z0-9]{10,}|token|secret|password/i);
-    expect(Object.values(MAKET_TEXTS.pusto).concat(Object.values(MAKET_TEXTS.oshibka)).every((s) => s.length > 0)).toBe(true);
+    const signs: string[] = [...Object.values(MAKET_TEXTS.pusto), ...Object.values(MAKET_TEXTS.oshibka)];
+    expect(signs).toHaveLength(6);
+    expect(signs.every((s) => s.length > 0)).toBe(true);
   });
 });
