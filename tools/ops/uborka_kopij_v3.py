@@ -5,7 +5,7 @@
 
 Команды (по умолчанию СУХО — только решения; `--primenit` — действовать):
   tsikl      один проход: решение по каждой копии, снятие безопасных, архив грязных, строка метрик; код 0; очередь недоступна — 2, ничего не снимается
-  sozdat     OKNO ZADACHA [--baza origin/main]   создать копию `<окно>-<Z>` под общим замком; отказ — код 3 (у окна уже 3 копии) или 4 (мало места)
+  sozdat     OKNO ZADACHA [--baza origin/main]   создать копию `<окно>-<Z>` под общим замком; отказ — код 3 (у окна уже 3 копии), 4 (мало места) или 6 (замок занят больше 60 с)
   podtverdit КОПИЯ   исполнитель подтверждает, что архив грязной копии ему не нужен в диске (сохранность проверена); только после этого копия снимается
   status     свободные ГБ, запрет новых копий, число копий по окнам, ждущие подтверждения
 
@@ -18,7 +18,7 @@
   5. что-то менялось за последние 15 мин → «свежая»;
   6. копия чистая (нет правок отслеживаемого, нет неотслеживаемого, нет ценного игнорируемого) → снять `git worktree remove` БЕЗ --force;
   7. грязная (включая неотслеживаемое и игнорируемое) → архив ВНЕ диска pakardev (другое устройство, проверка: перечень и sha256 каждого файла перечитаны из архива),
-     строка исполнителю (outbox), ждём `podtverdit`; подтверждено и состояние не менялось после архива → правки и неотслеживаемое убираются, копия снимается.
+     строка исполнителю (outbox), ждём `podtverdit`; за проход в архивы не больше 5 ГБ и на диске архива остаётся запас 5 ГБ — иначе копия остаётся («архив-лимит» / «архив-нет-места»); подтверждено и состояние не менялось после архива → правки и неотслеживаемое убираются, копия снимается.
 Создание и снятие — под одним замком (flock): два окна не создадут и не снимут одновременно. До 3 копий на окно. Свободно < 20 ГБ — новые копии запрещены, пока не станет ≥ 30 ГБ.
 Частота: свободно ≥ 30 ГБ — раз в 5 мин, < 30 ГБ — раз в минуту (`interval_s`). Метрики каждого прохода — `metriki.jsonl` (свободно ГБ, создано, снято, оставлено по причинам, освобождено ГБ).
 Таймер включает директор (в `~/.config` и crontab эта задача ничего не меняет)."""
@@ -50,6 +50,8 @@ PRAVILA = {
     'interval_chasto_s': 60,
     'max_snyatij_za_tsikl': 10,
     'skan_fajlov_max': 300000,
+    'arhiv_max_gb_za_tsikl': 5.0,     # всего в архивы за один проход не больше; копия, чей архив не влезает, остаётся («архив-лимит») — решает директор
+    'arhiv_zapas_gb': 5.0,            # на диске архива после записи должно остаться не меньше
 }
 VOSSTANOVIMOE = re.compile(r'(^|/)(node_modules|__pycache__|\.next|\.venv|venv[^/]*|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.turbo|\.cache)(/|$)|\.pyc$')
 IMYA = re.compile(r'^([a-z]\d{1,2})-[zZ](\d+)(?!\d)')
@@ -270,6 +272,18 @@ def sha256_fajla(put):
     return h.hexdigest()
 
 
+def ocenka_arhiva_bajt(d, sost):
+    """Сколько байт уйдёт в архив (файлы неотслеживаемого и ценного игнорируемого + patch правок), до сжатия — оценка сверху для лимита и проверки места."""
+    n = len(git(d, 'diff', 'HEAD', '--binary').stdout.encode('utf-8', 'surrogateescape'))
+    for p in sost['neotsl'] + sost['cennoe']:
+        for f in fajly_puti(d, p):
+            try:
+                n += os.lstat(f).st_size
+            except OSError:
+                pass
+    return n
+
+
 def sdelat_arhiv(d, imya, kuda, korn, sost, teper=None):
     """Архив неотслеживаемого + ценного игнорируемого + patch правок отслеживаемого в `kuda` (другое устройство). Проверка — перечитать архив и сверить каждый файл (размер и sha256).
     → манифест {'arhiv', 'sha256_arhiva', 'fajlov', 'bajt', 'otpechatok', 'proveren': True, 'podtverzhden': False, 'head', 'imya', 'vremya'}; ошибка — RuntimeError."""
@@ -455,6 +469,7 @@ def tsikl(korn, repo, ochered, arhiv_papka, papka=None, primenit=False, base='or
         okna = {}
         for n, _d in cop:
             okna[okno_imeni(n)] = okna.get(okno_imeni(n), 0) + 1
+        arhiv_bajt = 0
         metr['okon_na_predele'] = sorted(o for o, c in okna.items() if o and c >= pr['max_na_okno'])
 
         def ost(pr_):
@@ -494,11 +509,26 @@ def tsikl(korn, repo, ochered, arhiv_papka, papka=None, primenit=False, base='or
                 continue
             if pred == 'arhiv':
                 try:
+                    ocen = ocenka_arhiva_bajt(d, sost)
+                except (RuntimeError, OSError) as e:
+                    ost('arhiv-ne-udalsya')
+                    out.write('uborka-v3: %s — размер архива не посчитан: %s\n' % (n, e))
+                    continue
+                if arhiv_bajt + ocen > pr['arhiv_max_gb_za_tsikl'] * 1e9:
+                    ost('arhiv-limit-tsikla')
+                    out.write('uborka-v3: %s — архив %.2f ГБ не влезает в лимит прохода %.1f ГБ (уже в этом проходе %.2f ГБ) — копия остаётся\n' % (n, ocen / 1e9, pr['arhiv_max_gb_za_tsikl'], arhiv_bajt / 1e9))
+                    continue
+                if svobodno(blizhajshij(arhiv_papka)) * 1e9 - arhiv_bajt - ocen < pr['arhiv_zapas_gb'] * 1e9:
+                    ost('arhiv-net-mesta')
+                    out.write('uborka-v3: %s — на диске архива не хватит места (нужно %.2f ГБ и запас %.1f ГБ) — копия остаётся\n' % (n, ocen / 1e9, pr['arhiv_zapas_gb']))
+                    continue
+                try:
                     man = sdelat_arhiv(d, n, arhiv_papka, korn, sost, teper)
                 except (RuntimeError, OSError) as e:
                     ost('arhiv-ne-udalsya')
                     out.write('uborka-v3: %s — архив не удался: %s\n' % (n, e))
                     continue
+                arhiv_bajt += ocen
                 zapisat_manifest(man, papka)
                 dobavit_strokoj(os.path.join(papka, 'outbox.jsonl'), {'okno': okno, 'kopiya': n, 'tekst': stroka_ispolnitelyu(okno, man)})
                 metr['arhiv'].append(n)
@@ -607,7 +637,11 @@ def main(argv=None):
         tsikl(ns.korn, ns.repo, och, ns.arhiv, papka, ns.primenit, ns.base, tolko=ns.tolko, poezd=tuple(ns.poezd))
         return 0
     if ns.cmd == 'sozdat':
-        rc, msg = sozdat(ns.okno, ns.zadacha, ns.korn, ns.repo, ns.baza, papka)
+        try:
+            rc, msg = sozdat(ns.okno, ns.zadacha, ns.korn, ns.repo, ns.baza, papka)
+        except TimeoutError:
+            print('замок занят дольше 60 с (идёт другой проход или создание) — копия не создана, повторите')
+            return 6
         print(msg)
         return rc
     if ns.cmd == 'podtverdit':

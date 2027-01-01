@@ -341,6 +341,144 @@ def test_sozdat_zhdet_zamka_i_otkazyvaet_po_tajmautu(stend, monkeypatch):
         U.sozdat('p9', 'Z1', str(s['korn']), str(s['repo']), 'main', str(s['papka']), svobodno=lambda p: 100.0)
 
 
+# ───────────── Z4339 возврат p15: ценное игнорируемое, лимит просмотра, лимит и место архива, замок в CLI ─────────────
+def test_chistaya_prinyataya_s_cennym_ignoriruemym_ne_snimaetsya_arhiv_s_faylom(stend):
+    """git worktree remove без --force игнорируемые файлы не считает — защита только наша: копия с одним out/model.glb (в .gitignore, не восстановимое) НЕ чистая."""
+    s = stend
+    d = s['kopiya']('p9-Z1')
+    (d / 'vyhod').mkdir()
+    (d / 'vyhod' / 'model.glb').write_bytes(b'GLB' * 500)            # единственное отличие от чистой копии
+    sostarit(d)
+    assert U.sostoyanie_kopii(str(d)) == {'otsl': [], 'neotsl': [], 'cennoe': ['vyhod/']}
+    och = [zapis('Z1', sha=s['c1'])]
+    m, _ = s['progon'](och)
+    assert d.exists() and (d / 'vyhod' / 'model.glb').exists()
+    assert m['snyato'] == [] and m['arhiv'] == ['p9-Z1'] and m['ostavleno'] == {'zhdet-podtverzhdeniya': 1}
+    man = U.zagruzit_manifest('p9-Z1', str(s['papka']))
+    assert man['fajlov'] == 1 and man['patch'] is False
+    with tarfile.open(man['arhiv']) as t:
+        assert t.getnames() == ['fajly/vyhod/model.glb'] and t.extractfile('fajly/vyhod/model.glb').read() == b'GLB' * 500
+    ob = [json.loads(x) for x in open(os.path.join(str(s['papka']), 'outbox.jsonl'), encoding='utf-8')]
+    assert len(ob) == 1 and ob[0]['kopiya'] == 'p9-Z1' and 'podtverdit p9-Z1' in ob[0]['tekst']
+    assert U.podtverdit('p9-Z1', str(s['papka']))[0] == 0
+    m, _ = s['progon'](och)                                           # подтверждено и не менялось — теперь снимается
+    assert not d.exists() and m['snyato'] == ['p9-Z1']
+
+
+def test_vosstanovimoe_igniruemoe_kopiyu_ne_delaet_gryaznoj(stend):
+    s = stend
+    d = s['kopiya']('p9-Z1')
+    (d / 'node_modules').mkdir()
+    (d / 'node_modules' / 'x.js').write_text('восстановимое')
+    sostarit(d)
+    m, _ = s['progon']([zapis('Z1', sha=s['c1'])])
+    assert not d.exists() and m['snyato'] == ['p9-Z1'] and m['arhiv'] == []
+
+
+def test_vozrast_min_derevo_bolshe_limita_schitaetsya_svezhim(stend):
+    s = stend
+    d = s['kopiya']('p9-Z1')
+    for i in range(6):
+        (d / ('f%d.txt' % i)).write_text('x')
+    sostarit(d)
+    malyj = dict(U.PRAVILA, skan_fajlov_max=3)
+    assert U.vozrast_min(str(d), malyj) == 0.0                         # просмотр не кончился — «свежая», не снимаем
+    assert U.vozrast_min(str(d), U.PRAVILA) > 500                      # лимит хватает — настоящий возраст
+    m, _ = s['progon']([zapis('Z1', sha=s['c1'])], pr=malyj)
+    assert d.exists() and m['snyato'] == [] and m['ostavleno'] == {'svezhaya': 1}
+    m, _ = s['progon']([zapis('Z1', sha=s['c1'])])                     # тот же случай с нормальным лимитом — снимается (f*.txt неотслеживаемые → архив)
+    assert m['ostavleno'] != {'svezhaya': 1}
+
+
+def grjaznye(s, imena, baytov):
+    for i, imya in enumerate(imena, 1):
+        d = s['kopiya'](imya)
+        (d / ('zametka%d.bin' % i)).write_bytes(b'x' * baytov)
+        sostarit(d)
+    return [zapis('Z%d' % i, sha=s['c1']) for i in range(1, len(imena) + 1)]
+
+
+def test_arhiv_limit_za_tsikl_vtoraya_kopiya_zhdet_sleduyushchego_prohoda(stend):
+    s = stend
+    och = grjaznye(s, ['p9-Z1', 'p9-Z2'], 6000)
+    pr = dict(U.PRAVILA, arhiv_max_gb_za_tsikl=10000 / 1e9)            # 10 КБ на проход: первая (6 КБ) влезает, вторая — нет
+    m, out = s['progon'](och, pr=pr)
+    assert len(m['arhiv']) == 1 and m['ostavleno'].get('arhiv-limit-tsikla') == 1 and 'лимит прохода' in out
+    assert all((s['korn'] / n).exists() for n in ('p9-Z1', 'p9-Z2'))   # ничего не снято
+    assert len(os.listdir(str(s['arh']))) == 1
+    ostavshayasya = 'p9-Z2' if m['arhiv'] == ['p9-Z1'] else 'p9-Z1'
+    assert U.zagruzit_manifest(ostavshayasya, str(s['papka'])) is None
+    m2, _ = s['progon'](och, pr=pr)                                     # следующий проход: первая ждёт подтверждения (архив не повторяется), вторая архивируется
+    assert len(m2['arhiv']) == 1 and m2['arhiv'] != m['arhiv'] and m2['ostavleno'] == {'zhdet-podtverzhdeniya': 2}
+
+
+def test_arhiv_bolshe_limita_ne_delaetsya_nikogda_kopiya_ostaetsya(stend):
+    s = stend
+    och = grjaznye(s, ['p9-Z1'], 20000)
+    m, _ = s['progon'](och, pr=dict(U.PRAVILA, arhiv_max_gb_za_tsikl=10000 / 1e9))
+    assert m['arhiv'] == [] and m['snyato'] == [] and m['ostavleno'] == {'arhiv-limit-tsikla': 1}
+    assert os.listdir(str(s['arh'])) == [] and (s['korn'] / 'p9-Z1' / 'zametka1.bin').exists()
+    assert not os.path.exists(os.path.join(str(s['papka']), 'outbox.jsonl'))
+
+
+def test_otsenka_arhiva_schitaet_patch_i_cennoe_igniruemoe_i_neotslezhivaemoe(stend):
+    s = stend
+    d = s['kopiya']('p9-Z1')
+    (d / 'kod.txt').write_text('правка\n' + 'y' * 7000 + '\n')             # только правка отслеживаемого
+    assert 7000 <= U.ocenka_arhiva_bajt(str(d), U.sostoyanie_kopii(str(d))) < 8000
+    git(d, 'checkout', '--', '.')
+    (d / 'vyhod').mkdir()
+    (d / 'vyhod' / 'model.glb').write_bytes(b'G' * 9000)                  # только игнорируемое ценное
+    assert U.ocenka_arhiva_bajt(str(d), U.sostoyanie_kopii(str(d))) == 9000
+    (d / 'novyj.txt').write_bytes(b'n' * 500)                             # неотслеживаемое
+    assert U.ocenka_arhiva_bajt(str(d), U.sostoyanie_kopii(str(d))) == 9500
+
+
+def test_limit_arhiva_schitaet_patch_i_cennoe_igniruemoe(stend):
+    s = stend
+    pr = dict(U.PRAVILA, arhiv_max_gb_za_tsikl=10000 / 1e9)
+    d = s['kopiya']('p9-Z1')
+    (d / 'kod.txt').write_text('правка\n' + 'y' * 20000 + '\n')
+    sostarit(d)
+    m, _ = s['progon']([zapis('Z1', sha=s['c1'])], pr=pr)
+    assert m['arhiv'] == [] and m['ostavleno'] == {'arhiv-limit-tsikla': 1}       # большой patch один, без неотслеживаемого
+    git(d, 'checkout', '--', '.')
+    (d / 'vyhod').mkdir()
+    (d / 'vyhod' / 'model.glb').write_bytes(b'G' * 20000)
+    sostarit(d)
+    m, _ = s['progon']([zapis('Z1', sha=s['c1'])], pr=pr)
+    assert m['arhiv'] == [] and m['ostavleno'] == {'arhiv-limit-tsikla': 1}       # большое игнорируемое ценное одно
+    assert (d / 'vyhod' / 'model.glb').exists() and os.listdir(str(s['arh'])) == []
+
+
+def test_arhiv_ne_delaetsya_esli_na_diske_arhiva_net_mesta(stend):
+    s = stend
+    och = grjaznye(s, ['p9-Z1'], 6000)
+    malo = lambda p: 0.000005 if 'arhiv-vne-diska' in str(p) else 100.0                  # 5 КБ свободно на диске архива при 6 КБ архива
+    m, out = s['progon'](och, sv=malo)
+    assert m['arhiv'] == [] and m['ostavleno'] == {'arhiv-net-mesta': 1} and 'не хватит места' in out
+    assert os.listdir(str(s['arh'])) == [] and (s['korn'] / 'p9-Z1').exists()
+    zapas = lambda p: (6000 + 5e9) / 1e9 - 0.000001 if 'arhiv-vne-diska' in str(p) else 100.0       # файл влезает, но запас 5 ГБ не остаётся
+    m, _ = s['progon'](och, sv=zapas)
+    assert m['arhiv'] == [] and m['ostavleno'] == {'arhiv-net-mesta': 1}
+    m, _ = s['progon'](och, sv=lambda p: 100.0)                                             # место есть — архив делается
+    assert m['arhiv'] == ['p9-Z1']
+
+
+def test_sozdat_cli_zamok_zanyat_kod_6_bez_traceback(stend, capsys, monkeypatch):
+    s = stend
+
+    class Zanyat:
+        def __enter__(self):
+            raise TimeoutError('замок занят')
+
+        def __exit__(self, *a):
+            pass
+    monkeypatch.setattr(U, 'Zamok', lambda papka, zhdat_s=0: Zanyat())
+    rc = U.main(['--korn', str(s['korn']), '--repo', str(s['repo']), '--papka', str(s['papka']), 'sozdat', 'p9', 'Z7', '--baza', 'main'])
+    assert rc == 6 and 'замок занят' in capsys.readouterr().out and not (s['korn'] / 'p9-Z7').exists()
+
+
 # ───────────── метрики, статус, CLI ─────────────
 def test_metriki_v_fajl_i_status(stend):
     s = stend
