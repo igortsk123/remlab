@@ -82,6 +82,7 @@ describe("q70 · podskazka: предсказуемость на других ч�
     expect(percentOf(1235, 1236)).toBe(99);          // округлилось бы до 100 — но не всё проверено
     expect(percentOf(1, 1236)).toBe(1);              // округлилось бы до 0 — но уже не ноль
     expect(percentOf(618, 1236)).toBe(50);
+    expect([percentOf(1, 3), percentOf(2, 3), percentOf(5, 8), percentOf(7, 8)]).toEqual([33, 67, 63, 88]);   // обычное округление: 66,7 → 67, 62,5 → 63, 87,5 → 88 (вниз дало бы 66, 62, 87)
     expect(percentOf(0, 0)).toBe(0);
     const done = ok({ checked: 1236, seenUndecided: 0, page: 3 });
     expect(done.percent).toBe(100);
@@ -136,6 +137,11 @@ describe("q70 · podskazka: пусто, ошибка, неверный вход"
       { batchNo: 0 }, { batchNo: 63 }, { batchNo: 1.5 }, { batchSize: 0 }, { batchSize: -20 }, { page: 0 }, { page: 63 },
     ];
     for (const b of bad) expect(() => podskazka({ ...MAKET_INPUT, ...b }), JSON.stringify(b)).toThrow(RangeError);
+    // сообщение называет именно то, что не так (а не случайную ошибку дальше по коду)
+    expect(() => podskazka({ ...MAKET_INPUT, batchNo: 63 })).toThrow(/партия 63 вне 1…62/);
+    expect(() => podskazka({ ...MAKET_INPUT, batchNo: 0 })).toThrow(/партия 0 вне 1…62/);
+    expect(() => podskazka({ ...MAKET_INPUT, page: 63 })).toThrow(/страница 63 вне 1…62/);
+    expect(() => podskazka({ ...MAKET_INPUT, checked: 1237 })).toThrow(/проверено \(1237\) больше, чем всего \(1236\)/);
     expect(() => fmtInt(-1)).toThrow(RangeError);
     expect(() => fmtInt(1.5)).toThrow(RangeError);
   });
