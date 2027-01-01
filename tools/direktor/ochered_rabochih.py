@@ -688,10 +688,10 @@ def okno_s_figmoj(c, kto, teper=None):
     return bool(R) and R.okno_figma(kto) and not bez_figmy(c, kto, teper)
 
 
-def figma_chuzhoe(c, z, kto, tekst=None):
+def figma_chuzhoe(c, z, kto, tekst=None, teper=None):
     """Z2414/Z2834: задача z — «фигма», а у окна kto нет записи в Фигму (не в списке окон с Фигмой, либо само сказало «нет записи в Фигму») → ему её не отдаём (vzyat, vzyat_z, vzyat_priemku, пул)."""
     R = _raspredelenie()
-    return bool(R) and not okno_s_figmoj(c, kto) and figma_zadacha(c, z, tekst)
+    return bool(R) and not okno_s_figmoj(c, kto, teper) and figma_zadacha(c, z, tekst)      # Z3986: время решения — то же, что у dopusk_okna (teper), а не «сейчас»: окно «без Фигмы» 24 ч считается от момента вызова
 
 
 def pometit_figma(c, rows):
@@ -744,7 +744,7 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
             return False, 'napr'
         if st.get('z') is not None and x['z'] != st['z']:
             return False, 'ne_ta_z'
-        if figma_chuzhoe(c, x['z'], kto):
+        if figma_chuzhoe(c, x['z'], kto, None, t):
             return False, 'figma'
         if 'limit' not in kesh:      # лимит проверяющих по очереди сдач: считается один раз на круг/вызов
             spisok = st.get('spisok_s5') if st.get('spisok_s5') is not None else priemka_ochered(c, tolko_zanyatye=True)
@@ -779,7 +779,7 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
             st['prichiny'][(kto, z)] = nazad
         if st.get('osvob_zapret', rezhim in ('vzyat', 'pul')):
             return False, 'sama'
-    if figma_chuzhoe(c, z, kto, zad.get('tekst')):
+    if figma_chuzhoe(c, z, kto, zad.get('tekst'), t):
         return False, 'figma'
     if not (st.get('vmesto') or zad.get('vmesto')) and chuzhoj_adres(c, zad, kto):
         return False, 'adres'

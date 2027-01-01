@@ -71,7 +71,10 @@ def okna_s_figmoj():
     except OSError:
         return FIGMA_ZAPASNOJ
     if kl not in _FIGMA_KESH:
-        karta = O.okna_yaml(p)
+        try:
+            karta = O.okna_yaml(p)
+        except Exception:      # Z3986: битый/нечитаемый okna.yaml (UnicodeDecodeError и др.) — как «файла нет»: запасной список, без исключения; в кеш не кладём (починят файл — прочитается)
+            return FIGMA_ZAPASNOJ
         est = [v for v in (karta or {}).values() if v.get('figma') is not None]
         _FIGMA_KESH.clear()
         _FIGMA_KESH[kl] = frozenset(ok for (_m, ok), v in karta.items() if v.get('figma')) if est else FIGMA_ZAPASNOJ

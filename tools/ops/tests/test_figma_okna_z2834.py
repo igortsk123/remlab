@@ -91,6 +91,32 @@ def test_okna_yaml_bez_polya_figma_zapasnoj_spisok(tmp_path, monkeypatch):
     assert R.okna_s_figmoj() == R.FIGMA_ZAPASNOJ
 
 
+def test_okna_yaml_bityj_zapasnoj_spisok_bez_isklyucheniya_z3986(c, tmp_path, monkeypatch):
+    """Z3986: битый okna.yaml (не UTF-8) и любое исключение чтения → запасной список, без исключения; vzyat/vzyat_z окну не отказывают из-за читалки."""
+    fl = tmp_path / 'okna.yaml'
+    fl.write_bytes(b'okna:\n  - mashina: pakardev\n    okno: p3\n    \xff\xfe\x80\xc3\x28\n')
+    monkeypatch.setenv('OKNA_YAML_FILE', str(fl))
+    R._FIGMA_KESH.clear()
+    assert R.okna_s_figmoj() == R.FIGMA_ZAPASNOJ and R.okno_figma('p3') and not R.okno_figma('p12')
+    monkeypatch.setattr(O, 'okna_yaml', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('список не прочитался')))
+    fl.write_text('okna:\n  - mashina: pakardev\n    okno: p3\n', encoding='utf-8')
+    R._FIGMA_KESH.clear()
+    assert R.okna_s_figmoj() == R.FIGMA_ZAPASNOJ
+    Q.dobavit(c, 'Z700', 3, kto='dir', prioritet=3, tekst='обычная', teper=_t(6, 0))
+    assert Q.vzyat(c, 'p12', napr=3, teper=_t(7, 0))['z'] == 'Z700'
+
+
+def test_bez_figmy_srok_schitaetsya_ot_vremeni_vyzova_a_ne_ot_sejchas_z3986(c):
+    """Z3986: dopusk_okna передаёт своё время в figma_chuzhoe: окно «без Фигмы» (событие 07:02) через 23 ч по времени вызова — отказ, через 25 ч — уже нет; реальные часы теста не важны."""
+    figma_z(c, 'Z2699')
+    figma_z(c, 'Z2799')
+    Q.vzyat_z(c, 'p3', 'Z2699', teper=_t(7, 0))
+    Q.osvobodit(c, 'Z2699', 'p3', 'нет записи в Фигму', teper=_t(7, 2))
+    z2799 = Q._zadacha(c, 'Z2799')
+    assert Q.dopusk_okna(c, z2799, 'p3', dict(teper=_t(7, 3) + 23 * 3600, rezhim='vzyat_z', predel=False)) == (False, 'figma')
+    assert Q.dopusk_okna(c, z2799, 'p3', dict(teper=_t(7, 3) + 25 * 3600, rezhim='vzyat_z', predel=False)) == (True, '')
+
+
 def test_okna_yaml_menyaetsya_kesh_chitaet_zanovo(tmp_path, monkeypatch):
     fl = tmp_path / 'okna.yaml'
     fl.write_text('okna:\n  - mashina: pakardev\n    okno: p12\n    figma: yes\n', encoding='utf-8')
