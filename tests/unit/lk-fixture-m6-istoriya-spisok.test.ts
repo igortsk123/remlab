@@ -154,6 +154,8 @@ describe("M6 istoriya-spisok: вид следует за входом", () => {
   it("время «30 дек, 12:20» читается в минуты; новее — больше; чужой вид записи — null", () => {
     expect(minuty("30 дек, 12:20")!).toBeGreaterThan(minuty("30 дек, 11:02")!);
     expect(minuty("1 янв, 00:00")!).toBeLessThan(minuty("31 дек, 23:59")!);
+    // Месяц весит больше дня: 1 дек позже 30 ноя, хотя число дня меньше.
+    expect(minuty("1 дек, 00:00")!).toBeGreaterThan(minuty("30 ноя, 23:59")!);
     expect(minuty("30.12 12:20")).toBeNull();
     expect(minuty("30 дек, 24:00")).toBeNull();
     expect(minuty("32 дек, 10:00")).toBeNull();
