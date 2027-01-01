@@ -693,20 +693,28 @@ def main() -> int:
         print('СТОП: после предохранителя не осталось магазинов для загрузки', flush=True)
         return 2
     mlist = ','.join(map(str, sorted(mids)))
-    # Z231: «не появлялись > N суток» — только предупреждение (автоснятия по отсутствию при включённом запрете нет); считаем до записи, без вернувшихся сегодня
+    # Z231: «не появлялись > N суток» — только предупреждение; считаем до записи, без вернувшихся сегодня.
+    # Z4247: считаем и пишем ВСЕГДА, не зависит от рубильника запрета снятия (`SNYAT`): предупреждение ничего не меняет в данных, его надо видеть при любом рубильнике
+    # (раньше при выключенном запрете 8 054 карточки hoff 4 дня не были видны в фиде, и никто не получал сигнала). Снятие остаётся под своим рубильником — ниже.
     otsutstvuyut = []
-    if SNYAT:
-        nd = int(PR['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej'])
-        segodnya_ids = {(o['mid'], o['eid']) for o in accepted}
-        cnt: dict = {}
-        for r_ in sql_rows(f"select shop_mid, external_id from product_enrichment where shop_mid in ({mlist}) and status <> 'archived' "
-                           f"and last_seen < current_date - {nd}"):
-            if len(r_) == 2 and (int(r_[0]), r_[1]) not in segodnya_ids:
-                cnt[int(r_[0])] = cnt.get(int(r_[0]), 0) + 1
-        for m_, n_ in sorted(cnt.items()):
-            otsutstvuyut.append({'mid': m_, 'n': n_, 'dnej': nd})
-            print(f'WARN:otsutstvie_7d: mid={m_} {n_} товаров не появлялись в фиде больше {nd} суток — только предупреждение: не снимаем и не архивируем, '
-                  f'нужна повторная проверка магазина', flush=True)
+    nd = int(PR['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej'])
+    segodnya_ids = {(o['mid'], o['eid']) for o in accepted}
+    cnt: dict = {}
+    for r_ in sql_rows(f"select shop_mid, external_id from product_enrichment where shop_mid in ({mlist}) and status <> 'archived' "
+                       f"and last_seen < current_date - {nd}"):
+        if len(r_) == 2 and (int(r_[0]), r_[1]) not in segodnya_ids:
+            cnt[int(r_[0])] = cnt.get(int(r_[0]), 0) + 1
+    for m_, n_ in sorted(cnt.items()):
+        otsutstvuyut.append({'mid': m_, 'n': n_, 'dnej': nd, 'snyatie_zapreshcheno': bool(SNYAT)})
+        print(f'WARN:otsutstvie_7d: mid={m_} {n_} товаров не появлялись в фиде больше {nd} суток — ' + (
+              'только предупреждение: не снимаем и не архивируем, нужна повторная проверка магазина' if SNYAT else
+              'только предупреждение (запрет автоснятия выключен — снятие идёт как раньше, предупреждение данные не трогает); нужна повторная проверка магазина'), flush=True)
+    if otsutstvuyut:
+        # строка для утренней сводки (`DIGEST:!` — refresh_digest кладёт её сразу за шапкой, вне лимита 6 строк); шаг load3 и так получает состояние «warn» от WARN: выше
+        _all = sum(q['n'] for q in otsutstvuyut)
+        print(f'DIGEST:!не появлялись в фиде больше {nd} суток: {_all} товаров в {len(otsutstvuyut)} магазинах ('
+              + ', '.join(f"mid {q['mid']}: {q['n']}" for q in sorted(otsutstvuyut, key=lambda q: -q['n'])[:4])
+              + ('…' if len(otsutstvuyut) > 4 else '') + ') — нужна повторная проверка магазина', flush=True)
     # Z231: итог для гейта цепочки (наблюдение; пишется всегда, поведение меняет только включённый рубильник). Сбой записи — строка, не падение.
     try:
         _itog = karantin.sobrat_itog(time.strftime('%Y-%m-%d'), karantin_itog,

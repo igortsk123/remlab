@@ -96,7 +96,20 @@ check('итог старше запуска load3 → СТОП (вчерашни
 check('частичный файл N дней подряд (chastichnyj_dolgo) — только предупреждение, цепочка идёт', K.reshit_cepochku('warn', ['partial', 'chastichnyj_dolgo'], itog(chast=PART), now - 5, CH).stop is False)
 check('otsutstvie_7d при включённом запрете → только предупреждение, строка с числом товаров', (lambda g: g.stop is False and any('автоснятия нет' in s for s in g.stroki))(
     K.reshit_cepochku('warn', ['otsutstvie_7d'], itog(otsut=[{'mid': 9, 'n': 12, 'dnej': 7}]), now - 5, SN)))
-check('otsutstvie_7d без рубильника запрета → СТОП (код не разрешён)', K.reshit_cepochku('warn', ['otsutstvie_7d'], itog(otsut=[{'mid': 9, 'n': 12, 'dnej': 7}]), now - 5, CH).stop is True)
+OTS = [{'mid': 9, 'n': 12, 'dnej': 7}]
+# Z4247: предупреждение otsutstvie_7d — только сигнал, от рубильника запрета снятия НЕ зависит (раньше при выключенном запрете цепочка вставала бы на «чужом коде»)
+for _imya, _r in (('все рубильники выключены', OFF), ('включён только частичный файл', CH), ('включён только main', MAIN), ('включены все', ALL)):
+    _g = K.reshit_cepochku('warn', ['otsutstvie_7d'], itog(otsut=OTS), now - 5, _r)
+    check(f'Z4247: otsutstvie_7d при «{_imya}» → цепочка идёт, строка про 12 товаров в дайджест', _g.stop is False and any('mid 9' in s and '12 товаров' in s for s in _g.stroki), str(_g))
+check('Z4247: запрет снятия выключен → в строке так и сказано (снятие идёт как раньше), а не «автоснятия нет»',
+      (lambda s: 'запрет автоснятия выключен' in s and 'автоснятия нет' not in s)(K.stroki_signalov(itog(otsut=[dict(OTS[0], snyatie_zapreshcheno=False)]))[0]))
+check('Z4247: запрет снятия включён (или поля нет, старый итог) → «автоснятия нет»', all('автоснятия нет' in s for s in K.stroki_signalov(itog(otsut=OTS)) + K.stroki_signalov(itog(otsut=[dict(OTS[0], snyatie_zapreshcheno=True)]))))
+check('Z4247: все выключены, otsutstvie_7d + чужой код → СТОП (сигнал не открывает дорогу чужим кодам)', K.reshit_cepochku('warn', ['otsutstvie_7d', 'no_original_picture'], itog(otsut=OTS), now - 5, OFF).stop is True)
+check('Z4247: все выключены, warn только с кодом чужим → СТОП как раньше', K.reshit_cepochku('warn', ['no_original_picture'], itog(), now - 5, OFF).stop is True)
+check('Z4247: все выключены, итога нет → сигнал всё равно не останавливает (как до Z4247, где его не было), строк нет',
+      (lambda g: g.stop is False and g.stroki == [])(K.reshit_cepochku('warn', ['otsutstvie_7d'], None, now - 5, OFF)))
+check('Z4247: рубильник включён, итога нет → СТОП (закрыто, как для остальных кодов)', K.reshit_cepochku('warn', ['otsutstvie_7d'], None, now - 5, CH).stop is True)
+check('Z4247: warn_kody видит otsutstvie_7d в выводе load3', K.warn_kody('WARN:otsutstvie_7d: mid=9 12 товаров\nDIGEST:!x') == ['otsutstvie_7d'])
 check('старые причины при включённом main: shrink → идём, как задумано Z231', K.reshit_cepochku('warn', ['shrink'], itog(karantin=[{'mid': 1, 'acc': 5, 'prev': 10, 'dolya': 0.5}]), now - 5, MAIN).stop is False)
 mal = [{'mid': 7, 'cid': '9', 'offers': 3, 'cat_path': 'Мебель / Новое'}]
 g = K.reshit_cepochku('warn', ['unknown_category'], itog(neizv=mal), now - 5, MAIN)
@@ -244,6 +257,14 @@ check('load3.py: частичный/повреждённый режим — то
       and 'if PART and prev and not forced:' in l3 and 'karantin.zapisat_itog(' in l3)
 check('load3.py: отсутствующие в файле магазина с частичным файлом исключены из пометки missing (not in clist)', 'e.shop_mid not in ({clist})' in l3 and "clist = ','.join(map(str, sorted(chastich))) or '-1'" in l3)
 check('load3.py: прежняя пометка «missing → archived через 3» осталась для выключенного рубильника', "status=case when e.missing_runs+1>=3 then 'archived' else 'missing' end" in l3 and 'if SNYAT:' in l3)
+_b = l3.index('otsutstvuyut = []')
+_blok = l3[_b:l3.index('karantin.sobrat_itog(', _b)]
+check('Z4247 load3.py: счёт «не появлялись > N суток» НЕ под `if SNYAT:` (считается при любом рубильнике)', 'if SNYAT:' not in _blok.split('otsutstvuyut.append(')[0]
+      and 'where shop_mid in ({mlist}) and status <> \'archived\'' in _blok and "PR['ne_snimat_po_otsutstviyu']['predupredit_posle_dnej']" in _blok)
+check('Z4247 load3.py: WARN:otsutstvie_7d и строка `DIGEST:!` для утренней сводки печатаются при любом рубильнике; в итог идёт метка запрета',
+      'WARN:otsutstvie_7d:' in _blok and "print(f'DIGEST:!не появлялись в фиде" in _blok and "'snyatie_zapreshcheno': bool(SNYAT)" in _blok)
+check('Z4247 load3.py: цикл по магазинам без условия на рубильник (каждый магазин с отсутствующими даёт WARN)', '    for m_, n_ in sorted(cnt.items()):\n        otsutstvuyut.append(' in _blok)
+check('Z4247 load3.py: снятие осталось под своим рубильником (`if SNYAT:` → missing_sql без update)', l3.count('if SNYAT:') == 1 and "автоснятие по отсутствию в фиде запрещено" in l3)
 check('load3.py: защиты «принять всё равно» не развивались (нет FORCE_SLOVO, снимков, разрешений)', 'FORCE_SLOVO' not in l3 and 'snimok' not in l3.lower() and 'razreshenie' not in l3)
 check('load3.py: FORCE_SHRINK работает как раньше', "forced_all = force_env == 'all'" in l3 and "forced_mids = {int(x) for x in re.findall(r'\\d+', force_env)}" in l3)
 rc_src = open(os.path.join(SCOUT, 'room_catalog.py'), encoding='utf-8').read()

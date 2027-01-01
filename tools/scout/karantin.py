@@ -16,6 +16,8 @@
   `chastichnyj_fajl.vklyucheno`      — режимы выше + гейт цепочки пропускает WARN `partial` / `povrezhden` / `chastichnyj_dolgo` (включает директор);
   `ne_snimat_po_otsutstviyu.vklyucheno` — запрет автоснятия/архива/скрытия по отсутствию в фиде (load3, room_catalog, hall_catalog); только предупреждение
                                          `otsutstvie_7d` через 7 суток (Astra: снимать по явному подтверждению магазина);
+                                         САМО предупреждение `otsutstvie_7d` от этого рубильника НЕ зависит (Z4247): load3 считает его всегда,
+                                         гейт его пропускает при любых рубильниках, строка идёт в утреннюю сводку (`DIGEST:!`);
   `vklyucheno`                       — карантин магазина ≠ остановка цепочки для старых причин (`shrink`, `unknown_category` в лимите).
 Пока все выключены: load3 / refresh_daily как раньше (любой WARN → стоп), load3 только пишет `load3-itog.json` (наблюдение).
 
@@ -350,6 +352,20 @@ class Gate:
     ochered: list = field(default_factory=list)      # id категорий в очередь разметки
 
 
+TOLKO_SIGNAL = frozenset({'otsutstvie_7d'})    # коды WARN, которые только сообщают и ничего не меняют в данных: гейт их пропускает при любых рубильниках (Z4247)
+
+
+def stroki_signalov(itog: dict | None) -> list[str]:
+    """Строки для дайджеста по «не появлялись > N суток» из итога load3. Итога нет/битый — пусто (сам код WARN уже в выводе шага и в дайджесте)."""
+    if not isinstance(itog, dict):
+        return []
+    out = []
+    for q in (itog.get('otsutstvuyut') or []):
+        kak = 'автоснятия нет' if q.get('snyatie_zapreshcheno', True) else 'запрет автоснятия выключен, данные это предупреждение не трогает'
+        out.append(f'⚠ не появлялись > {q.get("dnej")} сут: mid {q.get("mid")} — {q.get("n")} товаров; {kak}, нужна повторная проверка магазина')
+    return out
+
+
 def warn_kody(log_text: str) -> list[str]:
     """Коды WARN из вывода load3: строки вида `WARN:<код>: …` (порядок появления, без повторов)."""
     out: list[str] = []
@@ -365,13 +381,15 @@ def reshit_cepochku(res_load3: str, kody: list[str], itog: dict | None, start_ep
     Закрыто по умолчанию: любое сомнение — стоп."""
     main_on, chast_on, snyat_on = vklyucheno(r), chastichnyj_vklyuchen(r), ne_snimat_vklyucheno(r)
     if not (main_on or chast_on or snyat_on):
+        if res_load3 == 'warn' and kody and set(kody) <= TOLKO_SIGNAL:
+            # Z4247: одно лишь предупреждение-сигнал (данные не трогает) цепочку не останавливает и при всех выключенных рубильниках — как до Z4247, когда его не было
+            return Gate(False, 'только предупреждение-сигнал ' + ', '.join(kody) + ' (рубильники выключены, как раньше — остальные коды остановили бы цепочку)', stroki_signalov(itog))
         return Gate(res_load3 != 'ok', 'рубильники выключены: как раньше — любой не-ok останавливает цепочку' if res_load3 != 'ok' else '')
     c = r['cepochka']
     dopustimye = set(c['dopustimye_warn']) if main_on else set()
     if chast_on:
         dopustimye |= {'partial', 'povrezhden', 'chastichnyj_dolgo'}     # частичный файл: читаемое взято; повреждённый магазин пропущен, остальные идут
-    if snyat_on:
-        dopustimye |= {'otsutstvie_7d'}                                  # товары не появлялись > N суток — только предупреждение
+    dopustimye |= TOLKO_SIGNAL      # Z4247: `otsutstvie_7d` (товары не появлялись > N суток) — только предупреждение, НЕ зависит от рубильника запрета снятия (его видно всегда)
     if res_load3 == 'ok':
         return Gate(False, '')
     if res_load3 != 'warn':
@@ -407,8 +425,7 @@ def reshit_cepochku(res_load3: str, kody: list[str], itog: dict | None, start_ep
     for q in chastichnye:
         stroki.append(f'ℹ частичный файл: mid {q.get("mid")} — принято и обновлено {q.get("acc")} (основа {q.get("prev")}, {float(q.get("dolya") or 0):.0%}); '
                       f'не вошедшие в файл НЕ снимаются, цена/наличие/статус прежние (данные могут устареть)')
-    for q in (itog.get('otsutstvuyut') or []):
-        stroki.append(f'⚠ не появлялись > {q.get("dnej")} сут: mid {q.get("mid")} — {q.get("n")} товаров; автоснятия нет, нужна повторная проверка магазина')
+    stroki += stroki_signalov(itog)
     if 'unknown_category' in kody:
         ok, ochered, txt = kategorii_resheniye(itog.get('neizvestnye') or [], r)
         if not ok:
