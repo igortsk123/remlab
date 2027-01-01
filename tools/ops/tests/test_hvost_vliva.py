@@ -557,3 +557,114 @@ def test_shapka_pokazyvaet_chto_origin_main_ne_vidno(tmp_path):
     finally:
         del os.environ['OCHERED_DB']
     assert 'origin/main НЕ ВИДЕН' in st[0] and st[-1] == 'принято 0 · влито с зелёным 0 · ждут 0'
+
+
+# --- Z4284: тесты на мутантов, выживших при приёмке p18 (отчёт otchet-4111-priemka-p18.md) ----------------------------------------------------------------------------
+
+def kommit_s_datoj(w, imya, tekst, zagolovok, t):
+    """Коммит с датой автора и коммитера t (epoch): проверка окна по времени."""
+    p = Path(w) / imya
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(tekst)
+    g(w, 'add', '.')
+    env = dict(ENV, GIT_AUTHOR_DATE='%d +0000' % t, GIT_COMMITTER_DATE='%d +0000' % t)
+    subprocess.run(['git', '-C', str(w), 'commit', '-q', '-m', zagolovok], check=True, capture_output=True, env=env)
+    return g(w, 'rev-parse', 'HEAD')
+
+
+def test_fajl_testa_iskhetsya_v_origin_main_a_ne_v_head(repo):
+    """Основная копия директора часто стоит на старом HEAD: файл теста, которого нет в origin/main, — не «влито», даже если он есть в HEAD; и наоборот."""
+    put = 'tests/unit/tolko-v-vetke.test.ts'
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    sha = kommit(repo, put, 'it()\n', 'Z93 только в ветке')                      # HEAD = vetka, origin/main его не видит
+    assert H.Git(str(repo)).sushchestvuet_v_main(put) is False
+    d = razbor(repo, [zadacha('Z93', f'готово SHA {sha}, тест {put}')], [])['Z93']
+    assert d['kategoriya'] == 'zhdet' and d['priznak'] == ''
+    g(repo, 'checkout', '-q', 'main')
+    put2 = 'tests/unit/est-v-main.test.ts'
+    kommit(repo, put2, 'it()\n', 'тест влит без номера')
+    opublikovat(repo)
+    g(repo, 'checkout', '-q', '-b', 'staraya', 'HEAD~1')                          # HEAD старее origin/main: файла в нём нет
+    assert not (repo / put2).exists() and H.Git(str(repo)).sushchestvuet_v_main(put2) is True
+    d2 = razbor(repo, [zadacha('Z94', f'готово SHA {sha}, тест {put2}')], [])['Z94']
+    assert d2['kategoriya'] == 'vlito' and d2['priznak'] == 'файл теста в main'
+
+
+@pytest.mark.parametrize('dnej,najden', [(5, True), (6, True), (8, False)])
+def test_zapas_okna_vlitoe_ranshe_nachala_okna_nahoditsya_v_predelah_zapasa(repo, dnej, najden):
+    """Окно сверки 2 суток + запас 7: коммит main с номером Z на 5–6 суток раньше начала окна находится, на 8 — нет."""
+    nachalo_okna = TEPER - 2 * 86400
+    kommit_s_datoj(repo, 'c.txt', 'c\n', 'Z90 влито раньше окна', nachalo_okna - dnej * 86400)
+    opublikovat(repo)
+    d = razbor(repo, [zadacha('Z90', 'готово')], [])['Z90']
+    assert (d['kategoriya'], d['priznak']) == (('vlito', 'номер Z в коммите') if najden else ('bez_koda', ''))
+
+
+def test_vlito_bez_najdennogo_kommita_main_ci_net_zapuskov_a_ne_zelenyj(repo, monkeypatch):
+    """Влито по файлу теста, но коммит main, добавивший файл, найти не вышло: CI — «нет запусков», а не «зелёный»; в «с зелёным» не считается."""
+    put = 'tests/unit/lk-y.test.ts'
+    kommit(repo, put, 'it()\n', 'тест влит без номера')
+    opublikovat(repo)
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    sha = kommit(repo, 'q.txt', 'q\n', 'не в main')
+    g(repo, 'checkout', '-q', 'main')
+    monkeypatch.setattr(H.Git, 'kommit_dobavivshij', lambda self, p: '')
+    golova = g(repo, 'rev-parse', 'main')
+    d = razbor(repo, [zadacha('Z92', f'Z92 SHA {sha}, тест {put}')], [zapusk(golova)])['Z92']
+    assert d['kategoriya'] == 'vlito' and d['kommit'] == '' and d['ci'] == 'нет запусков'
+    assert H.podschet([d])['zel'] == 0 and H.podschet([d])['vlito_ne_zel'] == 1
+
+
+def test_patch_id_vsegda_so_stable(repo):
+    """Оба вызова `git patch-id` (коммит сдачи и весь main за окно) — со `--stable`: перестановка файлов и кусков в дифф не меняет ID."""
+    zvany = []
+
+    def run(cmd, **kw):
+        zvany.append(cmd)
+        return subprocess.run(cmd, **kw)
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    sha = kommit(repo, 'x.txt', 'x\n', 'правка')
+    g(repo, 'checkout', '-q', 'main')
+    g(repo, 'cherry-pick', sha)
+    opublikovat(repo)
+    git = H.Git(str(repo), run=run)
+    assert git.dvojnik_v_main(sha, TEPER - 86400) == g(repo, 'rev-parse', 'main')
+    pid = [c for c in zvany if c[3] == 'patch-id']
+    assert len(pid) == 2 and all('--stable' in c for c in pid), pid
+
+
+def test_sha_ne_koroche_7_znakov_ni_po_slovu_ni_golym_tokenom(repo):
+    """«коммит a1b2c3» (6 знаков) и голый токен из 4–6 знаков — не SHA: иначе любой короткий hex из текста «находит» чужой коммит и даёт ложное «влито»."""
+    for i in range(200):                              # нужен коммит, чьи первые 4–6 знаков содержат и букву, и цифру (голый токен)
+        sha = kommit(repo, 'c%d.txt' % i, 'c%d\n' % i, 'правка без номера')
+        if all(any(ch in 'abcdef' for ch in sha[:n]) and any(ch.isdigit() for ch in sha[:n]) for n in (4, 5, 6)):
+            break
+    else:
+        pytest.fail('не нашёл коммит с подходящим началом SHA')
+    opublikovat(repo)
+    for tekst in (f'готово, коммит {sha[:6]}', f'готово, SHA {sha[:5]}', f'готово, commit {sha[:4]}', f'готово {sha[:6]}', f'готово {sha[:5]}', f'готово {sha[:4]}'):
+        d = razbor(repo, [zadacha('Z95', tekst)], [])['Z95']
+        assert d['sha'] == '' and d['kategoriya'] == 'bez_koda', (tekst, d['sha'], d['kategoriya'])
+    d = razbor(repo, [zadacha('Z96', f'готово, коммит {sha[:7]}')], [zapusk(sha)])['Z96']       # 7 знаков — уже SHA
+    assert d['sha'] == sha[:7] and d['kategoriya'] == 'vlito'
+
+
+def test_chitat_ochered_lokalno_query_only_do_pervogo_zaprosa(tmp_path, monkeypatch):
+    """Страховка поверх mode=ro: `PRAGMA query_only=1` выполняется на локальном соединении раньше выборки."""
+    put = ochered(tmp_path, [('Z1', 1, 'prinyata')], [(TEPER - 10, 'Z1', 'sdana', 'SHA aaaaaaa1')])
+    zvany = []
+    nastoyashchij = sqlite3.connect
+
+    class Proksi:
+        def __init__(self, c):
+            self._c = c
+
+        def execute(self, sql, *a, **kw):
+            zvany.append(sql)
+            return self._c.execute(sql, *a, **kw)
+
+        def __getattr__(self, imya):
+            return getattr(self._c, imya)
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **kw: Proksi(nastoyashchij(*a, **kw)))
+    assert [x['z'] for x in H.chitat_ochered(TEPER - 86400, None, put=str(put))] == ['Z1']
+    assert zvany[0] == 'PRAGMA query_only=1' and len(zvany) > 1, zvany
