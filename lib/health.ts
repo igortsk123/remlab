@@ -52,8 +52,12 @@ export async function showcaseCheck(src = "/demo/demo-data.json"): Promise<Check
 }
 
 /** Z177-q25: «стенд пустой» — сторож без ключа видит не только коды, но и числа. Включает только тест-сайт (`STEND_SOSTOYANIE=1`); на проде выкл — поля нет. Числа без имён и ключей. */
-export type StendSignal = { labItems: number; shops: number };
-export type StendReaders = { labItems: () => Promise<number>; shops: () => Promise<number> };
+/** `shopsAgeH` (Z3475) — возраст файла снимка магазинов в часах (с десятыми): сторож отличает «старый, но непустой» от «пусто» и «не читается» (-1). Поля нет — читатель возраста не задан (прежний ответ). */
+export type StendSignal = { labItems: number; shops: number; shopsAgeH?: number };
+export type StendReaders = { labItems: () => Promise<number>; shops: () => Promise<number>; shopsAgeH?: () => Promise<number> };
+
+/** Возраст в часах с одной цифрой после запятой; время файла в будущем (часы разошлись) — 0. */
+export const ageHours = (mtimeMs: number, nowMs: number): number => Math.max(0, Math.round((nowMs - mtimeMs) / 360_000) / 10);
 const realReaders: StendReaders = {
   labItems: async () => {
     const { count } = await import("drizzle-orm");
@@ -64,13 +68,19 @@ const realReaders: StendReaders = {
     const { readMagaziny } = await import("@/lib/admin/magaziny/snimok");
     return (await readMagaziny())?.magaziny.length ?? 0;
   },
+  shopsAgeH: async () => {
+    const { promises: fs } = await import("node:fs");
+    const path = await import("node:path");
+    const { MAGAZINY_FILE, snapshotDir } = await import("@/lib/admin/magaziny/snimok");
+    return ageHours((await fs.stat(path.join(snapshotDir(), MAGAZINY_FILE))).mtimeMs, Date.now());
+  },
 };
 /** `undefined` — сигнал выключен. Не прочиталось — `-1` (сторож скажет «не читается», а не «пусто»). */
 export async function stendSignal(env: Record<string, string | undefined> = process.env, r: StendReaders = realReaders): Promise<StendSignal | undefined> {
   if (env.STEND_SOSTOYANIE !== "1") return undefined;
   const one = (f: () => Promise<number>) => withTimeout(f(), 2_000).catch(() => -1);
-  const [labItems, shops] = await Promise.all([one(r.labItems), one(r.shops)]);
-  return { labItems, shops };
+  const [labItems, shops, shopsAgeH] = await Promise.all([one(r.labItems), one(r.shops), r.shopsAgeH ? one(r.shopsAgeH) : Promise.resolve(undefined)]);
+  return shopsAgeH === undefined ? { labItems, shops } : { labItems, shops, shopsAgeH };
 }
 
 /** Адрес в локальной сети или на этой машине (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, localhost, ::1, fc00::/7): наружу не публичный. */

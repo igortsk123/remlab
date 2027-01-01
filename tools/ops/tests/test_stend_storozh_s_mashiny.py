@@ -2,6 +2,7 @@
 import datetime
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -122,3 +123,65 @@ def test_ustanovit_bez_opasnogo_i_sintaksis():
     assert subprocess.run(["bash", "-n", str(_TU / "ustanovit.sh")]).returncode == 0
     r = subprocess.run(["bash", str(_TU / "ustanovit.sh"), "vypolnit", "x; rm -rf ~", "a@b", "/h"], capture_output=True, text=True, env={**os.environ, "PATH": "/usr/bin:/bin"})
     assert r.returncode == 1 and "ОТКАЗ" in r.stdout
+
+
+# ---------- Z3475 (план Астры №149): старый, но непустой снимок ≠ пусто ≠ не читается ----------
+
+def _zd(shops=2, vozrast=None, lab=188):
+    s = {"labItems": lab, "shops": shops}
+    if vozrast is not None:
+        s["shopsAgeH"] = vozrast
+    return {"stend": s}
+
+
+def test_ustarevshij_snimok_otdelnaya_beda_ne_pusto_i_ne_ne_chitaetsya():
+    sd = S._sd()
+    stale = sd.pustoe(_zd(2, sd.SNIMOK_STALE_H + 0.1), "200")
+    assert stale == [f"снимок каталога устарел: старше {sd.SNIMOK_STALE_H} ч"]
+    assert not any(x.startswith(("пусто", "не читается")) for x in stale)
+    pust = sd.pustoe(_zd(0, 1.0), "200")
+    assert pust == ["пусто: магазинов Каталога 0"]
+    ne_chit = sd.pustoe(_zd(-1, -1), "200")
+    assert ne_chit == ["не читается: магазинов Каталога"]
+    assert len({tuple(stale), tuple(pust), tuple(ne_chit)}) == 3
+    assert sd.pustoe(_zd(2, 0.5), "200") == []
+
+
+def test_porog_ustarevaniya_granica_i_sovpadenie_s_ekranom_magaziny():
+    sd = S._sd()
+    assert sd.pustoe(_zd(2, sd.SNIMOK_STALE_H), "200") == []                 # ровно порог — ещё свежий, как у экрана (old: строго больше)
+    assert sd.pustoe(_zd(2, sd.SNIMOK_STALE_H + 0.1), "200") != []
+    view = (_KOREN / "lib/admin/magaziny/view.ts").read_text(encoding="utf-8")
+    m = re.search(r"export const FIDY_STALE_H = (\d+);", view)
+    assert m and int(m.group(1)) == sd.SNIMOK_STALE_H                        # один порог свежести каталога, свой не придуман
+
+
+def test_starye_otvety_bez_vozrasta_ili_s_musorom_ne_dayut_bedy_ustarel():
+    sd = S._sd()
+    assert sd.pustoe(_zd(2), "200") == []                                    # старый сайт без поля — прежнее поведение
+    for musor in ("x", None, True, -1, float("nan")):
+        assert not any("устарел" in b for b in sd.pustoe(_zd(2, musor), "200")), musor
+    assert not any("устарел" in b for b in sd.pustoe(_zd(0, 99), "200"))      # магазинов 0 — это «пусто», а не «устарел»
+    assert not any("устарел" in b for b in sd.pustoe(_zd(-1, 99), "200"))
+
+
+def test_nastoyashchij_storozh_ustarevshij_snimok_stroka_v_hod_tekst_prezhnij(tmp_path, monkeypatch):
+    """Через настоящий main: магазины 2, снимок 9 ч → строка «❗ СТЕНД ПУСТОЙ…» с «снимок каталога устарел»; повтор молчит; свежий снимок → ✅."""
+    sd = S._sd()
+    monkeypatch.setattr(S, "_sd", lambda: sd)
+    monkeypatch.setattr(sd, "zapros", lambda url, tajmaut=5.0: ("200", 0.1))
+    otvet = {"v": _zd(2, 9.0)}
+    monkeypatch.setattr(sd, "chitat_zdorove", lambda baza, tajmaut=5.0: otvet["v"])
+    orig = sd.main
+    monkeypatch.setattr(sd, "main", lambda argv, seychas=None: orig(argv, zapros_fn=sd.zapros, seychas=seychas, zdorove_fn=sd.chitat_zdorove))
+    env = _env(tmp_path, _ssh_fake(tmp_path))
+    assert S.main(seychas=_t(12, 0), env=env) == 0
+    h = (tmp_path / "hod-udal.txt").read_text(encoding="utf-8")
+    assert h.count("снимок каталога устарел") == 1 and "❗ СТЕНД ПУСТОЙ ИЛИ НЕ ВИДНО ДАННЫХ" in h
+    assert "пусто: магазинов" not in h and "не читается" not in h
+    otvet["v"] = _zd(2, 10.0)                                                  # часы растут — состояние то же, строки нет
+    assert S.main(seychas=_t(12, 10), env=env) == 0
+    assert (tmp_path / "hod-udal.txt").read_text(encoding="utf-8").count("❗") == 1
+    otvet["v"] = _zd(2, 0.4)
+    assert S.main(seychas=_t(12, 20), env=env) == 0
+    assert "✅ СТЕНД ОТКРЫЛСЯ" in (tmp_path / "hod-udal.txt").read_text(encoding="utf-8")

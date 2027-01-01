@@ -8,6 +8,7 @@
 Тело ответа не читается и не печатается — только код и время. Единственное исключение (Z177-q25): `/api/health` читается как JSON ради блока `stend`
 (числа `labItems`, `shops`; их отдаёт тест-сайт при `STEND_SOSTOYANIE=1`). Беда и тут: `labItems`=0 («пусто: карточек приёмки мешей 0»), `shops`=0 («пусто: магазинов
 Каталога 0»), `-1` («не читается»), блока нет («нет сигнала о данных: STEND_SOSTOYANIE выключен»). Ключей и личных ссылок нет и здесь.
+Z3475: `shopsAgeH` — возраст файла снимка магазинов в часах; магазинов больше 0, а возраст выше SNIMOK_STALE_H (3 ч) — «снимок каталога устарел: старше 3 ч» (отдельная беда, не «пусто»; часы в текст не пишем — состояние не должно меняться каждый замер).
 
 Запуск:  python3 tools/ops/stend_dostupnost.py --hod <hod.txt> --sostoyanie <state.json> [--baza URL] [--zhurnal <log>]
 Код возврата: 0 — всё открылось, 1 — беда, 2 — ошибка запуска.
@@ -30,6 +31,7 @@ BAZA = "https://192.168.0.44:8443"
 PUTI = ("/", "/lk/vhod", "/lab/mesh-audit", "/api/health")
 TAJMAUT_S = 5.0
 KOMU = "c2, директору"
+SNIMOK_STALE_H = 3      # Z3475: снимок магазинов конвейер пишет раз в час; «устарел» — та же граница, что у экрана «Магазины» (FIDY_STALE_H в lib/admin/magaziny/view.ts; сверяет тест)
 
 
 class _BezRedirekta(urllib.request.HTTPRedirectHandler):
@@ -94,6 +96,10 @@ def pustoe(zdorove: dict | None, kod_health: str) -> list[str]:
             out.append(f"не читается: {imya}")
         elif v == 0:
             out.append(f"пусто: {imya} 0")
+    chisl = s.get("shops")
+    vozrast = s.get("shopsAgeH")         # Z3475: есть только на сайте с новым /api/health; старый ответ без поля — не беда
+    if isinstance(chisl, int) and not isinstance(chisl, bool) and chisl > 0 and isinstance(vozrast, (int, float)) and not isinstance(vozrast, bool) and vozrast > SNIMOK_STALE_H:
+        out.append(f"снимок каталога устарел: старше {SNIMOK_STALE_H} ч")      # магазины есть, но файл старый: не «пусто» и не «не читается». Без часов в тексте: беда — часть состояния, новая цифра каждый замер = строка в ХОД каждый раз
     return out
 
 
