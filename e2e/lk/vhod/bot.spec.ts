@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 // Z3155 (план Астры №858, тип В): независимая e2e-проверка уже работающего экрана «Вход в Админ», состояние «бот» (`bot`, шаг «Подключите бота»).
@@ -5,7 +7,10 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 //
 // Главное про это состояние: сервер его больше НЕ отдаёт (`app/api/lk/login/route.ts`: «`need_bot` сервер больше не отдаёт: он выдавал настоящий телефон без бота», дыра 5, Z130).
 // Экран умеет его показать, но живой сервер до него не доведёт ни с каким телефоном. Поэтому здесь ответ `/admin/enter` с `state: "need_bot"` ПОДМЕНЯЕТСЯ в браузере
-// (`page.route`): в базу ничего не пишется, настоящих людей и кодов нет, телефон — выдуманный «+7 900 555-01-02». Что сервер его и правда не отдаёт, держит отдельная проверка (последняя).
+// (`page.route` + `route.fulfill`): в базу ничего не пишется, настоящих людей и кодов нет, телефон — выдуманный «+7 900 555-01-02».
+// Z3888 (доделка): НИ ОДИН запрос этого файла не доходит до настоящего `/admin/enter` и `/api/lk/login` — в каждом тесте стоит страж (beforeEach): неподменённый запрос
+// обрывается и валит тест (afterEach), так что в счётчик попыток ничего не пишется даже в CI с базой. Что сервер `need_bot` и правда не отдаёт, держит последняя проверка —
+// ТОЛЬКО ЧТЕНИЕМ кода (без запросов и без записи): все `return` запроса кода — «sent» или «no_bot».
 // Запуск: только на cpu1 — `pnpm build && E2E_PORT=43155 LK_TG_OUTBOX=/tmp/z3155-outbox pnpm exec playwright test e2e/lk/vhod/bot.spec.ts` (свой порт, базы не нужно).
 // `E2E_KADRY_STDOUT=1` — кадры каждой ширины ещё и строками `KADR …` в вывод (cpu1 файлы не возвращает).
 
@@ -18,6 +23,22 @@ const BOT_ESTX = Boolean((process.env.LK_TG_OUTBOX ?? "").trim() || (process.env
 
 type Otvet = { status: number; json: unknown };
 const NEED_BOT: Otvet = { status: 200, json: { state: "need_bot" } };
+
+/** Запросы на настоящие ручки входа, которые тест не подменил: страж их обрывает и записывает. */
+const nepodmenennye: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  nepodmenennye.length = 0;
+  // Страж регистрируется ПЕРВЫМ, а подмена теста — позже: у Playwright позднее правило главнее, поэтому подменённые запросы страж не видит, а неподменённые — обрывает.
+  await page.route(/\/(admin\/enter|api\/lk\/login)(\?.*)?$/, async (route) => {
+    nepodmenennye.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    await route.abort("blockedbyclient");
+  });
+});
+
+test.afterEach(() => {
+  expect(nepodmenennye, "запрос на настоящую ручку входа не подменён (в счётчик попыток писать нельзя)").toEqual([]);
+});
 
 /** Подменяет ответы `/admin/enter`: n-й запрос получает n-й ответ (последний повторяется). Возвращает тела запросов. */
 async function podmenit(page: Page, otvety: Otvet[]): Promise<Array<Record<string, unknown>>> {
@@ -136,7 +157,7 @@ test.describe("Z3155 · «Вход в Админ» · состояние «бо�
   });
 
   for (const w of [375, 768, 1600, 1920]) {
-    test(`ширина ${w}: без горизонтальной прокрутки, всё в границах экрана, кадр`, async ({ page }, testInfo) => {
+    test(`ширина ${w}: без горизонтальной прокрутки, всё в границах экрана, цели ≥ 44 px (и с общей меткой, и без неё), кадр`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width: w, height: w === 375 ? 667 : 900 });
       await otkrytBot(page);
       const размеры = await page.evaluate(() => ({ прокрутка: document.documentElement.scrollWidth, окно: document.documentElement.clientWidth }));
@@ -147,11 +168,17 @@ test.describe("Z3155 · «Вход в Админ» · состояние «бо�
         expect(b!.x, "слева в экране").toBeGreaterThanOrEqual(0);
         expect(b!.x + b!.width, "справа в экране").toBeLessThanOrEqual(w + 0.5);
       }
-      // цели нажатия ≥ 44 px (ui-rules; `data-celi44` на странице входа)
-      for (const el of await page.locator("form a, form button").all()) {
-        const b = await el.boundingBox();
-        expect(b!.height, `высота цели «${(await el.innerText()).trim()}»`).toBeGreaterThanOrEqual(43.5);
-      }
+      // цели нажатия ≥ 44 px (ui-rules). Две проверки, ОДИНАКОВО строгие на всех четырёх ширинах (Z3888):
+      // (1) как видит человек — с общей меткой `data-celi44` страницы входа (на телефоне она сама поднимает цели до 44 px, components/base/celi44.ts);
+      // (2) собственная высота каждой цели, БЕЗ этой метки: на 375 метка скрывала бы поломку своего класса цели (min-h-6 вместо min-h-11 на телефоне не видна).
+      const vysoty = async () => page.locator("form a, form button").evaluateAll((els) => els.map((e) => ({ name: (e.textContent ?? "").trim(), h: e.getBoundingClientRect().height })));
+      const s_metkoj = await vysoty();
+      expect(s_metkoj.length, "цели на шаге «бот» найдены").toBeGreaterThanOrEqual(3);
+      for (const c of s_metkoj) expect(c.h, `высота цели «${c.name}» (с меткой) на ${w}`).toBeGreaterThanOrEqual(43.5);
+      await page.evaluate(() => document.querySelectorAll("[data-celi44]").forEach((e) => e.removeAttribute("data-celi44")));
+      const bez_metki = await vysoty();
+      expect(bez_metki.map((c) => c.name), "набор целей тот же").toEqual(s_metkoj.map((c) => c.name));
+      for (const c of bez_metki) expect(c.h, `собственная высота цели «${c.name}» (без метки) на ${w}`).toBeGreaterThanOrEqual(43.5);
       await kadr(page, testInfo, `bot-${w}`);
     });
   }
@@ -189,14 +216,26 @@ test.describe("Z3155 · «Вход в Админ» · состояние «бо�
     // На пустой тестовой базе без этих ключей её не получить, а выдуманные данные в рабочую базу заводить нельзя (бриф Z3155).
   });
 
-  test("сервер состояние «бот» не отдаёт: на запрос кода — только «sent» или «no_bot», ответ не зависит от телефона", async ({ request, baseURL }) => {
-    const ответы: unknown[] = [];
-    for (const phone of ["+7 900 555-01-02", "+7 900 555-03-04"]) {
-      const r = await request.post(`${baseURL}/admin/enter`, { headers: { "content-type": "application/json", origin: baseURL! }, data: { action: "request", phone } });
-      expect(r.status(), `запрос кода для ${phone}`).toBe(200);
-      ответы.push(await r.json());
+  test("сервер состояние «бот» не отдаёт (проверка ЧТЕНИЕМ кода, без запросов и без записи): запрос кода возвращает только «sent» или «no_bot»", async () => {
+    const читать = (f: string) => readFileSync(path.join(process.cwd(), f), "utf8");
+    const безКомментариев = (s: string) => s.split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*") && !l.trim().startsWith("/*")).join("\n");
+    const тело = (src: string, имя: string) => {
+      const i = src.indexOf(`export async function ${имя}(`);
+      expect(i, `функция ${имя} найдена`).toBeGreaterThanOrEqual(0);
+      const j = src.indexOf("\n}\n", i);
+      expect(j, `конец функции ${имя}`).toBeGreaterThan(i);
+      return src.slice(i, j + 3);
+    };
+    for (const [файл, имя] of [["lib/admin/login.ts", "requestAdminCode"], ["lib/lk/login-code.ts", "requestTgCode"]] as const) {
+      const t = безКомментариев(тело(читать(файл), имя));
+      const возвраты = [...t.matchAll(/return\s+"([a-z_]+)"/g)].map((m) => m[1]).sort();
+      expect([...new Set(возвраты)], `все return в ${имя}`).toEqual(["no_bot", "sent"]);
+      expect(t, `в ${имя} нет «need_bot»`).not.toContain("need_bot");
     }
-    for (const o of ответы) expect(["sent", "no_bot"]).toContain((o as { state: string }).state);
-    expect(ответы[0], "ответ не выдаёт, чей телефон подключён").toEqual(ответы[1]);
+    // и сами ручки: ответ экрану берётся только из запроса кода, своего состояния они не добавляют
+    const enter = безКомментариев(читать("app/admin/enter/route.ts"));
+    expect(enter).toContain("state: await requestAdminCode(");
+    expect(enter).not.toContain("need_bot");
+    expect(безКомментариев(читать("app/api/lk/login/route.ts"))).not.toContain("need_bot");
   });
 });
