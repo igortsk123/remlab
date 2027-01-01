@@ -34,6 +34,7 @@ async function zasev(sql: ReturnType<typeof postgres>): Promise<void> {
   const staff = async (partner: string, email: string, role: string, canApi: boolean): Promise<number> => {
     const [r] = await sql<{ id: string }[]>`insert into partner_staff (partner_id, email, role, can_api) values (${partner}, ${email}, ${role}, ${canApi})
       on conflict (email) do update set partner_id = excluded.partner_id, role = excluded.role, can_api = excluded.can_api, active = true returning id`;
+    if (!r) throw new Error(`засев: сотрудник ${email} не записан`);
     return Number(r.id);
   };
   STAFF.klyuch = await staff("e2e-doc-klyuch", "anna@e2e-doc.example.test", "admin", false);
