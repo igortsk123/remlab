@@ -227,3 +227,61 @@ def test_bolshaya_oblast_grubee_kolca_bez_izmeneniya():
     r = M.izmerit(v_rgb(do), v_rgb(do.copy()), OWN, PYATNO)
     assert r['vnutri']['pletenie'] > 1.1 * r['vnutri']['kolco_pletenie'], r['vnutri']    # условие теста: в пятне рисунок грубее кольца
     assert r['status'] == 'OK', r
+
+
+# ───────────────────────── Z4306 (приёмка p1, мутант M8): ветка «ядро пятна или кольцо мало → UNKNOWN» — границы 200 и 400 px
+def _pryamougolnoe_pyatno(a, b):
+    """деталь — весь кадр; пятно — прямоугольник a×b в центре: ядро = (a−2·ERODE_YADRO)×(b−2·ERODE_YADRO)"""
+    pyatno = np.zeros((H, W), bool)
+    pyatno[60:60 + a, 60:60 + b] = True
+    return pyatno
+
+
+MALO = 'пятно или его кольцо мало'
+
+
+def test_yadro_ravno_200_px_ne_malo_a_198_malo():
+    L = v_rgb(osnova('skladki'))
+    r200 = M.izmerit(L, L, OWN, _pryamougolnoe_pyatno(22, 32))       # ядро 10×20 = 200 ровно: порог «меньше», граница проходит
+    assert r200['px']['yadro'] == 200 and r200['px']['kolco'] >= 400 and MALO not in r200['prichina'] and r200['status'] == 'OK', r200
+    r198 = M.izmerit(L, L, OWN, _pryamougolnoe_pyatno(21, 34))       # ядро 9×22 = 198
+    assert r198['px']['yadro'] == 198 and r198['px']['kolco'] >= 400, r198['px']
+    assert r198['status'] == 'UNKNOWN' and MALO in r198['prichina'] and 'ядро 198 < 200' in r198['prichina'], r198
+
+
+def _ostrov(p, B):
+    """большая деталь (даёт «вне»), рядом отдельная деталь-остров с пятном p×30: сверху и снизу деталь кончается ровно на кайме пятна, слева и справа оставлено
+    B px кольца: кольцо «соседней ткани» = (p + 2·ZAPAS_PYATNA) × B px — число задаётся точно"""
+    own = np.zeros((H, W), bool)
+    own[10:110, 10:110] = True
+    pyatno = np.zeros((H, W), bool)
+    y0, x0, q = 120, 150, 30
+    pyatno[y0:y0 + p, x0:x0 + q] = True
+    z, k = M.ZAPAS_PYATNA, M.ERODE_DETALI
+    own[y0 - z - k:y0 + p + z + k, x0 - z - k - B // 2:x0 + q + z + k + (B - B // 2)] = True
+    return own, pyatno
+
+
+def test_vne_4000_px_ne_malo_a_3999_malo():
+    """граница MIN_PX_VNE: деталь без пятен — «вне» = деталь без края в 4 px; 50×80 = 4000 ровно, 43×93 = 3999"""
+    L = v_rgb(osnova('skladki'))
+    k = M.ERODE_DETALI
+
+    def kusok(a, b):
+        own = np.zeros((H, W), bool)
+        own[20:20 + a + 2 * k, 20:20 + b + 2 * k] = True
+        return M.izmerit(L, L, own, np.zeros((H, W), bool))
+    r4000, r3999 = kusok(50, 80), kusok(43, 93)
+    assert r4000['px']['vne'] == 4000 and r4000['status'] == 'OK', r4000
+    assert r3999['px']['vne'] == 3999 and r3999['status'] == 'UNKNOWN' and 'вне области правки мало пикселей (3999 < 4000)' in r3999['prichina'], r3999
+
+
+def test_kolco_400_px_ne_malo_a_399_malo():
+    L = v_rgb(osnova('skladki'))
+    own, pyatno = _ostrov(28, 10)                                        # область с каймой 40 px высотой × 10 = 400
+    r400 = M.izmerit(L, L, own, pyatno)
+    assert r400['px']['kolco'] == 400 and r400['px']['yadro'] >= 200 and r400['px']['vne'] >= 4000 and MALO not in r400['prichina'], r400['px']
+    own, pyatno = _ostrov(45, 7)                                         # область с каймой 57 px высотой × 7 = 399
+    r399 = M.izmerit(L, L, own, pyatno)
+    assert r399['px']['kolco'] == 399 and r399['px']['yadro'] >= 200 and r399['px']['vne'] >= 4000, r399['px']
+    assert r399['status'] == 'UNKNOWN' and MALO in r399['prichina'] and 'кольцо 399 < 400' in r399['prichina'], r399
