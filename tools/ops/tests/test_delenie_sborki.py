@@ -168,3 +168,81 @@ def test_net_kodov_v_vyvode_ne_provereno():
     with pytest.raises(D.NeProvereno):
         D.razobrat_vyvod('DELENIE_RC 0 0\n', 2)
     assert D.razobrat_vyvod('шум\nDELENIE_RC 1 1\nDELENIE_RC 0 0\n', 2) == {0: 0, 1: 1}
+
+
+# ───────── Z4285: тесты на выжившие мутанты приёмки c7 (порядок отката, команда revert, две виновные в конце, слияния) ─────────
+def repo_odin_fajl(tmp_path, lomy=()):
+    """Как repo_5, но в КАЖДОЙ задаче оба коммита правят ОДИН файл Zxxx.txt (a → b): откат старого коммита раньше нового конфликтует."""
+    r = tmp_path / 'repo'
+    r.mkdir()
+    g(r, 'init', '-q', '-b', 'main')
+    kommit(r, 'база', 'README', 'база')
+    baza = g(r, 'rev-parse', 'HEAD').strip()
+    for z in ('Z101', 'Z102', 'Z103', 'Z104', 'Z105'):
+        kommit(r, '%s: первая часть' % z, '%s.txt' % z, 'a')
+        kommit(r, '%s (круг 2): правка' % z, '%s.txt' % z, 'b')
+        if z in lomy:
+            kommit(r, '%s (круг 3): лом' % z, 'lom-%s' % z)
+    return r, baza, g(r, 'rev-parse', 'HEAD').strip()
+
+
+def test_otkat_kommitov_gruppy_novye_pervymi(tmp_path):
+    """Коммиты группы правят один файл: откат «старый раньше нового» конфликтует → код 3. Правильный порядок — новые первыми, сборная без виновной зелёная."""
+    r, baza, sborka = repo_odin_fajl(tmp_path, lomy=('Z103',))
+    out, itog = zapusk(r, baza, sborka, tmp_path, TEST_LYUBOJ_LOM)
+    assert out.returncode == 0, (out.stdout, out.stderr, itog)
+    assert [x['zadacha'] for x in itog['gruppy']] == ['Z103']
+    assert itog['bez_vinovnyh'] == {'0': False}
+    bez_ostatkov(r, tmp_path)
+
+
+def test_otkat_dvuh_grupp_srazu_bez_konflikta(tmp_path):
+    """Две виновные (Z102, Z104) откатываются вместе в точке «без виновных»: порядок внутри каждой группы новые первыми, иначе конфликт."""
+    r, baza, sborka = repo_odin_fajl(tmp_path, lomy=('Z102', 'Z104'))
+    out, itog = zapusk(r, baza, sborka, tmp_path, TEST_LYUBOJ_LOM)
+    assert out.returncode == 0, (out.stdout, out.stderr, itog)
+    assert [x['zadacha'] for x in itog['gruppy']] == ['Z102', 'Z104'], itog
+    assert itog['bez_vinovnyh'] == {'0': False}
+    bez_ostatkov(r, tmp_path)
+
+
+def test_revert_komanda_poryadok_i_rabotaet(tmp_path):
+    """Печатаемая команда: новые коммиты первыми, полные 12 знаков; выполненная в копии сборной она проходит без конфликта и убирает лом."""
+    r, baza, sborka = repo_odin_fajl(tmp_path, lomy=('Z103',))
+    gr = D.gruppy(str(r), baza, sborka)
+    z103 = gr[2]
+    assert len(z103.kommity) == 3
+    shas = [s for s, _ in z103.kommity]
+    assert D.revert_komanda(z103) == 'git revert --no-edit ' + ' '.join(s[:12] for s in reversed(shas))
+    kop = tmp_path / 'kopiya-revert'
+    g(r, 'worktree', 'add', '-q', '--detach', str(kop), sborka)
+    r2 = subprocess.run(D.revert_komanda(z103).split(), cwd=str(kop), capture_output=True, text=True, env=dict(os.environ, **ENV))
+    assert r2.returncode == 0, r2.stderr
+    assert not (kop / 'lom-Z103').exists() and not (kop / 'Z103.txt').exists()
+    assert (kop / 'Z104.txt').exists(), 'чужие группы не тронуты'
+
+
+@pytest.mark.parametrize('lomy', [('Z104', 'Z105'), ('Z105',), ('Z101', 'Z104', 'Z105'), ('Z101', 'Z102', 'Z103', 'Z104', 'Z105')])
+def test_vinovnye_v_konce_i_vse(tmp_path, lomy):
+    r, baza, sborka = repo_5(tmp_path, lomy=lomy)
+    out, itog = zapusk(r, baza, sborka, tmp_path, TEST_LYUBOJ_LOM)
+    assert out.returncode == 0, (out.stdout, out.stderr, itog)
+    assert [x['zadacha'] for x in itog['gruppy']] == list(lomy), itog
+    assert itog['bez_vinovnyh'] == {'0': False}, 'без всех виновных сборная зелёная'
+    bez_ostatkov(r, tmp_path)
+
+
+def test_sliyanie_v_sborke_kod_vhoda(tmp_path):
+    """Слияние в base..сборная — ошибка входа (код 4), ни одного прогона точек, копий нет."""
+    r, baza, sborka = repo_5(tmp_path, lomy=('Z103',))
+    g(r, 'checkout', '-q', '-b', 'bok', baza)
+    kommit(r, 'Z900: боковая', 'bok.txt')
+    g(r, 'checkout', '-q', 'main')
+    g(r, 'merge', '-q', '--no-ff', '-m', 'Z901: слияние', 'bok')
+    sborka_m = g(r, 'rev-parse', 'HEAD').strip()
+    with pytest.raises(ValueError, match='слияния'):
+        D.gruppy(str(r), baza, sborka_m)
+    out, itog = zapusk(r, baza, sborka_m, tmp_path, TEST_LYUBOJ_LOM)
+    assert out.returncode == 4, (out.stdout, out.stderr)
+    assert 'слияния' in out.stderr and itog is None
+    bez_ostatkov(r, tmp_path)
