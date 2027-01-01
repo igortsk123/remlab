@@ -121,6 +121,14 @@ describe("M7 · v-vladelec: страница отдаёт владельцу н�
     expect(page).toContain("companies={companies}");
     const lib = src("lib/lk/api-proverka.ts");
     expect(lib).toMatch(/from partners\b/);
+    // Запрос НЕ только найден в исходнике, но и выполнен — см. lk-m7-vladelec-db.test.ts (настоящая Postgres, TEST_DATABASE_URL).
+  });
+
+  it("язык из `?lang=` доходит до экрана и у владельца, и у сотрудника компании (английская подсказка достижима)", () => {
+    const page = src("app/lk/api-proverka/page.tsx");
+    expect(page).toContain('langOfParam((await searchParams)?.lang) ?? "ru"');
+    expect(page.match(/<ApiProverkaView [^>]*\blang=\{lang\}/g) ?? []).toHaveLength(2);
+    expect(page).toMatch(/<ApiProverkaView [^>]*companies=\{companies\}[^>]*\blang=\{lang\}/);
   });
 
   it("на экране нет выдуманных компаний макета («Ромашка» только в этом тесте)", () => {
