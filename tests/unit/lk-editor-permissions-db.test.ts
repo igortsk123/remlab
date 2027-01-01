@@ -193,13 +193,14 @@ describe.skipIf(!URL)("кто правит задание и отзыв дост
     expect(await gate("mine", tokenOf(p.admin, Date.now() - 5_000))).toBe("ok");   // у администратора входы не тронуты
   });
 
-  it("остановленная компания: ссылка открывает чтение (GET), правка любым другим методом — 403 company_stopped; сняли остановку — правка снова", async () => {
+  it("остановленная компания: ссылка открывает чтение (GET и HEAD), правка любым другим методом — 403 company_stopped; сняли остановку — правка снова", async () => {
     const p = await company();
     const a = await staff(p.id, "agent");
     await job("mine", p.id, a);
     const cookie = tokenOf(a);
     await pg`update partners set stopped = true where id = ${p.id}`;
     expect(await gate("mine", cookie, "GET")).toBe("ok");
+    expect(await gate("mine", cookie, "HEAD")).toBe("ok");   // HEAD — тоже чтение (круг 3, поломка E4: убрали HEAD из условия остановки — остановленной компании отдавало бы 403)
     for (const m of ["POST", "PUT", "PATCH", "DELETE"]) expect(await gate("mine", cookie, m)).toBe("403 company_stopped");
     await pg`update partners set stopped = false where id = ${p.id}`;
     expect(await gate("mine", cookie)).toBe("ok");
