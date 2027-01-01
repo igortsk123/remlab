@@ -754,6 +754,8 @@ jobs:
       - if: matrix.part == 1
         run: python -m pytest tools/assets/tests/test_svod_67.py -q -p no:cacheprovider   # свод Q и таблицы R01–R23 из протоколов интегратора (Z3486, Z-A09): правила Z3402, PASS с противоречием не в Q, Q по частям 45 и 22, «нет данных» ≠ 0, свод воспроизводится побайтно, ID товаров в коде нет
       - if: matrix.part == 1
+        run: python -m pytest tools/assets/tests/test_svodka_etapov.py -q -p no:cacheprovider   # сводка этапов владельца кодом (Z4251, Астра №11 §3): исправлено и проверено N/M по применимости, прирост, что мешает, Q, откаты; два синтетических протокола
+      - if: matrix.part == 1
         run: python3 tools/assets/tests/test_material_parts.py   # маска частей мебели: ножки отдельно от обивки по геометрии, неуверенность — без слоя; результат собран по этим правилам (T-20261117-14/3)
       - if: matrix.part == 2
         run: python3 tools/assets/tests/test_loop5.py   # круг «на 5»: деление товаров по нодам, команды stage_trial, вход «до», страница до|после; без сети и платного (T-20261123-29/1)
