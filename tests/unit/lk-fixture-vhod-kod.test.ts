@@ -13,9 +13,9 @@ const IZVLECHENO: string[] = [
 /** Строка 13 состояния: образец в пустом поле «Код» (`placeholder`). */
 const OBRAZEC_POLYA = "6 цифр";
 
-const копия = (): KodVhod => structuredClone(KOD_VHOD);
-const глубокоЗамороженный = <T,>(x: T): T => {
-  if (x && typeof x === "object") { for (const v of Object.values(x)) глубокоЗамороженный(v); Object.freeze(x); }
+const kopiya = (): KodVhod => structuredClone(KOD_VHOD);
+const glubokoZamorozhennyj = <T,>(x: T): T => {
+  if (x && typeof x === "object") { for (const v of Object.values(x)) glubokoZamorozhennyj(v); Object.freeze(x); }
   return x;
 };
 
@@ -24,6 +24,7 @@ describe("Z3146 · состояние kod страницы «Вход в Адм�
     expect(IZVLECHENO).toHaveLength(9);
     expect(kod().tekst).toEqual(IZVLECHENO);
     expect(kod().pole.primer).toBe(OBRAZEC_POLYA);
+    expect(kod().sostoyanie).toBe("kod");   // K37: поле подменено на «kod-blok» приведением типа
   });
 
   it("подпись «Отправили на» + телефон; заголовок и «Открыть бота» как в макете", () => {
@@ -53,7 +54,7 @@ describe("Z3146 · состояние kod страницы «Вход в Адм�
   });
 
   it("предсказуемость: тот же вход даёт тот же вид; вход не меняется; вид не делит ссылок со входом", () => {
-    const vhod = глубокоЗамороженный(копия());   // запись во вход упала бы здесь
+    const vhod = glubokoZamorozhennyj(kopiya());   // запись во вход упала бы здесь
     expect(kod(vhod)).toEqual(kod(vhod));
     expect(kod(vhod)).toEqual(kod());
     expect(vhod).toEqual(KOD_VHOD);
@@ -64,52 +65,53 @@ describe("Z3146 · состояние kod страницы «Вход в Адм�
   });
 
   it("другие входные — другой, заранее известный вид: другой номер и другой таймер попадают только в подпись и строку повтора", () => {
-    const vhod = копия(); vhod.telefon = "+7 900 123-00-11"; vhod.sekund_do_povtora = 7;
+    const vhod = kopiya(); vhod.telefon = "+7 900 123-00-11"; vhod.sekund_do_povtora = 7;
     const v = kod(vhod);
     expect(v.podpis.telefon).toBe("+7 900 123-00-11");
     expect(v.povtor.tekst).toBe("Ещё раз — через 7 с");
+    expect(v.sostoyanie).toBe("kod");
     expect(v.tekst).toEqual(IZVLECHENO.map((s) => (s === "Ещё раз — через 42 с" ? "Ещё раз — через 7 с" : s)));
-    expect(kod({ ...копия(), sekund_do_povtora: 1 }).povtor.tekst).toBe("Ещё раз — через 1 с");
+    expect(kod({ ...kopiya(), sekund_do_povtora: 1 }).povtor.tekst).toBe("Ещё раз — через 1 с");
   });
 
   it("неверный код — это «kod-oshibka», вход заблокирован — «kod-blok»: ошибка, а не «kod»", () => {
-    const a = копия(); a.kod_neverny = true;
+    const a = kopiya(); a.kod_neverny = true;
     expect(() => kod(a)).toThrow(/kod-oshibka/);
-    const b = копия(); b.vhod_zablokirovan = true;
+    const b = kopiya(); b.vhod_zablokirovan = true;
     expect(() => kod(b)).toThrow(/kod-blok/);
-    const c = копия(); c.vhod_zablokirovan = true; c.kod_neverny = true;
+    const c = kopiya(); c.vhod_zablokirovan = true; c.kod_neverny = true;
     expect(() => kod(c)).toThrow(/kod-blok/);   // блокировка важнее: слишком много неверных кодов
   });
 
   it("в поле уже что-то набрано — такого состояния в макете нет: ошибка", () => {
     for (const vvedeno of ["1", "123456", "abc"]) {
-      const vhod = копия(); vhod.vvedeno = vvedeno;
+      const vhod = kopiya(); vhod.vvedeno = vvedeno;
       expect(() => kod(vhod), vvedeno).toThrow(/уже что-то набрано/);
     }
   });
 
   it("таймер вышел или сломан (0, отрицательный, дробный, не число) — появилась бы ссылка «Отправить код ещё раз», это не «kod»: ошибка", () => {
     for (const sek of [0, -1, 0.5, Number.NaN]) {
-      const vhod = копия(); vhod.sekund_do_povtora = sek;
+      const vhod = kopiya(); vhod.sekund_do_povtora = sek;
       expect(() => kod(vhod), String(sek)).toThrow(/таймер вышел/);
     }
   });
 
   it("номер не подходит или не из условного диапазона «+7 900 123-xx-xx» — ошибка (настоящих людей в данных нет)", () => {
     for (const telefon of ["+7 900 123-4", "89001234567", ""]) {
-      const vhod = копия(); vhod.telefon = telefon;
+      const vhod = kopiya(); vhod.telefon = telefon;
       expect(() => kod(vhod), JSON.stringify(telefon)).toThrow(/не вида \+7 900 123-45-67/);
     }
     for (const telefon of ["+7 916 555-12-34", "+7 900 124-45-67", "+7 901 123-45-67"]) {
-      const vhod = копия(); vhod.telefon = telefon;
+      const vhod = kopiya(); vhod.telefon = telefon;
       expect(() => kod(vhod), telefon).toThrow(/не из условного диапазона/);
     }
     expect(KOD_VHOD.telefon).toMatch(/^\+7 900 123-\d{2}-\d{2}$/);
   });
 
   it("в данных нет кодов, токенов, ключей, ссылок и почты", () => {
-    const всё = JSON.stringify([KOD_VHOD, kod()]);
-    expect(всё).not.toMatch(/https?:|@|token|secret|password|api[_-]?key|rl_(live|test)/i);
-    expect(всё).not.toMatch(/\b\d{6}\b/);   // шестизначного кода нет
+    const vse = JSON.stringify([KOD_VHOD, kod()]);
+    expect(vse).not.toMatch(/https?:|@|token|secret|password|api[_-]?key|rl_(live|test)/i);
+    expect(vse).not.toMatch(/\b\d{6}\b/);   // шестизначного кода нет
   });
 });
