@@ -1,9 +1,16 @@
 // Z1976: красная полоса «Пакет закончился» на «Заданиях» — что видит кто (находка Z545-s2): у агента нет экрана «Лимит» → просьба к администратору и БЕЗ кнопки;
 // у администратора без договора «Пополнить» неактивна, как на самом «Лимите».
 import { readFileSync } from "node:fs";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Banner } from "@/components/lk/PlansView";
 import { homeOf, permsOf, type ActorLite } from "@/lib/access/roles";
+import { NO_CONTRACT_TEXT } from "@/lib/lk/limit-view";
 import { bannerAction } from "@/lib/lk/plans-view";
+
+// PlansView.tsx собран «классическим» JSX: ему нужен глобальный React (так же в tests/unit/lk-d1-krug3.test.ts).
+(globalThis as { React?: unknown }).React = React;
 
 const actor = (role: ActorLite["role"], extra: Partial<ActorLite> = {}): ActorLite => ({ role, staffId: 7, canTry: true, canApi: false, readOnly: false, ...extra });
 const admin = permsOf(actor("admin"));
@@ -54,6 +61,62 @@ describe("Экран берёт решение у bannerAction, а не счит
   });
   it("подпись про договор — тот же NO_CONTRACT_TEXT, что на «Лимите»", () => {
     expect(view).toContain("NO_CONTRACT_TEXT.ru");
+  });
+});
+
+// Настоящая отрисовка полосы (не чтение исходника): кому что показано, а не «строка есть в файле» (возврат приёмки c6, выжили поломки C3/C4/C5).
+describe("Полоса «Пакет закончился» нарисована: что видит агент, администратор с договором и без договора", () => {
+  // без значений class: в стилях кнопки слово «disabled» есть всегда (disabled:…), смотрим только на настоящие атрибуты
+  const draw = (perms: ReturnType<typeof permsOf>, needContract: boolean): string => renderToStaticMarkup(createElement(Banner, { perms, needContract })).replace(/ class="[^"]*"/g, "");
+  const ASK = "Попросите администратора компании пополнить пакет";
+  const CONTRACT = NO_CONTRACT_TEXT.ru;
+
+  it("агент: просьба к администратору, ни кнопки, ни ссылки; подписи про договор нет — и с договором, и без", () => {
+    for (const needContract of [false, true]) {
+      const h = draw(agent, needContract);
+      expect(h, `needContract=${needContract}`).toContain(ASK);
+      expect(h).toContain('data-action="ask-admin"');
+      expect(h).not.toContain("Пополнить пакет");
+      expect(h).not.toMatch(/<a[\s>]|<button[\s>]|href=/);
+      expect(h).not.toContain(CONTRACT);
+      expect(h).not.toContain("lk-nuzhen-dogovor");
+    }
+  });
+
+  it("администратор с договором: кнопка «Пополнить пакет» — ссылка ровно на «Лимит», активная; просьбы к администратору и подписи про договор нет", () => {
+    const h = draw(admin, false);
+    expect(h).toContain('data-action="topup"');
+    expect(h).toMatch(/<a[^>]*href="\/lk\/limit"[^>]*>[\s\S]*Пополнить пакет/);
+    expect(h).not.toContain("/lk/plans");
+    expect(h).not.toMatch(/disabled/i);
+    expect(h).toContain("Чтобы продолжить, пополните пакет");
+    expect(h).not.toContain(ASK);
+    expect(h).not.toContain(CONTRACT);
+    expect(h).not.toContain("lk-nuzhen-dogovor");
+  });
+
+  it("администратор без договора: кнопка есть, но неактивна и без ссылки; подпись про договор (тот же текст, что на «Лимите») на месте; просьбы к администратору нет", () => {
+    const h = draw(admin, true);
+    expect(h).toContain('data-action="topup-blocked"');
+    expect(h).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Пополнить пакет/);
+    expect(h).not.toMatch(/href=/);
+    expect(h).toContain(CONTRACT);
+    expect(h).toContain("lk-nuzhen-dogovor");
+    expect(h).toContain("Чтобы продолжить, пополните пакет");
+    expect(h).not.toContain(ASK);
+  });
+
+  it("бухгалтер и ключ компании видят то же, что администратор (у них есть «Лимит»); при договоре — ссылка на «Лимит»", () => {
+    for (const perms of [accountant, companyKey]) {
+      expect(draw(perms, false)).toContain('href="/lk/limit"');
+      expect(draw(perms, true)).toContain(CONTRACT);
+      expect(draw(perms, false)).not.toContain(ASK);
+    }
+  });
+
+  it("три вида полосы различаются между собой (агент / с договором / без договора)", () => {
+    const v = new Set([draw(agent, false), draw(admin, false), draw(admin, true)]);
+    expect(v.size).toBe(3);
   });
 });
 

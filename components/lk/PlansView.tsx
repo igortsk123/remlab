@@ -49,7 +49,7 @@ function Tour({ p, wrap = false, left: alignLeft = false }: { p: PlanItem; wrap?
 }
 
 /** Правило «что показать» — `bannerAction` (lib/lk/plans-view.ts): агенту без «Лимита» — просьба к администратору и без кнопки; без договора — кнопка неактивна, как на «Лимите». */
-function Banner({ perms, needContract }: { perms: readonly Perm[]; needContract: boolean }) {
+export function Banner({ perms, needContract }: { perms: readonly Perm[]; needContract: boolean }) {
   const action = bannerAction(perms, needContract);
   return (
     <div role="alert" data-testid="lk-plans-banner" data-action={action} className="flex flex-col gap-3 rounded-xl border border-error_subtle bg-error-primary p-4 text-primary md:flex-row md:items-center md:gap-4">
