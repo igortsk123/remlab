@@ -261,4 +261,64 @@ describe.skipIf(!URL)("команда владельца конвейеру — 
     expect((await send(cmd(o2), owner(null))).status).toBe(404);
     expect(await rows(o2)).toHaveLength(0);
   });
+
+  // ── круг 2 (возврат p17: выжившие поломки) ─────────────────────────────────────────────
+
+  it("закрытие работы ОДНОГО этапа не засчитывается за другой этап того же товара: две работы на разных этапах, закрыта одна — вторая остаётся открытой (P25)", async () => {
+    const o = obj();
+    const r0 = reading({ stili: "fail", model: "wip" });
+    const a = cmd(o);                                                                                  // «Повторить» этап stili → в очереди
+    const b = cmd(o, { stage: "model", command: "stop", seenState: "running", reason: "остановлю вручную" });   // «Остановить» этап model → остановлен
+    expect((await send(a, owner(r0))).status).toBe(200);
+    expect(await (await send(b, owner(r0))).json()).toMatchObject({ ok: true, from: "running", to: "stopped", toStage: "model" });
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, a), "failed", "исполнитель")).toBe(true);     // закрыт stili, model не трогали
+    // model по-прежнему остановлен (работа открыта): «Продолжить» с экрана «остановлен» принимается; если бы закрытие stili засчиталось и за model, этап «не прошёл» — stale_view
+    const cont = await send(cmd(o, { stage: "model", command: "continue", seenState: "stopped" }), owner(r0));
+    expect(cont.status).toBe(200);
+    expect(await cont.json()).toMatchObject({ ok: true, from: "stopped", to: "waiting", toStage: "model" });
+    // и закрытие model — своё: исход stopped закрывается отдельно, закрытие stili на него не повлияло
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, b), "stopped", "исполнитель")).toBe(false);      // заменена «Продолжить» той же модели
+    expect(await raboty(o)).toBe(3);
+  });
+
+  it("предыдущий этап «в работе» — НЕ исходник: повтор этапа при таком снимке отказ sources_missing, работа не ставится (P12)", async () => {
+    const o = obj();
+    const r = reading({ gabarity: "wip", stili: "fail" });
+    expect(contextOf(r, "stili", {}, "retry").sourcesPresent).toBe(false);
+    expect(contextOf(reading({ gabarity: "wait", stili: "fail" }), "stili", {}, "retry").sourcesPresent).toBe(false);
+    expect(contextOf(reading({ gabarity: "ok", stili: "fail" }), "stili", {}, "retry").sourcesPresent).toBe(true);
+    const res = await send(cmd(o), owner(r));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "sources_missing", replayed: false });
+    expect(await raboty(o)).toBe(0);
+    expect((await rows(o)).map((x) => x.detail.ok)).toEqual([false]);
+  });
+
+  it("пять закрытий одной работы одновременно — одно закрытие: одна строка «закрыто», четыре отказа (P06)", async () => {
+    const o = obj();
+    const c = cmd(o);
+    expect((await send(c, owner())).status).toBe(200);
+    const out = await Promise.all(Array.from({ length: 5 }, () => L.pc.closePipelineCommand(o, keyOf(o, c), "done", "исполнитель")));
+    expect(out.filter(Boolean)).toHaveLength(1);
+    const [z] = await pg`select count(*)::int as n from admin_audit_log where action = 'pipeline.command.closed' and detail->>'objectId' = ${o}`;
+    expect(z!.n).toBe(1);
+  });
+
+  it("тот же номер команды, а отличается одно: что видел владелец ИЛИ причина — каждый раз 409 key_reused, в журнал не пишется (P20, P21)", async () => {
+    const o = obj();
+    const r0 = reading({ stili: "wip" });
+    const c = cmd(o, { command: "stop", seenState: "running", reason: "причина один" });
+    expect((await send(c, owner(r0))).status).toBe(200);
+    // отличается только seenState (остановить можно и из очереди — тело верное, номер прежний)
+    const seen = await send({ ...c, seenState: "waiting" }, owner(r0));
+    expect(seen.status).toBe(409);
+    expect(await seen.json()).toMatchObject({ error: "key_reused" });
+    // отличается только причина
+    const why = await send({ ...c, reason: "причина два" }, owner(r0));
+    expect(why.status).toBe(409);
+    expect(await why.json()).toMatchObject({ error: "key_reused" });
+    // сама команда без изменений — по-прежнему тот же ответ
+    expect(await (await send(c, owner(r0))).json()).toMatchObject({ ok: true, replayed: true });
+    expect(await rows(o)).toHaveLength(1);
+  });
 });
