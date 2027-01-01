@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -5,11 +6,12 @@ import postgres from "postgres";
 import { ADMIN_COOKIE, signAdminToken } from "../../../lib/admin/session";
 import { editKeyHash } from "../../../lib/trial/edit-key";
 import { sealEditKey } from "../../../lib/trial/key-box";
+import { TRIAL_DB, TRIAL_ETAZHI_OWN_KEY } from "../../trial-env";
 
 // План Астры, задача 492 (Z3308): независимая проверка уже работающего экрана M3, состояние макета c-net-takoj («Такой загрузки нет»):
 // адрес карточки с номером, которого нет. Код экрана не менялся. Тексты — из макета (`maket-vse/sverka-en-dannye/izvlecheno.json`, ключ m3).
 // Данные — одна настоящая строка `trial_jobs` в ОДНОРАЗОВОЙ пустой базе запуска на cpu1 (нужна, чтобы показать, что права и журнал не выдают,
-// есть ли такая загрузка); номер, которого нет, в базе не заводится. Нужны переменные: DATABASE_URL, TRIAL_OWN_KEY, TRIAL_KEY_SECRET, TRIAL_ACCESS_LOG=1.
+// есть ли такая загрузка); номер, которого нет, в базе не заводится. Нужна TEST_DATABASE_URL (своя база и свой сервер спека поднимает сама).
 // Кадры — в E2E_KADRY (по умолчанию test-results/m3-net-takoj-kadry).
 
 const KADRY = process.env.E2E_KADRY ?? join("test-results", "m3-net-takoj-kadry");
@@ -20,28 +22,57 @@ const EST = "e2e-m3-est-takaya-1";        // для сравнения: така
 const estW = (w: number) => `e2e-m3-est-takaya-w${w}`;   // своя на каждую ширину: журнал не пишет то же действие по той же загрузке чаще раза в минуту
 const KEY = "k".repeat(10) + "Z3308" + "x".repeat(7);
 
-test.describe.configure({ timeout: 120_000 });
+// Свой сервер на своём порту и тестовой базе (как e2e/trial-stena-razrez.spec.ts): общий сервер playwright.config (порт 3000) поднят без базы, без ключа
+// владельца и без журнала доступа. Без TEST_DATABASE_URL — пропуск (как у остальных проверок на базе). Нужна сборка (`pnpm build`).
+test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
+test.describe.configure({ mode: "serial", timeout: 120_000 });   // один процесс на файл: сервер и уборка — один раз
+
+const PORT = Number(process.env.M3_NET_TAKOJ_PORT) || 3021;
+const BASE = `http://127.0.0.1:${PORT}`;
+test.use({ baseURL: BASE });
+const ENV = {
+  ...process.env,
+  DATABASE_URL: TRIAL_DB ?? "",
+  TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY,
+  TRIAL_KEY_SECRET: Buffer.from("e2e-m3-net-takoj-secret-32-bytes").toString("base64"),
+  TRIAL_ACCESS_LOG: "1",
+  REMLAB_FAKE_AI: "1",
+} as NodeJS.ProcessEnv;
 
 let pg: ReturnType<typeof postgres>;
+let server: ChildProcess;
+let baza = false;   // подключение к базе было (afterAll убирает, только если оно есть)
+
+/** Удаляет только свои строки (номера e2e-m3-*): журнал и загрузки — чтобы не мешать спекам, которые ждут пустой учёт. */
+const ubratSvoe = async () => {
+  await pg`delete from admin_audit_log where detail->>'job' like 'e2e-m3-%'`;
+  await pg`delete from trial_jobs where id like 'e2e-m3-%'`;
+};
 
 test.beforeAll(async () => {
-  expect(process.env.DATABASE_URL, "нужна одноразовая тестовая база (DATABASE_URL)").toBeTruthy();
-  pg = postgres(process.env.DATABASE_URL!, { max: 2, onnotice: () => undefined });
+  test.setTimeout(180_000);
+  pg = postgres(TRIAL_DB!, { max: 2, onnotice: () => undefined });
+  baza = true;
+  await ubratSvoe();   // на случай прежнего оборванного запуска
+  server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT)], { stdio: "ignore", env: ENV });
+  await expect.poll(async () => (await fetch(BASE).catch(() => null))?.status ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
   for (const id of [EST, ...WIDTHS.map(estW)]) {
     await pg`insert into trial_jobs (id, status, partner_ref, edit_key_hash, edit_key_enc, input_mime, input_bytes, listing_text, result_expires_at, started_at, finished_at)
-      values (${id}, 'done', 'obj-est', ${editKeyHash(KEY)}, ${sealEditKey(id, KEY)}, 'image/png', 10, 'условный текст объявления', now() + interval '300 days', now() - interval '1 minute', now())
+      values (${id}, 'done', 'obj-est', ${editKeyHash(KEY)}, ${sealEditKey(id, KEY, ENV)}, 'image/png', 10, 'условный текст объявления', now() + interval '300 days', now() - interval '1 minute', now())
       on conflict (id) do nothing`;
   }
   const [n] = await pg`select count(*)::int as n from trial_jobs where id = ${NET_TAKOJ}`;
   expect(n!.n, "номера «нет такой» в базе быть не должно").toBe(0);
 });
 test.afterAll(async () => {
+  server?.kill();
+  if (baza) await ubratSvoe();
   await pg?.end();
 });
 
 async function vojti(page: Page, baseURL: string | undefined, width: number) {
   await page.setViewportSize({ width, height: HEIGHT });
-  await page.context().addCookies([{ name: ADMIN_COOKIE, value: signAdminToken(Date.now())!, url: baseURL! }]);
+  await page.context().addCookies([{ name: ADMIN_COOKIE, value: signAdminToken(Date.now(), ENV)!, url: baseURL! }]);
 }
 const bezProkrutki = async (page: Page, chto: string) => {
   const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
