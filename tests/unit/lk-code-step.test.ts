@@ -158,9 +158,9 @@ describe("шаг кода: разметка", () => {
   it("поле кода подписано, с подсказкой «6 цифр», цифровой клавиатурой и автозаполнением кода", () => {
     const markup = html(afterSent());
     expect(markup).toContain(CODE_STEP_TEXT.field);
-    expect(tag(markup, /<input[^>]*>/)).toMatch(/inputmode="numeric"/);
-    expect(tag(markup, /<input[^>]*>/)).toMatch(/autocomplete="one-time-code"/);
-    expect(tag(markup, /<input[^>]*>/)).toMatch(/maxlength="6"/);
+    expect(tag(markup, /<input[^>]*>/)).toMatch(/inputmode="numeric"/i);
+    expect(tag(markup, /<input[^>]*>/)).toMatch(/autocomplete="one-time-code"/i);
+    expect(tag(markup, /<input[^>]*>/)).toMatch(/maxlength="6"/i);
     expect(tag(markup, /<input[^>]*>/)).toMatch(/placeholder="6 цифр"/);
   });
 
