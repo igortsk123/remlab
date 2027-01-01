@@ -10,6 +10,7 @@ import {
   NORMA,
   contrastRatio,
   fonIz,
+  hexOf,
   izmeritFokus,
   izmeritTekst,
   izmeritVse,
@@ -303,6 +304,145 @@ test.describe("контраст · помощник на своих страни
     const { zamery } = await izmeritFokus(page);
     expect(zamery.map((z) => z.tekst)).toEqual(["a"]); // после сброса фокуса Tab снова находит кнопку
     expect(zamery[0]!.ok).toBe(true);
+  });
+});
+
+// ───────────── 2б. дыры, найденные приёмкой круга 1 (r31): по одному случаю на каждую ─────────────
+// Каждый тест ниже красный, если сломать соответствующее место помощника (проверено поломками — см. сдачу Z3859): (1) тень со сдвигом, (2) размытая тень и тень-«карточка»,
+// (3) знак «−» и дроби в длинах тени, (4) фон под наружным и внутренним кольцом, (5) прозрачное кольцо, (6) обёртка на 2–3 уровня выше и на 4-м, (7) подпись отключённого поля, (8) галка, радио, ползунок, цвет, select.
+
+test.describe("контраст · дыры приёмки круга 1", () => {
+  test("(3) разбор тени: отрицательные и дробные длины читаются со знаком — Tailwind shadow-md отдаёт «0 4px 6px -1px»", () => {
+    expect(razborTeni("rgba(0, 0, 0, 0.1) 0px 4px 6px -1px, rgba(0, 0, 0, 0.1) 0px 2px 4px -2px")).toEqual([
+      { cvet: "rgba(0, 0, 0, 0.1)", x: 0, y: 4, razmyt: 6, rasshirenie: -1, vnutr: false },
+      { cvet: "rgba(0, 0, 0, 0.1)", x: 0, y: 2, razmyt: 4, rasshirenie: -2, vnutr: false },
+    ]);
+    expect(razborTeni("rgb(29, 78, 216) -2px -3px 0px 0px")[0]).toMatchObject({ x: -2, y: -3, razmyt: 0, rasshirenie: 0 });
+    expect(razborTeni("rgb(29, 78, 216) 0.5px 0px 0px 1.5px")[0]).toMatchObject({ x: 0.5, rasshirenie: 1.5 });
+    expect(razborTeni("inset rgb(29, 78, 216) 0px 0px 0px -2px")[0]).toMatchObject({ rasshirenie: -2, vnutr: true });
+  });
+
+  // Тени, которые кольцом фокуса НЕ являются: сдвиг (по x, по y, по обеим осям), размытие, тень-«карточка» Tailwind, ширина 0 и отрицательная; контроль — настоящее кольцо 3 px.
+  const TENI: { t: string; ok: boolean; kak: string }[] = [
+    { t: "s1", ok: false, kak: "тень со сдвигом по x и y — не кольцо" },
+    { t: "s2", ok: false, kak: "сдвиг только по x" },
+    { t: "s3", ok: false, kak: "сдвиг только по y" },
+    { t: "s4", ok: false, kak: "размытая тень вокруг — не кольцо" },
+    { t: "s5", ok: false, kak: "тень карточки Tailwind (0 4px 6px -1px и 0 2px 4px -2px) — так рисуются карточки, не фокус" },
+    { t: "s6", ok: false, kak: "ширина 0" },
+    { t: "s7", ok: false, kak: "отрицательная ширина −2px" },
+    { t: "s8", ok: true, kak: "контроль: настоящее кольцо 3 px" },
+  ];
+  test("(1)(2) тени, которые кольцом фокуса не считаются: сдвиг, размытие, тень карточки, нулевая и отрицательная ширина — «кольца нет»; настоящее кольцо проходит", async ({ page }) => {
+    await otkryt(page, `button{font:inherit;padding:8px 12px;border:0;background:#eeeeee;color:#111;margin:6px}
+      button:focus-visible{outline:none}
+      .s1:focus-visible{box-shadow:3px 3px 0 3px #1d4ed8}
+      .s2:focus-visible{box-shadow:3px 0 0 3px #1d4ed8}
+      .s3:focus-visible{box-shadow:0 3px 0 3px #1d4ed8}
+      .s4:focus-visible{box-shadow:0 0 6px 3px #1d4ed8}
+      .s5:focus-visible{box-shadow:0 4px 6px -1px rgba(0,0,0,.1),0 2px 4px -2px rgba(0,0,0,.1)}
+      .s6:focus-visible{box-shadow:0 0 0 0 #1d4ed8}
+      .s7:focus-visible{box-shadow:0 0 0 -2px #1d4ed8}
+      .s8:focus-visible{box-shadow:0 0 0 3px #1d4ed8}`,
+      TENI.map((x) => `<button class="${x.t}">${x.t}</button>`).join(""));
+    const { zamery, propuski } = await izmeritFokus(page);
+    expect(propuski).toEqual([]);
+    expect(zamery.map((z) => z.tekst)).toEqual(TENI.map((x) => x.t));
+    for (const x of TENI) {
+      const z = nayti(zamery, x.t, "фокус");
+      expect(z.ok, `${x.t}: ${x.kak} → ${z.kolco}, ${z.koeff.toFixed(2)}:1`).toBe(x.ok);
+      if (x.ok) expect(z.kolco, x.t).toMatch(/тень 3px/);
+      else expect(z.kolco, `${x.t}: кольца быть не должно`).toBe("нет");
+    }
+  });
+
+  test("(4) фон под кольцом: наружное лежит на фоне родителя, внутреннее и контур с отрицательным отступом — на фоне самого элемента", async ({ page }) => {
+    // Родитель тёмно-синий, кнопка белая; то же синее кольцо на тёмном фоне — незаметно, на белом — отлично.
+    await otkryt(page, `.tm{background:#1e3a8a;padding:12px}
+      button{font:inherit;padding:8px 12px;border:0;background:#ffffff;color:#111;margin:8px}
+      .b1:focus-visible{outline:none;box-shadow:0 0 0 2px #1d4ed8}
+      .b2:focus-visible{outline:none;box-shadow:inset 0 0 0 2px #1d4ed8}
+      .b3:focus-visible{outline:2px solid #1d4ed8;outline-offset:0}
+      .b4:focus-visible{outline:2px solid #1d4ed8;outline-offset:2px}
+      .b5:focus-visible{outline:2px solid #1d4ed8;outline-offset:-2px}`,
+      `<div class="tm"><button class="b1">b1</button><button class="b2">b2</button><button class="b3">b3</button><button class="b4">b4</button><button class="b5">b5</button></div>`);
+    const { zamery } = await izmeritFokus(page);
+    expect(zamery.map((z) => z.tekst)).toEqual(["b1", "b2", "b3", "b4", "b5"]);
+    const b = (t: string) => nayti(zamery, t, "фокус");
+    expect([b("b1").ok, b("b1").fon], "b1: наружное кольцо-тень — на фоне родителя (тёмно-синий)").toEqual([false, "#1e3a8a"]);
+    expect([b("b2").ok, b("b2").fon, b("b2").kolco], "b2: внутреннее кольцо — на фоне самой кнопки (белый)").toEqual([true, "#ffffff", "тень внутри 2px"]);
+    expect([b("b3").ok, b("b3").fon], "b3: контур с отступом 0 — снаружи, на родителе").toEqual([false, "#1e3a8a"]);
+    expect([b("b4").ok, b("b4").fon], "b4: контур с отступом +2 — снаружи, на родителе").toEqual([false, "#1e3a8a"]);
+    expect([b("b5").ok, b("b5").fon], "b5: контур с отступом −2 — внутри, на самой кнопке").toEqual([true, "#ffffff"]);
+  });
+
+  test("(5) полупрозрачное кольцо: контраст считается с учётом прозрачности — бледное не проходит, плотное проходит; цвет в отчёте — уже смешанный", async ({ page }) => {
+    await otkryt(page, `button{font:inherit;padding:8px 12px;border:0;background:#eeeeee;color:#111;margin:8px}
+      button:focus-visible{outline:none}
+      .a1:focus-visible{outline:2px solid rgba(29,78,216,.3);outline-offset:2px}
+      .a2:focus-visible{box-shadow:0 0 0 2px rgba(29,78,216,.3)}
+      .a3:focus-visible{outline:2px solid rgba(0,0,0,.8);outline-offset:2px}
+      .a4:focus-visible{box-shadow:0 0 0 2px rgba(0,0,0,.8)}`,
+      `<button class="a1">a1</button><button class="a2">a2</button><button class="a3">a3</button><button class="a4">a4</button>`);
+    const { zamery } = await izmeritFokus(page);
+    expect(zamery.map((z) => z.tekst)).toEqual(["a1", "a2", "a3", "a4"]);
+    const bledno = nalozhit([29, 78, 216, 0.3], BELYJ);
+    // canvas округляет прозрачность до 1/255 (0,3 → 77/255), поэтому цвет сверяем с допуском 2 на канал, а не «в точности»
+    const pochti = (a: string | undefined, b: string) => !!a && [1, 3, 5].every((i) => Math.abs(parseInt(a.slice(i, i + 2), 16) - parseInt(b.slice(i, i + 2), 16)) <= 2);
+    const plotno = nalozhit([0, 0, 0, 0.8], BELYJ);
+    for (const t of ["a1", "a2"]) {
+      const z = nayti(zamery, t, "фокус");
+      expect(z.ok, `${t}: кольцо 30 % синего на белом — бледное (${z.koeff.toFixed(2)}:1)`).toBe(false);
+      expect(z.koeff).toBeLessThan(NORMA.фокус);
+      expect(blizko(z.koeff, contrastRatio(bledno, BELYJ), 0.05), `${t}: считается по смешанному цвету, а не по чистому синему`).toBe(true);
+      expect(pochti(z.cvet, hexOf(bledno)), `${t}: цвет в отчёте ${z.cvet} — смешанный ${hexOf(bledno)}, а не чистый #1d4ed8`).toBe(true);
+    }
+    for (const t of ["a3", "a4"]) {
+      const z = nayti(zamery, t, "фокус");
+      expect(z.ok, `${t}: кольцо 80 % чёрного на белом — плотное (${z.koeff.toFixed(2)}:1)`).toBe(true);
+      expect(blizko(z.koeff, contrastRatio(plotno, BELYJ), 0.05)).toBe(true);
+      expect(pochti(z.cvet, hexOf(plotno)), `${t}: цвет в отчёте ${z.cvet} — смешанный ${hexOf(plotno)}`).toBe(true);
+    }
+  });
+
+  test("(6) кольцо на обёртке выше первого предка: 2 и 3 уровня вверх засчитываются, 4-й уровень — уже нет", async ({ page }) => {
+    await otkryt(page, `.w{display:inline-block;padding:6px;margin:6px;border-radius:6px} .w:focus-within{box-shadow:0 0 0 2px #1d4ed8}
+      input{font:inherit;outline:none;border:1px solid #6b7280}`,
+      `<div class="w"><input aria-label="n1"></div>
+       <div class="w"><div><input aria-label="n2"></div></div>
+       <div class="w"><div><div><input aria-label="n3"></div></div></div>
+       <div class="w"><div><div><div><input aria-label="n4"></div></div></div></div>`);
+    const { zamery } = await izmeritFokus(page);
+    expect(zamery.map((z) => z.tekst)).toEqual(["n1", "n2", "n3", "n4"]);
+    for (const t of ["n1", "n2", "n3"]) {
+      const z = nayti(zamery, t, "фокус");
+      expect(z.ok, `${t}: кольцо на обёртке → ${z.kolco}, ${z.koeff.toFixed(2)}:1`).toBe(true);
+      expect(z.kolco, t).toContain("на обёртке");
+    }
+    const n4 = nayti(zamery, "n4", "фокус");
+    expect({ ok: n4.ok, kolco: n4.kolco }, "n4: обёртка дальше трёх уровней — кольцом этого поля не считается").toEqual({ ok: false, kolco: "нет" });
+  });
+
+  test("(7) подпись отключённого поля — тоже «отключённый» (через for и через обёртку label); подпись рабочего поля — обычный текст", async ({ page }) => {
+    await otkryt(page, "", `<label for="dl1" style="color:#949494">Подпись А</label><input id="dl1" disabled>
+      <label style="color:#949494">Подпись Б <input disabled></label>
+      <label for="dl3" style="color:#949494">Подпись В</label><input id="dl3">`);
+    const { zamery } = await izmeritTekst(page);
+    // #949494 на белом = 3,03:1: для отключённого хватает (норма 3), для обычного текста — нет (норма 4,5)
+    expect(nayti(zamery, "Подпись А")).toMatchObject({ vid: "отключённый", ok: true });
+    expect(nayti(zamery, "Подпись Б")).toMatchObject({ vid: "отключённый", ok: true });
+    expect(nayti(zamery, "Подпись В")).toMatchObject({ vid: "обычный", ok: false });
+  });
+
+  test("(8) галка, радио, ползунок и выбор цвета текстом не меряются; выбранный пункт select читается как текст", async ({ page }) => {
+    await otkryt(page, "", `<label><input type="checkbox" value="cbx" style="color:#eeeeee"> <span>Галка</span></label>
+      <input type="radio" value="rdo" style="color:#eeeeee">
+      <input type="range" value="37" style="color:#eeeeee">
+      <input type="color" value="#eeeeee" style="color:#eeeeee">
+      <select aria-label="Выбор" style="color:#eeeeee"><option>Выбранный пункт</option><option>Другой пункт</option></select>`);
+    const { zamery } = await izmeritTekst(page);
+    expect(zamery.map((z) => z.tekst), "в замерах только подпись «Галка» и выбранный пункт select").toEqual(["Галка", "Выбранный пункт"]);
+    expect(nayti(zamery, "Выбранный пункт")).toMatchObject({ vid: "обычный", ok: false, cvet: "#eeeeee" });
   });
 });
 
