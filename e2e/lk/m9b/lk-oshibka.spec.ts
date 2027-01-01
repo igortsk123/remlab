@@ -9,6 +9,11 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 // без строки настоящего партнёра сервер не отдаёт экран вообще, а заводить партнёра «для теста» — выдуманные данные, которые задача запрещает.
 // Тела написаны полностью и запускаются сами, когда дана cookie настоящего партнёра тестового стенда: E2E_LK_COOKIE=<значение lk_partner> (у администратора компании).
 // ❗ Эти тела НЕ прогонялись (на cpu1 нет такого партнёра) — проверены только чтением кода `KeysView.tsx`.
+//
+// Проверка подделанной cookie имеет смысл, только если у сервера есть ключ подписи (`TRIAL_OWN_KEY`, ≥32 знаков): без ключа сервер отвергает ЛЮБУЮ cookie сам,
+// и поломка «подпись cookie не проверяется» осталась бы зелёной. Поэтому без `TRIAL_OWN_KEY` в окружении теста этот тест явно пропускается (пропуск ≠ зелёный).
+// Серверу и тесту нужен один и тот же ключ (выдуманный, только для прогона; в CI сервер playwright.config.ts стартует без него — там тест пропущен):
+//   TRIAL_OWN_KEY=<≥32 знаков> pnpm exec playwright test e2e/lk/m9b/lk-oshibka.spec.ts   (сервер запускать с тем же TRIAL_OWN_KEY; как в e2e/trial-env.ts)
 
 const SHIRINY = [375, 768, 1600, 1920] as const;
 const LK_COOKIE = (process.env.E2E_LK_COOKIE ?? "").trim();
@@ -40,6 +45,7 @@ test.describe("Z3276 · M9b lk-oshibka · права (без входа)", () =>
   });
 
   test("подделанная cookie lk_partner (чужая подпись) экран не открывает: та же страница входа", async ({ browser, baseURL }) => {
+    test.skip(!(process.env.TRIAL_OWN_KEY ?? "").trim(), "нет TRIAL_OWN_KEY: сервер без ключа отвергает любую cookie сам — проверка подписи пуста (см. шапку файла); пропуск ≠ зелёный");
     const ctx = await browser.newContext({ baseURL, storageState: { cookies: [{ name: "lk_partner", value: podelka(), domain: new URL(baseURL!).hostname, path: "/", httpOnly: true, secure: false, sameSite: "Lax", expires: -1 }], origins: [] } });
     const page = await ctx.newPage();
     await page.goto("/lk/klyuchi", { waitUntil: "networkidle" });
