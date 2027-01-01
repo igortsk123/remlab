@@ -12,8 +12,14 @@
 --   alter table trial_jobs drop column if exists created_by_staff_id, drop column if exists source_channel, drop column if exists api_key_id, drop column if exists legacy;
 
 -- Роль агента. Имя проверки — то, что Postgres дал проверке из 071 (`<таблица>_<колонка>_check`).
-alter table partner_staff drop constraint if exists partner_staff_role_check;
-alter table partner_staff add constraint partner_staff_role_check check (role in ('admin', 'accountant', 'agent'));
+-- Z3996: только если «agent» в проверке ещё нет. Раньше тут был безусловный drop+add с тремя ролями — на каждом деплое он сбрасывал проверку,
+-- а с ролью «manager» (107) такой сброс упал бы на первой же строке менеджера. 107 ставит итоговую проверку с четырьмя ролями.
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'partner_staff'::regclass and conname = 'partner_staff_role_check' and pg_get_constraintdef(oid) like '%''agent''%') then
+    alter table partner_staff drop constraint if exists partner_staff_role_check;
+    alter table partner_staff add constraint partner_staff_role_check check (role in ('admin', 'accountant', 'agent'));
+  end if;
+end $$;
 
 -- Что разрешено агенту: новый /try и загрузка в кабинете (can_try), API личным ключом (can_api). У admin/accountant флаги не значат ничего.
 alter table partner_staff add column if not exists can_try boolean not null default false;
