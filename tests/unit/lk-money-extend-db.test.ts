@@ -201,6 +201,47 @@ describe.skipIf(!URL)("Z4056 №69: повтор одного подтвержд
     expect(await untilOf(j.id)).toBe(j.until);
   });
 
+  it("прямой вызов extendTour на остановленной компании (без маршрута): отказ stopped и ничего не списано — с автором, со сроком, с ключом и при повторе (Z4397)", async () => {
+    const a = await make("Остановлена прямо", 5, true);
+    const j = await job(a.id, 100);
+    const calls: [string, Parameters<typeof L.limit.extendTour>][] = [
+      ["без всего", [a.id, j.id]],
+      ["со сроком с экрана", [a.id, j.id, j.until]],
+      ["с Idempotency-Key", [a.id, j.id, undefined, "k-z4397-stop"]],
+      ["с автором", [a.id, j.id, undefined, undefined, a.staff]],
+      ["со всем сразу, повтор", [a.id, j.id, j.until, "k-z4397-stop", a.staff]],
+    ];
+    for (const [what, args] of calls) expect(await L.limit.extendTour(...args), what).toEqual({ ok: false, error: "stopped" });
+    expect(await balance(a.id)).toBe(5);
+    expect(await extendRows(a.id)).toHaveLength(0);
+    expect(await untilOf(j.id)).toBe(j.until);
+  });
+
+  it("гонка «остановили» и «продлевают»: остановка ещё не зафиксирована, продление ждёт замок компании и после фиксации получает stopped — не списывает (Z4397)", async () => {
+    const a = await make("Останавливают", 5);
+    const j = await job(a.id, 100);
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const inside = new Promise<void>((r) => (held = r));
+    const stopping = pg.begin(async (tx) => {
+      await tx`update partners set stopped = true where id = ${a.id}`;
+      held();
+      await gate;
+    });
+    await inside;
+    let done = false;
+    const extending = L.limit.extendTour(a.id, j.id, j.until).finally(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 600));
+    expect(done, "пока остановка не зафиксирована, продление должно ждать замок компании, а не идти мимо").toBe(false);
+    release();
+    await stopping;
+    expect(await extending).toEqual({ ok: false, error: "stopped" });
+    expect(await balance(a.id)).toBe(5);
+    expect(await extendRows(a.id)).toHaveLength(0);
+    expect(await untilOf(j.id)).toBe(j.until);
+  });
+
   it("повтор по Idempotency-Key на уровне функции: тот же ключ — тот же ответ, вторая планировка не списана; другой ключ — новое продление", async () => {
     const a = await make("Ключ", 5);
     const j = await job(a.id, 100);

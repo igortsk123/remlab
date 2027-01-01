@@ -101,6 +101,26 @@ describe.skipIf(!URL)("Товары: выгрузка CSV — право на р
     await noCsv(await csv.GET(get(CSV_URL, `${admin.ADMIN_COOKIE}=${lk.signLkToken(1, Date.now())!}`), mid));
   });
 
+  it("сбой базы при проверке отозванных входов — доступ ЗАКРЫТ (404, ни байта CSV), а не открыт; когда база вернулась — тот же вход выгружает (Z4397)", async () => {
+    // Настоящий сбой, без подмены кода: таблицу отозванных входов на время убираем из виду — запрос к ней падает, как при недоступной базе. Вход владельца при этом настоящий и не отозван.
+    const pg = (await import("postgres")).default(URL!, { max: 1, onnotice: () => undefined });
+    const cookie = ownerCookie(Date.now() + 2000);
+    try {
+      expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "до сбоя — 200").toBe(200);
+      await pg.unsafe("alter table admin_revoked_sessions rename to admin_revoked_sessions_z4397");
+      try {
+        await noCsv(await csv.GET(get(CSV_URL, cookie), mid));
+        expect((await tovary.GET(get("/api/admin/magaziny/900001/tovary", cookie), mid)).status, "список товаров при сбое — тоже закрыт").toBe(404);
+        expect(await admin.adminTokenLive(cookie.split("=")[1], Date.now() + 2000)).toBe(false);
+      } finally {
+        await pg.unsafe("alter table admin_revoked_sessions_z4397 rename to admin_revoked_sessions");
+      }
+      expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "база вернулась — тот же вход снова открывает").toBe(200);
+    } finally {
+      await pg.end();
+    }
+  });
+
   it("владелец вышел (вход отозван) — та же cookie больше не выгружает; новый вход — выгружает", async () => {
     const now = Date.now() + 1000;                                   // свой токен: другие проверки не задеваем
     const cookie = ownerCookie(now);
