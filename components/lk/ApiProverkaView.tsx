@@ -154,6 +154,9 @@ export function ApiProverkaView({ appUrl, company, companies, pick0, lang = "ru"
           onChange={(e) => { setPick(e.target.value); setLimit(null); setUpload(null); setStatus(null); setRecent([]); setCurrent(""); setTourUrl(null); }}
           options={[{ label: tekst("screen.pick.none", lang), value: "" }, ...companies.map((c) => ({ label: companyLabel(c, companies, lang), value: c.id }))]} />
       )}
+      {companies && !chosen && (companies.length === 0
+        ? <p className="text-sm text-tertiary" data-testid="proverka-pusto">{tekst("screen.pick.empty", lang)}</p>
+        : <p className="text-sm text-tertiary" data-testid="proverka-podskazka">{tekst("screen.pick.hint", lang)}</p>)}
       {chosen && (
         <div data-testid="proverka-kto">
           <p className="break-words text-md text-secondary">{`${tekst("screen.kto", lang)} `}<b className="text-primary">{chosen.name}</b></p>
