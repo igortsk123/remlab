@@ -146,6 +146,12 @@ def test_mnogo_mesta_novaya_kopiya_mozhno(stend):
     assert len(sl) == 1 and sl[0]['okno'] == 'p9' and sl[0]['z'] == 'Z20' and sl[0]['novaya'] is True and sl[0]['kod'] == 0
 
 
+def test_mesto_est_svobodnaya_kopiya_ne_navyazyvaetsya(stend):
+    stend['kopiya']('p9-Z11')
+    r = vzyat(stend, [zap('Z11', 'prinyata')], 100.0)
+    assert r['novaya_kopiya'] is True and r['ispolzovat'] is None and r['svobodnye_kopii'] == ['p9-Z11']   # место есть — новая копия разрешена, чужая-«свободная» не назначается
+
+
 def test_menshe_20_gb_bez_novoj_kopii_v_svobodnoj(stend):
     stend['kopiya']('p9-Z10')
     stend['kopiya']('p9-Z11')
