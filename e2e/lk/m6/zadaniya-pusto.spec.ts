@@ -136,6 +136,26 @@ test.describe("M6 Задания · zadaniya-pusto", () => {
     expect((await request.get(`${base}/api/lk/plans`, { headers: { cookie: `${LK_COOKIE}=${chuzhoj}` } })).status(), "ручка с чужой подписью").toBe(401);
   });
 
+  test("права: подпись входа проверяется — у настоящего сотрудника подмена подписи, срока или номера отклоняется (страница ведёт на вход, ручка 401)", async ({ page, request }) => {
+    // предыдущий тест берёт подпись ЧУЖИМ ключом и номер 1 — такого сотрудника в базе может не быть, и тест прошёл бы даже без проверки подписи (мутант «подпись не проверяется» выжил);
+    // здесь подделка — на НАСТОЯЩЕМ сотруднике: без проверки подписи любая из трёх пустила бы как администратора
+    const [id, until, mac] = token.admin!.split(".") as [string, string, string];
+    const poddelki: [string, string][] = [
+      ["нулевая подпись", `${id}.${until}.${"0".repeat(64)}`],
+      ["срок продлён, подпись прежняя", `${id}.${Number(until) + 36_000_000}.${mac}`],
+      ["номер соседнего сотрудника, подпись прежняя", `${Number(id) + 1}.${until}.${mac}`],
+    ];
+    const kontrol = await request.get(`${base}/api/lk/plans`, { headers: { cookie: `${LK_COOKIE}=${token.admin}` } });
+    expect(kontrol.status(), "контроль: настоящий вход пускает (иначе проверка подделок ничего не доказывает)").toBe(200);
+    for (const [imya, t] of poddelki) {
+      expect((await request.get(`${base}/api/lk/plans`, { headers: { cookie: `${LK_COOKIE}=${t}` } })).status(), `ручка: ${imya}`).toBe(401);
+      await page.context().clearCookies();
+      await page.context().addCookies([{ name: LK_COOKIE, value: t, url: base }]);
+      await page.goto(`${base}/lk/zadaniya`, { waitUntil: "load" });
+      expect(pathOf(page), `страница: ${imya}`).toBe("/lk/vhod");
+    }
+  });
+
   test("ручка: у компании без заданий — 200, пустой список, «всего» 0, пакет не исчерпан", async ({ request }) => {
     const r = await request.get(`${base}/api/lk/plans`, { headers: { cookie: `${LK_COOKIE}=${token.admin}` } });
     expect(r.status()).toBe(200);
@@ -158,6 +178,8 @@ test.describe("M6 Задания · zadaniya-pusto", () => {
   }
 
   test("роли: остановленная компания видит «Заданий пока нет» и заметку об остановке, кнопки загрузки нет", async ({ page }) => {
+    // кнопку убирает уже `permsOf` (readOnly оставляет только права чтения): убрать `!readOnly` из `canUploadHere` экран не меняет — такой мутант равнозначен, этим тестом не ловится
+    // и не должен; ловится он, если сломать `permsOf` (lib/access/roles.ts)
     await page.setViewportSize({ width: 1600, height: 900 });
     await otkryt(page, "stopped");
     await gotovo(page);
