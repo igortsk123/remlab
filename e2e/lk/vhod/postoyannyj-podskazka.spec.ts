@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import postgres from "postgres";
 
 // Z3161 (план Астры № 867, тип В): независимая e2e-проверка УЖЕ работающего экрана «Вход в Админ», состояние «постоянный код» (макет M16/vhod, ключ postoyannyj-podskazka).
@@ -229,16 +229,23 @@ test.describe("ширины, доступность, кадры", () => {
     await phoneBox(page).focus();
     // порядок: телефон → код → глаз «показать код» (кнопка самого поля пароля) → «Войти» → «Получить код в Телеграме»
     const eye = page.getByRole("button", { name: /password visibility|показать/i });
+    // контур фокуса = вид элемента или трёх его предков МЕНЯЕТСЯ при фокусе с клавиатуры (постоянная тень карточки за контур не считается)
+    const sig = (l: Locator) => l.evaluate((e) => {
+      const out: string[] = [];
+      let el: Element | null = e;
+      for (let k = 0; k < 4 && el; k += 1, el = el.parentElement) {
+        const st = getComputedStyle(el);
+        out.push(`${st.boxShadow}|${st.outlineStyle}|${st.outlineWidth}|${st.outlineColor}`);
+      }
+      return JSON.stringify(out);
+    });
     for (const next of [codeBox(page), eye, enterBtn(page), page.getByRole("button", { name: "Получить код в Телеграме" })]) {
+      const before = await sig(next);
       await page.keyboard.press("Tab");
       await expect(next).toBeFocused();
-      const ring = await next.evaluate((e) => {
-        const on = (s: CSSStyleDeclaration) => s.boxShadow !== "none" || (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0);
-        let el: Element | null = e;
-        for (let k = 0; k < 4 && el; k += 1, el = el.parentElement) if (on(getComputedStyle(el))) return `${k === 0 ? "сам" : `предок ${k}`}`;
-        return null;   // контура нет ни у элемента, ни у трёх предков
-      });
-      expect(ring, `у сфокусированного элемента (${await next.evaluate((e) => e.getAttribute("aria-label") || e.textContent || e.tagName)}) виден контур`).not.toBeNull();
+      const who = await next.evaluate((e) => e.getAttribute("aria-label") || e.textContent || e.tagName);
+      // вид меняется не мгновенно (transition 100 мс + состояние фокуса ставит react-aria) — ждём до 2 с
+      await expect.poll(() => sig(next), { message: `у «${who}» при фокусе с клавиатуры вид не меняется — контура нет`, timeout: 2000 }).not.toBe(before);
     }
   });
 
