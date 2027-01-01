@@ -90,9 +90,9 @@ describe.skipIf(!URL)("резерв и завершение: платное за
     const c = await company(10);
     const { jobId } = await accept(c, "d2");
     await setStatus(jobId, "done");
-    await settle(jobId);
-    await settle(jobId);
-    await Promise.all([1, 2, 3, 4, 5].map(() => settle(jobId)));
+    expect(await settle(jobId)).toBe(true);
+    expect(await settle(jobId)).toBe(true);   // повтор молча отбрасывается, а не падает
+    expect(await Promise.all([1, 2, 3, 4, 5].map(() => settle(jobId)))).toEqual([true, true, true, true, true]);
     const settled = (await rowsOf(jobId)).filter((x) => x.kind === "charge" || x.kind === "refund");
     expect(settled).toEqual([{ kind: "charge", qty: 0 }]);
     expect(await m.balance(c)).toBe(9);
