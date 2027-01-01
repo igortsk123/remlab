@@ -229,6 +229,14 @@ describe("порядок событий конвейера (№1042)", () => {
     expect(JSON.stringify(s)).not.toMatch(/charg|balance|spend|cost|money|furniture/i);
   });
 
+  it("«пропущен» (skipped) — этап закрыт и пропуском не считается; «отказано» (refused) — не закрыт", () => {
+    const s = run([ev({ stage: "source_chosen", result: "skipped" }), ev({ stage: "planirovka_gotova" }), ev({ stage: "model_3d", result: "refused" })]);
+    expect(isStageDone(s, "source_chosen")).toBe(true);
+    expect(isStageDone(s, "model_3d")).toBe(false);
+    expect(findGaps(s, R).missingStages).toEqual([]);
+    expect(currentStage(run([ev({ stage: "source_chosen", result: "skipped" })]), R)).toBe("source_chosen");
+  });
+
   it("разбор пачки: по объектам отдельно, вердикты в порядке прихода", () => {
     const a1 = ev({ stage: "source_chosen", objectId: "kv-1" });
     const b1 = ev({ stage: "source_chosen", objectId: "kv-2" });
