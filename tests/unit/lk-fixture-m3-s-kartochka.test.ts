@@ -181,6 +181,10 @@ describe("Z3321 · M3 s-kartochka: длительность, падеж, дат�
     expect(plural(21, "a", "b", "c")).toBe("a");
   });
 
+  it("падеж: круглые числа (0, 10, 20, 30, 100, 110) — «много», а не «один» (слова разные, чтобы «один» и «много» не совпали)", () => {
+    for (const n of [0, 10, 20, 30, 40, 100, 110, 1000]) expect(plural(n, "a", "b", "c"), String(n)).toBe("c");
+  });
+
   it("падеж: отрицательное число склоняется как по модулю (−1, −2, −5, −11, −21, −22)", () => {
     expect(plural(-1, "a", "b", "c")).toBe("a");
     expect(plural(-2, "a", "b", "c")).toBe("b");
@@ -268,7 +272,7 @@ describe("Z3321 · M3 s-kartochka: плохой вход — ошибка, а н
   it("у события: плохое время, пустая подпись, плохой адрес магазина, плохие номера товаров — ошибка", () => {
     expect(() => build(withVisit({ events: [{ time: "9:00", kind: "room", detail: "Гостиная" }] }))).toThrow(RangeError);
     expect(() => build(withVisit({ events: [{ time: "10:00", kind: "room", detail: " " }] }))).toThrow(RangeError);
-    for (const host of ["", "divan", "https://divan.ru", "divan.ru/x", "DIVAN.RU", "div an.ru", "divan.r", "divan.", ".ru", "a.b"]) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "shop", detail: host }] }))).toThrow(RangeError);
+    for (const host of ["", "divan", "https://divan.ru", "divan.ru/x", "DIVAN.RU", "div an.ru", "divan.r", "divan.", ".ru", "a.b", "divan.12", "divan.r2", "10.0.0.11"]) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "shop", detail: host }] }))).toThrow(RangeError);
     for (const [from, to] of [[0, 5], [5, 0], [1.5, 2], [-1, 2], [Number.NaN, 2]] as const) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "replaced", from, to }] }))).toThrow(RangeError);
   });
 
