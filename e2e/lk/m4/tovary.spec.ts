@@ -159,9 +159,10 @@ test("действия: вкладка «Фиды», возврат на «То�
 
   padenie = 1; // следующий запрос списка — 500
   await page.getByPlaceholder(PLACEHOLDER).fill("Люстра");
-  await expect(page.getByRole("alert").filter({ hasText: "Не удалось обновить" })).toBeVisible(); // старый список остаётся, над ним — «Повторить»
-  await page.getByRole("alert").getByRole("button", { name: "Повторить" }).click();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  const oshibka = page.getByRole("alert").filter({ hasText: "Не удалось обновить" }); // у Next есть ещё свой невидимый role=alert (объявление смены страницы) — берём только наш
+  await expect(oshibka).toBeVisible(); // старый список остаётся, над ним — «Повторить»
+  await oshibka.getByRole("button", { name: "Повторить" }).click();
+  await expect(oshibka).toHaveCount(0);
   await expect.poll(() => stroki(page).filter({ hasNotText: "Люстра" }).count(), "после «Повторить» список не по поиску").toBe(0);
   await expect(stroki(page).first()).toContainText("Люстра");
 });
