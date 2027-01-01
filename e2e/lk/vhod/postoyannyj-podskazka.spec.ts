@@ -14,7 +14,7 @@ import postgres from "postgres";
 
 const DB = process.env.TEST_DATABASE_URL;
 test.skip(!DB, "нужна TEST_DATABASE_URL (пустая тестовая база)");
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "default" });   // один сбой не прячет остальные; воркер один, сервер общий
 
 const PORT = Number(process.env.VHOD_E2E_PORT) || 3013;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -59,6 +59,8 @@ test.beforeAll(async () => {
     detached: true,
   });
   await waitUp();
+  // прогрев: в `next dev` ручка входа собирается при первом запросе (десятки секунд) — чтобы это не съедало ожидания в тестах
+  await fetch(`${BASE}/admin/enter`, { method: "POST", headers: { Origin: BASE, "content-type": "application/json" }, body: "{}" }).catch(() => undefined);
 });
 
 test.afterAll(async () => {
@@ -84,8 +86,10 @@ async function openPerm(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name: "Вход постоянным кодом" })).toBeVisible();
 }
 
+/** Сообщение об ошибке формы: role=alert, но не пустой «объявитель маршрута» Next (`#__next-route-announcer__`, тоже role=alert). */
+const alertBox = (page: Page) => page.locator("[role=alert]:not(#__next-route-announcer__)");
 const phoneBox = (page: Page) => page.getByLabel("Телефон");
-const codeBox = (page: Page) => page.getByLabel("Постоянный код", { exact: true });
+const codeBox = (page: Page) => page.getByLabel(/^Постоянный код/);
 const enterBtn = (page: Page) => page.getByRole("button", { name: "Войти", exact: true });
 
 test.describe("что на экране", () => {
@@ -100,7 +104,7 @@ test.describe("что на экране", () => {
     await expect(enterBtn(page)).toBeVisible();
     await expect(page.getByRole("button", { name: "Получить код в Телеграме" })).toBeVisible();
     await expect(page.getByText(/Нет доступа\?/)).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(alertBox(page)).toHaveCount(0);
   });
 
   test("«Получить код в Телеграме» ведёт на форму телефона и не входит сам", async ({ page }) => {
@@ -118,16 +122,16 @@ test.describe("действия", () => {
     let posts = 0;
     page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/admin/enter")) posts += 1; });
     await enterBtn(page).click();
-    await expect(page.getByRole("alert")).toHaveText("Введите номер телефона.");
+    await expect(alertBox(page)).toHaveText("Введите номер телефона.");
     await phoneBox(page).fill("+7 900 123-4");
     await enterBtn(page).click();
-    await expect(page.getByRole("alert")).toHaveText("Проверьте номер: он должен быть вида +7 900 123-45-67.");
+    await expect(alertBox(page)).toHaveText("Проверьте номер: он должен быть вида +7 900 123-45-67.");
     await phoneBox(page).fill(PHONE);
     await enterBtn(page).click();
-    await expect(page.getByRole("alert")).toHaveText("Введите 6 цифр кода.");
+    await expect(alertBox(page)).toHaveText("Введите 6 цифр кода.");
     await codeBox(page).fill("12345");
     await enterBtn(page).click();
-    await expect(page.getByRole("alert")).toHaveText("Код — это 6 цифр.");
+    await expect(alertBox(page)).toHaveText("Код — это 6 цифр.");
     expect(posts).toBe(0);
   });
 
@@ -144,9 +148,10 @@ test.describe("действия", () => {
     await openPerm(page);
     await phoneBox(page).fill(PHONE);
     await codeBox(page).fill(WRONG);             // шестая цифра отправляет сама
-    const own = page.getByRole("alert");
+    const own = alertBox(page);
     await expect(own).toHaveText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");
     await phoneBox(page).fill("+7 900 000-00-02");
+    await codeBox(page).fill("");                 // то же значение поверх прежнего поле не считает изменением — сперва очищаем
     await codeBox(page).fill(WRONG);
     await expect(own).toHaveText("Неверный телефон или код. Проверьте и попробуйте ещё раз.");   // по ответу не видно, есть ли такой телефон
     expect((await context.cookies(BASE)).some((c) => c.name === "lk_admin")).toBe(false);
@@ -222,13 +227,27 @@ test.describe("ширины, доступность, кадры", () => {
     await expect(codeBox(page)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await phoneBox(page).focus();
-    for (const next of [codeBox(page), enterBtn(page), page.getByRole("button", { name: "Получить код в Телеграме" })]) {
+    // порядок: телефон → код → глаз «показать код» (кнопка самого поля пароля) → «Войти» → «Получить код в Телеграме»
+    const eye = page.getByRole("button", { name: /password visibility|показать/i });
+    for (const next of [codeBox(page), eye, enterBtn(page), page.getByRole("button", { name: "Получить код в Телеграме" })]) {
       await page.keyboard.press("Tab");
       await expect(next).toBeFocused();
-      const ring = await next.evaluate((e) => { const s = getComputedStyle(e); return { outline: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0, shadow: s.boxShadow !== "none" }; });
-      const parentRing = await next.evaluate((e) => { const p = e.closest("[data-focus-visible], [data-focused]") ?? e.parentElement; const s = p ? getComputedStyle(p) : null; return !!s && (s.boxShadow !== "none" || (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0)); });
-      expect(ring.outline || ring.shadow || parentRing, "у сфокусированного элемента виден контур").toBe(true);
+      const ring = await next.evaluate((e) => {
+        const on = (s: CSSStyleDeclaration) => s.boxShadow !== "none" || (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0);
+        let el: Element | null = e;
+        for (let k = 0; k < 4 && el; k += 1, el = el.parentElement) if (on(getComputedStyle(el))) return `${k === 0 ? "сам" : `предок ${k}`}`;
+        return null;   // контура нет ни у элемента, ни у трёх предков
+      });
+      expect(ring, `у сфокусированного элемента (${await next.evaluate((e) => e.getAttribute("aria-label") || e.textContent || e.tagName)}) виден контур`).not.toBeNull();
     }
+  });
+
+  // Найдено проверкой (не выдумка): у поля «Постоянный код» есть кнопка-глаз с английской подписью «Toggle password visibility» (components/base/input/input.tsx),
+  // на русском экране читалка скажет её по-английски; в макете такой кнопки нет вовсе. test.fail = ожидаемое падение: покраснеет, когда подпись починят — тогда снять test.fail.
+  test.fail("у всех кнопок русская подпись (читалка экрана)", async ({ page }) => {
+    await openPerm(page);
+    const names = await page.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? e.textContent ?? ""));
+    for (const n of names) expect(n, "подпись кнопки русская").toMatch(/[А-Яа-яЁё]/);
   });
 
   test("Enter в поле отправляет форму так же, как кнопка", async ({ page }) => {
@@ -236,7 +255,7 @@ test.describe("ширины, доступность, кадры", () => {
     await phoneBox(page).fill(PHONE);
     await codeBox(page).fill("1234");
     await codeBox(page).press("Enter");
-    await expect(page.getByRole("alert")).toHaveText("Код — это 6 цифр.");
+    await expect(alertBox(page)).toHaveText("Код — это 6 цифр.");
   });
 });
 
