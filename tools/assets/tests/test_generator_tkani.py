@@ -18,7 +18,7 @@ def polnye():
     return {kl: G.sobrat(kl, seed=10, nejtral='moloko') for kl in G.KLASSY}
 
 
-def _obrazets_iz_L(L, klass='букле', plitka_mm=100.0, nit_mm=3.5):
+def _obrazets_iz_L(L, klass='букле', plitka_mm=250.0, nit_mm=12.0):
     """Образец из массива L* (для проверки ворот): серое альбедо нужной светлоты."""
     c = np.clip(L, 0, 100)
     rgb = G._lab_to_rgb(c, np.zeros_like(c), np.zeros_like(c))
@@ -138,7 +138,7 @@ def test_pasport_goden_tolko_posle_vorot_i_kadry_ne_vypolneny(polnye):
     o = polnye['букле']
     ok, m, pr = G.proverit(o)
     p = G.pasport_obraztsa(o, ok, m, pr, 'gen_x', glaza='prinyato')
-    assert p['status'] == 'GODEN' and p['klass'] == 'букле' and p['masshtab']['sm'] == 10.0 and p['masshtab']['status'] == 'izvesten'
+    assert p['status'] == 'GODEN' and p['klass'] == 'букле' and p['masshtab']['sm'] == 25.0 and p['masshtab']['status'] == 'izvesten'
     assert p['proverka_kadrami'] == 'ne_vypolnena' and p['proverka_glazami'] == {'ploskij_kadr_vblizi': 'prinyato', 'na_modeli': 'ne_vypolnena'}
     # метрики зелёные, но глаза не смотрели или не приняли — не GODEN
     assert G.pasport_obraztsa(o, ok, m, pr, 'gen_g')['status'] == 'PROVERIT_KADRY'
@@ -266,3 +266,49 @@ def test_poroda_dvuhslovnaya_krasnoe_derevo():
 def test_poroda_dve_porody_neodnoznachno():
     r = P.poroda_po_cvetu('Дуб/Ясень')
     assert r['poroda'] == 'неизвестна' and 'несколько' in r['prichina']
+
+
+# ---------- Z4347: петля букле должна читаться на кадре 375 ----------
+def _proverit_petlya(monkeypatch, klass, nit):
+    m = dict(zerno_sko_L=5.0, dolya_nizkih_chastot=0.05, dolya_shuma=0.01, shov=1.0, korrelyaciya_mm=5.0, L_srednij=80.0)
+    monkeypatch.setattr(G, 'izmerit', lambda o: m)
+    return G.proverit({'klass': klass, 'parametry': {'nit_mm': nit}})
+
+
+def test_petlya_bukle_granica_rovno_prohodit_chut_menshe_net(monkeypatch):
+    assert _proverit_petlya(monkeypatch, 'букле', G.PETLYA_MIN_MM)[0]                        # ровно 1,5 px на кадре 375 — проходит
+    ok, _, pr = _proverit_petlya(monkeypatch, 'букле', G.PETLYA_MIN_MM - 0.01)
+    assert not ok and len(pr) == 1 and 'петля не читается на кадре 375' in pr[0]
+    assert _proverit_petlya(monkeypatch, 'букле', G.PETLYA_MIN_MM + 0.01)[0]
+
+
+def test_petlya_prezhnie_3_5_mm_ne_prohodyat_i_eto_polpiksel(monkeypatch):
+    ok, _, pr = _proverit_petlya(monkeypatch, 'букле', 3.5)
+    assert not ok and '0.52 px' in pr[0]                                                      # то, что «сглаживалось» на телефоне: полпикселя
+
+
+def test_petlya_pravilo_tolko_dlya_bukle(monkeypatch):
+    for kl in ('шенилл', 'велюр', 'мех'):
+        assert _proverit_petlya(monkeypatch, kl, 0.3)[0], kl                                   # у этих классов нить мельче петли — правило не про них
+
+
+def test_petlya_zagotovka_bukle_prohodit_svoe_pravilo_s_zapasom():
+    nit = G.ZAGOTOVKI['букле']['nit_mm']
+    assert nit / G.MM_PX_375 >= G.PETLYA_MIN_PX_375 and nit / 2.0 >= 3.0                        # 375: ≥1,5 px; ПК (~2 мм/px): ≥3 px
+
+
+def test_glubina_kwarg_menyaet_zerno_a_umolchanie_po_klassu():
+    glub = G.sobrat('букле', seed=2, px=256, glubina=0.95)
+    tonk = G.sobrat('букле', seed=2, px=256, glubina=0.40)
+    assert G.izmerit(glub)['zerno_sko_L'] > G.izmerit(tonk)['zerno_sko_L'] * 1.5
+    assert 'glubina' not in G.sobrat('букле', seed=2, px=256)['parametry']                     # не утекает в параметры образца
+    a = G.sobrat('шенилл', seed=2, px=256)
+    b = G.sobrat('шенилл', seed=2, px=256, glubina=0.45)                                      # 0,45 — значение по умолчанию шенилла
+    assert (a['albedo'] == b['albedo']).all()
+
+
+def test_bukle_po_umolchaniyu_glubina_shchelej_090_a_ne_prezhnie_062():
+    o = G.sobrat('букле', seed=2, px=256, nejtral='svetlo-seryj')
+    prezhnij = G.sobrat('букле', seed=2, px=256, nejtral='svetlo-seryj', glubina=0.62)
+    assert G.izmerit(o)['zerno_sko_L'] > G.izmerit(prezhnij)['zerno_sko_L'] * 1.3            # щели глубже: петля читается и в малом кадре
+    assert (o['albedo'] == G.sobrat('букле', seed=2, px=256, nejtral='svetlo-seryj', glubina=0.90)['albedo']).all()

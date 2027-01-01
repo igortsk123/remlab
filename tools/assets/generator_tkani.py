@@ -14,11 +14,14 @@ KLASSY = ('букле', 'шенилл', 'велюр', 'мех')
 ZERNO_MIN = {'букле': 1.5, 'шенилл': 1.0, 'велюр': 0.5, 'мех': 1.0}   # велюр — как в Z3403; мех — предложение Z3473 (в Z3403 класса нет)
 NIZKAYA_CHASTOTA_MAX = 0.30   # доля σL, лежащая в размытии ≥ 6 периодов нити: больше — «пятна тона», не фактура
 SHUM_MAX = 0.12               # доля мощности выше 0,5 частоты Найквиста: больше — «шум», не петли
+MM_PX_375 = 6.7              # мм обивки на пиксель кадра 375 (диван ~2 м на ~300 px); на ПК ~2 мм/px — там петля втрое крупнее
+PETLYA_MIN_PX_375 = 1.5      # петля букле на кадре 375 — не мельче 1,5 px, иначе «издали почти гладко» (Z4347)
+PETLYA_MIN_MM = PETLYA_MIN_PX_375 * MM_PX_375
 SHOV_MAX = 1.5                # скачок на стыке плиток / типичный скачок соседних пикселей: больше — шов виден
 
 # заготовки: период нити (мм), размер плитки (мм), число пикселей, нейтральный цвет Lab, зерно (seed)
 ZAGOTOVKI = {
-    'букле': dict(nit_mm=3.5, plitka_mm=100.0, px=1024, amplituda_mm=1.4),
+    'букле': dict(nit_mm=12.0, plitka_mm=250.0, px=1024, amplituda_mm=3.4),   # Z4347: прежние 3,5 мм / 100 мм давали на экране 375 полпикселя — петля сглаживалась; настоящие петли букле — 6…12 мм
     'шенилл': dict(nit_mm=1.0, plitka_mm=50.0, px=1024, amplituda_mm=0.8),
     'велюр': dict(nit_mm=0.22, plitka_mm=25.0, px=1024, amplituda_mm=0.12, dlina_k=3.0, plotnost=9.0, izgib=0.4, napravlenie_gradusov=30.0, razbros_gradusov=30.0),
     'мех': dict(nit_mm=0.9, plitka_mm=60.0, px=1024, amplituda_mm=3.0, dlina_k=6.0, plotnost=16.0, izgib=1.5, napravlenie_gradusov=None, razbros_gradusov=180.0),
@@ -208,6 +211,7 @@ def normal_iz_vysoty(H_mm, plitka_mm):
 def sobrat(klass, seed=1, nejtral='svetlo-seryj', **kw):
     """→ dict: vysota_mm, albedo (uint8 RGB), normal (uint8 RGB), rough (uint8), parametry."""
     z = dict(ZAGOTOVKI[klass])
+    glubina_kw = kw.pop('glubina', None)         # глубина затенения щелей (AO); None — по классу
     z.update(kw)
     if klass == 'букле':
         H = vysota_bukle(seed, **z)
@@ -219,7 +223,9 @@ def sobrat(klass, seed=1, nejtral='svetlo-seryj', **kw):
     Hn = H / max(H.max(), 1e-6)
     L0, a0, b0 = NEJTRALI[nejtral]
     # затенение щелей: глубокие места темнее (AO); без крупных пятен — только мелкий масштаб
-    glubina = {'букле': 0.62, 'шенилл': 0.45, 'велюр': 0.35, 'мех': 0.75}[klass]    # глубина затенения щелей (доля яркости, которую съедает AO)
+    glubina = {'букле': 0.90, 'шенилл': 0.45, 'велюр': 0.35, 'мех': 0.75}[klass]    # глубина затенения щелей (доля яркости, которую съедает AO)
+    if glubina_kw is not None:
+        glubina = float(glubina_kw)
     ao = (1.0 - glubina) + glubina * np.power(Hn, 0.65)
     if klass != 'букле':
         ao = ao * (0.88 + 0.12 * skrutka)             # скрутка/блик: мягкая смена яркости вдоль волокна
@@ -292,6 +298,9 @@ def proverit(obrazets):
         pr.append('шум: доля высоких частот %.2f > %.2f' % (m['dolya_shuma'], SHUM_MAX))
     if m['shov'] > SHOV_MAX:
         pr.append('шов плитки виден: %.2f > %.2f' % (m['shov'], SHOV_MAX))
+    nit = (obrazets.get('parametry') or {}).get('nit_mm')
+    if kl == 'букле' and nit is not None and nit < PETLYA_MIN_MM:
+        pr.append('петля не читается на кадре 375: %.1f мм = %.2f px < %.1f px' % (nit, nit / MM_PX_375, PETLYA_MIN_PX_375))
     # корреляционная длина — только справка: у случайного узора она плавает между зёрнами (1,4…4,3 мм у букле), в ворота не ставлю; масштаб честен по построению (диаметр петли и размер плитки заданы в мм)
     return (not pr), m, pr
 
