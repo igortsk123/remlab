@@ -102,6 +102,26 @@ describe("сверка с настоящим экраном (components/lk/Login
     expect([...pos].sort((x, y) => x - y)).toEqual(pos);
     expect(block.indexOf("errorLine")).toBeLessThan(block.indexOf("blockedPlate"));
   });
+
+  // Z3907 (доделка Z3154, выжившая поломка s4): «Готово» при закрытом входе должна гаснуть ИМЕННО на экране, а не только в данных фикстуры.
+  it("«Готово» гаснет при закрытом входе: кнопка-отправка на экране — одна, с isDisabled={blocked}, а «blocked» — «сейчас раньше времени открытия»", () => {
+    const at = screenSource.indexOf("const submit = (label: string) =>");
+    expect(at, "в LoginForm.tsx нет помощника submit()").toBeGreaterThan(0);
+    const def = screenSource.slice(at, screenSource.indexOf("</Button>", at));
+    expect(def).toContain('type="submit"');
+    expect(def).toContain("isDisabled={blocked}");
+    expect(screenSource.match(/type="submit"/g), "других кнопок-отправок на экране нет: все идут через submit()").toHaveLength(1);
+    expect(screenSource).toContain("const blocked = until !== null && now < until;");
+  });
+
+  it("шаг «bot» рисует «Готово — получить код» именно помощником submit(), и он один раз; данные фикстуры согласны с экраном: гаснет только при закрытом входе", () => {
+    const at = screenSource.indexOf('if (step === "bot")');
+    const block = screenSource.slice(at, screenSource.indexOf('if (step === "perm")'));
+    expect(block.match(/submit\("Готово — получить код"\)/g)).toHaveLength(1);
+    const gotovo = (i: VhodBotInput) => vhodBotView(i).buttons.find((b) => b.kind === "submit")!;
+    expect(gotovo(VHOD_BOT_CASES.obychnoe).disabled).toBe(false);
+    expect(gotovo(VHOD_BOT_CASES.zakryt).disabled).toBe(true);
+  });
 });
 
 describe("сверка с макетом (maket-vse … izvlecheno.json, vhod: bot + bot-podskazka)", () => {
