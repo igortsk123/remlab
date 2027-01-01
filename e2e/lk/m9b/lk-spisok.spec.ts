@@ -201,13 +201,24 @@ test.describe("M9b lk-spisok · доступность", () => {
       dosh = await page.evaluate(() => (document.activeElement?.textContent ?? "").trim() === "Создать ключ" && document.activeElement?.closest("section") !== null);
     }
     expect(dosh, "до «Создать ключ» дошли за 60 нажатий Tab").toBe(true);
-    const vidnyj = await page.evaluate(() => {
-      const el = document.activeElement as HTMLElement;
-      const s = getComputedStyle(el);
-      const kontur = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0;
-      return kontur || (s.boxShadow !== "none" && s.boxShadow !== "");
+    // Кольцо фокуса = РАЗНИЦА стиля самой кнопки и трёх её родителей в фокусе и без него: у кнопки тень покоя есть всегда, поэтому одного «есть тень» мало (замечание приёмки Z3272).
+    const knopka = await page.evaluateHandle(() => document.activeElement as HTMLElement);
+    const stil = () => knopka.evaluate((el: HTMLElement) => {
+      const out: string[] = [];
+      for (let n: HTMLElement | null = el, i = 0; n && i < 4; n = n.parentElement, i++) {
+        const s = getComputedStyle(n);
+        out.push([s.outlineStyle, s.outlineWidth, s.outlineColor, s.outlineOffset, s.boxShadow].join("|"));
+      }
+      return JSON.stringify(out);
     });
-    expect(vidnyj, "у кнопки в фокусе есть видимое кольцо (outline или ring)").toBe(true);
+    // контур самой кнопки — по дизайн-системе (класс focus-visible:outline-2, 2 px); стандартное кольцо браузера (1 px, auto) — это уже не наш контур
+    const kontur = await knopka.evaluate((el: HTMLElement) => { const c = getComputedStyle(el); return { vid: c.outlineStyle, tolshina: parseFloat(c.outlineWidth) }; });
+    expect(kontur.vid !== "none" && kontur.tolshina >= 2, `контур фокуса кнопки — outline от 2 px (focus-visible:outline-2), сейчас: ${kontur.vid} ${kontur.tolshina} px`).toBe(true);
+    const vFokuse = await stil();
+    await knopka.evaluate((el: HTMLElement) => el.blur());
+    await expect.poll(async () => (await stil()) !== vFokuse, { timeout: 2000, message: "после ухода фокуса стиль кнопки «Создать ключ» и трёх родителей (outline, тень) не изменился — кольца фокуса нет" }).toBe(true);
+    await knopka.evaluate((el: HTMLElement) => el.focus());
+    await expect(page.getByRole("button", { name: "Создать ключ" }).first()).toBeFocused();
 
     await page.keyboard.press("Enter");
     const okno = page.getByRole("dialog", { name: "Новый ключ" });
