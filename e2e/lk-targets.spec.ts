@@ -91,9 +91,13 @@ const HTML = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta n
   <p>Читайте <a href="#">условия</a> сервиса</p>
   <div><button class="r">Адаптив</button></div>
   <div><input type="submit" value="Отправить" style="width:100px;height:30px"></div>
+  <div><a href="#" style="display:inline-block;width:60px;height:30px">Назад</a></div>
+  <p>Нажмите <button style="width:60px;height:30px">Ещё</button> здесь</p>
   <div><button hidden style="width:10px;height:10px">Скрыта</button></div>
   <div><button style="display:none;width:10px;height:10px">НетВиден</button></div>
   <div><button style="visibility:hidden;width:10px;height:10px">Прозрачна</button></div>
+  <div inert><button style="width:20px;height:20px">Заморожена</button></div>
+  <div><button aria-label="Пустая" style="width:0;height:0;padding:0;border:0;overflow:hidden"></button></div>
   <div><button disabled style="width:20px;height:20px">Выключена</button></div>
   <div><a href="#" aria-disabled="true" style="display:inline-block;width:20px;height:20px">Закрыта</a></div>
   <a href="#content" style="position:absolute;left:-9999px;width:100px;height:20px">К содержимому</a>
@@ -109,23 +113,24 @@ test.describe("контроль целей: настоящая страница"
     expect(otchety.map((o) => o.shirina)).toEqual([375, 768]);
     const [t, p] = otchety as [OtchetCelej, OtchetCelej];
 
-    // 375: «Адаптив» ещё низкая. Малые: Узкая, Низкая, Значок, условия (в тексте), Адаптив, Отправить. Годная одна — «Ок».
-    expect(t.vsego).toBe(7);
-    expect(t.malye.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "условия", "Адаптив", "Отправить"]);
-    expect(t.malye.map((c) => c.malo)).toEqual(["shirina", "vysota", "obe", "vysota", "vysota", "vysota"]);
-    expect(t.narusheniya.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "Адаптив", "Отправить"]);
+    // 375: «Адаптив» ещё низкая. Малые: Узкая, Низкая, Значок, условия (в тексте), Адаптив, Отправить, Назад, Ещё. Годная одна — «Ок».
+    // «Назад» — ссылка с текстом, но одна в строке: исключения «в тексте» у неё нет. «Ещё» — кнопка среди слов: исключение только для ссылок.
+    expect(t.vsego).toBe(9);
+    expect(t.malye.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "условия", "Адаптив", "Отправить", "Назад", "Ещё"]);
+    expect(t.malye.map((c) => c.malo)).toEqual(["shirina", "vysota", "obe", "vysota", "vysota", "vysota", "vysota", "vysota"]);
+    expect(t.narusheniya.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "Адаптив", "Отправить", "Назад", "Ещё"]);
     expect(t.malye.find((c) => c.nazvanie === "условия")?.vTekste).toBe(true);
     expect(t.malye.find((c) => c.nazvanie === "Узкая")).toMatchObject({ vid: "knopka", w: 40, h: 44 });
     expect(t.malye.find((c) => c.nazvanie === "Значок")).toMatchObject({ vid: "ssylka", w: 30, h: 30, vTekste: false });
-    expect(t.propushcheno).toEqual({ skryto: 3, otklyucheno: 2, vneStranicy: 1 });
+    expect(t.propushcheno).toEqual({ skryto: 5, otklyucheno: 2, vneStranicy: 1 });
 
     // 768: «Адаптив» подрос до 48 и в отчёт уже не попадает — значит окно действительно менялось, а не мерили одну и ту же ширину дважды.
-    expect(p.vsego).toBe(7);
-    expect(p.malye.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "условия", "Отправить"]);
-    expect(p.narusheniya.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "Отправить"]);
+    expect(p.vsego).toBe(9);
+    expect(p.malye.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "условия", "Отправить", "Назад", "Ещё"]);
+    expect(p.narusheniya.map((c) => c.nazvanie)).toEqual(["Узкая", "Низкая", "Значок", "Отправить", "Назад", "Ещё"]);
     expect(p.propushcheno).toEqual(t.propushcheno);
 
-    expect(narusheniyaCelej(otchety)).toHaveLength(9);
+    expect(narusheniyaCelej(otchety)).toHaveLength(13);
     expect(narusheniyaCelej(otchety)[0]).toBe("375: кнопка «Узкая» 40×44 — узка");
   });
 
@@ -137,7 +142,7 @@ test.describe("контроль целей: настоящая страница"
     const s375 = JSON.parse(readFileSync(path.join(dir, "m4__fid__owner__ru__w375.celi.json"), "utf8")) as OtchetCelej;
     expect(s375).toEqual(otchety[0]);
     expect(s375.kadr).toEqual({ ekran: "m4", sostoyanie: "fid", rol: "owner", yazyk: "ru", shirina: 375 });
-    expect(s375.narusheniya.length).toBe(5);
+    expect(s375.narusheniya.length).toBe(7);
   });
 
   test("ширина берётся из списка вызывающего, а не из кадра; у страницы без малых целей отчёт пуст", async ({ page }, testInfo) => {
