@@ -354,7 +354,9 @@ test.describe("Сквозной вход · выход", () => {
     await page.goto(`${B}/lk/limit`);
     await expect(page.getByRole("heading", { level: 1, name: "Лимит" })).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("button", { name: "Выйти" }).first().click();
+    // с клавиатуры: фокус на «Выйти» и Enter (заодно видно, что кнопка достижима без мыши; у сервера разработки поверх страницы лежит служебный слой, он перехватывает щелчок мыши)
+    await page.getByRole("button", { name: "Выйти" }).first().focus();
+    await page.keyboard.press("Enter");
     await page.waitForURL(`${B}/lk/vhod`);
     expect((await context.cookies(B)).find((c) => c.name === LK_COOKIE && c.value !== ""), "cookie входа погашена").toBeUndefined();
     expect((await page.request.get(`${B}/api/lk/session`)).status(), "ручка «кто вошёл» после выхода").toBe(401);
