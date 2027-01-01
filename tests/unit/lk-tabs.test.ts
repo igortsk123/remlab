@@ -1,6 +1,7 @@
 import React, { createElement } from "react";
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   KEYBOARD_ACTIVATION, LABEL_CLASS, STORAGE_VERSION, Tabs, firstEnabledId, nextTabId, readActive, restoreActive, storageKey, writeActive, type LkTabItem, type TabsProps, type TabsStorage,
 } from "@/components/lk/ui/Tabs";
@@ -8,6 +9,35 @@ import {
 // Z3177 (план Астры, 010, К9 «Вкладки», О1): стрелки и Tab работают, активная вкладка восстановлена; длинная подпись обрезается.
 // Без браузера: логика — чистые функции (`nextTabId`, `restoreActive`, хранение), разметка — `renderToStaticMarkup`.
 // Файл — `.test.ts`, а не `.test.tsx`, как в плане: `vitest.config.ts` запускает только `tests/unit/**/*.test.ts` (окружение node), `.tsx` не запустился бы никогда.
+
+// Проводка самого компонента (круг 2, CR r5): `Tabs(props)` вызывается как обычная функция, а `useState`/`useEffect` подменены записывающими.
+// Пока `hooks.fake` выключен, обе подмены отдают настоящие хуки React — тесты разметки выше идут на настоящем React без изменений.
+const hooks = vi.hoisted(() => {
+  const h = {
+    fake: false,
+    /** Значение, которое «вернёт» useState на этом проходе; `undefined` — начальное. */
+    state: undefined as unknown,
+    initial: undefined as unknown,
+    setCalls: [] as unknown[],
+    effects: [] as Array<() => void>,
+    useState(init: unknown): [unknown, (v: unknown) => void] {
+      h.initial = typeof init === "function" ? (init as () => unknown)() : init;
+      return [h.state === undefined ? h.initial : h.state, (v) => void h.setCalls.push(v)];
+    },
+    useEffect(fn: () => void): void {
+      h.effects.push(fn);
+    },
+  };
+  return h;
+});
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (init: unknown) => (hooks.fake ? hooks.useState(init) : (actual.useState as (i: unknown) => unknown)(init)),
+    useEffect: (fn: () => void, deps?: unknown[]) => (hooks.fake ? hooks.useEffect(fn) : (actual.useEffect as (f: () => void, d?: unknown[]) => void)(fn, deps)),
+  };
+});
 
 // Боевой `components/application/tabs/tabs.tsx` не импортирует React, а vitest собирает JSX по-старому (`React.createElement`): даём ему React глобально, чужой файл не правим.
 (globalThis as { React?: unknown }).React = React;
@@ -150,5 +180,101 @@ describe("К9 вкладки: разметка", () => {
 
   it("плашка с числом рисуется у вкладки, где она задана", () => {
     expect(html()).toMatch(/>4</);
+  });
+});
+
+type BaseProps = { selectedKey?: string; keyboardActivation?: string; onSelectionChange: (k: string | number) => void };
+/** Один проход `Tabs` как функции: что получил боевой BaseTabs, что записал setInner и какие эффекты встали в очередь. */
+function prohod(p: Partial<TabsProps> = {}, state?: unknown) {
+  hooks.fake = true;
+  hooks.state = state;
+  hooks.setCalls = [];
+  hooks.effects = [];
+  try {
+    const el = Tabs({ id: "t", items: ITEMS, ...p }) as ReactElement<BaseProps>;
+    return { base: el.props, setCalls: hooks.setCalls, effects: hooks.effects, initial: hooks.initial };
+  } finally {
+    hooks.fake = false;
+  }
+}
+
+describe("К9 вкладки: проводка компонента (что уходит в боевые вкладки, что пишется в хранилище)", () => {
+  afterEach(() => {
+    hooks.fake = false;
+    hooks.state = undefined;
+  });
+
+  it("в боевые вкладки уходит автоматическая активация (стрелки переключают сразу) и активная вкладка из состояния", () => {
+    const a = prohod({ storage: null });
+    expect(a.base.keyboardActivation).toBe("automatic");
+    expect(a.base.selectedKey).toBe("har");
+    expect(a.initial).toBe("har");
+    expect(prohod({ storage: null }, "nal").base.selectedKey).toBe("nal");
+    expect(typeof a.base.onSelectionChange).toBe("function");
+  });
+
+  it("после перезагрузки сохранённая вкладка подставляется: эффект читает хранилище по ключу набора и кладёт её в состояние", () => {
+    const st = fakeStorage({ [storageKey("t")]: "nal" });
+    const a = prohod({ storage: st });
+    expect(a.initial).toBe("har");
+    expect(a.effects).toHaveLength(1);
+    a.effects[0]!();
+    expect(a.setCalls).toEqual(["nal"]);
+  });
+
+  it("сохранённой вкладки нет среди доступных или хранилище сломано — эффект ставит первую доступную, не пустоту", () => {
+    for (const st of [fakeStorage({ [storageKey("t")]: "udalennaya" }), fakeStorage({ [storageKey("t")]: "sti" }), fakeStorage(), { getItem: () => { throw new Error("denied"); }, setItem: () => undefined } as TabsStorage]) {
+      const a = prohod({ storage: st });
+      a.effects[0]!();
+      expect(a.setCalls).toEqual(["har"]);
+    }
+  });
+
+  it("чужой набор не читается: у набора «t» и «u» свои ключи", () => {
+    const st = fakeStorage({ [storageKey("u")]: "nal" });
+    const a = prohod({ storage: st });
+    a.effects[0]!();
+    expect(a.setCalls).toEqual(["har"]);
+  });
+
+  it("выбор вкладки: запоминается в хранилище под ключом набора, ложится в состояние и доходит до onChange", () => {
+    const st = fakeStorage();
+    const seen: string[] = [];
+    const a = prohod({ storage: st, onChange: (id) => seen.push(id) });
+    a.base.onSelectionChange("put");
+    expect(st.data).toEqual({ [storageKey("t")]: "put" });
+    expect(a.setCalls).toEqual(["put"]);
+    expect(seen).toEqual(["put"]);
+  });
+
+  it("недоступная или неизвестная вкладка не выбирается: ни состояния, ни записи, ни onChange", () => {
+    const st = fakeStorage();
+    const seen: string[] = [];
+    const a = prohod({ storage: st, onChange: (id) => seen.push(id) });
+    a.base.onSelectionChange("sti");
+    a.base.onSelectionChange("net-takoj");
+    expect(st.data).toEqual({});
+    expect(a.setCalls).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+
+  it("управляемый режим (selectedId): активна переданная, эффект не читает хранилище, выбор не пишется и не меняет состояние, но onChange идёт", () => {
+    const st = fakeStorage({ [storageKey("t")]: "nal" });
+    const seen: string[] = [];
+    const a = prohod({ storage: st, selectedId: "put", onChange: (id) => seen.push(id) });
+    expect(a.base.selectedKey).toBe("put");
+    a.effects[0]!();
+    expect(a.setCalls).toEqual([]);
+    a.base.onSelectionChange("nal");
+    expect(a.setCalls).toEqual([]);
+    expect(st.data).toEqual({ [storageKey("t")]: "nal" });
+    expect(seen).toEqual(["nal"]);
+  });
+
+  it("без onChange выбор не падает; сбой записи в хранилище не мешает выбору", () => {
+    const broken: TabsStorage = { getItem: () => null, setItem: () => { throw new Error("quota"); } };
+    const a = prohod({ storage: broken });
+    expect(() => a.base.onSelectionChange("put")).not.toThrow();
+    expect(a.setCalls).toEqual(["put"]);
   });
 });
