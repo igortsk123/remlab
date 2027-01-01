@@ -180,6 +180,28 @@ describe("M6 limit-konec: входные меняют вид так, как до
     expect(buildView(withInput({ remaining: 1 })).pack.bar.state).toBe("low");
     expect(buildView(withInput({ remaining: 7 })).pack.bar.state).toBe("active");
   });
+
+  // Приёмка p6 (Z3333-priemka): размер пакета и последнее пополнение — разные числа. «из N», «потрачено» и полоса считаются от размера пакета,
+  // а порог «Мало» и цвет полосы — от последнего пополнения (15 % от 10 — это 1). Раньше в тестах оба числа были равны, и перепутать их было можно.
+  it("пакет 100, последнее пополнение 10: «из 100», «потрачено 100», «Мало» — от пополнения (1 и меньше), а не от пакета", () => {
+    const v = buildView(withInput({ size: 100, lastTopup: 10, remaining: 0 }));
+    expect(v.pack.big).toBe("0");
+    expect(v.pack.of).toBe("осталось из 100");
+    expect(v.pack.spent).toBe("потрачено 100 · выдан 22 дек · использован");
+    expect(v.pack.bar).toEqual({ state: "exhausted", percent: 0 });
+    expect(v.legend.rows[1]!.text).toBe("осталось 1 и меньше");
+    // остаток 5 из пакета 100 при пополнении 10: 5 больше порога 1 — полоса обычная (от пакета было бы «мало»: 5 ≤ 15), заполнена на 5 % пакета
+    expect(buildView(withInput({ size: 100, lastTopup: 10, remaining: 5 })).pack.bar).toEqual({ state: "active", percent: 5 });
+  });
+
+  it("пока остаток не ноль, в строке «потрачено» нет слова «использован»: осталось 3 из 10 — «потрачено 7 · выдан 22 дек»", () => {
+    expect(buildView(withInput({ remaining: 3 })).pack.spent).toBe("потрачено 7 · выдан 22 дек");
+  });
+
+  it("в пакете осталась одна планировка — «осталось 1», пакет ещё не «использован»", () => {
+    const v = buildView(withInput({ packages: [{ qty: 10, price: 120, at: "2026-12-22T09:15:00Z", left: 1 }] }));
+    expect(v.packs.rows).toEqual([{ text: "10 планировок · оплачен · 120 ₽/шт. · 22 дек", status: "осталось 1" }]);
+  });
 });
 
 describe("M6 limit-konec: без секретов и настоящих людей", () => {
