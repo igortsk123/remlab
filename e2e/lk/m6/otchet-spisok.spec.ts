@@ -195,6 +195,17 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
       }
     });
 
+    test("предел периода — 366 дней: 200 и 366 дней ровно принимаются, 367 — 400 bad_period (граница, не «слишком много»)", async ({ request }) => {
+      const headers = cookieHeader(staffId.admin);
+      for (const q of ["from=2026-01-01&to=2026-07-19", "from=2025-01-01&to=2026-01-01"]) {   // 200 дней и ровно 366 дней включительно
+        const r = await request.get(`${base}${API_URL}?${q}`, { headers });
+        expect(r.status(), q).toBe(200);
+      }
+      const r367 = await request.get(`${base}${API_URL}?from=2025-01-01&to=2026-01-02`, { headers });   // 367 дней
+      expect(r367.status()).toBe(400);
+      expect(await r367.json()).toEqual({ error: "bad_period" });
+    });
+
     test("выгрузка «Скачать для акта»: CSV для Excel (BOM, «;»), имя файла с датами, строки офисов и итого 12 · 1 · 13", async ({ request }) => {
       const r = await request.get(`${base}${API_URL}?from=${OLD.from}&to=${OLD.to}&format=csv`, { headers: cookieHeader(staffId.admin) });
       expect(r.status()).toBe(200);
@@ -341,6 +352,20 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
       await expect(pokazat(page)).toBeEnabled();
     });
 
+    test("граница года на экране: период 200 и ровно 366 дней не блокирует «Показать», 367 дней — блокирует с сообщением", async ({ page, context }) => {
+      await otkryt(page, context);
+      for (const [a, b] of [["2026-01-01", "2026-07-19"], ["2025-01-01", "2026-01-01"]] as const) {   // 200 и 366 дней включительно
+        await polyaS(page).fill(a);
+        await polyaPo(page).fill(b);
+        await expect(soobshenie(page), `${a}…${b}`).toHaveCount(0);
+        await expect(pokazat(page), `${a}…${b}`).toBeEnabled();
+      }
+      await polyaS(page).fill("2025-01-01");
+      await polyaPo(page).fill("2026-01-02");   // 367 дней
+      await expect(soobshenie(page)).toHaveText("Проверьте даты: «С» не позже «По», период — не больше года.");
+      await expect(pokazat(page)).toBeDisabled();
+    });
+
     test("«Скачать для акта»: ссылка на выгрузку именно за показанный период, файл открывается под тем же входом и совпадает с цифрами на экране", async ({ page, context }) => {
       await otkryt(page, context);
       await pokazatZa(page, OLD.from, OLD.to);
@@ -362,11 +387,27 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
         нашли = await page.evaluate(() => (document.activeElement?.textContent ?? "").trim() === "Показать");
       }
       expect(нашли, "Tab дошёл до «Показать»").toBe(true);
-      const кольцо = await page.evaluate(() => {
+      // Сравниваем вид кнопки В фокусе и ПОСЛЕ снятия фокуса: тень у главной кнопки есть всегда, значит сама по себе она кольцом не считается.
+      const вид = () => page.evaluate(() => {
         const cs = getComputedStyle(document.activeElement as HTMLElement);
-        return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2) || cs.boxShadow !== "none";
+        return { outline: `${cs.outlineStyle}|${cs.outlineWidth}|${cs.outlineColor}`, shadow: cs.boxShadow };
       });
-      expect(кольцо, "контур или кольцо фокуса").toBe(true);
+      await page.waitForTimeout(400);   // у кнопки плавные переходы (duration-100): ждём, пока стиль установится
+      const вФокусе = await вид();
+      const имяКнопки = await page.evaluate(() => (document.activeElement as HTMLElement).textContent?.trim());
+      expect(имяКнопки).toBe("Показать");
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+      await page.waitForTimeout(400);
+      const безФокуса = await page.evaluate(() => {
+        const b = [...document.querySelectorAll("button")].find((x) => (x.textContent ?? "").trim() === "Показать") as HTMLElement;
+        const cs = getComputedStyle(b);
+        return { outline: `${cs.outlineStyle}|${cs.outlineWidth}|${cs.outlineColor}`, shadow: cs.boxShadow };
+      });
+      // Кольцо есть, если виден контур (не «none», ширина от 2 px — как у кнопок сайта, а не тонкий контур браузера) или тень в фокусе отличается от тени без фокуса.
+      const [стиль, ширина] = вФокусе.outline.split("|");
+      const контурВиден = стиль !== "none" && parseFloat(ширина ?? "0") >= 2;
+      const теньПоменялась = вФокусе.shadow !== безФокуса.shadow;
+      expect(контурВиден || теньПоменялась, `кольцо фокуса у «Показать» (в фокусе: ${вФокусе.outline}; тень меняется: ${теньПоменялась})`).toBe(true);
       await expect(polyaS(page)).toBeVisible();
       await expect(polyaPo(page)).toBeVisible();
     });
