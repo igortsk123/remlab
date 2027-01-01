@@ -58,6 +58,18 @@ describe("Z3152 · фикстура «Вход в Админ · kod-blok»: ви
     expect(chasy(Date.UTC(2027, 0, 1, 0, 0), "UTC")).toBe("00:00");
     expect(chasy(Date.UTC(2027, 0, 1, 23, 59), "UTC")).toBe("23:59");
   });
+
+  it("полночь в чужом поясе — «00:00», а не «24:00»; вид не зависит от локали машины: только цифры и двоеточие", () => {
+    expect(chasy(Date.UTC(2027, 0, 1, 21, 0), "Europe/Moscow")).toBe("00:00");
+    expect(chasy(Date.UTC(2027, 0, 1, 21, 5), "Europe/Moscow")).toBe("00:05");
+    expect(chasy(Date.UTC(2027, 0, 1, 15, 0), "Asia/Tokyo")).toBe("00:00");
+    for (const h of [0, 1, 9, 10, 12, 13, 23]) {
+      for (const m of [0, 5, 59]) expect(chasy(Date.UTC(2027, 0, 1, h, m), "UTC"), `${h}:${m}`).toMatch(/^\d\d:\d\d$/);
+    }
+    // пояс с получасовым сдвигом и летнее время: часть «минуты» берётся из пояса, а не из UTC
+    expect(chasy(Date.UTC(2027, 0, 1, 11, 35), "Asia/Kolkata")).toBe("17:05");
+    expect(chasy(Date.UTC(2027, 6, 1, 11, 35), "America/New_York")).toBe("07:35");
+  });
 });
 
 describe("Z3152 · фикстура kod-blok: граница закрытия и счётчики", () => {

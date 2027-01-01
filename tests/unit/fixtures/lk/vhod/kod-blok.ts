@@ -33,9 +33,20 @@ export function zakrytoDo(now: number, otvet: Otvet429): number {
   return now + Math.max(1, Number(otvet.retryAfterSec) || zapas) * 1000;
 }
 
-/** «ЧЧ:ММ» в заданном поясе, с нулём впереди — как `toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })` в форме. */
+/**
+ * «ЧЧ:ММ» в заданном поясе, с нулём впереди — по виду то же, что `toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })` в форме.
+ * От данных ICU машины зависит только пояс (он задан явно); слова и разделитель локали не берутся: цифры часа и минут — из `en-US`
+ * (есть в любой сборке Node, в том числе с урезанным ICU), а «ЧЧ:ММ» собирается здесь. Полночь в `h23` иногда даёт «24» — берём остаток от 24.
+ */
 export function chasy(ms: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(new Date(ms));
+  const chasti = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).formatToParts(new Date(ms));
+  const chislo = (tip: "hour" | "minute"): number => {
+    const n = Number(chasti.find((p) => p.type === tip)?.value);
+    if (!Number.isInteger(n)) throw new RangeError(`chasy: нет части «${tip}» для пояса ${timeZone}`);
+    return n;
+  };
+  const dvuznachnoe = (n: number): string => String(n).padStart(2, "0");
+  return `${dvuznachnoe(chislo("hour") % 24)}:${dvuznachnoe(chislo("minute"))}`;
 }
 
 export type KodBlokVid = {
