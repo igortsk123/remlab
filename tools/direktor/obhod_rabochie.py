@@ -2584,6 +2584,49 @@ def pisat_direktoru(stroki_dir, zapusk, sost, teper, raz_min=DIR_RAZ_MIN):
     return itogi
 
 
+PUL_OTKAT_NAPOMNIT_MIN = 30      # Z4407: пока пул выключен сам — напоминание в окно директора раз в столько минут
+PUL_OTKAT_OKNA = ('пул: откат',)
+
+
+def pul_otkat_direktoru(vyd_rows, sost, teper, suho=False, run=None, pul_vkl=None):
+    """Z4407 (01.01 21:17: пул выключился сам из-за дубля, ❗ лежала только в ХОД, 1 ч 40 мин никто не выдавал, ~20 окон простаивали):
+    самовыключение пула (строка круга «пул: откат» с ❗) — СРАЗУ вставкой в окно директора (puls.stroka_direktoru, как пульс и авто-Астра), не только в ХОД; не дошло — повтор в следующий обход;
+    пока пул выключен — напоминание раз в PUL_OTKAT_NAPOMNIT_MIN мин («выключен уже N мин»), включили — состояние сбрасывается. pul_vkl — bool | None (None — прочитать vydacha-pul.txt).
+    Состояние — в sost ('pul-otkat-t' когда выключился, 'pul-otkat-poslano' последняя удачная отправка, 'pul-otkat-tx' текст). Сухой обход ничего не шлёт. → [(строка, итог)]."""
+    if suho:
+        return []
+    itogi = []
+    if run is None:
+        import subprocess
+        run = subprocess.run
+    import puls
+    novye = [r['hod'] for r in vyd_rows if r.get('okno') in PUL_OTKAT_OKNA and str(r.get('hod') or '').startswith('❗')]
+    if novye:
+        sost['pul-otkat-t'] = float(teper)
+        sost['pul-otkat-tx'] = novye[0]
+        sost['pul-otkat-poslano'] = 0.0
+    elif sost.get('pul-otkat-t'):
+        if pul_vkl is None:
+            import raspredelenie_okon
+            pul_vkl = raspredelenie_okon.pul_vkluchen()
+        if pul_vkl:
+            for k in ('pul-otkat-t', 'pul-otkat-tx', 'pul-otkat-poslano'):
+                sost.pop(k, None)
+            return itogi
+    else:
+        return itogi
+    poslano = float(sost.get('pul-otkat-poslano') or 0)
+    if poslano and teper - poslano < PUL_OTKAT_NAPOMNIT_MIN * 60:
+        return itogi
+    minut = int((teper - float(sost['pul-otkat-t'])) // 60)
+    tx = sost['pul-otkat-tx'] if not poslano else f'❗ ПУЛ ВСЁ ЕЩЁ ВЫКЛЮЧЕН (уже {minut} мин, окна без выдачи): {sost["pul-otkat-tx"].lstrip("❗ ")}'
+    prichina = puls.stroka_direktoru(tx, shapka='[пул] ', run=run)
+    if prichina == '':
+        sost['pul-otkat-poslano'] = float(teper)
+    itogi.append((tx, 'вставлено в окно директора' if prichina == '' else f'в окно директора не дошло: {prichina}'))
+    return itogi
+
+
 def pisat_vozvrat(vz_rows, zapusk, sost, teper):
     """Z180-f3-vozvrat-zavisshih: строка «ВОЗВРАТ окно: …» в ХОД по каждой реально возвращённой задаче (у «сухо» строки нет — пишется только настоящий возврат). → [(строка, итог)]."""
     itogi = []
@@ -3020,6 +3063,11 @@ def main(argv=None):
             dir_itogi += pisat_direktoru([(f'vyd-hod {r["okno"]} {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
     if vyd_oshibka:
         print(f'выдача: ОШИБКА {vyd_oshibka} — обход продолжается без выдачи')
+    try:      # Z4407: пул выключился сам — сразу в окно директора (не только в ХОД) и напоминание, пока выключен; сбой отправки обход не роняет
+        for tx, itog in pul_otkat_direktoru(vyd_rows, sost, teper):
+            print(f'пул выключен сам → директору: {itog}: {tx[:160]}')
+    except Exception as e:      # noqa: BLE001
+        print(f'пул выключен сам → директору: ОШИБКА {type(e).__name__}: {e} — обход продолжается')
     print('РЕЖИМ ВЫДАЧИ: ' + rezhim_vydachi())      # Z180-ochered-s14: постоянная строка в сводку директора
     for kl, tx, raz in vydacha_suho_trevoga(vyd_rows, sost, teper):
         print(f'выдача (тревога): {tx}')

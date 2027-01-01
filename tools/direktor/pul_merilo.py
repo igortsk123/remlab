@@ -71,6 +71,32 @@ def vozvrashchennye(c, ot, teper):
         return []
 
 
+SNYATIE_DEJSTVIYA = ('osvobozhdena', 'sdana', 'vozvrashchena', 'snyata')      # Z4407: события, после которых Z снова свободна (окно её отдало, сдало, вернули, сняли)
+
+
+def dubli_nastoyashchie(c, dubli):
+    """Z4407 (01.01 21:15, Z4045): «дубль» — одна Z двум окнам ОДНОВРЕМЕННО. Круг идёт минуты, а повтор (POVTOR_V_KRUGE) пересчитывает свободное заново: если первое окно за это время Z отдало
+    (освободило за 12 с: «зависимость не принята»), вторая выдача законна — это не дубль, и пул из-за неё не выключается. Порядок — по id событий (t выдачи = время начала круга, а освобождение пишется настоящим временем).
+    Настоящий дубль: между двумя подряд выдачами (vzyata) одной Z нет ни одного события из SNYATIE_DEJSTVIYA. Нет базы/таблицы или сбой чтения — все дубли остаются (защита не слабее, чем была).
+    dubli — {Z: сколько раз выдана в этом круге}. → отсортированный список настоящих дублей."""
+    if c is None or not dubli:
+        return sorted(dubli or [])
+    res = []
+    for z, k in dubli.items():
+        try:
+            ev = c.execute("SELECT id, dejstvie FROM sobytiya WHERE z=? AND dejstvie IN ('vzyata', 'osvobozhdena', 'sdana', 'vozvrashchena', 'snyata') ORDER BY id", (z,)).fetchall()
+        except sqlite3.Error:
+            res.append(z)
+            continue
+        vyd = [i for i, (_, d) in enumerate(ev) if d == 'vzyata']
+        if len(vyd) < 2:      # в журнале очереди нет двух выдач — не доказано, что Z уходила отдавшему; считаем дублем
+            res.append(z)
+            continue
+        if any(not any(ev[k][1] in SNYATIE_DEJSTVIYA for k in range(a + 1, b)) for a, b in zip(vyd[-k:], vyd[-k + 1:])):
+            res.append(z)
+    return sorted(res)
+
+
 def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False, ot=None):
     """→ dict записи журнала по итогам круга. ot — время прошлого круга журнала (None — окно мерила назад): возвраты на доработку считаются с него (Z2288)."""
     nm_okon = {f'{s["mashina"]} {s["okno"]}' for s in stroki}
@@ -82,7 +108,7 @@ def zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=False, ot=None):
     nevina = sum(1 for r in rows if r.get('nazn') and r.get('okno_ne_gotovo') and id(r) not in vyd_id)      # Z3913: назначения, не выданные из-за состояния окна (предел взятых, «не готово к вводу») — не вина пула
     return dict(t=int(teper), nevina=nevina, okon=len(nm_okon), s_rez=len(nm_okon & {r['okno'] for r in rows}), kand=svodka.get('kandidatov', 0), gotovyh=svodka.get('gotovyh', 0),
                 nazn=svodka.get('nazn', 0), vkl=bool(svodka.get('vkl')), vydano=len(vyd),
-                dubli=sorted(z for z, k in zs.items() if k > 1), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
+                dubli=dubli_nastoyashchie(c, {z: k for z, k in zs.items() if k > 1}), ved=sorted(r['okno'] for r in vyd if r['okno'] in okna_ved), vtoraya=vtorye_aktivnye(c),
                 pary=sorted(f'{r["okno"]} {r["z"]}' for r in vyd), otkazy=otkazy, otsev=otsev,
                 vozvr=vozvrashchennye(c, int(teper) - OKNO_MIN * 60 if ot is None else ot, teper))
 
