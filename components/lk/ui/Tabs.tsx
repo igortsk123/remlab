@@ -20,6 +20,9 @@ export type ArrowKey = "ArrowLeft" | "ArrowRight" | "Home" | "End";
 export const STORAGE_VERSION = "v1";
 export const storageKey = (tabsId: string): string => `lk-tabs:${STORAGE_VERSION}:${tabsId}`;
 
+/** Стрелки ←/→ переключают вкладку сразу, без Enter (у боевых вкладок по умолчанию «вручную»). */
+export const KEYBOARD_ACTIVATION = "automatic" as const;
+
 /** Подпись длиннее этой обрезается многоточием (ширина вкладки ≤ 16 rem = 256 px). */
 export const LABEL_CLASS = "block max-w-64 truncate";
 
@@ -120,7 +123,7 @@ export function Tabs(p: TabsProps): ReactElement {
     };
 
     return (
-        <BaseTabs selectedKey={active ?? undefined} onSelectionChange={pick} keyboardActivation="automatic" className={p.className}>
+        <BaseTabs selectedKey={active ?? undefined} onSelectionChange={pick} keyboardActivation={KEYBOARD_ACTIVATION} className={p.className}>
             <TabList type="underline" size="md" aria-label={p["aria-label"] ?? "Вкладки"}>
                 {p.items.map((it) => (
                     <Tab key={it.id} id={it.id} isDisabled={it.disabled} badge={it.badge}>

@@ -2,7 +2,7 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  LABEL_CLASS, STORAGE_VERSION, Tabs, firstEnabledId, nextTabId, readActive, restoreActive, storageKey, writeActive, type LkTabItem, type TabsProps, type TabsStorage,
+  KEYBOARD_ACTIVATION, LABEL_CLASS, STORAGE_VERSION, Tabs, firstEnabledId, nextTabId, readActive, restoreActive, storageKey, writeActive, type LkTabItem, type TabsProps, type TabsStorage,
 } from "@/components/lk/ui/Tabs";
 
 // Z3177 (план Астры, 010, К9 «Вкладки», О1): стрелки и Tab работают, активная вкладка восстановлена; длинная подпись обрезается.
@@ -37,6 +37,10 @@ describe("К9 вкладки: стрелки", () => {
   it("на краю — по кругу: с последней → на первую, с первой ← на последнюю", () => {
     expect(nextTabId(ITEMS, "nal", "ArrowRight")).toBe("har");
     expect(nextTabId(ITEMS, "har", "ArrowLeft")).toBe("nal");
+  });
+
+  it("стрелки переключают вкладку сразу (автоматическая активация), а не только двигают фокус", () => {
+    expect(KEYBOARD_ACTIVATION).toBe("automatic");
   });
 
   it("Home — первая доступная, End — последняя доступная", () => {
