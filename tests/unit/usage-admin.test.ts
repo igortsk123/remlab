@@ -56,6 +56,16 @@ describe("воронка", () => {
     expect(f[4]).toMatchObject({ ofPrev: 50, ofPublished: 14.3 });
     for (const s of f) if (s.ofPrev !== null) expect(s.ofPrev).toBeLessThanOrEqual(100);
   });
+  it("«магазин» считается от «меняли мебель», а не от «смотрели»: ссылка с переходом в магазин без замен в магазин не входит", () => {
+    const links = [
+      L("a", { visits: 1, views: 1, replaces: 0, shop: 2 }),   // дошла до «смотрели», замен нет, а в магазин перешли: ступени «меняли мебель» и «магазин» — не пройдены
+      L("b", { visits: 1, views: 1, replaces: 1, shop: 1 }),   // прошла всё
+    ];
+    const f = funnelOf(links);
+    expect(f.map((s) => s.n)).toEqual([2, 2, 2, 1, 1]);
+    expect(f[3]).toMatchObject({ ofPrev: 50, ofPublished: 50 });
+    expect(f[4]).toMatchObject({ ofPrev: 100, ofPublished: 50 });   // от предыдущей ступени (1 из 1), не от «смотрели» (1 из 2)
+  });
   it("пусто — нули и доли «нет данных» (null), без деления на ноль", () => {
     const f = funnelOf([]);
     expect(f.map((s) => s.n)).toEqual([0, 0, 0, 0, 0]);
