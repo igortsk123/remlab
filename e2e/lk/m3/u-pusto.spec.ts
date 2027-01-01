@@ -42,11 +42,19 @@ async function loginAdmin(context: BrowserContext, base: string): Promise<void> 
   expect((await context.cookies()).some((c) => c.name === "lk_admin"), "после входа есть cookie lk_admin").toBe(true);
 }
 
+/** Заголовок Cookie с настоящей cookie входа. На боевой сборке она `Secure`, а тестовый сервер — http://127.0.0.1: запросник Playwright такую cookie сам не шлёт, поэтому шлём явно. */
+async function adminCookie(context: BrowserContext): Promise<{ cookie: string }> {
+  const c = (await context.cookies()).find((x) => x.name === "lk_admin");
+  expect(c, "есть cookie lk_admin").toBeTruthy();
+  return { cookie: `lk_admin=${c!.value}` };
+}
+
 async function openEmpty(page: Page, w: number, h: number): Promise<void> {
   await page.setViewportSize({ width: w, height: h });
   const r = await page.goto("/admin/uploads", { waitUntil: "networkidle" });
   expect(r?.status(), "страница открылась").toBe(200);
-  await expect(page.getByText(EMPTY_TITLE, { exact: true })).toBeVisible();
+  // текст стоит в вёрстке дважды (таблица для ПК и карточки для телефона, одна из них скрыта) — видимой должна быть ровно одна
+  await expect(page.getByText(EMPTY_TITLE, { exact: true }).locator("visible=true")).toHaveCount(1);
 }
 
 const snap = async (page: Page, testInfo: TestInfo, w: number) => {
@@ -61,7 +69,7 @@ test.describe("M3 «Все загрузки» · u-pusto (загрузок по�
     const anon = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     expect((await anon.request.get(`${base}/admin/uploads`)).status(), "страница без входа").toBe(404);
     expect((await anon.request.get(`${base}/api/admin/uploads`)).status(), "список без входа").toBe(404);
-    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.подделка.00", url: base }]);
+    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.podelka.00", url: base }]);
     expect((await anon.request.get(`${base}/admin/uploads`)).status(), "страница с чужой cookie").toBe(404);
     expect((await anon.request.get(`${base}/api/admin/uploads`)).status(), "список с чужой cookie").toBe(404);
     const { phone } = adminPair();
@@ -70,18 +78,19 @@ test.describe("M3 «Все загрузки» · u-pusto (загрузок по�
       data: { action: "verify", phone, code: "000000", kind: "perm" },
     });
     expect([401, 429], "неверный код").toContain(bad.status());
-    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("подделка"))).toBe(false);
+    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("podelka"))).toBe(false);
     await anon.close();
 
     const ok = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     await loginAdmin(ok, base);
-    expect((await ok.request.get(`${base}/admin/uploads`)).status(), "страница после входа").toBe(200);
+    expect((await ok.request.get(`${base}/admin/uploads`, { headers: await adminCookie(ok) })).status(), "страница после входа").toBe(200);
+    expect((await ok.request.get(`${base}/api/admin/uploads`, { headers: await adminCookie(ok) })).status(), "список после входа").toBe(200);
     await ok.close();
   });
 
   test("данные: на пустой базе список пуст (ни строк, ни итога), «за 30 дней» — ноль", async ({ context, baseURL }) => {
     await loginAdmin(context, baseURL!);
-    const r = await context.request.get(`${baseURL}/api/admin/uploads`);
+    const r = await context.request.get(`${baseURL}/api/admin/uploads`, { headers: await adminCookie(context) });
     expect(r.status()).toBe(200);
     const body = (await r.json()) as { items: unknown[]; total: number; stats: { n30: number; today: number } };
     expect(body.items).toEqual([]);
@@ -95,7 +104,7 @@ test.describe("M3 «Все загрузки» · u-pusto (загрузок по�
       await loginAdmin(context, baseURL!);
       await openEmpty(page, w, h);
       await expect(page.getByRole("heading", { level: 1, name: HEADING })).toBeVisible();
-      await expect(page.getByText(EMPTY_TEXT, { exact: true })).toBeVisible();
+      await expect(page.getByText(EMPTY_TEXT, { exact: true }).locator("visible=true")).toHaveCount(1);
       await expect(page.getByRole("table", { name: "Загрузки" }), "таблицы нет: строк нет").toHaveCount(0);
       await expect(page.getByRole("button", { name: "Сбросить фильтры" }), "фильтров нет — сбрасывать нечего").toHaveCount(0);
       await expect(page.getByText("Выгрузить в Excel"), "пустой список выгружать нечего").toHaveCount(0);
