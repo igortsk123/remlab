@@ -10,7 +10,7 @@ import { validPng as png } from "./_trial-helpers";
 // Восстановление после сбоя между «задание готово» и «расчёт записан» (план Астры №1024, Z4196; правило владельца TG 2000: платим за законченную планировку, один резерв → один итог).
 // Сбой изображаем триггером базы: статус задания (done / failed) записан, а строка итога в журнале пакета (charge / refund) — нет. Потом сбой снимается и идёт повторная обработка
 // (`settleAll` — её зовёт таймер сигналов раз в минуту; `POST /api/internal/signals/flush`). Проверяем: итог записан РОВНО один раз на задание, остаток пакета верный, сообщение партнёру — одно,
-// повторные и одновременные проходы ничего не добавляют. Отметка «есть мебель / нет мебели» в этих проверках не участвует (задания сданы без отметки: по правилу TG 2000 — при готовой планировке списание).
+// повторные и одновременные проходы ничего не добавляют. Задания сдаются с отметкой «мебель есть» (furniture: true): в main действует Z152-n1 — списание только с этой отметкой, без неё возврат; по правилу TG 2000 списание не зависит от мебели, и с отметкой оно то же, поэтому тест зелёный и до, и после перехода расчёта на TG 2000 (задачи 956/959/957/1021). Случаи «без отметки» и «без мебели» здесь НЕ проверяются: их итог меняется с переходом на TG 2000, это делает та задача.
 // Гоняется только при TEST_DATABASE_URL (своя ПУСТАЯ база; CI — job с сервисом postgres), иначе пропускается.
 
 const URL = process.env.TEST_DATABASE_URL;
@@ -61,10 +61,10 @@ async function take(id: string) {
     await L.repo.failJob({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, code: "waiting_capacity", retryable: true, retryAfterSec: 600 });
   }
 }
-/** Воркер сдал результат (готово) — без отметки о мебели. */
+/** Воркер сдал результат (готово) с отметкой «мебель есть»: списание и по действующему расчёту (Z152-n1), и по правилу TG 2000 (планировка закончена). */
 const done = async (id: string) => {
   const c = await take(id);
-  expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+  expect(await L.repo.acceptResult({ id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
 };
 /** Воркер ответил «это не планировка» (ошибка без повтора). */
 const notPlan = async (id: string) => {
@@ -226,7 +226,7 @@ describe.skipIf(!URL)("пакет партнёра: восстановление
     const key = await partner("p-r5", 3);
     const a = await post(key, "r5-done");
     const c = await take(a);
-    const lease = { id: c.id, attempt: c.attempt, leaseToken: c.leaseToken };
+    const lease = { id: c.id, attempt: c.attempt, leaseToken: c.leaseToken, furniture: true };
     await slomat();
     expect(await L.repo.acceptResult(lease, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
     await pochinit();
