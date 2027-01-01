@@ -7,6 +7,9 @@
 --  4) очередь писем «пакет сгорит» — `partner_limit_notice`, одна строка на пакет.
 -- Файл применяется на КАЖДОМ деплое — идемпотентно. Данных не удаляет; существующие пакеты получают дату сгорания = зачисление + 12 месяцев, списания — пакет по очереди
 -- «ближайшее сгорание первым». Проверки журнала, которые 079 ставит только если их нет, этот файл пересоздаёт уже с видом `expire`.
+-- Этот файл — ЕДИНСТВЕННОЕ место списка видов строк журнала: он пересоздаёт обе проверки на каждом деплое, поэтому новый вид дописывается сюда, а не в файл
+-- с бо́льшим номером (иначе при первой же строке нового вида следующий деплой упадёт на `add constraint`). Виды `vozvrat` / `vozvrat_otmena` — возврат остатка
+-- деньгами (Z4015, спека q44 § 2.5): снятие по запросу и его отмена; их запрос и связь `refund_request_id` — в `110-partner-refunds.sql`.
 -- Откат (только руками, после pg_dump и только когда в журнале нет строк `expire`):
 --   drop table if exists partner_limit_notice;
 --   drop trigger if exists partner_limit_ledger_srok on partner_limit_ledger; drop function if exists partner_limit_ledger_srok();
@@ -60,12 +63,14 @@ begin
   end loop;
 end $$;
 
--- Виды строк журнала: + expire. Снимаем свои две проверки по имени (их ставит 079) и ставим заново. `adjust` («Корректировка», ветка кабинета r8/z134-dizajn,
--- проверки 079) оставлен в списке, чтобы этот файл его не отнял: на main такой строки ещё нет, лишний вид безвреден.
+-- Виды строк журнала: + expire, + vozvrat / vozvrat_otmena (Z4015). Снимаем свои две проверки по имени (их ставит 079) и ставим заново. `adjust` («Корректировка»,
+-- ветка кабинета r8/z134-dizajn, проверки 079) оставлен в списке, чтобы этот файл его не отнял: на main такой строки ещё нет, лишний вид безвреден.
+-- vozvrat — снято по запросу на возврат денег (минус, из конкретного пакета); vozvrat_otmena — запрос отозван или отклонён, планировки вернулись в тот же пакет (плюс).
+-- Чей запрос — `refund_request_id` (колонка и проверка «есть у этих двух видов и только у них» — в 110).
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_kind_ok;
 alter table partner_limit_ledger drop constraint if exists partner_limit_ledger_shape_ok;
 alter table partner_limit_ledger add constraint partner_limit_ledger_kind_ok
-  check (kind in ('test', 'paid', 'comp', 'adjust', 'reserve', 'charge', 'refund', 'extend', 'expire'));
+  check (kind in ('test', 'paid', 'comp', 'adjust', 'reserve', 'charge', 'refund', 'extend', 'expire', 'vozvrat', 'vozvrat_otmena'));
 alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
   check ((kind in ('test', 'paid', 'comp') and qty > 0 and job_id is null)
       or (kind = 'reserve' and qty = -1 and job_id is not null)
@@ -73,7 +78,9 @@ alter table partner_limit_ledger add constraint partner_limit_ledger_shape_ok
       or (kind = 'refund' and qty = 1 and job_id is not null)
       or (kind = 'extend' and qty = -1 and job_id is not null)
       or (kind = 'adjust' and qty <> 0 and job_id is null and length(btrim(coalesce(note, ''))) >= 3)
-      or (kind = 'expire' and qty < 0 and job_id is null and pack_id is not null));
+      or (kind = 'expire' and qty < 0 and job_id is null and pack_id is not null)
+      or (kind = 'vozvrat' and qty < 0 and job_id is null and pack_id is not null)
+      or (kind = 'vozvrat_otmena' and qty > 0 and job_id is null and pack_id is not null));
 
 -- Письма «пакет сгорит»: одна строка на пакет (уникальный `pack_id`), повторы 1, 5, 15, 60 мин — как у писем о лимите (`limit-mail.ts`).
 -- Это юридическое уведомление (п. 2.5.1): шлём всегда, раз на пакет, переключатель «писать партнёру» и потолок «2 в месяц» к нему не применяются.
