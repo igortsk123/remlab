@@ -10,6 +10,11 @@ import { cleanKeyLabel } from "@/lib/lk/keys-view";
 
 export const dynamic = "force-dynamic";
 
+// Права (Z4229, план Астры №054): сначала вход и право — потом тело запроса. Чужому (нет входа, бухгалтер, агент, чужой Origin, остановленная компания) ответ про название
+// не даём: раньше кривое название без входа получало 400 `bad_label`, а не 401. Право — то же, что у списка (`keys.company`, `lib/access/roles.ts`); `role: "admin"` оставлен
+// ради старого ответа 403 `forbidden_role`, который ждёт экран.
+const KEYS_GATE = { role: "admin", perm: "keys.company" } as const;
+
 export async function GET(req: Request): Promise<Response> {
   const a = await requirePerm(req, "keys.company", { read: true });
   if (a instanceof Response) return a;
@@ -18,12 +23,12 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const g = await gate(req, "lk-key-new", 20, KEYS_GATE);
+  if (g instanceof Response) return g;
   const b = await bodyOf(req);
   const label = cleanKeyLabel(b.label);
   if (label === undefined) return json({ error: "bad_label" }, 400);
   const staffId = b.staffId === undefined || b.staffId === null ? null : typeof b.staffId === "number" ? b.staffId : NaN;
-  const g = await gate(req, "lk-key-new", 20, { role: "admin" });
-  if (g instanceof Response) return g;
   const r = await createKey(g.id, label, staffId, g.staffId);
   if (!r.ok) return r.error === "too_many" ? json({ error: "too_many" }, 409) : r.error === "bad_staff" ? json({ error: "bad_staff" }, 400) : json({ error: "unauthorized" }, 401);
   return json({ ok: true, key: r.key });
