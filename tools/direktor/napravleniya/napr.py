@@ -962,7 +962,7 @@ def dostavit_vhod(put, z, queue=False):
     vhod_zapisat(put, z)                                   # «передано» — ДО отправки: упали после вставки в окно, но до записи итога — повтор опознает запись
     zagolovok = (f'[из Telegram: чат {z["chat"]}, сообщение {z["msg"]}, тема {z["thread"]}, от {z.get("ot") or "владелец"}, {z["vremya"]}]'
                  f'\n(ответить владельцу — в ту же тему: napr-otvet {n} <файл>)')
-    vl = ''.join(f'\n📎 вложение: {v}' for v in z.get('vlozheniya') or [])
+    vl = ''.join(stroka_vlozheniya(v) for v in z.get('vlozheniya') or [])
     tmp = sohranit_vhod(n, f'{zagolovok}\n{z["tekst"]}{vl}', '-marshrut')
     rc = cmd_otpravit([n, tmp, '--id', idv, '--k', str(k)] + (['--queue'] if queue else []))
     if rc == 0:
@@ -1067,8 +1067,15 @@ VLOZHENIE_MAKS = 20 * 1024 * 1024
 RX_IMYA_FAILA = re.compile(r'[^\w.-]+', re.UNICODE)
 
 
+def stroka_vlozheniya(v):
+    """Строка вложения в письме ведущему. Копия на машине ведущего — «📎 вложение (на common): /home/common/…»: полный путь
+    и машина, чтобы ведущий не искал «~/…» через r на pakardev или на router (Z4317: c2 не нашла фото владельца TG 2054)."""
+    return f'\n📎 вложение {v}' if v.startswith('(на ') else f'\n📎 вложение: {v}'
+
+
 def kopiya_vlozheniya(n, chat, msg, lokalnyj):
-    """Файл владельца (фото, документ) → на машину ведущего: ~/napravleniya/vlozheniya/ЧАТ_СООБЩЕНИЕ-имя. → путь НА ЕГО МАШИНЕ или None."""
+    """Файл владельца (фото, документ) → на машину ведущего: $HOME/napravleniya/vlozheniya/ЧАТ_СООБЩЕНИЕ-имя.
+    → «(на МАШИНА): /полный/путь» (путь печатает сама машина ведущего) или None — не скопировано или путь не получен."""
     try:
         if os.path.getsize(lokalnyj) > VLOZHENIE_MAKS:
             print(f'вложение больше {VLOZHENIE_MAKS // 1048576} МБ: {lokalnyj}', file=sys.stderr)
@@ -1081,11 +1088,16 @@ def kopiya_vlozheniya(n, chat, msg, lokalnyj):
     if not r:
         return None
     imya = RX_IMYA_FAILA.sub('_', f'{chat}_{msg}-{os.path.basename(lokalnyj)}')
-    rc, _, err = zapusk(r['mashina'], f'mkdir -p "$HOME/napravleniya/vlozheniya" && cat > "$HOME/napravleniya/vlozheniya/{imya}"', dannye, taimaut=120)
+    kuda = f'$HOME/napravleniya/vlozheniya/{imya}'                  # imya — только буквы, цифры, _ . - (RX_IMYA_FAILA)
+    rc, out, err = zapusk(r['mashina'], f'mkdir -p "$HOME/napravleniya/vlozheniya" && cat > "{kuda}" && printf "%s\\n" "{kuda}"', dannye, taimaut=120)
     if rc != 0:
         print(f'вложение не скопировано на {r["mashina"]} (код {rc}) {err.strip()[-200:]}', file=sys.stderr)
         return None
-    return f'~/napravleniya/vlozheniya/{imya}'
+    polnyj = (out.strip().splitlines() or [''])[-1].strip()
+    if not polnyj.startswith('/') or not polnyj.endswith(f'/napravleniya/vlozheniya/{imya}'):
+        print(f'вложение на {r["mashina"]}: полный путь не получен ({polnyj[-200:]!r}) — без пути ведущий файл не найдёт', file=sys.stderr)
+        return None
+    return f'(на {r["mashina"]}): {polnyj}'
 
 
 def raspoznat_golos(fayl):

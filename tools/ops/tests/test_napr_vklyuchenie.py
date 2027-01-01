@@ -166,7 +166,7 @@ def test_golos_ne_raspoznan_dostavlyaetsya_s_pometkoj_i_faylom(mir):
     r = vhod(mir, '--golos', str(mir['tmp'] / 'golos.ogg'))
     assert r.returncode == 0
     t = vstavki(mir)[0]
-    assert 'расшифровать не удалось' in t and '📎 вложение: ~/napravleniya/vlozheniya/' in t
+    assert 'расшифровать не удалось' in t and f'📎 вложение (на common): {mir["tmp"]}/napravleniya/vlozheniya/' in t
 
 
 def test_foto_kopiya_na_mashinu_vedushchego_bajt_v_bajt(mir):
@@ -175,8 +175,28 @@ def test_foto_kopiya_na_mashinu_vedushchego_bajt_v_bajt(mir):
     assert r.returncode == 0, r.stderr
     kopiya = mir['tmp'] / 'napravleniya' / 'vlozheniya' / f'{CHAT}_601-foto.jpg'
     assert kopiya.read_bytes() == (mir['tmp'] / 'foto.jpg').read_bytes()
-    assert f'📎 вложение: ~/napravleniya/vlozheniya/{CHAT}_601-foto.jpg' in vstavki(mir)[0]
-    assert zapis(mir)['vlozheniya'] == [f'~/napravleniya/vlozheniya/{CHAT}_601-foto.jpg']
+    polnyj = f'{mir["tmp"]}/napravleniya/vlozheniya/{CHAT}_601-foto.jpg'      # полный путь с машины ведущего (её $HOME), не «~/…»
+    assert f'📎 вложение (на common): {polnyj}' in vstavki(mir)[0]
+    assert '~/napravleniya' not in vstavki(mir)[0]
+    assert zapis(mir)['vlozheniya'] == [f'(на common): {polnyj}']
+
+
+# молчит ТОЛЬКО команда копирования вложения (путь не печатается); остальные вызовы (окно, отметка приёма) — как обычно
+SSH_BEZ_VYVODA = ('#!/usr/bin/env bash\nnast="$(dirname "$0")/ssh-nastoyashchij"\n'
+                  'case "$*" in *napravleniya/vlozheniya*) "$nast" "$@" > /dev/null ;; *) exec "$nast" "$@" ;; esac\n')
+
+
+def test_foto_skopirovano_no_put_ne_poluchen_eto_nedostavka(mir):
+    """Z4317: машина ведущего не напечатала полный путь — вложение не считается доставленным (строка «~/…» ведущего путала)."""
+    sozdat(mir['tmp'] / 'bin' / 'ssh-nastoyashchij', SSH)
+    sozdat(mir['tmp'] / 'bin' / 'ssh', SSH_BEZ_VYVODA)
+    zapusti(mir, 'napr-prinyal', '4', '1')
+    r = vhod(mir, '--tekst', 'вот диван', '--foto', str(mir['tmp'] / 'foto.jpg'))
+    assert r.returncode == 0, r.stderr
+    assert 'полный путь не получен' in r.stderr
+    t = vstavki(mir)[0]
+    assert '⚠ вложение foto.jpg до тебя не дошло' in t and '📎' not in t
+    assert zapis(mir)['vlozheniya'] == []
 
 
 def test_foto_ne_nashlos_slovo_vse_ravno_dostavleno_s_predupregdeniem(mir):
