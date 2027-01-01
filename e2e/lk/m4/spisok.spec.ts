@@ -18,6 +18,9 @@ const PATH = "/admin/magaziny";
 
 // боевая сборка на общей cpu1 отвечает по 10–30 с на страницу: запас, чтобы проверки не падали по времени
 test.describe.configure({ timeout: 90_000 });
+// без ключа владельца `signAdminToken` даёт null, и addCookies падает «expected string, got object» (CI: общий сервер e2e без TRIAL_OWN_KEY;
+// спека попала в CI с Z3826 — деление частей видит подпапки). Как у соседней `kategorii.spec.ts`: пропуск ≠ зелёный, запуск — по шапке файла.
+test.skip(!process.env.TRIAL_OWN_KEY, "нет TRIAL_OWN_KEY: сервер не знает подписи входа — см. шапку файла; пропуск ≠ зелёный");
 
 async function otkryt(page: Page, baseURL: string | undefined, width: number) {
   await page.setViewportSize({ width, height: HEIGHT });
