@@ -11,7 +11,7 @@ UNKNOWN — только с причиной (колонка `prichina`). Нич
 Только ЧТЕНИЕ: карточки, паспорт библиотеки. Платного нет.
 
 Запуск: python3 -I -B tools/assets/p67_tkan/tkan_22.py --kartochki <kartochki-67.json> [--kartochki <ещё json>] --manifest <manifest-67.json>
-        --biblioteka <passport-biblioteki-materialov-v3-kadry.json> --out tools/assets/p67_tkan/tkan-22.tsv
+        --biblioteka <passport-biblioteki-materialov-v3-kadry.json> --out tools/assets/p67_tkan/tkan-22.tsv [--tablica <tsv габаритов каталога>] [--kandidaty-out tools/assets/p67_tkan/kandidaty-bukle-shenill.tsv]
 Номеров товаров в коде нет (номер берётся из манифеста)."""
 import argparse
 import csv
@@ -42,6 +42,10 @@ TIPY = (
     ('жаккард', r'жаккард'),
     ('ткань', r'\bткан|текстил'),          # общее слово без названия типа — тип НЕ назван
 )
+# переплетение образца по тегам: рогожка — ПОЛОТНЯНОЕ (нить через нить, видна клетка); саржа/деним — диагональ, на рогожку не похожа (Z4327)
+POLOTNO = ('burlap', 'hessian', 'linen', 'canvas', 'hopsack', 'poplin', 'tight weave', 'jute', 'sack')
+SARZHA = ('twill', 'denim', 'jeans', 'herringbone', 'tweed')
+KLASSY_S_PEREPLETOM = ('рогожа',)     # у этих классов выбирается полотняное переплетение, иначе — саржа с пометкой «замена»
 # характеристики, которые говорят про ОБИВКУ (именно их читаем первыми); «Техническая ткань» (файбертекс под обивкой) и цвет — нет
 POLE_OBIVKI = re.compile(r'обивк|ткань 1|материал сиденья|материал изголовья|материал мягк|мягкая часть', re.I)
 POLE_NE = re.compile(r'техническ|цвет|наполнител|ножек|опор|каркас|корпус|фасад|столешниц|ручек|колесик|крестовин|подлокотник|наименование', re.I)
@@ -118,8 +122,19 @@ def razmer_obivki(gab):
     return (v[0], v[1]) if len(v) >= 2 else None
 
 
+def pereplet(obrazets):
+    """'полотно' | 'саржа' | 'не указано' — по тегам образца (саржа проверяется первой: у денима в тегах есть и weave)"""
+    t = ' '.join(str(x) for x in (obrazets or {}).get('teg') or []).lower()
+    if any(w in t for w in SARZHA):
+        return 'саржа'
+    if any(w in t for w in POLOTNO):
+        return 'полотно'
+    return 'не указано'
+
+
 def plitka(biblioteka, tip):
-    """(id, sm, '', {}) — образец GODEN этого класса; иначе (None, None, причина, {статус: сколько})."""
+    """(id, sm, '', {}) — образец GODEN этого класса; иначе (None, None, причина, {статус: сколько}).
+    Рогожка: GODEN с полотняным переплетением первым (vybrat отдаёт первый GODEN — им оказывалась саржа-деним); полотняного нет — тот же vybrat, в таблице «замена»."""
     try:
         kl = BM.klass(tip)
     except ValueError:
@@ -132,23 +147,104 @@ def plitka(biblioteka, tip):
             if x['kategoriya'] == 'tkan' and x['klass'] == kl:
                 st[x['status']] = st.get(x['status'], 0) + 1
         return None, None, str(e), st
+    if kl in KLASSY_S_PEREPLETOM:
+        polotno = [x for x in biblioteka['obrazcy'] if x['kategoriya'] == 'tkan' and x['klass'] == kl and x['status'] == 'GODEN' and pereplet(x) == 'полотно']
+        if polotno:
+            o = polotno[0]
     sm = (o.get('masshtab') or {}).get('sm')
     return o['id'], sm, '' if sm else 'у образца %s размер повтора в см не указан' % o['id'], {}
 
 
-def stroka(pid, karta, biblioteka, tablica=None):
+ITOG_TEKST = {
+    'GODEN': 'допущен',
+    'KLASS_NE_PODTVERZHDEN': 'класс не подтверждён тегами',
+    'KRUPNYJ_RISUNOK': 'крупный рисунок',
+    'FAKTURA_NE_VIDNA': 'фактура не видна вблизи',
+    'UNKNOWN_MASSHTAB': 'физический размер плитки не известен',
+    'ZHDET_RESHENIE': 'ждёт решения человека',
+    'KADR_3D_NE_SOVPAL': 'кадр на 3D-модели рядом с фото не сошёлся',
+    'KADR_3D_NET': 'кадра на 3D-модели ещё нет (образец построен кодом — допуск только после кадра)',
+    'KADR_VBLIZI_NE_PRINYAT': 'плоский кадр вблизи не принят',
+}
+
+
+def proverka_kandidatov(biblioteka, klassy=('букле', 'шенилл')):
+    """Z4327: каждый образец этих классов — через те же правила допуска, что дали GODEN велюру и рогожке: класс по тегам (у построенных кодом — по построению),
+    не крупный рисунок, фактура видна (зерно не ниже порога класса), физический размер известен; образец, построенный кодом, — ещё и принятый плоский кадр вблизи и
+    кадр на 3D-модели «сошёлся»; кадр «не сошёлся» закрывает допуск и у внешнего образца. → список dict; itog — код из ITOG_TEKST."""
+    rows = []
+    for o in biblioteka['obrazcy']:
+        if o.get('kategoriya') != 'tkan' or o.get('klass') not in klassy:
+            continue
+        kl = o['klass']
+        postroen = str(o.get('biblioteka') or '').startswith(BM.GENERIROVANO)
+        if postroen:
+            klass_ok, pr_kl = o.get('klass_podtverzhden') or 'нет', ''
+        else:
+            klass_ok, pr_kl = BM.klass_podtverzhden(kl, o.get('teg'), o.get('nazvanie') or '')
+        vidna = BM.faktura_vidna(kl, o.get('zerno_sko_L'))
+        st = BM.status_tkani(kl, klass_ok, bool(o.get('krupnyj_risunok')), vidna, o.get('masshtab') or {'status': 'ne_ukazan'})
+        kadr = (o.get('kadr_3d') or {}).get('itog') or ''
+        glaza = (o.get('proverka_glazami') or {}).get('ploskij_kadr_vblizi') or ''
+        itog = st
+        if st == 'GODEN':
+            if kadr == 'ne_sovpalo':
+                itog = 'KADR_3D_NE_SOVPAL'
+            elif postroen and glaza != 'prinyato':
+                itog = 'KADR_VBLIZI_NE_PRINYAT'
+            elif postroen and kadr != 'sovpalo':
+                itog = 'KADR_3D_NET'
+        prichina = ITOG_TEKST.get(itog, itog)
+        if itog == 'KLASS_NE_PODTVERZHDEN' and pr_kl:
+            prichina += ': ' + pr_kl
+        if itog == 'KADR_3D_NE_SOVPAL':
+            prichina += ': ' + str((o.get('kadr_3d') or {}).get('tekst') or '')
+        rows.append(dict(id=o['id'], klass=kl, istochnik='построен кодом' if postroen else str(o.get('biblioteka') or ''), licenziya=str(o.get('licenziya') or ''),
+                         zerno_sko_L=o.get('zerno_sko_L') if o.get('zerno_sko_L') is not None else '', plitka_sm=(o.get('masshtab') or {}).get('sm') or '',
+                         status_v_pasporte=o.get('status') or '', status_po_pravilam=st, kadr_3d=kadr or 'нет', itog=itog, prichina=prichina,
+                         soglasovano='да' if (itog == 'GODEN') == (o.get('status') == 'GODEN') else 'НЕТ'))
+    return rows
+
+
+def svodka_kandidatov(rows, kl):
+    """'класс не подтверждён тегами 17, крупный рисунок 1, …' по одному классу; пусто — если образцов класса нет"""
+    c = {}
+    for r in rows:
+        if r['klass'] == kl:
+            c[r['itog']] = c.get(r['itog'], 0) + 1
+    return ', '.join('%s %d' % (ITOG_TEKST.get(k, k), n) for k, n in sorted(c.items(), key=lambda x: -x[1]))
+
+
+KOLONKI_KANDIDATOV = ['id', 'klass', 'istochnik', 'licenziya', 'zerno_sko_L', 'plitka_sm', 'status_v_pasporte', 'status_po_pravilam', 'kadr_3d', 'itog', 'prichina', 'soglasovano']
+
+
+def zapisat_kandidatov(rows, put):
+    with open(put, 'w', encoding='utf-8', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=KOLONKI_KANDIDATOV, delimiter='\t', lineterminator='\n')
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: str(r[k]).replace('\t', ' ').replace('\n', ' ') for k in KOLONKI_KANDIDATOV})
+
+
+def stroka(pid, karta, biblioteka, tablica=None, kandidaty=None):
     """одна строка таблицы; status OK | UNKNOWN | NET_PLITKI; UNKNOWN и NET_PLITKI всегда с prichina"""
     t = tip_iz_kartochki(karta)
     r = dict(pid=pid, nazvanie=(karta or {}).get('name') or '', tip=t['tip'] or '', pole=t['pole'], citata=t['citata'],
-             plitka_est='', plitka_id='', plitka_sm='', razmer_istochnik='', razmer_a_sm='', razmer_b_sm='', povtorov_a='', povtorov_b='', status='', prichina='')
+             plitka_est='', plitka_id='', plitka_sm='', pereplet='', zamena='', razmer_istochnik='', razmer_a_sm='', razmer_b_sm='', povtorov_a='', povtorov_b='', status='', prichina='')
     if not t['tip'] or t['tip'] == 'ткань':
         r['status'], r['prichina'] = 'UNKNOWN', t['prichina']
         return r
     pid_pl, sm, pr, st = plitka(biblioteka, t['tip'])
     if not pid_pl:
         r.update(plitka_est='нет', status='NET_PLITKI', prichina=pr + ('; в библиотеке этого класса: %s' % ', '.join('%s %d' % x for x in sorted(st.items())) if st else ''))
+        sv = svodka_kandidatov(kandidaty, t['tip']) if kandidaty else ''
+        if sv:
+            r['prichina'] += '; образцы прогнаны по правилам допуска (Z4327), не прошёл ни один: ' + sv
         return r
-    r.update(plitka_est='да', plitka_id=pid_pl)
+    obr = next((x for x in biblioteka['obrazcy'] if x['id'] == pid_pl and x['kategoriya'] == 'tkan'), {})
+    r.update(plitka_est='да', plitka_id=pid_pl, pereplet=pereplet(obr) if t['tip'] in KLASSY_S_PEREPLETOM else '')
+    if t['tip'] in ('рогожа',) and r['pereplet'] != 'полотно':
+        r['zamena'] = '%s вместо рогожи' % r['pereplet']
     if not sm:
         r['status'], r['prichina'] = 'UNKNOWN', pr
         return r
@@ -171,7 +267,7 @@ def stroka(pid, karta, biblioteka, tablica=None):
     return r
 
 
-KOLONKI = ['pid', 'nazvanie', 'tip', 'pole', 'citata', 'plitka_est', 'plitka_id', 'plitka_sm', 'razmer_istochnik', 'razmer_a_sm', 'razmer_b_sm', 'povtorov_a', 'povtorov_b', 'status', 'prichina']
+KOLONKI = ['pid', 'nazvanie', 'tip', 'pole', 'citata', 'plitka_est', 'plitka_id', 'plitka_sm', 'pereplet', 'zamena', 'razmer_istochnik', 'razmer_a_sm', 'razmer_b_sm', 'povtorov_a', 'povtorov_b', 'status', 'prichina']
 
 
 def obivka_est(karta):
@@ -209,10 +305,11 @@ def gabarity_iz_tablicy(put):
 
 def sobrat(manifest, kartochki, biblioteka, tablica=None):
     rows = []
+    kand = proverka_kandidatov(biblioteka)
     for m in manifest:
         k = nayti_kartochku(kartochki, m['polnyj_id'])
         if k and obivka_est(k):
-            rows.append(stroka('n%d' % m['n'], k, biblioteka, (tablica or {}).get('n%d' % m['n'])))
+            rows.append(stroka('n%d' % m['n'], k, biblioteka, (tablica or {}).get('n%d' % m['n']), kand))
     return rows
 
 
@@ -240,6 +337,7 @@ def main(argv=None):
     ap.add_argument('--biblioteka', required=True)
     ap.add_argument('--tablica', help='tsv каталога (n, w_cm, d_cm, h_cm, dims_source): габариты, если в карточке их нет')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--kandidaty-out', help='tsv: каждый образец букле/шенилл библиотеки — итог по правилам допуска и причина (Z4327)')
     a = ap.parse_args(argv)
     kar = {}
     for p in a.kartochki:
@@ -255,6 +353,10 @@ def main(argv=None):
         st[r['status']] = st.get(r['status'], 0) + 1
     print('товаров с обивкой в карточке: %d; статусы: %s' % (len(rows), st))
     print('чего нет в библиотеке (тип → товаров): %s' % nehvataet(rows))
+    if a.kandidaty_out:
+        kand = proverka_kandidatov(bib)
+        zapisat_kandidatov(kand, a.kandidaty_out)
+        print('кандидаты: %d образцов, допущено %d, расходятся с паспортом %d' % (len(kand), sum(1 for x in kand if x['itog'] == 'GODEN'), sum(1 for x in kand if x['soglasovano'] != 'да')))
     return 0
 
 

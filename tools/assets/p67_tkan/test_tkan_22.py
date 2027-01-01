@@ -193,6 +193,181 @@ def test_iskhodnik_bez_nomerov_tovarov():
     assert not re.search(r"['\"]n\d+['\"]", kod), 'номера товаров — только в тестах'
 
 
+# ---- Z4327: переплетение рогожки и прогон кандидатов по правилам допуска ----
+def _o(i, kl, st, sm=25.0, teg=(), zerno=None, krupnyj=False, biblioteka='ambientCG', kadr=None, glaza=None, klass_podtv=None, **kw):
+    o = dict(kategoriya='tkan', id=i, klass=kl, status=st, masshtab={'sm': sm, 'status': 'izvesten' if sm else 'ne_ukazan'}, teg=list(teg), zerno_sko_L=zerno,
+             krupnyj_risunok=krupnyj, biblioteka=biblioteka, licenziya='CC0')
+    if kadr:
+        o['kadr_3d'] = {'itog': kadr, 'tekst': 'кадр рядом с фото'}
+    if glaza:
+        o['proverka_glazami'] = {'ploskij_kadr_vblizi': glaza, 'na_modeli': 'ne_vypolnena'}
+    if klass_podtv:
+        o['klass_podtverzhden'] = klass_podtv
+    o.update(kw)
+    return o
+
+
+def test_pereplet_sarzha_proveryaetsya_pervoj_a_polotno_po_tegam():
+    assert T.pereplet({'teg': ['jeans', 'denim', 'twill', 'weave']}) == 'саржа'
+    assert T.pereplet({'teg': ['burlap', 'rough', 'hessian']}) == 'полотно'
+    assert T.pereplet({'teg': ['woven', 'weave']}) == 'не указано'
+    assert T.pereplet({}) == 'не указано'
+
+
+def test_rogozha_polotnyanoe_pereplyotenie_vyigryvaet_u_sarzhi():
+    bib = {'obrazcy': [_o('a-den', 'рогожа', 'GODEN', 27.1, ['denim', 'twill']), _o('z-bur', 'рогожа', 'GODEN', 27.4, ['burlap', 'hessian'])]}
+    assert T.plitka(bib, 'рогожа')[0] == 'z-bur'      # vybrat по id отдал бы a-den (саржу)
+    r = T.stroka('x', _k({'Тип обивки': 'рогожка'}), bib)
+    assert r['plitka_id'] == 'z-bur' and r['pereplet'] == 'полотно' and r['zamena'] == ''
+
+
+def test_pereplet_polotno_po_kazhdomu_slovu_otdelno():
+    for w in ('burlap', 'hessian', 'linen', 'canvas', 'hopsack', 'poplin', 'tight weave', 'jute', 'sack'):
+        assert T.pereplet({'teg': [w]}) == 'полотно', w
+    for w in ('twill', 'denim', 'jeans', 'herringbone', 'tweed'):
+        assert T.pereplet({'teg': [w, 'linen']}) == 'саржа', w
+
+
+def test_rogozha_bez_polotna_sarzha_s_pometkoj_zamena():
+    bib = {'obrazcy': [_o('den', 'рогожа', 'GODEN', 27.1, ['denim', 'twill']), _o('pop', 'рогожа', 'FAKTURA_NE_VIDNA', 28.0, ['poplin'])]}
+    r = T.stroka('x', _k({'Тип обивки': 'рогожка'}), bib)
+    assert r['plitka_id'] == 'den' and r['zamena'] == 'саржа вместо рогожи'
+
+
+def test_polotno_negodnoe_ne_beryotsya_tolko_goden():
+    bib = {'obrazcy': [_o('den', 'рогожа', 'GODEN', 27.1, ['denim', 'twill']), _o('bur', 'рогожа', 'KLASS_NE_PODTVERZHDEN', 27.4, ['burlap'])]}
+    assert T.plitka(bib, 'рогожа')[0] == 'den'
+
+
+def test_pereplet_tolko_u_rogozhi_u_drugih_tipov_pusto():
+    r = T.stroka('x', _k({'Тип обивки': 'велюр'}), BIB)
+    assert r['plitka_est'] == 'да' and r['pereplet'] == '' and r['zamena'] == ''
+
+
+KAND = {'obrazcy': [
+    _o('ext-ne-klass', 'букле', 'KLASS_NE_PODTVERZHDEN', 30.0, ['fabric', 'wool', 'woven'], zerno=3.0),
+    _o('ext-towel', 'букле', 'KLASS_NE_PODTVERZHDEN', 30.0, ['boucle', 'towel'], zerno=3.0),
+    _o('ext-krupnyj', 'букле', 'KRUPNYJ_RISUNOK', 35.0, ['boucle', 'woven'], zerno=18.0, krupnyj=True),
+    _o('ext-gladkij', 'букле', 'FAKTURA_NE_VIDNA', 30.0, ['boucle'], zerno=0.4),
+    _o('ext-ok', 'букле', 'GODEN', 30.0, ['boucle'], zerno=2.5),
+    _o('gen-kadr-ne-sovpal', 'шенилл', 'KANDIDAT', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='ne_sovpalo', glaza='prinyato', klass_podtv='да'),
+    _o('gen-kadr-net', 'шенилл', 'KANDIDAT', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', glaza='prinyato', klass_podtv='да'),
+    _o('gen-glaza-ne-prinyaty', 'шенилл', 'PROVERIT_KADRY', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='sovpalo', glaza='ne_prinyato', klass_podtv='да'),
+    _o('gen-vse-ok', 'шенилл', 'GODEN', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='sovpalo', glaza='prinyato', klass_podtv='да'),
+    _o('gen-bez-masshtaba', 'шенилл', 'UNKNOWN_MASSHTAB', None, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='sovpalo', glaza='prinyato', klass_podtv='да'),
+    _o('velur-ne-v-proverke', 'велюр', 'GODEN', 25.0, ['velvet'], zerno=1.0),
+]}
+
+
+def _kand():
+    return {r['id']: r for r in T.proverka_kandidatov(KAND)}
+
+
+def test_kandidaty_tolko_zaprosennye_klassy():
+    r = _kand()
+    assert 'velur-ne-v-proverke' not in r and len(r) == 10
+
+
+def test_kandidaty_klass_po_tegam_a_tovar_s_protivopokazannym_tegom_net():
+    r = _kand()
+    assert r['ext-ne-klass']['itog'] == 'KLASS_NE_PODTVERZHDEN' and 'нет слова класса' in r['ext-ne-klass']['prichina']
+    assert r['ext-towel']['itog'] == 'KLASS_NE_PODTVERZHDEN' and 'towel' in r['ext-towel']['prichina']
+
+
+def test_kandidaty_krupnyj_risunok_i_faktura_ne_vidna():
+    r = _kand()
+    assert r['ext-krupnyj']['itog'] == 'KRUPNYJ_RISUNOK'
+    assert r['ext-gladkij']['itog'] == 'FAKTURA_NE_VIDNA'
+
+
+def test_kandidaty_vneshnij_obrazec_proshedshij_vse_pravila_goden_bez_kadra():
+    r = _kand()
+    assert r['ext-ok']['itog'] == 'GODEN' and r['ext-ok']['soglasovano'] == 'да'
+
+
+def test_kandidaty_postroennyj_kodom_goden_tolko_s_kadrom_vblizi_i_kadrom_3d_sovpalo():
+    r = _kand()
+    assert r['gen-kadr-ne-sovpal']['itog'] == 'KADR_3D_NE_SOVPAL' and 'кадр рядом с фото' in r['gen-kadr-ne-sovpal']['prichina']
+    assert r['gen-kadr-net']['itog'] == 'KADR_3D_NET'
+    assert r['gen-glaza-ne-prinyaty']['itog'] == 'KADR_VBLIZI_NE_PRINYAT'
+    assert r['gen-vse-ok']['itog'] == 'GODEN'
+    assert r['gen-bez-masshtaba']['itog'] == 'UNKNOWN_MASSHTAB'
+
+
+def test_kandidaty_postroennyj_kodom_s_klass_podtverzhden_net_ne_goden():
+    bib = {'obrazcy': [_o('gen', 'шенилл', 'KLASS_NE_PODTVERZHDEN', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='sovpalo', glaza='prinyato', klass_podtv='нет')]}
+    assert T.proverka_kandidatov(bib)[0]['itog'] == 'KLASS_NE_PODTVERZHDEN'
+    bib['obrazcy'][0].pop('klass_podtverzhden')
+    assert T.proverka_kandidatov(bib)[0]['itog'] == 'KLASS_NE_PODTVERZHDEN'      # нет поля — не «да» по умолчанию
+
+
+def test_sobrat_kladyot_svodku_kandidatov_v_prichinu_net_plitki():
+    man = [{'n': 7, 'polnyj_id': '1_a'}]
+    kar = {'k1': dict(_k({'Тип обивки': 'шенилл'}), shop_mid=1, external_id='a')}
+    bib = {'obrazcy': [_o('gen', 'шенилл', 'KANDIDAT', 5.0, ['шенилл'], zerno=4.0, biblioteka='sgenerirovano-z3473', kadr='ne_sovpalo', glaza='prinyato', klass_podtv='да')]}
+    r = T.sobrat(man, kar, bib)[0]
+    assert r['status'] == 'NET_PLITKI' and 'не прошёл ни один' in r['prichina'] and 'не сошёлся 1' in r['prichina']
+
+
+def test_kandidaty_kadr_ne_sovpal_zakryvaet_dopusk_i_u_vneshnego_obrazca():
+    bib = {'obrazcy': [_o('ext', 'букле', 'GODEN', 30.0, ['boucle'], zerno=2.5, kadr='ne_sovpalo')]}
+    r = T.proverka_kandidatov(bib)[0]
+    assert r['itog'] == 'KADR_3D_NE_SOVPAL' and r['soglasovano'] == 'НЕТ'      # паспорт говорил GODEN, правила — нет: расхождение видно
+
+
+def test_kandidaty_soglasovano_schitaetsya_po_goden_a_ne_po_tekstu_statusa():
+    r = _kand()
+    assert r['gen-kadr-net']['soglasovano'] == 'да' and r['ext-ne-klass']['soglasovano'] == 'да'
+
+
+def test_svodka_kandidatov_po_klassu_schet_po_prichinam():
+    rows = T.proverka_kandidatov(KAND)
+    sv = T.svodka_kandidatov(rows, 'букле')
+    assert 'класс не подтверждён тегами 2' in sv and 'крупный рисунок 1' in sv and sv.startswith('класс не подтверждён')
+    assert T.svodka_kandidatov(rows, 'мех') == ''
+
+
+def test_net_plitki_prichina_soderzhit_svodku_kandidatov():
+    bib2 = {'obrazcy': [o for o in KAND['obrazcy'] if o['id'] in ('gen-kadr-ne-sovpal', 'gen-kadr-net')]}
+    r2 = T.stroka('x', _k({'Тип обивки': 'шенилл'}), bib2, None, T.proverka_kandidatov(bib2))
+    assert r2['status'] == 'NET_PLITKI' and 'не прошёл ни один' in r2['prichina'] and 'кадр на 3D-модели рядом с фото не сошёлся 1' in r2['prichina']
+
+
+def test_kandidaty_tsv_kolonki_i_prichina_u_kazhdogo_otkaza(tmp_path):
+    p = str(tmp_path / 'k.tsv')
+    T.zapisat_kandidatov(T.proverka_kandidatov(KAND), p)
+    rows = list(csv.DictReader(open(p, encoding='utf-8'), delimiter='\t'))
+    assert list(rows[0].keys()) == T.KOLONKI_KANDIDATOV and len(rows) == 10
+    assert all(r['prichina'] for r in rows if r['itog'] != 'GODEN')
+
+
+KAND_TSV = os.path.join(HERE, 'kandidaty-bukle-shenill.tsv')
+
+
+def test_tsv_kandidaty_vydannyj_nepustoj_soglasovan_s_tablicej():
+    """у типа «плитки нет» в таблице нет допущенного образца в прогоне кандидатов; правила и паспорт не расходятся"""
+    with open(KAND_TSV, encoding='utf-8') as f:
+        kand = list(csv.DictReader(f, delimiter='\t'))
+    assert kand and list(kand[0].keys()) == T.KOLONKI_KANDIDATOV
+    assert all(r['soglasovano'] == 'да' for r in kand), 'правила и паспорт разошлись: ' + ','.join(r['id'] for r in kand if r['soglasovano'] != 'да')
+    net = {r['tip'] for r in _rows() if r['plitka_est'] == 'нет'}
+    for r in kand:
+        if r['klass'] in net:
+            assert r['itog'] != 'GODEN', r['id']
+    for r in _rows():
+        if r['status'] == 'NET_PLITKI' and r['tip'] in {k['klass'] for k in kand}:
+            assert 'не прошёл ни один' in r['prichina'], r['pid']
+
+
+def test_tsv_rogozha_polotno_ili_zamena_soglasovany():
+    for r in _rows():
+        if r['tip'] == 'рогожа' and r['status'] == 'OK':
+            assert r['pereplet'] in ('полотно', 'саржа', 'не указано'), r['pid']
+            assert (r['zamena'] == '') == (r['pereplet'] == 'полотно'), r['pid']
+        elif r['tip'] != 'рогожа':
+            assert r['pereplet'] == '' and r['zamena'] == '', r['pid']
+
+
 if __name__ == '__main__':
     import pytest
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
