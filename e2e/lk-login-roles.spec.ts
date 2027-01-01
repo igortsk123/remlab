@@ -262,7 +262,8 @@ test.describe("Сквозной вход · ошибки", () => {
   test("пять неверных подряд с одного адреса закрывают вход этому адресу (даже верный код не пускает); с другого адреса тот же верный код входит", async () => {
     const r = lk.get("alfa", "agent-none");
     const ip = newIp();
-    for (let i = 0; i < 5; i++) expect((await verify(phoneOf(r), `00000${i}`, "perm", ip)).status, `неверный №${i + 1}`).toBe(401);
+    for (let i = 0; i < 4; i++) expect((await verify(phoneOf(r), `00000${i}`, "perm", ip)).status, `неверный №${i + 1}`).toBe(401);
+    expect((await verify(phoneOf(r), "000004", "perm", ip)).status, "пятый неверный закрывает вход — ответ уже «закрыто»").toBe(429);
     const zakryt = await verify(phoneOf(r), permOf(r), "perm", ip);
     expect(zakryt.status, "верный код с закрытого адреса").toBe(429);
     expect(zakryt.body).toEqual({ error: "locked" });
