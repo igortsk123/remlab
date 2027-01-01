@@ -104,7 +104,23 @@ describe.skipIf(!URL)("повтор задания: тот же номер не 
 
   it("пять одинаковых приёмов одновременно: одно новое задание, четыре «то же», один резерв", async () => {
     const c = await company(10);
-    const all = await Promise.all([1, 2, 3, 4, 5].map(() => accept(c.partner, "ref-par", "f", apiKey)));
+    // Гонку делаем настоящей, а не «как повезёт по времени»: держим общий замок очереди приёма, пока все пять приёмов дойдут до него (каждый уже посмотрел «был ли такой номер» и не нашёл),
+    // и только потом отпускаем. Без замка на номер все пять вставили бы задание (ошибка уникального ключа), с замком — один новый и четыре «то же».
+    let release!: () => void;
+    let locked!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const gotLock = new Promise<void>((r) => (locked = r));
+    const blocker = m.sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtext(${L.acc.PARTNER_QUEUE_LOCK}))`;
+      locked();
+      await held;
+    });
+    await gotLock;
+    const running = [1, 2, 3, 4, 5].map(() => accept(c.partner, "ref-par", "f", apiKey));
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await blocker;
+    const all = await Promise.all(running);
     const news = all.filter((x) => x.r.kind === "new");
     expect(news).toHaveLength(1);
     const real = news[0]!.id;
