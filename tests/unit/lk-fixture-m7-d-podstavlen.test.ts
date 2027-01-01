@@ -131,6 +131,20 @@ describe("Z3132: M7, состояние d-podstavlen — данные состо
     expect(buildM7DPodstavlen(withInput({ pollSec: 3 })).examples.code[8]!.parts[0]).toEqual({ kind: "comment", text: "# Шаг 2 — спрашиваем статус раз в 3 секунды" });
   });
 
+  // Z3897 (мутант D43 из приёмки Z3132): верхняя граница срока — от 5 до 20 минут включительно. «1–4 минуты» и «2–3 минуты» — ошибка, «1–5» — можно.
+  it("срок «от–до»: верхняя граница 5…20 включительно; «1–4 минуты» — ошибка, «1–5» и «1–20» — верно собираются, «1–21» — ошибка", () => {
+    for (const eta of [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]] as [number, number][]) {
+      expect(() => buildM7DPodstavlen(withInput({ etaMinutes: eta })), `срок ${eta.join("–")}`).toThrow(RangeError);
+    }
+    expect(buildM7DPodstavlen(withInput({ etaMinutes: [1, 5] })).quickStart.steps[1]!.note).toBe("Раз в 30 секунд, обычно 1–5 минут");
+    expect(buildM7DPodstavlen(withInput({ etaMinutes: [1, 20] })).quickStart.steps[1]!.note).toBe("Раз в 30 секунд, обычно 1–20 минут");
+    expect(() => buildM7DPodstavlen(withInput({ etaMinutes: [1, 21] }))).toThrow(RangeError);
+    expect(() => buildM7DPodstavlen(withInput({ etaMinutes: [0, 10] }))).toThrow(RangeError);
+    expect(buildM7DPodstavlen(withInput({ etaMinutes: [1, 10] })).quickStart.steps[1]!.note).toBe("Раз в 30 секунд, обычно 1–10 минут");
+    expect(() => buildM7DPodstavlen(withInput({ etaMinutes: [10, 10] }))).toThrow(RangeError);
+    expect(buildM7DPodstavlen(withInput({ etaMinutes: [9, 10] })).quickStart.steps[1]!.note).toBe("Раз в 30 секунд, обычно 9–10 минут");
+  });
+
   it("список кодов: один, два, три", () => {
     expect([joinAnd([429]), joinAnd([429, 503]), joinAnd([429, 503, 504])]).toEqual(["429", "429 и 503", "429, 503 и 504"]);
     expect(buildM7DPodstavlen(withInput({ retryCodes: [429, 503, 504] })).quickStart.steps[3]!.note).toBe("Код и подсказка; 429, 503 и 504 — повторить позже");
