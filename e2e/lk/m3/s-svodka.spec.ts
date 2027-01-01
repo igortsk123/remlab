@@ -64,6 +64,20 @@ async function loginAdmin(context: BrowserContext, base: string): Promise<void> 
   expect((await context.cookies()).some((c) => c.name === "lk_admin"), "после входа есть cookie lk_admin").toBe(true);
 }
 
+/** Запрос из страницы (как делает сам экран): браузер шлёт cookie входа, в том числе «Secure» на http://127.0.0.1. Страница уже открыта на нашем адресе. */
+async function fetchIn(page: Page, url: string): Promise<{ status: number; body: unknown }> {
+  return await page.evaluate(async (u) => {
+    const r = await fetch(u, { credentials: "same-origin" });
+    let body: unknown = null;
+    try {
+      body = await r.json();
+    } catch {
+      body = null;
+    }
+    return { status: r.status, body };
+  }, url);
+}
+
 async function openScreen(page: Page, w: number, h: number): Promise<void> {
   await page.setViewportSize({ width: w, height: h });
   const r = await page.goto("/admin/ssylki-pokupatelej", { waitUntil: "networkidle" });
@@ -85,7 +99,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
     const anon = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     expect((await anon.request.get(`${base}/admin/ssylki-pokupatelej`)).status(), "страница без входа").toBe(404);
     expect((await anon.request.get(`${base}/api/usage/admin`)).status(), "ручка без входа").toBe(404);
-    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.подделка.00", url: base }]);
+    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.podelka.00", url: base }]);
     expect((await anon.request.get(`${base}/admin/ssylki-pokupatelej`)).status(), "страница с чужой cookie").toBe(404);
     expect((await anon.request.get(`${base}/api/usage/admin`)).status(), "ручка с чужой cookie").toBe(404);
     const { phone } = adminPair();
@@ -94,22 +108,26 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       data: { action: "verify", phone, code: "000000", kind: "perm" },
     });
     expect([401, 429], "неверный код").toContain(bad.status());
-    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("подделка"))).toBe(false);
+    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("podelka"))).toBe(false);
     await anon.close();
 
+    // cookie входа «Secure»: запрос из APIRequestContext по http://127.0.0.1 её не шлёт, браузер — шлёт; поэтому после входа смотрим глазами браузера (страница и fetch из неё)
     const ok = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     await loginAdmin(ok, base);
-    expect((await ok.request.get(`${base}/admin/ssylki-pokupatelej`)).status(), "страница после входа").toBe(200);
-    expect((await ok.request.get(`${base}/api/usage/admin`)).status(), "ручка после входа").toBe(200);
+    const okPage = await ok.newPage();
+    const opened = await okPage.goto(`${base}/admin/ssylki-pokupatelej`);
+    expect(opened?.status(), "страница после входа").toBe(200);
+    expect((await fetchIn(okPage, "/api/usage/admin")).status, "ручка после входа").toBe(200);
     await ok.close();
   });
 
-  test("данные: ответ ручки — полная форма сводки (пять ступеней воронки по порядку, 14 дней, окно 30 дней), на пустой базе все числа нули; неверные параметры — 400", async ({ context, baseURL }) => {
+  test("данные: ответ ручки — полная форма сводки (пять ступеней воронки по порядку, 14 дней, окно 30 дней), на пустой базе все числа нули; неверные параметры — 400", async ({ context, page, baseURL }) => {
     const base = baseURL!;
     await loginAdmin(context, base);
-    const r = await context.request.get(`${base}/api/usage/admin`);
-    expect(r.status()).toBe(200);
-    const u = (await r.json()) as Usage;
+    await page.goto(`${base}/admin/ssylki-pokupatelej`);
+    const r = await fetchIn(page, "/api/usage/admin");
+    expect(r.status).toBe(200);
+    const u = r.body as Usage;
     expect(u.ok).toBe(true);
     expect(u.funnel.map((s) => s.key), "ступени воронки по порядку").toEqual([...FUNNEL_KEYS]);
     expect(u.days, "визиты по дням — 14 дней").toHaveLength(14);
@@ -128,12 +146,12 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
     expect(u.days.every((d) => d.visits === 0)).toBe(true);
     // лишнее и неверное не принимается (400 с названием ошибки), а не молча подменяется
     for (const [qs, err] of [["test=2", "bad_test"], ["limit=abc", "bad_limit"], ["agent=x", "bad_agent"], ["partner=%D0%BD%D0%B5%20%D1%82%D0%BE", "bad_partner"]] as const) {
-      const bad = await context.request.get(`${base}/api/usage/admin?${qs}`);
-      expect(bad.status(), `?${qs}`).toBe(400);
-      expect(await bad.json(), `?${qs}`).toEqual({ error: err });
+      const bad = await fetchIn(page, `/api/usage/admin?${qs}`);
+      expect(bad.status, `?${qs}`).toBe(400);
+      expect(bad.body, `?${qs}`).toEqual({ error: err });
     }
     // нет такой ссылки — честное «нет», а не пустая карточка
-    expect((await context.request.get(`${base}/api/usage/admin?job=net-takoj-ssylki-z3320`)).status()).toBe(404);
+    expect((await fetchIn(page, "/api/usage/admin?job=net-takoj-ssylki-z3320")).status).toBe(404);
   });
 
   for (const { w, h } of WIDTHS) {
@@ -141,10 +159,10 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       await loginAdmin(context, baseURL!);
       await openScreen(page, w, h);
       await expect(page.getByText(LEAD)).toBeVisible();
-      for (const label of FILTER_LABELS) await expect(page.getByLabel(label), `фильтр «${label}»`).toBeVisible();
+      for (const label of FILTER_LABELS) await expect(page.getByRole("combobox", { name: label, exact: true }), `фильтр «${label}»`).toBeVisible();
       await expect(page.getByRole("checkbox", { name: "Считать тестовые" }), "переключатель тестовых").toBeVisible();
-      await expect(page.getByLabel("Агент"), "агент недоступен, пока не выбрана компания").toBeDisabled();
-      const period = page.getByLabel("Период");
+      await expect(page.getByRole("combobox", { name: "Агент", exact: true }), "агент недоступен, пока не выбрана компания").toBeDisabled();
+      const period = page.getByRole("combobox", { name: "Период", exact: true });
       await expect(period).toHaveValue("30");
       expect(await period.locator("option").allTextContents(), "периоды").toEqual([...PERIOD_LABELS]);
       await expect(page.getByText("0 ссылок", { exact: true }), "счётчик ссылок на пустой базе").toBeVisible();
@@ -164,7 +182,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       if (q.url().includes("/api/usage/admin?")) asked.push(q.url());
     });
     await expect(page.getByRole("button", { name: "Сбросить", exact: true }), "при фильтрах по умолчанию сбрасывать нечего").toHaveCount(0);
-    await page.getByLabel("Период").selectOption({ label: "7 дней" });
+    await page.getByRole("combobox", { name: "Период", exact: true }).selectOption({ label: "7 дней" });
     await expect.poll(() => asked.length, "после смены периода ушёл новый запрос").toBeGreaterThan(0);
     const span7 = (u: string) => {
       const p = new URL(u).searchParams;
@@ -178,7 +196,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
     await expect(page.getByRole("button", { name: "Сбросить", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Убрать фильтр/ }).first(), "у фильтра есть кнопка «Убрать»").toBeVisible();
     await page.getByRole("button", { name: "Сбросить", exact: true }).click();
-    await expect(page.getByLabel("Период")).toHaveValue("30");
+    await expect(page.getByRole("combobox", { name: "Период", exact: true })).toHaveValue("30");
     await expect(page.getByRole("checkbox", { name: "Считать тестовые" })).not.toBeChecked();
   });
 
@@ -203,7 +221,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       let reached = false;
       for (let i = 0; i < 25 && !reached; i += 1) {
         await page.keyboard.press("Tab");
-        reached = await page.getByLabel("Период").evaluate((el) => el === document.activeElement);
+        reached = await page.getByRole("combobox", { name: "Период", exact: true }).evaluate((el) => el === document.activeElement);
       }
       expect(reached, `Tab на ${w} доходит до «Период»`).toBe(true);
       if (w === 375) {
