@@ -9,6 +9,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
 import ochered_rabochih as Q  # noqa: E402
 import avtopriem as A  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ochered_pomoshchniki as OP  # noqa: E402
 
 SHA = '19982c1b888e83d5d654b154a792a07aa486f088'
 MAIN = 'e98ce3b16efb26cead7251dc93237f06b035dbd1'
@@ -55,11 +57,7 @@ def _s5(c, z='Z1', itog='PASS', sha=SHA, versiya=None):
 def _s3(c, z='Z1', rezultat=f'PASS: проверено на {SHA[:9]}', kto='b3'):
     pz = z + '-priemka'
     Q.dobavit(c, pz, 1, kto='obhod', tekst=f'[приёмка] принять {z}', teper=1300)
-    if not Q.vzyat_z(c, kto, pz, teper=1400):
-        # Z3560: карточку версии, у которой уже есть проверка старым путём (s5), vzyat_z не выдаёт; в живой очереди такие пары остались с прежних дней,
-        # а этот тест проверяет, что автоприём такую карточку не разбирает. Выдаём напрямую — и только по этой причине отказа.
-        assert Q.proverka_starym_putem_dlya_karty(c, pz), pz      # иная причина отказа — настоящая ошибка теста
-        assert Q._vzyat_stroku(c, kto, Q._zadacha(c, pz)['id'], 1400) == 1
+    OP.vzyat_kartu(c, kto, pz, 1400)      # Z3560: карточку версии с проверкой s5 vzyat_z не выдаёт; этот тест проверяет, что автоприём такую не разбирает — выдаём напрямую (помощник, только по этой причине)
     Q.sdat(c, pz, kto, rezultat, teper=1500)
     return pz
 

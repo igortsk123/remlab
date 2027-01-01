@@ -11,6 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))              # tools/direktor/ad2
 sys.path.insert(0, os.path.join(HERE, '..', '..'))        # tools/direktor
 import avtopriem as AP  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, '..', '..', '..', 'ops', 'tests'))      # tools/ops/tests — общие помощники очереди
+import ochered_pomoshchniki as OP  # noqa: E402
 import ochered_rabochih as Q  # noqa: E402
 import pachka_podbor as P  # noqa: E402
 
@@ -325,13 +327,9 @@ def karta(c, osnova, suffiks, tekst_sdachi, t, avtor='a77'):
 
 
 def vzyat(c, okno, zk, t):
-    """Выдать карточку приёмки окну. С Z3560 карточку версии, у которой уже есть проверка старым путём (s5), не выдают — а в живой очереди такие пары
-    (s5 + карточка s3) остались с прежних дней, и подбор пачки обязан их читать. Тогда пишем выдачу напрямую, как было до Z3560 — и только по этой причине."""
-    if Q.vzyat_z(c, okno, zk, teper=t):
-        return
-    assert Q.proverka_starym_putem_dlya_karty(c, zk), zk      # иная причина отказа — настоящая ошибка теста
-    r = Q._zadacha(c, zk)
-    assert Q._vzyat_stroku(c, okno, r['id'], t) == 1
+    """Выдать карточку приёмки окну. С Z3560 карточку версии с проверкой старым путём (s5) vzyat_z не выдаёт, а в живой очереди такие пары остались
+    с прежних дней и подбор пачки обязан их читать: общий помощник очереди (tools/ops/tests/ochered_pomoshchniki.py) пишет выдачу напрямую — только по этой причине."""
+    OP.vzyat_kartu(c, okno, zk, t)
 
 
 def s5_vruchnuyu(c, z, itog, sha, t, proveryayushchij='b7'):
