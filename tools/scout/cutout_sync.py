@@ -52,6 +52,7 @@ sys.path.insert(0, HERE)
 
 import preprocess as PRE  # noqa: E402  (ASSESSOR_VERSION — ключ кэша оценок; цепочка вырезки — в cutout_one)
 import cutout_one as CO1  # noqa: E402  (ЕДИНЫЙ модуль вырезки, T-20261127-175/9: маска, цепочка, обрезка)
+import cutout_itog as CI  # noqa: E402  (Z4399: честный итог шага — без torch и базы, тест в CI)
 import photo_hash as PH   # noqa: E402  (единственный писатель хеша фото, план mesh-14)
 import photo_same as PSM   # noqa: E402  («то же фото» вместо сравнения байтов, Z450; PS здесь — passport_shadow)
 import pool_gate as PG    # noqa: E402  (ворота пула и граница 0.65)
@@ -601,11 +602,20 @@ def main() -> int:
         print(f'посчитано хешей фото: {added}', flush=True)
     jobs = todo(DAILY_MAX)
     vse = {j[3] for j in jobs}
+    n_vzyato = len(jobs)
+    zhdut, v_sprose = CI.ozhidayut(n_vzyato, DAILY_MAX, PRE.ASSESSOR_VERSION, db, q)
     jobs = _cpu1_paket(_salad_paket(jobs))
     if not jobs:
-        print('вырезки актуальны — считать нечего' if not vse else 'масок нет — вырезка ждёт следующего прогона')
+        if vse:
+            print('масок нет — вырезка ждёт следующего прогона')
+        else:       # Z4399: при лимите 0 todo пуст не потому, что «всё актуально» — честная строка + DIGEST:! вместо ложного «актуальны»
+            for s in CI.itog(DAILY_MAX, zhdut, v_sprose, n_vzyato):
+                print(s, flush=True)
     elif run_jobs(jobs).get('stopped'):
         return 0   # источник маски встал (баланс, отказы подряд) — комнатам идти некуда; причина уже в WARN
+    else:
+        for s in CI.itog(DAILY_MAX, zhdut, v_sprose, n_vzyato):     # Z4399: лимит меньше очереди — сколько осталось ждать
+            print(s, flush=True)
     # Комнаты — после гостиной, своим лимитом (T-46); при 0 шаг молчит, вывод гостиной прежний.
     rjobs = _cpu1_paket(_salad_paket(rooms_todo(rooms_max, vse)))
     if rjobs:

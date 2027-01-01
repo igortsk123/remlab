@@ -932,6 +932,8 @@ jobs:
       - if: matrix.part == 3
         run: python tools/scout/tests/test_refresh_digest.py   # утренняя сводка ночного прогона не уходит пустой: порванная буква WARN, сломанный вход — громко (T-20261104-11)
       - if: matrix.part == 3
+        run: python tools/scout/tests/test_cutout_itog.py   # Z4399: ночная вырезка при лимите 0 не пишет «актуальны», пока товары ждут маски: честная строка и DIGEST:! в сводку; очередь пуста — «актуальны»; лимит больше очереди — как было
+      - if: matrix.part == 3
         run: python tools/scout/tests/test_karantin.py   # карантин магазина ≠ остановка цепочки: 3 исхода гейта, защиты П1–П7 «принять всё равно», разрешение на feed_hash, рубильник выключен по умолчанию (Z231)
       - if: matrix.part == 3
         run: python tools/scout/tests/test_komnaty_po_itogu.py   # комнаты пропускают магазины partial/karantin из сегодняшнего итога load3 (Z365): рубильник komnaty_po_itogu выключен — всё как раньше (мутант «рубильник игнорируется» красный), вчерашний/битый итог — как раньше, порог комнат (shrunk) прежний
