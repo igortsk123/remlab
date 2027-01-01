@@ -77,7 +77,7 @@ export function minuty(kogda: string): number | null {
 
 /** Изменение остатка одним движением: списание −1, возврат +1, покупка +размер пакета. */
 export function izmenenie(d: DvizhenieVhod): number {
-  return d.vid === "spisanie" ? -1 : d.vid === "vozvrat" ? 1 : d.paket;
+  return d.vid === "pokupka" ? d.paket : d.vid === "spisanie" ? -1 : 1;
 }
 
 /** Со знаком, как в макете: «+10», «+1», «−1» (минус — U+2212). Ноль — «0». */
