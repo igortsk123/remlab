@@ -13,7 +13,8 @@
 //   `E2E_PORT=<свой порт> LK_E2E_ADMIN_PAIR=… pnpm exec playwright test e2e/lk/m3/s-svodka.spec.ts`
 // ПРОГОНЯТЬ НА СВЕЖЕЙ БАЗЕ: каждый запуск — новая пустая база с `db/init/*.sql` (и сервер на ней). Повтор на той же базе может упасть (замечено приёмкой Z3320-priemka2): ожидания («0 ссылок», нули в ответе ручки,
 // вход после проверки неверного кода) рассчитаны на нетронутую базу. Для поломок/повторов — заводить базу заново перед каждым прогоном.
-// Не задана пара — тест ПАДАЕТ с понятной причиной (а не «пропущен»: пропуск не считается зелёным, review-checklist п. 8).
+// Не задана пара — файл ПРОПУСКАЕТСЯ (test.skip, как e2e/lk/m4/kategorii.spec.ts): общий прогон e2e в CI Админа не поднимает и пару не задаёт (вердикт c8, Z3320 круг 5).
+// Пропуск ≠ зелёный: приёмка гоняет с парой по шапке. Пара задана, но битая — тест падает с понятной причиной.
 
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 
@@ -96,6 +97,7 @@ const snap = async (page: Page, testInfo: TestInfo, w: number) => {
 };
 
 test.describe("M3 «Ссылки покупателей» · s-svodka (сводка)", () => {
+  test.skip(!process.env.LK_E2E_ADMIN_PAIR, "нет LK_E2E_ADMIN_PAIR: тестовый сервер Админа поднимают по шапке файла; пропуск ≠ зелёный");
   test("права: без входа и с чужой cookie ни страницы, ни ручки нет (404), неверный код не пускает, верный — пускает", async ({ browser, baseURL }) => {
     const base = baseURL!;
     const anon = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
@@ -168,6 +170,7 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       await expect(period).toHaveValue("30");
       expect(await period.locator("option").allTextContents(), "периоды").toEqual([...PERIOD_LABELS]);
       await expect(page.getByText("0 ссылок", { exact: true }), "счётчик ссылок на пустой базе").toBeVisible();
+      await expect(page.getByRole("heading", { name: "Здесь появятся визиты покупателей" }), "заголовок пустого состояния").toBeVisible();
       const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(over, `прокрутка вбок на ширине ${w}`).toBeLessThanOrEqual(0);
       const current = page.locator('[aria-current="page"]').filter({ hasText: HEADING });
