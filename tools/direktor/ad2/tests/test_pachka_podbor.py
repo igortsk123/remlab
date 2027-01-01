@@ -1,5 +1,8 @@
-"""Z180-pachka-p1 (r14): подбор пачки для влива — pachka_podbor.py. Настоящая очередь (SQLite во временной папке), живая не трогается."""
+"""Z180-pachka-p1 (r14): подбор пачки для влива — tools/direktor/ad2/pachka_podbor.py. Настоящая очередь (SQLite во временной папке), живая не трогается.
+Запуск в CI — строка в ci.yml от Z180-pachka-p3 (p15); ci.yml в этой задаче не правится."""
+import json
 import os
+import sqlite3
 import sys
 
 import pytest
@@ -7,6 +10,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))              # tools/direktor/ad2
 sys.path.insert(0, os.path.join(HERE, '..', '..'))        # tools/direktor
+import avtopriem as AP  # noqa: E402
 import ochered_rabochih as Q  # noqa: E402
 import pachka_podbor as P  # noqa: E402
 
@@ -296,7 +300,7 @@ def test_cli_suho_i_sozdat(c, mir, monkeypatch):
     monkeypatch.setattr(P.time, 'time', lambda: T0 + 60)
     if True:
         P.main(['podbor', '--db', str(mir / 'q.sqlite')], pech=out.append)
-        assert out[0].startswith('сухо: собери пачку №?') and P._tablica(c, 'pachki') and c.execute('SELECT COUNT(*) FROM pachki').fetchone()[0] == 0
+        assert out[0].startswith('сухо: собери пачку №?') and not P._tablica(c, 'pachki')                  # сухой режим таблиц не создаёт
         out.clear()
         P.main(['podbor', '--db', str(mir / 'q.sqlite'), '--sozdat'], pech=out.append)
         assert out[0].startswith('собери пачку №1') and c.execute('SELECT COUNT(*) FROM pachki').fetchone()[0] == 1
@@ -307,3 +311,145 @@ def test_cli_suho_i_sozdat(c, mir, monkeypatch):
 
 def test_pustaya_ochered(c):
     assert P.podbor(c, teper=T0) == dict(pachki=[], otdelno=[])
+
+
+# --- Z180-pachka-p1, круг 2 (CHANGES p18): карточки приёмки, вердикт текстом, сухой режим только для чтения ----------------------------------------------------
+
+def karta(c, osnova, suffiks, tekst_sdachi, t, avtor='a77'):
+    """Сданная карточка приёмки «<Z>-priemka[N]» (как заводят ведущие: текст с «[приёмка]»); её сдача — вердикт текстом (канал s3)."""
+    zk = osnova + '-priemka' + suffiks
+    Q.dobavit(c, zk, 1, kto='dir', tekst='[приёмка] принять ' + osnova, teper=t - 100)
+    assert Q.vzyat_z(c, avtor, zk, teper=t - 50)
+    Q.sdat(c, zk, avtor, tekst_sdachi, teper=t)
+    return zk
+
+
+def s5_vruchnuyu(c, z, itog, sha, t, proveryayushchij='b7'):
+    """Строка проверки s5 для z (в том числе для карточки приёмки): вердикт по последней сдаче z."""
+    ver = c.execute("SELECT id FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()['id']
+    c.execute('INSERT INTO priemka_proverka (z, versiya, proveryayushchij, vzyata_t, priznak_t, status, zakryta_t, verdikt) VALUES (?,?,?,?,?,?,?,?)',
+              (z, ver, proveryayushchij, t - 60, t - 60, 'zakryta', t, json.dumps({'itog': itog, 'sha': sha, 'punkty': PUNKTY})))
+
+
+def sdana_bez_verdikta(c, z, napr=1, prior=5, sdana=T0, avtor='a50', sha='1234567abc'):
+    Q.dobavit(c, z, napr, kto='dir', prioritet=prior, tekst='бриф', teper=sdana - 3600)
+    Q.vzyat_z(c, avtor, z, teper=sdana - 1800)
+    Q.sdat(c, z, avtor, 'SHA ' + sha, teper=sdana)
+
+
+# (1) карточки приёмки в пачку не идут
+
+def test_kartochki_priemki_v_pachku_ne_idut(c):
+    for i in range(3):
+        odobrena(c, f'Z{i + 1}', odobr=T0 + i)
+    for n, (osn, suf) in enumerate([('Z177-q145', ''), ('Z177-q52', '2'), ('Z180-ochered-s28', '')]):
+        zk = karta(c, osn, suf, 'SHA cafe123 карточка', T0 + 100 + n)
+        s5_vruchnuyu(c, zk, 'PASS', 'a25ab17e4', T0 + 200 + n)          # у карточки есть закрытая проверка s5 с PASS — как в живой очереди
+    assert {x['z'] for x in P.odobrennye(c)} == {'Z1', 'Z2', 'Z3'}
+    r = P.podbor(c, teper=T0 + 60)
+    assert len(r['pachki']) == 1 and zs(r) == ['Z1', 'Z2', 'Z3'] and not any('priemka' in z for p in r['pachki'] for z in p['z'])
+
+
+def test_imya_priemki_ne_zavisit_ot_naprav_i_suffiksa(c):
+    odobrena(c, 'Z1')
+    for zk in ('Z1-priemka', 'Z1-priemka2'):
+        Q.dobavit(c, zk, 1, kto='dir', tekst='[приёмка] принять Z1', teper=T0 - 500)
+        Q.vzyat_z(c, 'a77', zk, teper=T0 - 400)
+        Q.sdat(c, zk, 'a77', 'SHA cafe123', teper=T0 - 300)
+        s5_vruchnuyu(c, zk, 'PASS', 'cafe123', T0 - 200)
+    assert [x['z'] for x in P.odobrennye(c)] == ['Z1']
+    assert Q.imya_priemki('Z1-priemka-priemka') and not Q.imya_priemki('Z1') and not Q.imya_priemki('Z1-priemkax')      # имя-признак, на котором держится фильтр
+
+
+# (2) вердикт текстом в «<Z>-priemka» (s3) — тоже одобрение
+
+def test_verdikt_tekstom_v_karte_schitaetsya(c):
+    sdana_bez_verdikta(c, 'Z1', sdana=T0)
+    zk = karta(c, 'Z1', '', 'PASS · SHA 1234567abc · проверено на cpu1', T0 + 300)
+    o = P.odobrennye(c)
+    assert [x['z'] for x in o] == ['Z1'] and o[0]['odobrena_t'] == T0 + 300 and o[0]['sha'] == '1234567abc', (o, zk)
+
+
+def test_verdikt_tekstom_changes_ili_staryj_ne_schitaetsya(c):
+    sdana_bez_verdikta(c, 'Z1', sdana=T0)
+    karta(c, 'Z1', '', 'CHANGES · SHA 1234567abc · нужно поправить', T0 + 300)
+    assert P.odobrennye(c) == []
+    sdana_bez_verdikta(c, 'Z2', sdana=T0 + 1000, avtor='a51', sha='2234567abc')
+    karta(c, 'Z2', '', 'PASS · SHA 2234567abc', T0 + 1100)                        # PASS дали на прежнюю версию…
+    Q.vernut(c, 'Z2', 'dir', 'доработать', teper=T0 + 1200)
+    assert Q.vzyat_z(c, 'a51', 'Z2', teper=T0 + 1210)
+    Q.sdat(c, 'Z2', 'a51', 'SHA 3234567abc новая', teper=T0 + 1220)              # …а потом сдали заново: прежний PASS не считается
+    assert [x['z'] for x in P.odobrennye(c)] == []
+
+
+def test_dva_istochnika_pass_i_changes_ne_odobreno_a_dva_pass_odno_odobrenie(c):
+    sdana_bez_verdikta(c, 'Z1', sdana=T0)
+    s5_vruchnuyu(c, 'Z1', 'PASS', '1234567abc', T0 + 100)
+    karta(c, 'Z1', '', 'CHANGES · SHA 1234567abc', T0 + 200)                       # s5 PASS, а карточка s3 — CHANGES: как у автоприёмки, решает ведущий
+    assert P.odobrennye(c) == []
+    sdana_bez_verdikta(c, 'Z2', sdana=T0, avtor='a52', sha='2234567abc')
+    s5_vruchnuyu(c, 'Z2', 'PASS', '2234567abc', T0 + 100)
+    karta(c, 'Z2', '', 'PASS · SHA 2234567abc', T0 + 200)
+    o = P.odobrennye(c)
+    assert [x['z'] for x in o] == ['Z2'] and o[0]['odobrena_t'] == T0 + 100
+
+
+def test_tri_odobrennyh_tekstom_dayut_pachku(c):
+    for i in range(3):
+        sdana_bez_verdikta(c, f'Z{i + 1}', sdana=T0 + i, avtor=f'a6{i}', sha=f'{i + 1}234567abc')
+        karta(c, f'Z{i + 1}', '', f'PASS · SHA {i + 1}234567abc', T0 + 100 + i)
+    r = P.podbor(c, teper=T0 + 200)
+    assert len(r['pachki']) == 1 and zs(r) == ['Z1', 'Z2', 'Z3']
+
+
+def test_sovpadaet_s_avtopriemom(c):
+    """Контракт: вердикты текущей версии те же, что у avtopriem.verdikty_aktualnoj_versii (itog и SHA) — на смеси s5 и s3, старых и свежих."""
+    sdana_bez_verdikta(c, 'Z1', sdana=T0)
+    s5_vruchnuyu(c, 'Z1', 'PASS', '1234567abc', T0 + 100)
+    karta(c, 'Z1', '', 'CHANGES · SHA 1234567abc', T0 + 200)
+    sdana_bez_verdikta(c, 'Z2', sdana=T0 + 5, avtor='a52', sha='2234567abc')
+    karta(c, 'Z2', '', 'PASS · SHA 2234567abc', T0 + 210)
+    sdana_bez_verdikta(c, 'Z3', sdana=T0 + 6, avtor='a53', sha='3234567abc')
+    s5_vruchnuyu(c, 'Z3', 'CHANGES', '3234567abc', T0 + 120)
+    for z in ('Z1', 'Z2', 'Z3'):
+        sd = c.execute("SELECT id FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()['id']
+        moi = sorted((x['itog'], x['sha']) for x in P.verdikty_tekushchej_versii(c, z, sd))
+        ap, _ = AP.verdikty_aktualnoj_versii(c, z, sd)
+        assert moi == sorted((x['itog'], x['sha_list'][0] if x['sha_list'] else '') for x in ap), z
+
+
+# (3) сухой режим — только чтение; пустая база не создаётся
+
+def test_suhoj_rezhim_ne_pishet_i_ne_sozdaet_tablic(c, mir):
+    _tri(c)
+    db = str(mir / 'q.sqlite')
+    c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    before = open(db, 'rb').read()
+    out = []
+    assert P.main(['podbor', '--db', db], pech=out.append) == 0
+    assert open(db, 'rb').read() == before                                           # ни байта: файл базы не менялся
+    ro = P.otkryt(db, tolko_chtenie=True)
+    with pytest.raises(sqlite3.OperationalError):
+        ro.execute('CREATE TABLE zzz (a)')
+    with pytest.raises(sqlite3.OperationalError):
+        ro.execute("UPDATE zadachi SET sost='snyata'")
+
+
+def test_net_bazy_suho_i_sozdat_otkaz_i_fajl_ne_poyavlyaetsya(mir, monkeypatch):
+    out = []
+    mesto = mir / 'net' / 'papka' / 'q.sqlite'
+    for args in (['podbor', '--db', str(mesto)], ['podbor', '--db', str(mesto), '--sozdat'], ['sostoyanie', '1', 'proveryaetsya', '--db', str(mesto)]):
+        assert P.main(args, pech=out.append) == 4 and out[-1].startswith('❗') and 'нет' in out[-1], args
+    assert not mesto.exists() and not mesto.parent.exists()                        # ни файла, ни папки
+    monkeypatch.delenv('OCHERED_DB')                                                   # по умолчанию — ~/.local/share/remlab/… (HOME подменён): пустую базу у не-common не заводим
+    assert P.main(['podbor'], pech=out.append) == 4
+    assert not os.path.exists(os.path.expanduser(P.DB_PO_UMOLCHANIYU)) and not os.path.exists(os.path.dirname(os.path.expanduser(P.DB_PO_UMOLCHANIYU)))
+
+
+def test_prinyataya_no_ne_vlitaya_ostayotsya_v_podbore(c):
+    """Ведущий принял (prinyata), влива ещё не было — Z остаётся кандидатом пачки."""
+    for i in range(3):
+        odobrena(c, f'Z{i + 1}', odobr=T0 + i)
+    Q.prinyat(c, 'Z1', 'dir', teper=T0 + 50)
+    assert c.execute("SELECT sost FROM zadachi WHERE z='Z1'").fetchone()['sost'] == 'prinyata'
+    assert {x['z'] for x in P.odobrennye(c)} == {'Z1', 'Z2', 'Z3'}

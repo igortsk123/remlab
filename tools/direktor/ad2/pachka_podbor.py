@@ -25,6 +25,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import ochered_rabochih as Q  # noqa: E402
 import raspredelenie_okon as RO  # noqa: E402
 
 MIN_GOTOVYH = 3          # собираем, когда одобренных в направлении не меньше
@@ -57,8 +58,17 @@ def zavisit_ot(tekst):
     return set(_Z_RE.findall(m.group(1))) if m else set()
 
 
-def otkryt(put=None):
-    p = os.path.expanduser(put or os.environ.get('OCHERED_DB') or DB_PO_UMOLCHANIYU)
+def put_bazy(put=None):
+    return os.path.expanduser(put or os.environ.get('OCHERED_DB') or DB_PO_UMOLCHANIYU)
+
+
+def otkryt(put=None, tolko_chtenie=False):
+    """Открыть СУЩЕСТВУЮЩУЮ базу очереди (нет файла — PachkaError, пустая база не создаётся: ни у common, ни у других машин). tolko_chtenie — сухой режим: ни схемы, ни записи."""
+    p = put_bazy(put)
+    if not os.path.isfile(p):
+        raise PachkaError(f'базы очереди нет: {p} (пустую не создаю)')
+    if tolko_chtenie:
+        return Q.otkryt_chtenie(p)
     c = sqlite3.connect(p, timeout=30, isolation_level=None)
     c.row_factory = sqlite3.Row
     c.execute('PRAGMA busy_timeout=30000')
@@ -73,26 +83,53 @@ def _tablica(c, imya):
     return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (imya,)).fetchone() is not None
 
 
+_RE_ITOG = re.compile(r'^\W*(PASS|CHANGES)', re.I)
+_RE_HEX = re.compile(r'(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])')
+
+
+def verdikty_tekushchej_versii(c, z, sdacha_id):
+    """Вердикты ТЕКУЩЕЙ версии сдачи z (как avtopriem.verdikty_aktualnoj_versii) → [dict(istochnik, itog 'PASS'|'CHANGES', sha, t)].
+    s5 — priemka_proverka с вердиктом, versiya ≥ id последней сдачи; s3 — вердикт текстом в сдаче «<Z>-priemka[N]» (Q.priemki_osnovy), сданной ПОЗЖЕ сдачи z.
+    Вердикты прошлой версии не берутся. Только чтение."""
+    out = []
+    if _tablica(c, 'priemka_proverka'):
+        for p in c.execute('SELECT * FROM priemka_proverka WHERE z=? AND verdikt IS NOT NULL ORDER BY id', (z,)).fetchall():
+            try:
+                v = json.loads(p['verdikt'])
+            except (TypeError, ValueError):
+                continue
+            itog = str(v.get('itog', '')).upper()
+            if itog in ('PASS', 'CHANGES') and int(p['versiya']) >= int(sdacha_id):
+                out.append(dict(istochnik=f'проверка {p["proveryayushchij"]}', itog=itog, sha=str(v.get('sha') or '').lower(), t=int(p['zakryta_t'] or p['vzyata_t'] or 0)))
+    for pr in Q.priemki_osnovy(c, z):
+        s = c.execute("SELECT id, t, tekst FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (pr['z'],)).fetchone()
+        m = _RE_ITOG.match(str(s['tekst'] or '')) if s else None
+        if m and int(s['id']) > int(sdacha_id):
+            shas = [h for h in _RE_HEX.findall(str(s['tekst']).lower()) if re.search(r'\d', h)]
+            out.append(dict(istochnik=pr['z'], itog=m.group(1).upper(), sha=shas[0] if shas else '', t=int(s['t'] or 0)))
+    return out
+
+
 def odobrennye(c, vlitye=()):
-    """Одобренные (PASS по ТЕКУЩЕЙ версии сдачи), ещё не влитые и не в активной пачке → [dict(z, napr, prioritet, sdana_t, odobrena_t, sha, tekst)] (порядок не задан). Только чтение.
+    """Одобренные (PASS по ТЕКУЩЕЙ версии сдачи: проверка s5 ИЛИ вердикт текстом в «<Z>-priemka», ни одного CHANGES среди текущих), ещё не влитые и не в активной пачке
+    → [dict(z, napr, prioritet, sdana_t, odobrena_t, sha, tekst)] (порядок не задан). Карточки приёмки «<Z>-priemka[N]» сами в пачку не идут (кода для влива в них нет). Только чтение.
     vlitye — множество Z, уже влитых в main (знает c1/ведущий; очередь этого не хранит)."""
-    if not _tablica(c, 'priemka_proverka'):
-        return []
     vlitye = set(vlitye or ())
     zanyaty = {r['z'] for r in c.execute('SELECT z FROM pachka_z WHERE aktivna=1')} if _tablica(c, 'pachka_z') else set()
     out = []
-    for p in c.execute("SELECT * FROM priemka_proverka WHERE status='zakryta' AND verdikt IS NOT NULL ORDER BY id").fetchall():
-        try:
-            v = json.loads(p['verdikt'])
-        except (TypeError, ValueError):
+    for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('na_priemke', 'prinyata') ORDER BY id").fetchall():
+        z = r['z']
+        if Q.imya_priemki(z) or z in vlitye or z in zanyaty:
             continue
-        if str(v.get('itog')).upper() != 'PASS' or p['z'] in vlitye or p['z'] in zanyaty:
+        s = c.execute("SELECT id, t FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (z,)).fetchone()
+        if not s:
             continue
-        s = c.execute("SELECT id, t FROM sobytiya WHERE z=? AND dejstvie='sdana' ORDER BY id DESC LIMIT 1", (p['z'],)).fetchone()
-        r = c.execute('SELECT * FROM zadachi WHERE z=?', (p['z'],)).fetchone()
-        if not s or not r or s['id'] != p['versiya'] or r['sost'] not in ('na_priemke', 'prinyata'):
-            continue      # вердикт по старой версии сдачи (вернули и сдали заново) или задача уже не на приёмке/не принята — одобрением не считается
-        out.append(dict(z=p['z'], napr=int(r['napr']), prioritet=int(r['prioritet'] or 5), sdana_t=int(s['t'] or 0), odobrena_t=int(p['zakryta_t'] or p['vzyata_t'] or 0), sha=str(v.get('sha') or ''), tekst=r['tekst'] or ''))
+        akt = verdikty_tekushchej_versii(c, z, s['id'])
+        if not akt or any(x['itog'] == 'CHANGES' for x in akt):
+            continue      # вердикта текущей версии нет (в том числе только на прошлую сдачу) или есть CHANGES — одобрением не считается
+        pas = [x for x in akt if x['itog'] == 'PASS']
+        out.append(dict(z=z, napr=int(r['napr']), prioritet=int(r['prioritet'] or 5), sdana_t=int(s['t'] or 0), odobrena_t=min(x['t'] for x in pas),
+                        sha=next((x['sha'] for x in pas if x['sha']), ''), tekst=r['tekst'] or ''))
     return out
 
 
@@ -318,8 +355,14 @@ def main(argv=None, pech=print):
     b.add_argument('novoe')
     b.add_argument('--db')
     o = ap.parse_args(argv)
-    c = otkryt(o.db)
-    migraciya(c)
+    suho = o.kom == 'podbor' and not o.sozdat
+    try:
+        c = otkryt(o.db, tolko_chtenie=suho)      # сухой режим — соединение только для чтения: ни таблиц, ни записи; нет базы — отказ, пустая не создаётся
+    except (PachkaError, sqlite3.OperationalError) as e:
+        pech(f'❗ {e}')
+        return 4
+    if not suho:
+        migraciya(c)
     if o.kom == 'podbor':
         res = podbor(c, napr=o.napr, vlitye={z for z in o.vlitye.split(',') if z})
         for p in res['pachki']:
