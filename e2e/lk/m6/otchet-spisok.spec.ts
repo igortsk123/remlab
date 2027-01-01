@@ -319,6 +319,39 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
         expect(малы, `цели меньше ${мин} px`).toEqual([]);
       });
 
+      // Название офиса и подпись ключа читаются целиком: слово не рвётся по буквам («Сев/ер», «без/оф/иса»), строк не больше двух.
+      // Только прокрутка вбок это не ловит: у названий `break-words`, и в узкой колонке они переносятся посреди слова, не раздвигая страницу.
+      test("строки офисов: название и ключ не рвутся по буквам и занимают не больше двух строк", async ({ page, context }) => {
+        // Известный дефект экрана (components/lk/OtchetView.tsx, строка списка): с ширины 640 строка идёт в ряд, правая колонка sm:w-72 (288 px),
+        // а при боковом меню на 768 на название остаётся около 30 px. Пока не починено — тест обязан падать; починят — он покраснеет и напомнит снять эту строку.
+        test.fail(w === 768, "на ширине 768 название офиса и ключ рвутся по буквам в колонку около 30 px: sm:flex-row + sm:w-72 при боковом меню");
+        await otkryt(page, context);
+        const строки = await page.getByRole("region", { name: "Итоги" }).getByRole("listitem").all();
+        expect(строки, "строк офисов").toHaveLength(3);
+        const плохие: string[] = [];
+        for (const li of строки) {
+          const р = await li.evaluate((el) => {
+            const out: string[] = [];
+            for (const p of Array.from(el.querySelectorAll("div > p"))) {
+              const cs = getComputedStyle(p);
+              const текст = (p.textContent ?? "").trim();
+              const пробник = document.createElement("span");   // самое длинное слово в одну строку: шире колонки — значит, его порвут
+              пробник.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+              пробник.textContent = текст.split(/\s+/).sort((a, b) => b.length - a.length)[0] ?? "";
+              document.body.appendChild(пробник);
+              const словоШирина = пробник.getBoundingClientRect().width;
+              пробник.remove();
+              const строкВсего = Math.round(p.getBoundingClientRect().height / (parseFloat(cs.lineHeight) || 20));
+              if (словоШирина > p.clientWidth + 1) out.push(`«${текст.slice(0, 24)}»: слово ${Math.round(словоШирина)} px в колонке ${p.clientWidth} px`);
+              else if (строкВсего > 2) out.push(`«${текст.slice(0, 24)}»: ${строкВсего} строк`);
+            }
+            return out;
+          });
+          плохие.push(...р);
+        }
+        expect(плохие, "названия и ключи рвутся или длиннее двух строк").toEqual([]);
+      });
+
       test("ничто не лежит поверх кнопок и полей; у каждой кнопки и ссылки есть имя", async ({ page, context }) => {
         await otkryt(page, context);
         const закрыты: string[] = [];
@@ -418,6 +451,20 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
       const r = await context.request.get(`${base}${href}`);
       expect(r.status()).toBe(200);
       expect(await r.text()).toContain("Итого;;1;0;1");
+    });
+
+    test("вход кончился, пока страница открыта: ручка ответила 401 на «Показать» — экран уводит на вход, а не оставляет ошибку или старые цифры", async ({ page, context }) => {
+      await otkryt(page, context);
+      let ответов401 = 0;
+      await page.route((u) => u.pathname === API_URL, async (route) => {
+        ответов401 += 1;
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) });
+      });
+      // Смотрим сам переход на вход: вошедшего (у теста кука годная) страница входа тут же отправляет дальше, и в конце адрес уже не «/lk/vhod».
+      const наВход = page.waitForRequest((q) => q.isNavigationRequest() && new URL(q.url()).pathname === "/lk/vhod", { timeout: 15_000 });
+      await pokazatZa(page, OLD.from, OLD.to);
+      await наВход;
+      expect(ответов401, "ручку спросили и она отказала (401)").toBeGreaterThan(0);
     });
 
     test("клавиатура: Tab доходит до «Показать», у кнопки виден контур или кольцо фокуса; подписи полей читаются (С, По)", async ({ page, context }) => {
