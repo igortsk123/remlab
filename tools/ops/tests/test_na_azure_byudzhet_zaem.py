@@ -203,3 +203,64 @@ def test_status_pokazyvaet_zaem(derzhateli):
     s = B.status()
     assert s['prepush']['zanyato'] == 2 and s['prepush']['vzaimy'] == 2 and s['prepush']['idut'][0]['klass'] == 'rezerv'
     assert s['rezerv']['zanyato'] == 4 and s['rezerv']['vzaimy'] == 0
+
+
+# ---------- возврат ведущего (директор 01.01 15:40): пулы по умолчанию 32+16+32 = 80 > 64 — общий предел 60 на КАЖДОЕ взятие ----------
+
+def test_potolok_60_derzhitsya_na_obychnom_vzyatii_v_svoyom_pule(derzhateli, monkeypatch):
+    """настоящие бюджеты по умолчанию (32/16/32, сумма 80): заём выключен, берём только в своих пулах — больше 60 ядер всего не выдают, хотя в своём пуле место есть"""
+    for pul in ('PREPUSH', 'PRIEMKA', 'REZERV'):
+        monkeypatch.delenv(f'NA_AZURE_BYUDZHET_{pul}')
+    monkeypatch.setenv('NA_AZURE_ZAEM', '0')
+    assert [B.byudzhet(p) for p in B.PULY] == [32, 16, 32] and B.potolok() == 60
+    zapolnit(derzhateli, 'prepush', 32)
+    zapolnit(derzhateli, 'rezerv', 28)                                  # занято ровно 60 — можно
+    assert vzyat(derzhateli, 'priemka', 1, okno='p1', zhdat=0.5) is None   # 60 + 1 > 60, хотя в пуле priemka свободно 16
+    assert B.ispolzovano('priemka') == 0
+    derzhateli[-1].otpustit()                                           # rezerv ушёл — ядра вернулись под общий предел
+    d = vzyat(derzhateli, 'priemka', 16, okno='p2', zhdat=5)            # 32 + 16 = 48 ≤ 60
+    assert d is not None and d.zaem_u is None and B.ispolzovano('priemka') == 16
+
+
+def test_potolok_ne_zavisit_ot_vklyucheniya_zaima(derzhateli, monkeypatch):
+    monkeypatch.setenv('NA_AZURE_YADER', '16')                          # предел 12; пулы 8 + 4 + 4 = 16
+    monkeypatch.setenv('NA_AZURE_ZAEM', '0')
+    zapolnit(derzhateli, 'prepush', 8)
+    zapolnit(derzhateli, 'rezerv', 3)                                   # занято 11
+    assert vzyat(derzhateli, 'priemka', 2, okno='p1', zhdat=0.5) is None    # 11 + 2 > 12
+    assert vzyat(derzhateli, 'priemka', 1, okno='p1', zhdat=5) is not None  # 11 + 1 = 12
+
+
+def test_zapros_bolshe_potolka_srezaetsya_a_ne_zhdyot_vechno(derzhateli, monkeypatch):
+    monkeypatch.setenv('NA_AZURE_YADER', '16')
+    monkeypatch.setenv('NA_AZURE_BYUDZHET_PREPUSH', '50')               # бюджет пула больше общего предела 12
+    d = vzyat(derzhateli, 'prepush', 50, okno='c1', zhdat=5)
+    assert d is not None and d.cpu == 12
+
+
+def test_golova_bez_mesta_beryot_zaem_i_ochered_za_nej_idyot_po_poryadku(derzhateli):
+    """голова очереди rezerv (пул полон) берёт заём; за ней ждущие идут ПО ОЧЕРЕДИ (FIFO), никто не остаётся без ядер, пока у хозяина есть ≤ 75 %"""
+    zapolnit(derzhateli, 'rezerv', 4)
+    hozyaeva = [bilet('prepush'), bilet('priemka')]                     # пока хозяева «ждут», заём не выдают — очередь копится
+    rez, potoki = {}, []
+    try:
+        for imya, cpu in (('a', 3), ('b', 2), ('v', 1)):
+            t = threading.Thread(target=lambda i=imya, c=cpu: rez.update({i: B.vzyat(i, 'x', 'rezerv', c, POTOLOK, vyvod=open(os.devnull, 'w'))}))
+            t.start()
+            potoki.append(t)
+            for _ in range(POTOLOK * 50):                               # билет встал в очередь — запускаем следующего (порядок известен)
+                if len(B._bilety('rezerv')) == len(potoki):
+                    break
+                time.sleep(0.02)
+            assert len(B._bilety('rezerv')) == len(potoki)
+    finally:
+        for h in hozyaeva:
+            snyat_bilet(h)                                              # хозяева ушли — заём доступен
+    for t in potoki:
+        t.join(POTOLOK)
+    assert all(not t.is_alive() for t in potoki) and all(rez.get(i) is not None for i in 'abv')
+    derzhateli.extend(rez.values())
+    assert [rez[i].zaem_u for i in 'abv'] == ['prepush', 'prepush', 'priemka']   # все трое — из чужих пулов; берётся самый свободный: после 3+2 у prepush 3, у priemka 4 → третий у priemka
+    t0 = [json.load(open(rez[i].put))['t0'] for i in 'abv']
+    assert t0 == sorted(t0)                                             # взяли в порядке очереди: a, потом b, потом v
+    assert B.vzaimy('prepush') == 5 and B.vzaimy('priemka') == 1 and B.ispolzovano('rezerv') == 4

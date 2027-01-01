@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Z3949 · диспетчер ресурсов cpu1: бюджет CPU по классам, а не число окон.
-Решение Астры 01.01 08:50: prepush 32 CPU, приёмка и мутанты 16, резерв 16 (всего 64 = ядра cpu1).
+Решение Астры 01.01 08:50: prepush 32 CPU, приёмка и мутанты 16, резерв 16 (всего 64 = ядра cpu1); директор 01.01 15:40: резерв 32 (пулы 32+16+32 = 80 — больше ядер),
+поэтому общий предел занятых ядер — 64 − 4 = 60 (`potolok()`, NA_AZURE_YADER) — действует на КАЖДОЕ взятие: и в своём пуле, и заём; не влезает — ждёт в очереди.
 Прогон заявляет «стоимость» в CPU (сколько ядер займёт с дочерними процессами и внутренними пулами), берёт её из бюджета своего класса,
 пока бюджета нет — ждёт в очереди FIFO своего класса; вне бюджета тяжёлый прогон не стартует. Ожидание видно: строка раз в 30 с и журнал.
 
@@ -32,7 +33,7 @@ import threading
 import time
 
 PULY = ('prepush', 'priemka', 'rezerv')
-BYUDZHET_PO_UMOLCHANIYU = {'prepush': 32, 'priemka': 16, 'rezerv': 16}
+BYUDZHET_PO_UMOLCHANIYU = {'prepush': 32, 'priemka': 16, 'rezerv': 32}     # сумма 80 > 64 ядер — так и задумано (пулы взаимно занимают ядра); предел на КАЖДОЕ взятие — potolok() = 64 − 4
 STOIMOST_PO_UMOLCHANIYU = 2
 YADER_PO_UMOLCHANIYU, ZAPAS_SISTEME = 64, 4                    # ядер cpu1 и запас системе: занято всего (с заёмами) ≤ 64 − 4
 DOLYA_ZAIMA = 0.75                                              # из чужого пула взаймы — не больше 75 %
@@ -52,6 +53,11 @@ def papka() -> str:
 
 def byudzhet(pul: str) -> int:
     return max(1, _int(f'NA_AZURE_BYUDZHET_{pul.upper()}', BYUDZHET_PO_UMOLCHANIYU[pul]))
+
+
+def potolok() -> int:
+    """Общий предел занятых ядер cpu1 (ядра − запас системе): на КАЖДОЕ взятие — и в своём пуле, и заём; пулы в сумме (32+16+32 = 80) больше ядер."""
+    return max(1, yader() - ZAPAS_SISTEME)
 
 
 def zaem_vkl() -> bool:
@@ -286,7 +292,7 @@ def podobrat_zaem(pul: str, cpu: int) -> str | None:
         return None
     vse = zanyato()
     vsego = sum(int(z.get('cpu') or 0) for z in vse)
-    if vsego + cpu > yader() - ZAPAS_SISTEME:
+    if vsego + cpu > potolok():
         return None
     luchshij, svobodno_u = None, 0
     for hozyain in PULY:
@@ -326,7 +332,7 @@ def vzyat(okno: str, komanda: str, pul: str, cpu: int, zhdat_s: float, vyvod=Non
     vyvod = vyvod or sys.stderr                                 # не в умолчании: sys.stderr подменяют (тесты, перенаправление)
     _podgotovit()
     b = byudzhet(pul)
-    cpu = max(1, min(cpu, b))
+    cpu = max(1, min(cpu, b, potolok()))                        # больше общего предела не бывает: иначе не стартует никогда
     t_vhod = time.time()
     bilet = os.path.join(papka(), 'ochered', f'{time.time_ns():020d}-{os.getpid()}-{pul}.json')
     zapis = {'okno': okno, 't': t_vhod, 'komanda': komanda[:300], 'pid': os.getpid(), 'cpu': cpu}
@@ -347,11 +353,13 @@ def vzyat(okno: str, komanda: str, pul: str, cpu: int, zhdat_s: float, vyvod=Non
                     ocher = _bilety(pul)
                 zan = zanyato(pul)                              # заодно убирает мёртвых
                 zanyato_sejchas = sum(int(z.get('cpu') or 0) for z in zan)
+                zanyato_vsego = sum(int(z.get('cpu') or 0) for z in zanyato())        # по всем пулам, с заёмами: общий предел — на каждое взятие
                 golova = bool(ocher) and ocher[0] == imya_b                              # берёт только голова очереди класса (FIFO)
                 zaem_u = None
                 if golova and zanyato_sejchas + cpu > b:
                     zaem_u = podobrat_zaem(pul, cpu)                                     # своего места нет — взаймы у чужого пула
-                if golova and (zanyato_sejchas + cpu <= b or zaem_u):
+                svoe_mesto = zanyato_sejchas + cpu <= b and zanyato_vsego + cpu <= potolok()
+                if golova and (svoe_mesto or zaem_u):
                     uchet = zaem_u or pul                                                # файл — в пуле, чьи ядра заняты (хозяин займа)
                     put = os.path.join(papka(), 'zanyato', f'{time.time_ns():020d}-{os.getpid()}-{uchet}.json')
                     fd = os.open(put, os.O_RDWR | os.O_CREAT, 0o666)

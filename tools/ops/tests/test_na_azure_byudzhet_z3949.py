@@ -39,15 +39,17 @@ def zhurnal(tmp_path):
 
 # ---------- бюджеты и классы ----------
 
-def test_byudzhety_po_umolchaniyu_summa_64():
-    assert [B.byudzhet(p) for p in B.PULY] == [32, 16, 16] and sum(B.byudzhet(p) for p in B.PULY) == 64
+def test_byudzhety_po_umolchaniyu_rezerv_32_summa_80_potolok_60():
+    """директор 01.01 15:40: резерв 32 по умолчанию В КОДЕ (окна зовут azure_run.py без обёртки na-azure); пулы 80 > 64 ядер — общий предел 60 держит potolok()"""
+    assert [B.byudzhet(p) for p in B.PULY] == [32, 16, 32] and sum(B.byudzhet(p) for p in B.PULY) == 80
+    assert B.potolok() == 60
 
 
 def test_byudzhet_iz_env(monkeypatch):
     monkeypatch.setenv('NA_AZURE_BYUDZHET_REZERV', '6')
     assert B.byudzhet('rezerv') == 6
     monkeypatch.setenv('NA_AZURE_BYUDZHET_REZERV', 'abc')
-    assert B.byudzhet('rezerv') == 16
+    assert B.byudzhet('rezerv') == 32
 
 
 @pytest.mark.parametrize('okno,cmd,prepush,ozhid', [
@@ -78,8 +80,8 @@ def test_klass_env(monkeypatch):
     ('pytest -n8 tests', 'prepush', 8),
     ('pytest --numprocesses=6 tests', 'rezerv', 6),
     ('pytest --numprocesses 6 tests', 'rezerv', 6),
-    ('pytest -n auto tests', 'rezerv', 16),          # auto — весь пул класса (env потом режет до стоимости)
-    ('pytest -n 64 tests', 'rezerv', 16),            # больше бюджета класса не бывает: иначе не стартует никогда
+    ('pytest -n auto tests', 'rezerv', 32),          # auto — весь пул класса (env потом режет до стоимости)
+    ('pytest -n 64 tests', 'rezerv', 32),            # больше бюджета класса не бывает: иначе не стартует никогда
     ('/home/remlab/venvs/scout/bin/python -m pytest -n 4 x', 'rezerv', 4),
     ('timeout -k 10s 600s pytest -n 4 x', 'rezerv', 4),
     ('vitest run', 'rezerv', 8),

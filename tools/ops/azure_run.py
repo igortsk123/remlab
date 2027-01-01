@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Z172-n18 (1) · диспетчер `r`: лёгкое — на pakardev (в ограниченной группе памяти), тяжёлое — на cpu1; на pakardev тяжёлое не возвращается.
     azure_run.py [--azure] [--okno ИМЯ] [--local-heavy --reason ТЕКСТ] [--proba] -- <команда>
-  (Z3949) на cpu1 каждый прогон берёт бюджет CPU своего класса (`na_azure_byudzhet.py`: prepush 32, приёмка и мутанты 16, резерв 16), сверх бюджета ждёт в очереди FIFO;
+  (Z3949) на cpu1 каждый прогон берёт бюджет CPU своего класса (`na_azure_byudzhet.py`: prepush 32, приёмка и мутанты 16, резерв 32; всего не больше 60 ядер), сверх бюджета ждёт в очереди FIFO;
                    NA_AZURE_BEZ_BYUDZHETA=1 — без бюджета (разбор), --prepush / NA_AZURE_PREPUSH=1 — класс prepush, NA_AZURE_CPU=N — стоимость явно; очередь: `python3 tools/ops/na_azure_byudzhet.py --status`
   --proba          только сказать, куда пойдёт команда и почему (ничего не запускает)
   --azure          принудительно на cpu1
@@ -1010,7 +1010,7 @@ def main(argv: list[str]) -> int:
         if os.environ.get('NA_AZURE_BEZ_BYUDZHETA') == '1':     # разбор/тесты: без бюджета CPU
             return na_cpu1(ost, okno, kg, pod)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import na_azure_byudzhet as B                           # Z3949: бюджет CPU cpu1 по классам (prepush 32 · приёмка и мутанты 16 · резерв 16); сверх бюджета — ждёт в очереди
+        import na_azure_byudzhet as B                           # Z3949: бюджет CPU cpu1 по классам (prepush 32 · приёмка и мутанты 16 · резерв 32; всего ≤ 60 ядер); сверх бюджета — ждёт в очереди
         return B.pod_byudzhetom(lambda pref: na_cpu1(pref + ost, okno, kg, pod), okno, cmd, prepush='--prepush' in fl)
     return lokalno(cmd)
 
