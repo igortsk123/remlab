@@ -75,7 +75,11 @@ for (const w of WIDTHS) {
         for (const c of ["Магазин", "Товаров", "Активных", "В наличии", "Модель есть", "Запуск", "Статус"]) await expect(table.first().getByText(c, { exact: true }).first(), `колонка «${c}»`).toBeVisible();
         await expect(page.getByTestId("shops-cards")).toBeHidden();
       } else {
-        await expect(page.getByRole("table", { name: "Магазины" })).toBeHidden();
+        // у React Aria у таблицы роль grid, а getByRole не видит скрытое — поэтому смотрим по тегу: таблица есть в странице (одна), но не показана
+        const tag = page.locator("table[aria-label='Магазины']");
+        await expect(tag, "таблица магазинов есть в странице, но скрыта до 1280 px").toHaveCount(1);
+        await expect(tag).toBeHidden();
+        await expect(page.getByRole("grid", { name: "Магазины" }).or(page.getByRole("table", { name: "Магазины" })), "ни grid, ни table не видны до 1280 px").toHaveCount(0);
         const cards = page.getByTestId("shops-cards").locator("section");
         for (const m of api.magaziny) {
           const nal = m.v_nalichii === null ? "нет данных" : num(m.v_nalichii);
