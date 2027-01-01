@@ -36,7 +36,7 @@ ZAMOK_HOST = '~/.local/state/remlab/zalivka-host.txt'     # Z180-f3-zamok-c1 (�
 ZAMOK_UDAL = '$HOME/.local/state/remlab/zalivka.lock'      # путь замка на той машине (её shell раскрывает $HOME)
 LIMITY_KOM = '~/.local/bin/limity-mashin'      # на pakardev; строка на машину (проценты, ОЗУ, окно 5 ч)
 OKNO_NE_GOTOVO_RC = (5,)      # Z3913: код ответа окна «не готово к вводу (занято или сжимает контекст)» (obhod_rabochie.ITOG_KOD[5]) — отказ окна, не пула: в «круг без выдач» мерила не идёт
-POVTOR_V_KRUGE = 2     # Z2534: сколько раз за круг пересчитать назначение окнам, у которых назначенная Z не взялась (взята другим, лимит проверяющих, запрет пары) — следующая совместимая Z в том же круге
+POVTOR_V_KRUGE = 2      # Z2534: сколько раз за круг пересчитать назначение окнам, у которых назначенная Z не взялась (взята другим, лимит проверяющих, запрет пары) — следующая совместимая Z в том же круге
 
 
 def put_zamka():
@@ -474,7 +474,7 @@ def _otpravit(s, z, kto, napr, zapusk, sost, teper, Q, c, row, tekst=None, otpus
         if rc in OKNO_NE_GOTOVO_RC:
             row['okno_ne_gotovo'] = 'ne_gotovo_k_vvodu'      # Z3913: окно не приняло ввод — не «круг без выдач» для мерила
         try:
-            vernut(f'выдача по пулу не дошла:{O.ITOG_KOD.get(rc, f"код {rc}")}')
+            vernut(f'выдача по пулу не дошла: {O.ITOG_KOD.get(rc, f"код {rc}")}')
         except Q.OcheredError as e:
             row['itog'] = f'не дошла и не освобождена: {e}'
             return
