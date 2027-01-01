@@ -35,7 +35,12 @@ async function otkryt(page: Page, shirina: number): Promise<void> {
   await page.setViewportSize({ width: shirina, height: shirina < 700 ? 800 : 900 });
   const r = await page.goto(`${BASE}${URL_PAGE}`, { waitUntil: "domcontentloaded" });
   expect(r?.status(), "страница проверки мешей открывается").toBe(200);
-  await expect(page.getByText(PUSTO)).toBeVisible({ timeout: 60_000 }); // dev-сборка первый раз компилирует страницу
+  try {
+    await expect(page.getByText(PUSTO)).toBeVisible({ timeout: 60_000 }); // dev-сборка первый раз компилирует страницу
+  } catch (e) {
+    const tekst = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400);
+    throw new Error(`страница проверки мешей не показала «${PUSTO}». Что на экране: «${tekst}»; адрес ${page.url().replace(BASE, "")}`, { cause: e });
+  }
 }
 
 /** Горизонтальной прокрутки у страницы нет: ширина документа не больше окна (1 px — на округление). */
