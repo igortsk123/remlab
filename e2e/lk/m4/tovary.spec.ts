@@ -177,6 +177,13 @@ for (const w of WIDTHS) {
     if (w < 768) { await expect(page.locator('[aria-label="Товары магазина"]')).toBeHidden(); expect(await kartochki(page).count()).toBeGreaterThan(0); }
     else await expect(page.locator('[aria-label="Товары магазина"]')).toBeVisible();
     await expect(page.getByTestId("tablica-listaetsya")).toBeVisible({ visible: w >= 768 && w < 1024 });
+    // На кадре должен быть сам список товаров, а не первый экран с шапкой и фильтрами: прокручиваем к началу списка (на телефоне — карточки, от 768 — таблица)
+    // и проверяем, что первая строка (карточка) и сама область списка действительно попали в окно.
+    const pervaya = w >= 768 ? stroki(page).first() : kartochki(page).first();
+    const oblast = w >= 768 ? page.locator('[aria-label="Товары магазина"]') : page.locator("div.md\\:hidden").filter({ has: page.locator("a[href*='/tovar/']") }).first();
+    await oblast.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.evaluate(() => window.scrollBy(0, -72)); // чуть выше, чтобы над списком остался заголовок и не прятаться под липкой шапкой
+    await expect(pervaya, `ширина ${w}: первая строка списка видна на кадре`).toBeInViewport({ ratio: 0.9 });
     const papka = join(OUT, "kadry");
     mkdirSync(papka, { recursive: true });
     const fajl = join(papka, `tovary-${w}.png`);
