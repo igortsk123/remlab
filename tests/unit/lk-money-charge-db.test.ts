@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { FURNITURE_MARK } from "@/contracts/partner-api";
 import { moneyDbUrl, openMoneyDb, type MoneyDb } from "./lk-money-fixture";
 
 // Z2977 (план Астры №064): резерв и завершение. «Одно принятое платное задание уменьшает доступное количество ровно один раз.»
@@ -8,6 +9,12 @@ import { moneyDbUrl, openMoneyDb, type MoneyDb } from "./lk-money-fixture";
 // Повтор расчёта, одновременные расчёты, тур, мебель и повторные сборки расход не добавляют. Мебель и 3D в расчёте не участвуют — ими занимаются №067 и №084.
 // Тест идёт на НАСТОЯЩЕМ коде приёма и расчёта (`lib/partner-api/limit.ts`, `settle.ts`) и пустой локальной базе; данные — заготовка №061 (lk-money-fixture.ts).
 // Гоняется только при TEST_DATABASE_URL (пустая), иначе пропускается.
+//
+// ПОКА settle.ts НЕ ПОПРАВЛЕН (Z4054): в main расчёт (`CHARGED`, Z152-n1) списывает done ТОЛЬКО с отметкой «мебель есть» (`error_code = furniture`), а done без неё возвращает —
+// это против слова владельца TG 2000 (платим за законченный план, мебель и 3D в счёте не участвуют). Чтобы тест шёл зелёным на main, «закончено» здесь = done + отметка `DONE_MARK`;
+// само правило TG 2000 — в последнем тесте, помеченном `it.fails` (done БЕЗ отметки обязан дать расход). Когда Z4054 влит, тест станет красным: тогда убрать `.fails` и `DONE_MARK`
+// (done без отметки = расход, а «done + метка» — тот же расход).
+const DONE_MARK = FURNITURE_MARK;
 
 const URL = moneyDbUrl();
 
@@ -47,8 +54,9 @@ describe.skipIf(!URL)("резерв и завершение: платное за
     const r = await L.dbMod.db().transaction((tx) => L.limit.reserve(tx, partnerId, jobId));
     return { jobId, r };
   };
-  const setStatus = async (jobId: string, status: string, patch: { errorCode?: string | null; readSource?: string | null } = {}): Promise<void> => {
-    await m.sql`update trial_jobs set status = ${status}, error_code = ${patch.errorCode ?? null}, read_source = ${patch.readSource ?? null} where id = ${jobId}`;
+  const setStatus = async (jobId: string, status: string, patch: { errorCode?: string | null; readSource?: string | null; noMark?: boolean } = {}): Promise<void> => {
+    const code = patch.errorCode !== undefined ? patch.errorCode : status === "done" && !patch.noMark ? DONE_MARK : null;   // done по умолчанию — с отметкой (см. шапку)
+    await m.sql`update trial_jobs set status = ${status}, error_code = ${code}, read_source = ${patch.readSource ?? null} where id = ${jobId}`;
   };
   const settle = (jobId: string) => L.settle.settleIfOn(L.dbMod.db(), sql`${jobId}`);
   const rowsOf = async (jobId: string) =>
@@ -124,7 +132,7 @@ describe.skipIf(!URL)("резерв и завершение: платное за
     }
   });
 
-  it("«не план» (done с кодом not_plan) и запись/кэш вместо чтения — не расход: возврат", async () => {
+  it("«не план» (статус failed с кодом not_plan) и done с результатом из кэша вместо чтения — не расход: возврат", async () => {
     const c = await company(10);
     const a = await accept(c, "np");
     await setStatus(a.jobId, "failed", { errorCode: "not_plan" });
@@ -197,5 +205,16 @@ describe.skipIf(!URL)("резерв и завершение: платное за
     expect(await m.balance(a)).toBe(9);
     expect(await m.balance(b)).toBe(7);
     expect(await view(b)).toMatchObject({ remaining: 7, reserved: 0 });
+  });
+
+  // ❗ Правило TG 2000 против кода main (найдено при возврате Z2977): планировка закончена (done), мебели нет — платим всё равно. Сейчас `settle.ts` отдаёт refund,
+  // поэтому тест помечен `fails`; когда Z4054 поправит `CHARGED`, он станет красным — убрать `.fails` и `DONE_MARK` (см. шапку).
+  it.fails("TG 2000: done БЕЗ отметки мебели — тоже расход, а не возврат (мебель в счёте не участвует)", async () => {
+    const c = await company(10);
+    const { jobId } = await accept(c, "nf");
+    await setStatus(jobId, "done", { noMark: true });
+    await settle(jobId);
+    expect((await rowsOf(jobId)).map((x) => x.kind)).toEqual(["reserve", "charge"]);
+    expect(await m.balance(c)).toBe(9);
   });
 });
