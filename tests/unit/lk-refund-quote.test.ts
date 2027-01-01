@@ -62,6 +62,13 @@ describe("что деньгами не возвращается", () => {
     expect(quoteRefund(packs, undefined, NOW)).toEqual({ ok: false, error: "no_balance", available: 0, availableKop: 0, notPaid: 15, expired: 0 });
   });
 
+  it("вид пакета решает сам по себе: пробный и подаренный с проставленной ценой всё равно не возвращаются", () => {
+    const packs = [pack(31, 10, 199, "2027-06-01T00:00:00Z", "test"), pack(32, 5, 199, "2027-06-01T00:00:00Z", "comp")];
+    expect(refundable(packs, NOW)).toEqual([]);
+    expect(quoteRefund(packs, 1, NOW)).toMatchObject({ ok: false, error: "no_balance", available: 0, notPaid: 15 });
+    expect(quoteRefund([...packs, A], undefined, NOW)).toMatchObject({ ok: true, qty: 7, sumKop: 139300 });
+  });
+
   it("пакет со сроком ровно «сейчас» или раньше уже не возвращается; срок на секунду позже — возвращается", () => {
     const gone = pack(5, 3, 199, "2027-03-01T12:00:00Z");
     const old = pack(6, 2, 199, "2027-01-01T00:00:00Z");
