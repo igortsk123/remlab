@@ -1,0 +1,95 @@
+{
+  "_about": "Правила паспорта деталей (Z3199, единый формат 31.12.2026): какой материал стоит на детали товара. Правила — ДАННЫЕ, код tools/assets/pasport_detalej.py только исполняет. ID товаров здесь и в коде нет. Приоритет источников (план Astra §2.4): 1 явная характеристика этой детали, 2 название товара, 3 прочие характеристики и описание, 4 категория, 5 класс пака и роль детали, 6 признаки GLB (не используются).",
+  "version": "materials-1",
+  "roli_semejstva": {
+    "_": "роль детали пака (поле rol в detali.json) -> семейство. Не угадывает материал, только говорит, какое поле карточки о ней говорит.",
+    "karkas": "karkas",
+    "podlokotnik_ili_perekladina": "karkas",
+    "stoyka": "opora",
+    "nozhka": "opora",
+    "kant_shov_ili_kromka": "kromka",
+    "furnitura": "furnitura",
+    "fasad": "fasad",
+    "panel": "korpus",
+    "planka": "korpus",
+    "stoleshnica": "stoleshnica",
+    "spinka": "obivka",
+    "podlokotnik": "obivka",
+    "matras": "obivka",
+    "fasad_obivka": "obivka",
+    "list_tonkij": "list",
+    "obivka_ostatok": "obivka"
+  },
+  "polya_semejstva": {
+    "_": "подстроки имени характеристики (в нижнем регистре), которые относятся к семейству деталей; цвет не материал — поля со словом «цвет» пропускаются",
+    "opora": ["материал ножек", "материал опор", "материал основания", "материал стойк", "основание"],
+    "karkas": ["материал каркаса", "каркас"],
+    "kromka": ["кромк"],
+    "furnitura": ["материал ручек", "ручки", "фурнитур"],
+    "fasad": ["материал фасада", "фасад"],
+    "korpus": ["материал корпуса", "корпус", "материал полок", "материал боков"],
+    "stoleshnica": ["материал столешницы", "столешниц"],
+    "obivka": ["материал обивки", "тип обивки", "обивка", "наименование обивки", "материал сиденья", "материал спинки", "материал сидения"],
+    "list": []
+  },
+  "prioritet_peresecheniya": {
+    "_": "если грани двух деталей перекрываются, читают материал более сильного: порядок слева направо; грани сильного вычитаются из слабого (поле subtract). Зеркало сильнее металла, хром сильнее простого металла.",
+    "порядок": ["mirror", "glass", "chrome", "black_metal", "metal"]
+  },
+  "bez_obivki_tipy": {
+    "_": "типы изделия (подстроки в названии, категории и роли карточки), у которых ТКАНИ-ОБИВКИ нет: слово «Велюр/Букле» в названии шкафа или стола — это цвет/отделка фасада (слова владельца 446–449: «у шкафа ткани нет»). Для них остаток пака обивкой не объявляется.",
+    "материал_по_типу": {"_": "если ни карточка, ни пак не назвали материал этих деталей, у корпусной мебели (слова выше) крупные панели — плитный материал: слабое свидетельство по типу изделия (приоритет 4 — категория), без породы и отделки", "material": "panel_unknown", "роли": ["list_tonkij", "panel", "planka", "fasad"]},
+    "слова": ["шкаф", "комод", "тумб", "стеллаж", "стенк", "стол", "вешалк", "обувниц", "прихож", "консол", "полк", "буфет", "сервант", "витрин"]
+  },
+  "polya_obshchie": ["материал", "отделка", "покрытие"],
+  "slova_materialov": {
+    "_": "слово (подстрока, нижний регистр; с приставкой r: — регулярное выражение) -> материал. Порядок важен: первое совпавшее. Ткани сюда не входят — их разбирает общий разбор карточки (material_karty.razobrat), он же знает рогожку, велюр, букле, шенилл, мех.",
+    "список": [
+      ["чёрный металл", "black_metal"], ["черный металл", "black_metal"], ["чёрный муар", "black_metal"], ["черный муар", "black_metal"], ["металл чёрн", "black_metal"], ["металл черн", "black_metal"],
+      ["хром", "chrome"],
+      ["зеркал", "mirror"],
+      ["стекл", "glass"],
+      ["нержавеющ", "metal"], ["алюмин", "metal"], ["сталь", "metal"], ["металл", "metal"], ["труб", "metal"],
+      ["пластик", "plastic"], ["пвх", "plastic"], ["полипропилен", "plastic"], ["акрил", "plastic"],
+      ["экокожа", "ecoleather"], ["эко-кожа", "ecoleather"], ["кожзам", "ecoleather"], ["искусственная кожа", "ecoleather"],
+      ["натуральная кожа", "leather"], ["кожа", "leather"],
+      ["лдсп", "panel_ldsp"], ["дсп", "panel_ldsp"], ["меламин", "panel_ldsp"],
+      ["мдф", "panel_mdf"], ["двп", "panel_mdf"], ["фанер", "panel_plywood"],
+      ["дуб", "wood_oak"], ["r:бук(?!л)", "wood_beech"], ["берёз", "wood_birch"], ["берез", "wood_birch"], ["ясень", "wood_ash"], ["сосн", "wood_pine"], ["орех", "wood_walnut"], ["ольх", "wood_alder"], ["гевея", "wood_hevea"],
+      ["массив", "wood_unknown"], ["дерев", "wood_unknown"]
+    ]
+  },
+  "klass_paka_v_material": {
+    "_": "класс детали по паку (f5, a10): слабое подтверждение (приоритет 5), породу и вид ткани не называет",
+    "metall": "metal",
+    "derevo": "wood_unknown",
+    "korpusnaya": "panel_unknown",
+    "myagkaya": "fabric_unknown"
+  },
+  "svojstva": {
+    "_": "что требуется от детали по материалу: texture_required — должен ли быть виден рисунок; texture_source: photo | library | pbr | keep; tone_source: photo | material_preset | keep. Ткань и дерево — библиотека того же класса, тон с фото (план Astra §2.4, правила противоречий); металл и стекло — физический материал (pbr), а не фото; ЛДСП/МДФ/пластик — сохранить, тон с фото.",
+    "velour": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "velvet": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "rogozhka": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "boucle": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "chenille": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "faux_fur": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "fabric": {"semejstvo": "fabric", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "fabric_unknown": {"semejstvo": "fabric", "texture_required": true, "texture_source": "photo", "tone_source": "photo"},
+    "ecoleather": {"semejstvo": "leather", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "leather": {"semejstvo": "leather", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "wood_unknown": {"semejstvo": "wood", "texture_required": true, "texture_source": "library", "tone_source": "photo"},
+    "chrome": {"semejstvo": "metal", "texture_required": false, "texture_source": "pbr", "tone_source": "material_preset"},
+    "black_metal": {"semejstvo": "metal", "texture_required": false, "texture_source": "pbr", "tone_source": "material_preset"},
+    "metal": {"semejstvo": "metal", "texture_required": false, "texture_source": "pbr", "tone_source": "photo"},
+    "mirror": {"semejstvo": "mirror", "texture_required": false, "texture_source": "pbr", "tone_source": "material_preset"},
+    "glass": {"semejstvo": "glass", "texture_required": false, "texture_source": "pbr", "tone_source": "material_preset"},
+    "plastic": {"semejstvo": "plastic", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "panel_ldsp": {"semejstvo": "panel", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "panel_mdf": {"semejstvo": "panel", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "panel_plywood": {"semejstvo": "panel", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "panel_unknown": {"semejstvo": "panel", "texture_required": false, "texture_source": "keep", "tone_source": "photo"},
+    "unknown": {"semejstvo": "unknown", "texture_required": false, "texture_source": "keep", "tone_source": "keep"}
+  },
+  "porody": {"_": "wood_<порода> — любая запись wood_* получает свойства wood_unknown, кроме своего названия", "prefix": "wood_"}
+}

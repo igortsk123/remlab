@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Паспорт деталей товара (Z3199, materials-1)",
+  "description": "Один файл на товар <товар>.parts.json. Материал каждой детали решает разбор карточки; ткань, дерево, металл, цвет, пятна и проверки только читают паспорт и свой выбор материала не пишут. Правила — data/flat3d/pasport-detalej-rules.json, код — tools/assets/pasport_detalej.py (proverit() даёт тот же набор проверок). Поля, которых нет здесь (маска, грани, целевой Lab, масштаб, измерения до и после, причина отказа, попытка), дописывают исполнители в свой блок parts[].<имя исполнителя> — чужие блоки не менять.",
+  "type": "object",
+  "required": ["product_id", "input_sha256", "pack_sha256", "rules_version", "parts"],
+  "properties": {
+    "product_id": {"type": "string", "description": "номер товара в партии, как в имени файла"},
+    "input_sha256": {"type": ["string", "null"], "description": "sha256 входного GLB (рабочая модель, на которой строили паспорт)"},
+    "pack_sha256": {"type": ["string", "null"], "description": "sha256 файла пака деталей detali.json"},
+    "rules_version": {"type": "string", "enum": ["materials-1"]},
+    "nazvanie": {"type": ["string", "null"]},
+    "input_source": {"type": ["string", "null"], "description": "откуда вход: последняя допустимая версия из manifest-67-baza (источник)"},
+    "nazvanie_obrezano": {"type": "boolean", "description": "название карточки оборвано («… (Ткань:»): материалы и класс ткани из него не прочесть"},
+    "istochnik_koda": {"type": ["object", "null"], "description": "зависимость разбора карточки: коммит и sha256 material_karty.py (p20), с которым собран паспорт", "properties": {"material_karty_commit": {"type": "string"}, "material_karty_sha256": {"type": "string"}}},
+    "nehvatka": {"type": "array", "items": {"type": "string"}, "description": "чего не хватает паспорту из данных проекта (строка нехватки для ведущего): оборванное название и т. п."},
+    "priznaki_izdeliya": {"type": "array", "items": {"type": "object", "required": ["material", "istochnik"], "properties": {"material": {"type": "string"}, "kolichestvo": {"type": ["integer", "null"]}, "istochnik": {"type": "string"}, "slovo": {"type": ["string", "null"]}, "spor": {"type": ["string", "null"], "description": "пометка спора правил, если признак не принят как деталь"}}}, "description": "признаки изделия, названные карточкой без привязки к детали (зеркала); материалом детали не становятся, пока геометрию не нашёл другой этап (dobavit_zerkala)"},
+    "input_path": {"type": ["string", "null"], "description": "путь входного GLB на pakardev (на cpu1 файл надо возить)"},
+    "input_granej": {"type": ["integer", "null"], "description": "число граней входного GLB"},
+    "pack_granej": {"type": ["integer", "null"], "description": "число граней сетки, на которой построен пак деталей"},
+    "pack_matches_input": {"type": ["boolean", "null"], "description": "false: индексы граней пака не годятся входу, детали с pack_ids имеют status geometry_mismatch"},
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["part_id", "role", "material", "evidence", "texture_required", "texture_source", "tone_source", "protected_from", "status"],
+        "properties": {
+          "part_id": {"type": "string", "description": "id детали пака (d4.1) или ostatok — поверхность вне деталей пака"},
+          "pack_ids": {"type": "array", "items": {"type": "string"}, "description": "id деталей пака a7 (d4.1, d17.0), по которым берутся грани; у ostatok и vse пусто — это поверхность вне деталей пака"},
+          "role": {"type": "string", "description": "роль детали пака (karkas, nozhka, …) или obivka_ostatok"},
+          "material": {"type": "string", "description": "velour|velvet|rogozhka|boucle|chenille|faux_fur|fabric|fabric_unknown|ecoleather|leather|wood_<порода>|wood_unknown|chrome|black_metal|metal|mirror|glass|plastic|panel_ldsp|panel_mdf|panel_plywood|panel_unknown|unknown"},
+          "evidence": {"type": "array", "items": {"type": "string"}, "description": "откуда взято: «название: …», «характеристика «…»: …», «категория: …», «класс пака: …»; у material != unknown не пусто"},
+          "uverennost": {"type": "string", "enum": ["yavno", "kosvenno", "net"]},
+          "texture_required": {"type": "boolean", "description": "должен ли быть виден рисунок материала (ворс, плетение, волокно)"},
+          "texture_source": {"type": "string", "enum": ["photo", "library", "pbr", "keep"]},
+          "tone_source": {"type": "string", "enum": ["photo", "material_preset", "keep"]},
+          "protected_from": {"type": "array", "items": {"type": "string"}, "description": "семейства материалов товара, чьи операции эту деталь трогать не должны (ткань не ложится на металл и т. д.); собственного семейства детали в списке нет"},
+          "status": {"type": "string", "enum": ["planned", "unknown", "not_applicable", "geometry_mismatch"]},
+          "prichina": {"type": ["string", "null"], "description": "у unknown — почему материал не определён"},
+          "grani": {"type": ["integer", "null"], "description": "число граней детали в паке"},
+          "protivorechiya": {"type": "array", "items": {"type": "object", "required": ["istochnik", "material"], "properties": {"istochnik": {"type": "string"}, "material": {"type": "string"}, "slovo": {"type": ["string", "null"]}}}, "description": "источники ниже по приоритету, называющие другое семейство материала, чем выбранное (выбор не меняют, спор виден исполнителю и приёмке)"},
+          "faces": {"type": ["object", "null"], "description": "только у деталей, найденных геометрией вне пака (зеркало): меш → список граней входа"},
+          "uv_islands": {"type": ["array", "null"], "items": {"type": "string"}, "description": "острова UV (o77 …), если грани не даны"},
+          "subtract": {"type": "array", "items": {"type": "string"}, "description": "part_id деталей, из граней которых вычитаются грани этой детали (зеркало сильнее металла)"}
+        }
+      }
+    }
+  }
+}
