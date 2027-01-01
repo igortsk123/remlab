@@ -44,22 +44,45 @@ def tail(c, n, t=T0):
 # --- лимит проверяющих ----------------------------------------------------------------------------------------------------------------------------
 
 def test_limit_zavisit_ot_hvosta():
-    assert Q.priemka_limit(10) == 3 and Q.priemka_limit(11) == 10 and Q.priemka_limit(45) == 10 and Q.priemka_limit(0) == 3
+    """Z4324: предел = max(10, хвост сдач), потолок 25."""
+    assert [Q.priemka_limit(h) for h in (0, 5, 10, 11, 21, 25, 26, 40, 45)] == [10, 10, 10, 11, 21, 25, 25, 25, 25]
+    assert (Q.PRIEMKA_ZA_RAZ_MIN, Q.PRIEMKA_ZA_RAZ_MAX) == (10, 25)
 
 
-def test_hvost_45_do_10_proveryayushchih_kazhdyj_svoyu(c):
+def test_hvost_45_do_potolka_25_proveryayushchih_kazhdyj_svoyu(c):
     tail(c, 45)
-    vzyato = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 13)]
+    vzyato = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 29)]
     zs = [x['z'] for x in vzyato if x]
-    assert len(zs) == 10 and vzyato[10] is None and vzyato[11] is None and len(set(zs)) == 10
-    assert zs == [f'Z{100 + i}' for i in range(10)]            # самые старые первыми
-    assert Q.priemka_sostoyanie(c)['aktivno'] == 10
+    assert len(zs) == 25 and all(x is None for x in vzyato[25:]) and len(set(zs)) == 25
+    assert zs == [f'Z{100 + i}' for i in range(25)]            # самые старые первыми
+    assert Q.priemka_sostoyanie(c)['aktivno'] == 25 and Q.priemka_sostoyanie(c)['limit'] == 25
 
 
-def test_hvost_do_10_ne_bolshe_3(c):
+def test_hvost_21_aktivnyh_10_okno_poluchaet_priemku(c):
+    """Z4324: при хвосте 21 прежний предел 10 держал все готовые карточки — окна стояли."""
+    tail(c, 21)
+    for i in range(1, 11):
+        assert Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600)
+    assert Q.priemka_sostoyanie(c)['aktivno'] == 10 and Q.priemka_sostoyanie(c)['limit'] == 21
+    x = Q.vzyat_priemku(c, 'b11', teper=T0 + 600)
+    assert x and x['z'] == 'Z110'
+    vse = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(12, 25)]
+    assert sum(1 for y in vse if y) == 10 and Q.priemka_sostoyanie(c)['aktivno'] == 21      # 21 сдача — 21 проверяющий, двадцать второго окна брать нечего
+
+
+def test_hvost_5_predel_10_a_zadach_ne_bolshe_hvosta(c):
     tail(c, 5)
-    r = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 6)]
-    assert [bool(x) for x in r] == [True, True, True, False, False]
+    r = [Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600) for i in range(1, 8)]
+    assert [bool(x) for x in r] == [True] * 5 + [False] * 2      # предел 10, но сдач всего 5: каждую берёт один
+    assert Q.priemka_limit(5) == 10
+
+
+def test_aktivno_limit_odno_vychislenie_dlya_dopuska_i_pula(c):
+    tail(c, 21)
+    for i in range(1, 6):
+        Q.vzyat_priemku(c, f'b{i}', teper=T0 + 600)
+    assert Q.priemka_aktivno_limit(c) == (5, 21)
+    assert Q.priemka_aktivno_limit(c, spisok=[0] * 40) == (5, 25)
 
 
 # --- кто не берёт --------------------------------------------------------------------------------------------------------------------------------
@@ -415,7 +438,7 @@ def test_baza_tolko_dlya_chteniya_so_staroj_shemoj_ochered_vybor_sostoyanie_ne_p
     ro = Q.otkryt_chtenie()
     assert [x['z'] for x in Q.priemka_ochered(ro)] == ['Z900']
     assert Q.priemka_vybrat(ro, 'b1')['z'] == 'Z900'
-    assert Q.priemka_sostoyanie(ro) == dict(hvost=1, limit=3, aktivno=0, zhdut=['Z900'], proveryayut={})
+    assert Q.priemka_sostoyanie(ro) == dict(hvost=1, limit=10, aktivno=0, zhdut=['Z900'], proveryayut={})
     assert Q.priemka_aktivnye(ro) == [] and Q.priemka_perenaznachit(ro, T0, suho=True) == []
     rows, osh = PZ.priemka_obhoda(T0 + 20 * MIN, suho=True, hod_tekst=hod('b1', T0))
     assert osh is None

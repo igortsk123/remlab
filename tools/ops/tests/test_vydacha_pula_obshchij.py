@@ -167,6 +167,42 @@ def test_svoyu_priemku_okno_ne_beryot_a_drugoe_beryot(mir):
     assert [r['okno'] for r in vydano(krug(c, [okno_s(A(8))], teper=_t(7, 40)))] == ['algor work:remlab-a8']
 
 
+# ───────────── Z4324: отсев кодом limit — «ждёт: лимит проверяющих A/L», а не «нужно новое окно» ─────────────
+def _itogi(rows):
+    return [r['itog'] for r in rows]
+
+
+def test_otsev_limitom_pishet_zhdet_limit_a_ne_novoe_okno(mir, monkeypatch):
+    c = Q.otkryt()
+    dobavit(c, 'Z600', 3)
+    monkeypatch.setattr(Q, 'dopusk_okna', lambda *a, **k: (False, 'limit'))
+    monkeypatch.setattr(Q, 'priemka_aktivno_limit', lambda c_, spisok=None: (25, 25))
+    rows = krug(c, [okno_s(A(8))])
+    it = _itogi(rows)
+    assert vydano(rows) == []
+    assert any(i.startswith('ждёт: лимит проверяющих 25/25') and 'направление 3' in i for i in it)
+    assert not any(i.startswith('нужно новое окно') for i in it)
+
+
+def test_otsev_drugim_kodom_prosba_novogo_okna_ostayotsya_a_zhdet_limit_net(mir, monkeypatch):
+    c = Q.otkryt()
+    dobavit(c, 'Z601', 3)
+    monkeypatch.setattr(Q, 'dopusk_okna', lambda *a, **k: (False, 'avtor'))
+    it = _itogi(krug(c, [okno_s(A(8))]))
+    assert any(i.startswith('нужно новое окно: направление 3') for i in it)
+    assert not any(i.startswith('ждёт: лимит проверяющих') for i in it)
+
+
+def test_bez_otseva_okno_beryot_zadachu_ni_zhdet_limit_ni_prosby(mir):
+    c = Q.otkryt()
+    dobavit(c, 'Z602', 3)
+    rows = krug(c, [okno_s(A(8))])
+    it = _itogi(rows)
+    assert [r['okno'] for r in vydano(rows)] == ['algor work:remlab-a8']
+    assert not any(i.startswith('ждёт: лимит проверяющих') or i.startswith('нужно новое окно') for i in it)
+
+
+
 # ───────────── мерило ─────────────
 def test_merilo_posle_boevogo_kruga_pishet_zhurnal_i_stroku(mir):
     c = Q.otkryt()

@@ -446,6 +446,10 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 rows.append(dict(okno=nm, napr=s.get('napravlenie') or '?', z=None, itog='не выдаю: пул не назначил задачу (нет подходящей готовой работы или не хватает ресурсов машины)' + _ozhidayut_adresata(Q, s, adr_zhdut) + _ozhidayut_figmu(s, figma_zhdut) + _ozhidayut_srok(Q, s, srok_zhdut), hod=None, pusta=False, molch=True))
         for n, k in plan['prosba']:
             rows.append(dict(okno='пул окон', napr=n, z=None, itog=f'нужно новое окно: направление {n} · {k} (код окон не запускает)', hod=None, pusta=False))
+        if plan.get('zhdet_limit'):      # Z4324: окна были, отсеял только предел проверяющих — просьбу нового окна не пишем, пишем «ждёт: лимит проверяющих A/L»
+            akt, lim = Q.priemka_aktivno_limit(c)
+            for n in plan['zhdet_limit']:
+                rows.append(dict(okno='пул окон', napr=n, z=None, itog=f'ждёт: лимит проверяющих {akt}/{lim} · направление {n}', hod=None, pusta=False))
         return rows
 
 

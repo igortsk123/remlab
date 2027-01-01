@@ -390,6 +390,7 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=(), dop
     ostalos = {n: sorted([r for r in po[n] if r['sost'] in GOTOVYE], key=lambda r: poryadok_vydachi(r, sdvig)) for n in NAPR}
     nazn, svobodno = [], list(gody)
     otkazy = []      # [(Z, причина)] — задачи, которые чужому окну не отданы (s7)
+    otsev_limit = set()      # Z4324: направления, у которых кандидаты-окна были, но отсеяны кодом допуска limit (предел проверяющих)
     zanyatye_fajly = [fajly_zadachi(r) for n in NAPR for r in po[n] if r['sost'] == 'vzyata']      # файлы взятых + назначенных в этом расчёте
     nuzhno = {n: dict(min=tab[n]['nuzhno_min'], dob=tab[n]['nuzhno_dob']) for n in NAPR}
 
@@ -418,7 +419,14 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=(), dop
         sv = [o for o in svobodno if (not ne or kto_norm(o['kto']) not in ({ne} if isinstance(ne, str) else ne)) and (dop is None or dop(kto_norm(o['kto'])))]      # s25: «для aN» — только окну aN
         if dopusk is not None and zz is not None:      # Z2534: окно, которому очередь эту задачу не отдаст (автор, «не pN», все исполнители, лимит проверяющих, Фигма, адрес…), в выбор не входит — берём следующее окно / следующую Z
             zan = [(a['z'], a['kto']) for a in nazn]
-            sv = [o for o in sv if dopusk(zz, kto_norm(o['kto']), zan)[0]]
+            dop_ok = []
+            for o in sv:
+                razresheno, kod = dopusk(zz, kto_norm(o['kto']), zan)
+                if razresheno:
+                    dop_ok.append(o)
+                elif kod == 'limit':      # Z4324: окно было, отсеял только предел проверяющих — это «ждёт: лимит», а не «нужно новое окно»
+                    otsev_limit.add(n)
+            sv = dop_ok
         svoi = [] if tolko_chuzhoe else sorted((o for o in sv if o['napr'] == n), key=_klyuch_okna)
         if svoi:
             return svoi[0], 'свое', f'свободное окно самого направления {n}'
@@ -522,11 +530,12 @@ def raspredelit(zadachi, stroki, ved, resursy, konf, propusk=(), zanyato=(), dop
     for o in svobodno:
         k = o['napr'] or '—'
         prostoj[k] = prostoj.get(k, 0) + (o['minuty'] if gotovo_est else 0)
-    prosba = [(n, nehvataet[n]) for n in NAPR if nehvataet[n] > 0]
+    zhdet_limit = [n for n in NAPR if nehvataet[n] > 0 and n in otsev_limit]      # Z4324: нехватка только из-за предела проверяющих — новое окно не нужно, ждём освобождения проверки
+    prosba = [(n, nehvataet[n]) for n in NAPR if nehvataet[n] > 0 and n not in otsev_limit]
     for n in NAPR:
         tab[n]['nehvataet'] = nehvataet[n]
         tab[n]['prostoj_min'] = prostoj.get(n, 0)
-    return dict(ok=True, tablica=tab, naznacheniya=nazn, prosba=prosba, otsev=otsev, otkazy=otkazy, bez_napravleniya=bez, prostoj=prostoj, svobodno_ostalos=[f'{o["mashina"]} {o["okno"]}' for o in svobodno])
+    return dict(ok=True, tablica=tab, naznacheniya=nazn, prosba=prosba, zhdet_limit=zhdet_limit, otsev=otsev, otkazy=otkazy, bez_napravleniya=bez, prostoj=prostoj, svobodno_ostalos=[f'{o["mashina"]} {o["okno"]}' for o in svobodno])
 
 
 def stroka(d, konf=None):
@@ -549,6 +558,8 @@ def pechat(res, konf, pech=print):
         pech('выдавать некому или нечего')
     for n, k in res['prosba']:
         pech(f'нужно новое окно: направление {n} · {k} (запускает человек/директор, код окон не запускает)')
+    for n in res.get('zhdet_limit', []):
+        pech(f'ждёт: лимит проверяющих · направление {n} (нового окна не нужно)')
     for nm, p in res['otsev']:
         pech(f'вне пула: {nm} — {p}')
     for z, p in res.get('otkazy', []):

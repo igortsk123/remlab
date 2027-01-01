@@ -770,9 +770,7 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
         if figma_chuzhoe(c, x['z'], kto, None, t):
             return False, 'figma'
         if 'limit' not in kesh:      # лимит проверяющих по очереди сдач: считается один раз на круг/вызов
-            spisok = st.get('spisok_s5') if st.get('spisok_s5') is not None else priemka_ochered(c, tolko_zanyatye=True)
-            aktivno = c.execute("SELECT COUNT(*) FROM priemka_proverka WHERE status='aktivna'").fetchone()[0] if _tablica_est(c) else 0
-            kesh['limit'] = (aktivno, priemka_limit(len(spisok)))
+            kesh['limit'] = priemka_aktivno_limit(c, st.get('spisok_s5'))
         aktivno, limit = kesh['limit']
         uzhe = sum(1 for zn, _k in (st.get('naznacheno') or ()) if str(zn).endswith('-priemka') or zn == x['z'])      # назначенные в этом круге сдачи s5 тоже занимают место проверяющих
         if aktivno + uzhe >= limit:
@@ -1681,11 +1679,11 @@ def _arg(a, imya, po_umolchaniyu=None):
 
 # --- Z180-ochered-s5 (r14): приёмка — отдельная очередь кодом (дыра 1 Astra №2, plan-n1.md п.5) ------------------------------------------------------------------
 # Сданная задача (na_priemke) — предмет приёмки; «версия сдачи» = номер события sdana (вернули и сдали снова — новая версия, старая проверка устарела). Проверяющего закрепляет
-# `vzyat_priemku` одной транзакцией (частичный уникальный индекс: одна активная проверка на версию и одна на окно); автор и все, кто брал задачу, свою не берут; до 10 проверяющих одновременно при
-# хвосте > 10, до 3 при хвосте ≤ 10; сперва сдачи, на которые кто-то ждёт («ждёт: …Z…»), затем старые. 15 мин без признака работы — проверка переназначается. Вердикт — структурированный
+# `vzyat_priemku` одной транзакцией (частичный уникальный индекс: одна активная проверка на версию и одна на окно); автор и все, кто брал задачу, свою не берут; проверяющих одновременно — max(10, хвост сдач), не
+# больше 25 (Z4324; раньше 10 при хвосте > 10 и 3 при хвосте ≤ 10); сперва сдачи, на которые кто-то ждёт («ждёт: …Z…»), затем старые. 15 мин без признака работы — проверка переназначается. Вердикт — структурированный
 # (14 пунктов review-checklist, SHA, причина возврата): записывается, но задачу НЕ принимает и не возвращает — это делает ведущий (автопринятия по молчанию нет). Сводка вердиктов ведущему
 # и эскалации 10/20 мин — шаг s10 (не здесь). Задачи-приёмки s3 («Z…-priemka») сами предметом приёмки не бывают.
-PRIEMKA_ZA_RAZ_MAX, PRIEMKA_ZA_RAZ_MIN, PRIEMKA_HVOST_BOLSHOJ = 10, 3, 10
+PRIEMKA_ZA_RAZ_MIN, PRIEMKA_ZA_RAZ_MAX = 10, 25      # Z4324: предел проверяющих = max(10, хвост сдач), но не больше 25 — ЕДИНСТВЕННОЕ место констант (vzyat_priemku, пул и проба берут priemka_limit)
 PRIEMKA_BEZ_PRIZNAKOV_MIN = 15
 PRIEMKA_PREDEL_MIN = 90      # Д4 глаза c6: проверка без вердикта дольше — переназначается, даже если окно «занято» (признаки идут, а вердикта нет)
 PUNKTOV_CHEKLISTA = 14
@@ -1694,8 +1692,16 @@ ITOGI_VERDIKTA = ('PASS', 'CHANGES')
 
 
 def priemka_limit(hvost):
-    """Сколько проверяющих одновременно: хвост приёмки больше 10 — до 10, иначе до 3."""
-    return PRIEMKA_ZA_RAZ_MAX if hvost > PRIEMKA_HVOST_BOLSHOJ else PRIEMKA_ZA_RAZ_MIN
+    """Сколько проверяющих одновременно: max(10, хвост сдач), потолок 25 (Z4324: при хвосте 21 прежний предел 10 держал готовые карточки приёмки, окна стояли)."""
+    return min(PRIEMKA_ZA_RAZ_MAX, max(PRIEMKA_ZA_RAZ_MIN, int(hvost)))
+
+
+def priemka_aktivno_limit(c, spisok=None):
+    """(сколько проверок идёт, предел) — одно вычисление для допуска окна (dopusk_okna) и для строки пула «ждёт: лимит проверяющих A/L». spisok — хвост сдач (уже посчитанный кругом) или None."""
+    if spisok is None:
+        spisok = priemka_ochered(c, tolko_zanyatye=True)
+    aktivno = c.execute("SELECT COUNT(*) FROM priemka_proverka WHERE status='aktivna'").fetchone()[0] if _tablica_est(c) else 0
+    return aktivno, priemka_limit(len(spisok))
 
 
 def _versiya_sdachi(c, z):
