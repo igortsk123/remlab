@@ -7,6 +7,7 @@
 import json
 import multiprocessing
 import os
+import sqlite3
 import sys
 import time
 
@@ -270,6 +271,16 @@ def test_zapret_pary_bez_ocheredi_kak_ranshe_po_vremeni():
     sost = {'par algor ' + A(1) + ' Z500': _t(3, 30)}
     assert VP.zapret_pary_okna(sost, _s(1), _t(3, 35)) == {'Z500'}
     assert VP.zapret_pary_okna(sost, _s(1), _t(3, 30) + O.PARA_ZAPRET_MIN * 60 + 1) == set()      # 15 мин прошли
+
+
+def test_zapret_pary_ochered_ne_prochitalas_zapret_ostayotsya_a_klyuch_cel():      # c6 CHANGES (B7): «database is locked» не должен тихо снимать запрет
+    class ZanyataOchered:
+        def execute(self, *a, **k):
+            raise sqlite3.OperationalError('database is locked')
+    ban = 'par algor ' + A(1) + ' Z500'
+    sost = {ban: _t(3, 30)}      # недоставка 3:30, запрет по времени ещё действует (5 мин < PARA_ZAPRET_MIN)
+    assert VP.zapret_pary_okna(sost, _s(1), _t(3, 35), ZanyataOchered()) == {'Z500'}
+    assert sost == {ban: _t(3, 30)}      # ключ не тронут: запрет доживёт до своего срока
 
 
 def test_pul_vydayot_vernutuyu_zadachu_oknu_s_zapretom_proshloj_popytki(mir):
