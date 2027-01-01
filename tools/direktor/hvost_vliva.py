@@ -40,6 +40,8 @@ CI_WORKFLOW = 'CI gate'
 DNI = 2
 ZAPAS_DNEI = 7          # коммиты main ищутся не глубже «окно + запас»: задача не может влиться раньше, чем появилась
 MAX_KOMMITOV_SDACHI = 50
+MAX_FAJLOV = 40          # файлов коммита в фильтре поиска двойника
+MAX_KANDIDATOV = 300     # коммитов main, у которых считается patch-id, на один коммит сдачи
 MAX_TEKST = 6000
 
 
@@ -130,12 +132,13 @@ class Git:
     def __init__(self, repo=None, ref=REF, run=subprocess.run):
         self.repo = os.path.expanduser(repo or os.environ.get('HVOST_REPO') or REPO)
         self.ref, self.run = ref, run
-        self._pid_main = None
+        self._pid = {}
         self._log_main = None
 
     def g(self, *a, inp=None, timeout=120):
         try:
-            p = self.run(['git', '-C', self.repo, *a], input=inp, capture_output=True, text=True, timeout=timeout)
+            # surrogateescape: в диффах живого main бывают байты не UTF-8 (0xd4 …) — без этого весь отчёт падал; и в patch-id байты уходят обратно те же
+            p = self.run(['git', '-C', self.repo, *a], input=inp, capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=timeout)
         except (subprocess.TimeoutExpired, OSError):
             return 124, ''
         return p.returncode, p.stdout
@@ -163,24 +166,29 @@ class Git:
         return ls if len(ls) <= MAX_KOMMITOV_SDACHI else None
 
     def patch_id(self, kommit):
-        rc, out = self.g('diff-tree', '-p', '-U0', '--no-commit-id', kommit)
-        if rc != 0 or not out.strip():
-            return None
-        rc, o2 = self.g('patch-id', '--stable', inp=out)
-        return o2.split()[0] if rc == 0 and o2.split() else None
+        """patch-id коммита (-U0: перенос поверх изменившегося кода не мешает); None — пустой дифф или сбой. Считается один раз на коммит."""
+        if kommit not in self._pid:
+            self._pid[kommit] = None
+            rc, out = self.g('diff-tree', '-p', '-U0', '--no-commit-id', kommit)
+            if rc == 0 and out.strip():
+                rc, o2 = self.g('patch-id', '--stable', inp=out)
+                self._pid[kommit] = o2.split()[0] if rc == 0 and o2.split() else None
+        return self._pid[kommit]
 
-    def patchi_main(self, since):
-        """{patch-id: коммит main} за окно (`git log -p -U0 | git patch-id --stable`). Пусто при сбое."""
-        if self._pid_main is None:
-            self._pid_main = {}
-            rc, out = self.g('log', '-p', '-U0', '--no-merges', '--no-color', '--since=' + iso(since), '--format=commit %H', self.ref, timeout=300)
-            if rc == 0 and out:
-                rc2, o2 = self.g('patch-id', '--stable', inp=out, timeout=300)
-                for ln in (o2 if rc2 == 0 else '').splitlines():
-                    a = ln.split()
-                    if len(a) == 2:
-                        self._pid_main.setdefault(a[0], a[1])
-        return self._pid_main
+    def dvojnik_v_main(self, kommit, since):
+        """Коммит main (не старше since) с тем же patch-id. Ищется только среди коммитов main, трогавших те же файлы: `git log -p` по всему окну на живом main — минуты."""
+        pid = self.patch_id(kommit)
+        if not pid:
+            return None
+        rc, out = self.g('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', kommit)
+        faily = [f for f in out.split('\0') if f][:MAX_FAJLOV] if rc == 0 else []
+        if not faily:
+            return None
+        rc, out = self.g('log', '--no-merges', '--format=%H', '--since=' + iso(since), f'--max-count={MAX_KANDIDATOV}', self.ref, '--', *faily)
+        for h in (out.split() if rc == 0 else []):
+            if self.patch_id(h) == pid:
+                return h
+        return None
 
     def sushchestvuet_v_main(self, put):
         return self.g('cat-file', '-e', f'{self.ref}:{put}')[0] == 0
@@ -261,14 +269,13 @@ def _mesto_vliva(d, git, since_zapas):
     if sha:
         ks = git.svoi_kommity(sha)
         if ks:
-            pm = git.patchi_main(since_zapas)
             nashli = []
             for k in ks:
-                pid = git.patch_id(k)
-                if not pid or pid not in pm:
+                h = git.dvojnik_v_main(k, since_zapas)
+                if not h:
                     nashli = None
                     break
-                nashli.append(pm[pid])
+                nashli.append(h)
             if nashli:
                 return 'тот же patch-id', nashli[-1]
     for h, msg in git.log_main(since_zapas):

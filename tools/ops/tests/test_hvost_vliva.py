@@ -117,6 +117,17 @@ def test_priznak_2_tot_zhe_patch_id_posle_izmeneniya_kontekstа(repo):
     assert (d['kategoriya'], d['priznak'], d['kommit'], d['ci']) == ('vlito', 'тот же patch-id', landing, 'зелёный')
 
 
+def test_patch_id_dvojnik_starshe_okna_ne_schitaetsya(repo):
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    sha = kommit(repo, 'x.txt', 'x\n', 'правка')
+    g(repo, 'checkout', '-q', 'main')
+    g(repo, 'cherry-pick', sha)
+    opublikovat(repo)
+    git = H.Git(str(repo))
+    assert git.dvojnik_v_main(sha, TEPER - 86400) == g(repo, 'rev-parse', 'main')
+    assert git.dvojnik_v_main(sha, TEPER + 30 * 86400) is None                    # окно ушло вперёд: двойник старше окна
+
+
 def test_patch_id_ne_tot_zhe_znachit_zhdet(repo):
     g(repo, 'checkout', '-q', '-b', 'vetka')
     sha = kommit(repo, 'a.txt', 'a\n1\n2\n3\n4\nVETKA\n', 'правка в ветке')
@@ -139,6 +150,18 @@ def test_patch_id_sdacha_iz_dvuh_kommitov_prizemlyaetsya_po_poslednemu(repo):
     opublikovat(repo)
     d = razbor(repo, [zadacha('Z15', f'Z15 SHA {k2}')], [])['Z15']
     assert (d['priznak'], d['kommit']) == ('тот же patch-id', poslednij)
+
+
+def test_bajty_ne_utf8_v_diffe_ne_valyat_otchet(repo):
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    (repo / 'bin.txt').write_bytes(b'\xd4\xff\xfe stroka\n')
+    g(repo, 'add', '.')
+    g(repo, 'commit', '-q', '-m', 'файл не в UTF-8')
+    sha = g(repo, 'rev-parse', 'HEAD')
+    g(repo, 'checkout', '-q', 'main')
+    g(repo, 'cherry-pick', sha)
+    opublikovat(repo)
+    assert razbor(repo, [zadacha('Z16', f'Z16 SHA {sha}')], [])['Z16']['priznak'] == 'тот же patch-id'      # раньше: UnicodeDecodeError на живом main
 
 
 def test_patch_id_vse_kommity_sdachi_dolzhny_byt_v_main(repo):
@@ -450,7 +473,7 @@ def test_git_i_gh_zovut_tolko_chitayushchie_komandy(repo):
     assert rz[0]['kategoriya'] == 'vlito'
     git.g('log', '-p', '-U0', 'origin/main', timeout=30)
     git.kommit_dobavivshij('a.txt')
-    git.patchi_main(TEPER - 86400)
+    git.dvojnik_v_main(sha, TEPER - 86400)
     podkomandy = {c[3] for c in zvany if c[0] == 'git'}
     assert podkomandy <= {'rev-parse', 'merge-base', 'rev-list', 'diff-tree', 'patch-id', 'log', 'cat-file'}, podkomandy
     gh = []
