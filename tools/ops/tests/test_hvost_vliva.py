@@ -127,6 +127,20 @@ def test_patch_id_ne_tot_zhe_znachit_zhdet(repo):
     assert d['kategoriya'] == 'zhdet' and sha[:9] in d['prichina']
 
 
+def test_patch_id_sdacha_iz_dvuh_kommitov_prizemlyaetsya_po_poslednemu(repo):
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    k1 = kommit(repo, 'x.txt', 'x\n', 'первый')
+    k2 = kommit(repo, 'y.txt', 'y\n', 'второй')
+    g(repo, 'checkout', '-q', 'main')
+    g(repo, 'cherry-pick', k1)
+    kommit(repo, 'z.txt', 'z\n', 'чужое между ними')
+    g(repo, 'cherry-pick', k2)
+    poslednij = g(repo, 'rev-parse', 'HEAD')
+    opublikovat(repo)
+    d = razbor(repo, [zadacha('Z15', f'Z15 SHA {k2}')], [])['Z15']
+    assert (d['priznak'], d['kommit']) == ('тот же patch-id', poslednij)
+
+
 def test_patch_id_vse_kommity_sdachi_dolzhny_byt_v_main(repo):
     g(repo, 'checkout', '-q', '-b', 'vetka')
     kommit(repo, 'x.txt', 'x\n', 'первый')
