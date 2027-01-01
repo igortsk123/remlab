@@ -73,7 +73,7 @@ describe("флаг отдела меняет и строки, и итоги", ()
   });
 
   it("порядок входа сохраняется", () => {
-    const shuffled = [ALL[4], ALL[0], ALL[3], ALL[1], ALL[2]];
+    const shuffled = ["mate-c", "own-a", "mate-b", "own-b", "mate-a"].map((id) => ALL.find((r) => r.id === id)!);
     expect(ids(scopeLinks(viewer(true), shuffled).rows)).toEqual(["mate-c", "own-a", "mate-b", "own-b", "mate-a"]);
   });
 });
