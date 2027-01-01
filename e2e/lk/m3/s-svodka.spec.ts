@@ -11,6 +11,8 @@
 //   сервер — собранное приложение (`pnpm build` в копии) с переменными: TRIAL_OWN_KEY (≥ 32 знаков, любая случайная строка), ADMIN_PHONES=<тестовый телефон>,
 //   ADMIN_CODES=<тот же телефон>:<6 цифр>, DATABASE_URL — пустая база с `db/init/*.sql`; сам тест берёт пару из LK_E2E_ADMIN_PAIR="<телефон>:<6 цифр>".
 //   `E2E_PORT=<свой порт> LK_E2E_ADMIN_PAIR=… pnpm exec playwright test e2e/lk/m3/s-svodka.spec.ts`
+// ПРОГОНЯТЬ НА СВЕЖЕЙ БАЗЕ: каждый запуск — новая пустая база с `db/init/*.sql` (и сервер на ней). Повтор на той же базе может упасть (замечено приёмкой Z3320-priemka2): ожидания («0 ссылок», нули в ответе ручки,
+// вход после проверки неверного кода) рассчитаны на нетронутую базу. Для поломок/повторов — заводить базу заново перед каждым прогоном.
 // Не задана пара — тест ПАДАЕТ с понятной причиной (а не «пропущен»: пропуск не считается зелёным, review-checklist п. 8).
 
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
@@ -189,14 +191,26 @@ test.describe("M3 «Ссылки покупателей» · s-svodka (свод�
       return Math.round((Date.parse(p.get("to")!) - Date.parse(p.get("from")!)) / 86_400_000);
     };
     expect(span7(asked[asked.length - 1]!), "запрос за 7 дней: между краями окна ровно 6 суток (оба края входят)").toBe(6);
+    // Z3320 круг 4 (r35, поломка «убрана метка периода в chipsOf» выживала): после смены периода — чип «7 дней» с «×» и «Сбросить», ДО того как включены тестовые
+    const chip7 = page.getByRole("button", { name: "Убрать фильтр 7 дней", exact: true });
+    await expect(chip7, "чип периода «7 дней» с кнопкой «×»").toBeVisible();
+    await expect(page.getByRole("button", { name: "Сбросить", exact: true }), "после смены периода есть что сбросить").toBeVisible();
+    await chip7.click();      // «×» у чипа возвращает период по умолчанию и убирает чип
+    await expect(page.getByRole("combobox", { name: "Период", exact: true })).toHaveValue("30");
+    await expect(chip7).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Сбросить", exact: true }), "фильтры снова по умолчанию — сбрасывать нечего").toHaveCount(0);
+    await page.getByRole("combobox", { name: "Период", exact: true }).selectOption({ label: "90 дней" });
+    await expect(page.getByRole("button", { name: "Убрать фильтр 90 дней", exact: true }), "чип «90 дней»").toBeVisible();
     await page.getByText("Считать тестовые", { exact: true }).click();   // react-aria прячет сам input — нажимаем на подпись, как человек
     await expect(page.getByRole("checkbox", { name: "Считать тестовые" })).toBeChecked();
     await expect.poll(() => asked.some((u) => new URL(u).searchParams.get("test") === "1"), "запрос с test=1").toBe(true);
     await expect(page.getByRole("button", { name: "Сбросить", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Убрать фильтр/ }).first(), "у фильтра есть кнопка «Убрать»").toBeVisible();
+    await expect(page.getByRole("button", { name: "Убрать фильтр с тестовыми", exact: true }), "чип «с тестовыми» с кнопкой «×»").toBeVisible();
+    await expect(page.getByRole("button", { name: "Убрать фильтр 90 дней", exact: true }), "чип периода остаётся рядом").toBeVisible();
     await page.getByRole("button", { name: "Сбросить", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Период", exact: true })).toHaveValue("30");
     await expect(page.getByRole("checkbox", { name: "Считать тестовые" })).not.toBeChecked();
+    await expect(page.getByRole("button", { name: /^Убрать фильтр/ }), "после «Сбросить» чипов нет").toHaveCount(0);
   });
 
   test("доступность: у каждой видимой кнопки, ссылки и поля есть название; Tab доходит до фильтра «Период»; на телефоне кнопка меню ≥ 44 px", async ({ context, page, baseURL }) => {
