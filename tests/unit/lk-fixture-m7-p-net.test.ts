@@ -44,7 +44,7 @@ describe("M7 «Подписка» · состояние p-net (нет подпи
 
   it("число месяца вне 1–28 при указанном числе планировок — кнопка выключена со своей причиной", () => {
     for (const day of [0, 29, 31, -1]) {
-      expect(buildM7PNet(withInput({ planned: 200, day })).submit, String(day)).toEqual({ label: "Оформить подписку", disabled: true, why: M7_WHY.day });
+      expect(buildM7PNet(withInput({ planned: 200, day })).submit, String(day)).toEqual({ label: "Оформить подписку", disabled: true, why: "Не хватает: число месяца от 1 до 28." });
     }
     for (const day of [1, 15, 28]) expect(buildM7PNet(withInput({ planned: 200, day })).submit.disabled, String(day)).toBe(false);
   });
