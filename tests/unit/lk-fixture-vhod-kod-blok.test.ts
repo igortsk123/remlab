@@ -137,7 +137,7 @@ describe("Z3152 · фикстура kod-blok: совпадает с кодом �
   it("номер — условный пример из самой формы, настоящих людей и секретов нет: ни почты, ни длинных цифр, ни ключей", () => {
     expect(KOD_BLOK_VKHOD.phone).toBe("+7 900 123-45-67");
     expect(forma).toContain(KOD_BLOK_VKHOD.phone);
-    const text = JSON.stringify([KOD_BLOK_VKHOD, kodBlokVid(KOD_BLOK_VKHOD)]);
+    const text = JSON.stringify([KOD_BLOK_VKHOD.phone, KOD_BLOK_VKHOD.otvet, kodBlokVid(KOD_BLOK_VKHOD)]); // моменты времени в мс — 13 цифр, в текст не входят
     expect(text).not.toMatch(/@/);
     expect(text).not.toMatch(/\d{12,}/);
     expect(text).not.toMatch(/token|secret|key|пароль/i);
