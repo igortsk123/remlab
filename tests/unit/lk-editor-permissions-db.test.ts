@@ -206,6 +206,20 @@ describe.skipIf(!URL)("кто правит задание и отзыв дост
     expect(await gate("mine", cookie)).toBe("ok");
   });
 
+  it("HEAD: у остановленной компании это чтение (проходит), а POST и PATCH закрыты; у остановленного сотрудника закрыт и HEAD", async () => {
+    const p = await company();
+    const a = await staff(p.id, "agent");
+    await job("mine", p.id, a);
+    const cookie = tokenOf(a);
+    await pg`update partners set stopped = true where id = ${p.id}`;
+    expect(await gate("mine", cookie, "HEAD")).toBe("ok");
+    expect(await gate("mine", cookie, "POST")).toBe("403 company_stopped");
+    expect(await gate("mine", cookie, "PATCH")).toBe("403 company_stopped");
+    await pg`update partners set stopped = false where id = ${p.id}`;
+    await pg`update partner_staff set active = false where id = ${a}`;
+    expect(await gate("mine", cookie, "HEAD")).toBe("403 forbidden");   // сотрудник остановлен — ни чтения, ни правок
+  });
+
   it("правка по ссылке без входа (`linkEditAllowed`): флаг автора снят / остановлен — закрыто сразу, вернули — открыто; то же решение каждый раз", async () => {
     const p = await company();
     const a = await staff(p.id, "agent");
