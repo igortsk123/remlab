@@ -183,10 +183,11 @@ describe.skipIf(!URL)("админка: УПД к счёту (real postgres)", ()
     expect((await post(id, { format: "xml", data: shift(today, -2) })).status).toBe(200);
     expect((await post(id, { format: "xml", data: shift(today, -3) })).status).toBe(400);
     // несуществующий день внутри допустимого промежутка (между оплатой и сегодня) — отказ именно как «не дата», не как «раньше оплаты»
-    await pg`update partner_topup_requests set paid_on = ${today.slice(0, 4) + "-01-01"}::date where id = ${id}`;
-    for (const d of [today.slice(0, 4) + "-02-30", today.slice(0, 4) + "-04-31", today.slice(0, 4) + "-06-00"]) expect((await post(id, { format: "xml", data: d })).status, d).toBe(400);
-    expect((await post(id, { format: "xml", data: today.slice(0, 4) + "-02-28" })).status).toBe(200);
-    expect((await (await get(id)).json())).toMatchObject({ data: today, minData: today.slice(0, 4) + "-01-01" });
+    const PY = String(Number(today.slice(0, 4)) - 1); // прошлый год: 1 января даты текущего года ещё «в будущем» (сервер отказывает 400)
+    await pg`update partner_topup_requests set paid_on = ${PY + "-01-01"}::date where id = ${id}`;
+    for (const d of [PY + "-02-30", PY + "-04-31", PY + "-06-00"]) expect((await post(id, { format: "xml", data: d })).status, d).toBe(400);
+    expect((await post(id, { format: "xml", data: PY + "-02-28" })).status).toBe(200);
+    expect((await (await get(id)).json())).toMatchObject({ data: today, minData: PY + "-01-01" });
   });
 
   it("ИП-покупатель без «ИП Фамилия Имя» в названии — отказ с подсказкой; ОГРНИП 15 цифр", async () => {
