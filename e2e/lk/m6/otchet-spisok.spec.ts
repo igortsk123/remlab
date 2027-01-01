@@ -17,6 +17,7 @@ const KEY = "p6-z3358-test-only-owner-key-0123456789";      // ≥ 32 знако
 const OTHER_KEY = "p6-z3358-another-test-key-9876543210zz";
 const P_MAIN = "p6z3358-otchet";
 const P_OTHER = "p6z3358-chuzhoj";
+const P_STOP = "p6z3358-stop";   // отдельная компания для проверки «остановленной»: её останавливает только тест про остановку, серия остальных не страдает
 const PAGE_URL = "/lk/otchet";
 const API_URL = "/api/lk/otchet";
 const HASH_SITE = "a1".repeat(32);
@@ -29,7 +30,7 @@ let base = "";
 let child: ChildProcess | null = null;
 let vyvod = "";
 let sql: ReturnType<typeof postgres> | null = null;
-let staffId = { admin: 0, accountant: 0, agent: 0, other: 0 };
+let staffId = { admin: 0, accountant: 0, agent: 0, other: 0, stop: 0 };
 
 const freePort = (): Promise<number> => new Promise((res, rej) => {
   const s = net.createServer();
@@ -65,7 +66,7 @@ async function spisano(db: ReturnType<typeof postgres>, partner: string, o: { of
 }
 
 async function nalit(db: ReturnType<typeof postgres>): Promise<void> {
-  for (const [id, name] of [[P_MAIN, "ООО «Мебель-Юг» (условно, p6z3358)"], [P_OTHER, "ООО «Чужой» (условно, p6z3358)"]] as const) {
+  for (const [id, name] of [[P_MAIN, "ООО «Мебель-Юг» (условно, p6z3358)"], [P_OTHER, "ООО «Чужой» (условно, p6z3358)"], [P_STOP, "ООО «Остановленный» (условно, p6z3358)"]] as const) {
     await db`insert into partners (id, name, mode, email) values (${id}, ${name}, 'live', ${`${id}@p6z3358.example`}) on conflict (id) do nothing`;
     await db`insert into partner_limit_ledger (partner_id, kind, qty, price_rub) values (${id}, 'paid', 100, 120)`;
   }
@@ -76,11 +77,12 @@ async function nalit(db: ReturnType<typeof postgres>): Promise<void> {
   await spisano(db, P_MAIN, { office: null, key: null, count: 2 });
   await spisano(db, P_MAIN, { office: "Центр", key: HASH_SITE, count: 1, at: "2026-05-10 12:00:00" });   // старое списание — только для проверки периода
   await spisano(db, P_OTHER, { office: "Чужой офис", key: null, count: 5 });
+  await spisano(db, P_STOP, { office: "Юг", key: null, count: 3 });
   const add = async (partner: string, role: "admin" | "accountant" | "agent", tag: string): Promise<number> => {
     const [s] = await db`insert into partner_staff (partner_id, email, role) values (${partner}, ${`${tag}@p6z3358.example`}, ${role}) returning id`;
     return Number(s!.id);
   };
-  staffId = { admin: await add(P_MAIN, "admin", "adm"), accountant: await add(P_MAIN, "accountant", "buh"), agent: await add(P_MAIN, "agent", "agt"), other: await add(P_OTHER, "admin", "chuzhoj") };
+  staffId = { admin: await add(P_MAIN, "admin", "adm"), accountant: await add(P_MAIN, "accountant", "buh"), agent: await add(P_MAIN, "agent", "agt"), other: await add(P_OTHER, "admin", "chuzhoj"), stop: await add(P_STOP, "admin", "stop") };
 }
 
 const soobshenie = (page: Page) => page.locator('[role="alert"]:not(#__next-route-announcer__)');
@@ -217,6 +219,46 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
       const cur = await (await request.get(`${base}${API_URL}?format=csv`, { headers: cookieHeader(staffId.admin) })).text();
       for (const line of ["Офис;Ключ;Планировок;Продлений тура;Списано из пакета", "Центр;Сайт, основной;6;1;7", "Север;Сайт, основной;4;0;4", "без офиса;ключ не указан;2;0;2", "Итого;;12;1;13"]) expect(cur, line).toContain(line);
       expect(cur, "чужого офиса в выгрузке нет").not.toContain("Чужой офис");
+    });
+
+    test("остановленная компания: отчёт для акта ей всё равно нужен — ручка, выгрузка и страница дают 200 и те же цифры, без 403 company_stopped (а изменения ей закрыты)", async ({ request }) => {
+      const headers = cookieHeader(staffId.stop);
+      const снять = async () => {
+        const j = await request.get(`${base}${API_URL}`, { headers });
+        expect(j.status(), "ручка").toBe(200);
+        const d = await j.json();
+        const c = await request.get(`${base}${API_URL}?format=csv`, { headers });
+        expect(c.status(), "выгрузка").toBe(200);
+        const p = await request.get(`${base}${PAGE_URL}`, { headers, maxRedirects: 0 });
+        expect(p.status(), "страница (не уводит и не 403)").toBe(200);
+        return { totalPlans: d.totalPlans, totalExtends: d.totalExtends, offices: d.rows.map((x: { office: string }) => x.office), csvItogo: (await c.text()).includes("Итого;;3;0;3") };
+      };
+      await sql!`update partners set stopped = false where id = ${P_STOP}`;
+      const до = await снять();
+      expect(до, "контроль: пока компания работает").toEqual({ totalPlans: 3, totalExtends: 0, offices: ["Юг"], csvItogo: true });
+      await sql!`update partners set stopped = true where id = ${P_STOP}`;
+      const [строка] = await sql!`select stopped from partners where id = ${P_STOP}`;
+      expect(строка!.stopped, "компания действительно остановлена").toBe(true);
+      // остановка действует: ручка, что меняет данные, отвечает 403 company_stopped
+      const запись = await request.post(`${base}/api/lk/keys`, { headers: { ...headers, "content-type": "application/json" }, data: {} });
+      expect(запись.status(), "изменение остановленной компании").toBe(403);
+      expect(await запись.json()).toEqual({ error: "company_stopped" });
+      expect(await снять(), "остановленной отчёт отдаётся, цифры те же").toEqual(до);
+    });
+
+    test("финансовое не кешируется: у ответа ручки и у выгрузки «Cache-Control: no-store»", async ({ request }) => {
+      const headers = cookieHeader(staffId.admin);
+      const j = await request.get(`${base}${API_URL}`, { headers });
+      expect(j.status()).toBe(200);
+      expect(j.headers()["cache-control"], "ответ ручки").toBe("no-store");
+      const c = await request.get(`${base}${API_URL}?format=csv`, { headers });
+      expect(c.status()).toBe(200);
+      expect(c.headers()["cache-control"], "выгрузка для акта").toBe("no-store");
+      for (const q of ["", "?format=csv"]) {   // и отказ не кешируется
+        const r = await request.get(`${base}${API_URL}${q}`, { headers: cookieHeader(staffId.agent) });
+        expect(r.status(), `отказ агенту ${q}`).toBe(403);
+        expect(r.headers()["cache-control"], `отказ агенту ${q}`).toBe("no-store");
+      }
     });
   });
 
