@@ -1355,6 +1355,100 @@ def razbudit(c, z, kto, prichina='', teper=None):
     return r
 
 
+# ---- Z4333: автопробуждение выдача-паузы s48 по принятым зависимостям ----------------------------------------------------------------------------------------------------
+# Разбор r13 (01.01 19:25): 76 из 89 готовых стояли в паузе; часть ждала уже принятые Z (будил только razbudit руками), часть — снятые (вечная пауза).
+# Правило (дополнение r13): будить кодом ТОЛЬКО если все названные в причине Z приняты И кроме них в причине нет других условий; сомнение — не будить, строка ведущему.
+PAUZA_Z_RE = re.compile(r'(?<![\w-])Z\d+(?:-[0-9A-Za-zА-Яа-яЁё]+)*')      # названные Z (и «Z177-n67а», «Z4255-priemka»)
+PAUZA_USLOVIE_RE = re.compile(      # всё, что кроме Z держит паузу: время и дата, слово людей, стенд/вход, машины и деньги, влив (коммит в main очередь не видит)
+    r'не\s+раньше|(?<!\w)до\s+\d|(?<!\d)\d{1,2}:\d{2}(?!\d)|(?<![\d.])\d{1,2}\.\d{1,2}(?!\d)'
+    r'|(?<!\w)(?:по\s+)?слов[оауе]?(?!\w)|директор|владел|стенд|вход|sudo|cpu1|azure|salad|без\s+прогонов|влив', re.I)
+KTO_AVTOBUD = 'avtobud'      # автор события razbudil, которое пишет код (не ведущий и не директор)
+PAUZA_ZRYA = ('budit', 'snyata')      # пауза «зря»: зависимости уже приняты без других условий, или ждёт снятую Z
+
+
+def pauza_zavisimosti(c, r, teper=None):
+    """Z4333: разбор выдача-паузы готовой задачи r. → None (паузы нет) или dict:
+    prichina — причина паузы; zavisimosti — названные Z (без своей), по порядку; sost — {Z: состояние или None, если такой нет в очереди};
+    usloviya — найденные условия кроме Z (время, слово, стенд, cpu1, влив…); snyatye — названные снятые Z;
+    vid: 'budit' (все названные prinyata, других условий нет) · 'somnenie' (все приняты, но есть условие) · 'snyata' (среди названных снятая) ·
+    'zhdet' (есть не принятая) · 'bez_z' (Z не названы)."""
+    pz = pauza_prichina(c, r, teper)
+    if pz is None:
+        return None
+    zz = []
+    for z in PAUZA_Z_RE.findall(pz):
+        if z != r['z'] and z not in zz:
+            zz.append(z)
+    st = {}
+    for z in zz:
+        x = c.execute('SELECT sost FROM zadachi WHERE z=?', (z,)).fetchone()
+        st[z] = x['sost'] if x else None
+    usl = [m.group(0) for m in PAUZA_USLOVIE_RE.finditer(PAUZA_Z_RE.sub(' ', pz))]
+    snyatye = [z for z in zz if st[z] == SNYATA]
+    if not zz:
+        vid = 'bez_z'
+    elif snyatye:
+        vid = 'snyata'
+    elif all(st[z] == 'prinyata' for z in zz):
+        vid = 'somnenie' if usl else 'budit'
+    else:
+        vid = 'zhdet'
+    return dict(z=r['z'], napr=r['napr'], prichina=pz, zavisimosti=zz, sost=st, usloviya=usl, snyatye=snyatye, vid=vid)
+
+
+def pauzy_s48(c, teper=None):
+    """Z4333: [pauza_zavisimosti] всех готовых/возвращённых задач в выдача-паузе (по направлению и id)."""
+    res = []
+    for r in c.execute("SELECT * FROM zadachi WHERE sost IN ('gotova','vozvrashchena') ORDER BY napr, id").fetchall():
+        d = pauza_zavisimosti(c, r, teper)
+        if d:
+            res.append(d)
+    return res
+
+
+def pauza_mera(c, teper=None):
+    """Z4333: мерило пула → (N в паузе, M из них зря: зависимости приняты без других условий или ждёт снятую Z)."""
+    p = pauzy_s48(c, teper)
+    return len(p), sum(1 for d in p if d['vid'] in PAUZA_ZRYA)
+
+
+def pauza_mera_stroka(c, teper=None):
+    n, m = pauza_mera(c, teper)
+    return f'в паузе {n} (зря {m})'
+
+
+def avto_razbudit(c, teper=None):
+    """Z4333: снять кодом выдача-паузу задач, у которых все названные Z приняты и других условий нет (vid 'budit'); событие razbudil от KTO_AVTOBUD.
+    Каждая — своей транзакцией с перепроверкой (между чтением и записью могли взять/разбудить). → [dict(z, napr, zavisimosti, hod)] — строка «РАЗБУДИЛ …» для ХОД."""
+    t = int(teper if teper is not None else time.time())
+    res = []
+    for d in pauzy_s48(c, t):
+        if d['vid'] != 'budit':
+            continue
+        with _Tx(c):
+            r = _zadacha(c, d['z'])
+            d2 = pauza_zavisimosti(c, r, t)
+            if not d2 or d2['vid'] != 'budit':
+                continue
+            zs = ' '.join(d2['zavisimosti'])
+            _log(c, t, d2['z'], r['napr'], KTO_AVTOBUD, DEJSTVIE_RAZBUDIL, f'кодом: зависимости {zs} приняты (была пауза: {d2["prichina"]})'[:1000])
+        res.append(dict(z=d2['z'], napr=r['napr'], zavisimosti=d2['zavisimosti'], hod=f'РАЗБУДИЛ {d2["z"]} (зависимости {zs} приняты) · №{r["napr"]}, снова в выдаче'))
+    return res
+
+
+def pauza_stroki_vedushchemu(c, teper=None):
+    """Z4333: [(ключ, направление, строка)] для ведущего направления: ждёт снятую Z — «перезавести зависимость или снять»;
+    зависимости приняты, но в причине есть другое условие — «разбуди руками или оставь» (код в сомнении не будит)."""
+    res = []
+    for d in pauzy_s48(c, teper):
+        if d['vid'] == 'snyata':
+            res.append((f'pauza-snyata {d["z"]}', d['napr'], f'❗ {d["z"]} ждёт снятую {" ".join(d["snyatye"])}: перезавести зависимость или снять {d["z"]} (пауза: {d["prichina"][:120]})'))
+        elif d['vid'] == 'somnenie':
+            res.append((f'pauza-somnenie {d["z"]}', d['napr'], f'{d["z"]}: зависимости {" ".join(d["zavisimosti"])} приняты, но в причине есть условие «{", ".join(d["usloviya"][:4])}» — '
+                                                              f'код не будит; выполнено — razbudit {d["z"]}, нет — оставь (пауза: {d["prichina"][:120]})'))
+    return res
+
+
 def snyat(c, z, kto, prichina, teper=None):
     """Ведущий/директор СНИМАЕТ из очереди ложную или устаревшую задачу, пока её никто не взял: только «gotova» (взятая/сданная/возвращённая — отказ «сначала osvobodit/vernut»).
     Строка не стирается: sost='snyata', кто/причина/когда — в журнале sobytiya; причина обязательна. vzyat/zapas/spisok снятую не видят (spisok(sost='snyata') покажет); dobavit той же Z после снятия — можно."""

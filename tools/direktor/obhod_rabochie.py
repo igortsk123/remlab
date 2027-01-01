@@ -1686,6 +1686,34 @@ def vedushchij_vzyal_stroki(c, teper):
     return rows
 
 
+PAUZA_VED_RAZ_MIN = 120      # Z4333: строка ведущему про снятую зависимость или сомнение — не чаще раза в 2 ч на задачу
+
+
+def pauza_s48_obhoda(ved, teper, suho=False):
+    """Z4333: перед выдачей — снять кодом выдача-паузы s48, у которых все названные Z приняты и других условий нет (suho — только показать, очередь на чтение);
+    строки ведущим (ждёт снятую Z; приняты, но есть условие) и мерило пула «в паузе N (зря M)». Очередь только на router; любой сбой — в строку, обход идёт дальше.
+    → (разбужено [dict(z, napr, zavisimosti, hod)], строки [(ключ, строка ведущему)], мерило | None, ошибка | None)."""
+    try:
+        import ochered_rabochih as Q
+        if not Q.dostupna():
+            return [], [], None, None
+        t = int(teper)
+        if suho:
+            c = Q.otkryt_chtenie()
+            bud = [dict(z=d['z'], napr=d['napr'], zavisimosti=d['zavisimosti'], hod=f'разбудил бы {d["z"]} (зависимости {" ".join(d["zavisimosti"])} приняты)')
+                   for d in Q.pauzy_s48(c, t) if d['vid'] == 'budit']
+        else:
+            c = Q.otkryt()
+            bud = Q.avto_razbudit(c, t)
+        stroki = []
+        for kl, napr, tx in Q.pauza_stroki_vedushchemu(c, t):
+            vv = (ved or {}).get(str(napr))
+            stroki.append((kl, f'→ {korotkoe(vv[1]) if vv else "ведущему №" + str(napr)} · {tx}'))
+        return bud, stroki, Q.pauza_mera_stroka(c, t), None
+    except Exception as e:      # noqa: BLE001
+        return [], [], None, f'{type(e).__name__}: {e}'[:200]
+
+
 def vedushchij_vzyal_obhoda(teper):
     """Обёртка для main (как petlya_obhoda): очередь — только на router, читаем; любой сбой — в строку. → (строки, ошибка|None)."""
     try:
@@ -2822,6 +2850,12 @@ def main(argv=None):
         print('вердикты приёмки (сухо): ' + ('ОШИБКА ' + vk_osh if vk_osh else (vk_schet or 'очередь недоступна на этой машине')))
         for r in vk_rows:
             print(f'  №{r["napr"]} {r["vid"]} — {r["itog"]}')
+        pz_bud, pz_str, pz_mera, pz_osh = pauza_s48_obhoda(ved, teper, suho=True)      # Z4333: проба — кого разбудил бы, строки ведущим, мерило; очередь только на чтение
+        print('пауза s48 (сухо): ' + ('ОШИБКА ' + pz_osh if pz_osh else (pz_mera or 'очередь недоступна на этой машине')))
+        for r in pz_bud:
+            print(f'  {r["hod"]}')
+        for _kl, tx in pz_str:
+            print(f'  {tx}')
         zr_rows, zr_osh = zhdut_zrya_obhoda(hod_tekst, teper, ved)      # Z180-ochered-s17: проба, очередь только на чтение, в ХОД ничего не пишет
         print('числятся зря (сухо): ' + ('ОШИБКА ' + zr_osh if zr_osh else ('нет' if not zr_rows else f'окон {len(zr_rows)}')))
         for r in zr_rows:
@@ -2968,6 +3002,17 @@ def main(argv=None):
         print(vk_schet)
     if vk_oshibka:
         print(f'вердикты приёмки: ОШИБКА {vk_oshibka} — обход продолжается')
+    pz_bud, pz_str, pz_mera, pz_osh = pauza_s48_obhoda(ved, teper)      # Z4333: до выдачи — снять паузы s48 с принятыми зависимостями (строка «РАЗБУДИЛ …» в ХОД), строки ведущим раз в 2 ч, мерило пула
+    for r in pz_bud:
+        print(f'пауза s48: {r["hod"]}')
+        dir_itogi += pisat_direktoru([(f'razbudil {r["z"]}', r['hod'])], zapusk, sost, teper, raz_min=0)
+    for kl, tx in pz_str:
+        print(f'пауза s48: {tx}')
+        dir_itogi += pisat_direktoru([(kl, tx)], zapusk, sost, teper, raz_min=PAUZA_VED_RAZ_MIN)
+    if pz_mera:
+        print(f'пул: {pz_mera}')
+    if pz_osh:
+        print(f'пауза s48: ОШИБКА {pz_osh} — обход продолжается')
     vyd_rows, vyd_oshibka = vydacha_obhoda(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk, zapusk_vyvod=zapusk_vyvod)
     for r in vyd_rows:
         print(f'выдача: {r["okno"]} (№{r["napr"]}) — {r["itog"]}')

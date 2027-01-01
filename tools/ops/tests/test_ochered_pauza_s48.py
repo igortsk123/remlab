@@ -186,3 +186,124 @@ def test_cli_osvobodit_zhdet_i_razbudit(capsys):
     assert Q.main(['razbudit', 'Z400', '--kto', 'c1']) == 0
     assert 'пауза выдачи снята' in capsys.readouterr().out
     assert Q.vzyat(c, 'a2', napr=3)['z'] == 'Z400'
+
+
+# ---- Z4333: пауза снимается кодом, когда названные Z приняты и других условий нет -----------------------------------------------------------------------------------------
+
+def _prinyataya(c, z, okno):
+    Q.dobavit(c, z, 3, kto='c2', prioritet=5, tekst=f'зависимость {z}')
+    assert Q.vzyat(c, okno, napr=3)['z'] == z
+    Q.sdat(c, z, okno, 'готово')
+    Q.prinyat(c, z, 'c1')
+
+
+def _pauza(c, prichina, z='Z500', okno='a1'):
+    Q.dobavit(c, z, 3, kto='c2', prioritet=5, tekst=f'задача {z}')
+    assert Q.vzyat(c, okno, napr=3)['z'] == z
+    Q.osvobodit(c, z, 'c1', prichina)
+
+
+def _pauza_s_zav(c, prichina, prinyaty=('Z501',), ne_prinyaty=(), snyaty=()):
+    _pauza(c, prichina)
+    for i, z in enumerate(prinyaty):
+        _prinyataya(c, z, f'a{i + 2}')
+    for z in ne_prinyaty:
+        Q.dobavit(c, z, 3, kto='c2', prioritet=5, tekst=f'зависимость {z}')
+    for z in snyaty:
+        Q.dobavit(c, z, 3, kto='c2', prioritet=5, tekst=f'зависимость {z}')
+        Q.snyat(c, z, 'c1', 'устарела')
+    return c.execute("SELECT * FROM zadachi WHERE z='Z500'").fetchone()
+
+
+def test_zavisimost_prinyata_budit_kodom_i_vydayotsya():
+    c = Q.otkryt()
+    r = _pauza_s_zav(c, 'жду: принятия Z501 (№1011), код не начат')
+    assert Q.pauza_zavisimosti(c, r)['vid'] == 'budit'
+    bud = Q.avto_razbudit(c)
+    assert [b['z'] for b in bud] == ['Z500'] and bud[0]['zavisimosti'] == ['Z501']
+    assert bud[0]['hod'].startswith('РАЗБУДИЛ Z500 (зависимости Z501 приняты)')
+    ev = c.execute("SELECT kto, dejstvie, tekst FROM sobytiya WHERE z='Z500' ORDER BY id DESC LIMIT 1").fetchone()
+    assert (ev['kto'], ev['dejstvie']) == (Q.KTO_AVTOBUD, Q.DEJSTVIE_RAZBUDIL) and 'Z501' in ev['tekst']
+    assert Q.pauza_prichina(c, r) is None and Q.avto_razbudit(c) == []      # второй раз — нечего
+    assert Q.vzyat(c, 'a9', napr=3)['z'] == 'Z500'
+
+
+def test_odna_ne_prinyata_pauza_ostayotsya():
+    c = Q.otkryt()
+    r = _pauza_s_zav(c, 'жду: Z501 и Z502', ne_prinyaty=('Z502',))      # Z502 «gotova»
+    d = Q.pauza_zavisimosti(c, r)
+    assert d['vid'] == 'zhdet' and d['sost'] == {'Z501': 'prinyata', 'Z502': 'gotova'}
+    assert Q.avto_razbudit(c) == [] and Q.pauza_prichina(c, r) == 'Z501 и Z502'
+    assert Q.vzyat(c, 'a9', napr=3)['z'] == 'Z502'      # выдаётся зависимость, не сама Z500
+    assert Q.pauza_mera(c) == (1, 0)
+
+
+def test_zavisimost_snyata_pauza_i_stroka_vedushchemu():
+    c = Q.otkryt()
+    r = _pauza_s_zav(c, 'жду: PASS Z503', prinyaty=(), snyaty=('Z503',))
+    d = Q.pauza_zavisimosti(c, r)
+    assert d['vid'] == 'snyata' and d['snyatye'] == ['Z503']
+    assert Q.avto_razbudit(c) == [] and Q.pauza_prichina(c, r) == 'PASS Z503'
+    st = Q.pauza_stroki_vedushchemu(c)
+    assert [(k, n) for k, n, _ in st] == [('pauza-snyata Z500', 3)]
+    assert st[0][2].startswith('❗ Z500 ждёт снятую Z503: перезавести зависимость или снять Z500')
+    assert Q.pauza_mera_stroka(c) == 'в паузе 1 (зря 1)'
+
+
+def test_obhod_stroka_vedushchemu_raz_v_2_chasa_i_adresat(mir):
+    c = Q.otkryt()
+    _pauza_s_zav(c, 'жду: PASS Z503', prinyaty=(), snyaty=('Z503',))
+    bud, stroki, mera, osh = O.pauza_s48_obhoda(VED7, _t(12, 0))
+    assert osh is None and bud == [] and mera == 'в паузе 1 (зря 1)'
+    assert stroki[0][0] == 'pauza-snyata Z500' and stroki[0][1].startswith('→ c2 · ❗ Z500 ждёт снятую Z503')
+    poslano = []
+    zapusk = lambda m, k, v='': poslano.append(k) or 0  # noqa: E731
+    sost_ = {}
+    for chas, minuta in ((12, 0), (13, 30), (14, 1)):
+        O.pisat_direktoru(stroki, zapusk, sost_, _t(chas, minuta), raz_min=O.PAUZA_VED_RAZ_MIN)
+    assert O.PAUZA_VED_RAZ_MIN == 120 and len(poslano) == 2      # 12:00 и 14:01; 13:30 — «недавно писали»
+
+
+def test_obhod_budit_i_suho_ne_pishet(mir):
+    c = Q.otkryt()
+    r = _pauza_s_zav(c, 'жду Z501')
+    bud, _s, mera, osh = O.pauza_s48_obhoda(VED7, _t(12, 0), suho=True)
+    assert osh is None and [b['hod'] for b in bud] == ['разбудил бы Z500 (зависимости Z501 приняты)'] and mera == 'в паузе 1 (зря 1)'
+    assert Q.pauza_prichina(c, r) == 'Z501'      # проба не будит
+    bud, _s, mera, osh = O.pauza_s48_obhoda(VED7, _t(12, 0))
+    assert osh is None and [b['z'] for b in bud] == ['Z500'] and mera == 'в паузе 0 (зря 0)'
+
+
+@pytest.mark.parametrize('prichina', [
+    'жду: не раньше 02.01 10:40 и влива Z501 (ВКЛ хеша 500) — проверка первой ночи',      # как Z3891
+    'жду: окно без прогонов на cpu1 по слову директора; Z501 принята',      # как Z2552
+    'жду Z501 до 18:00', 'жду Z501 к 18:00', 'жду Z501 и свободный cpu1', 'жду Z501 и 02.01', 'жду Z501 и слово владельца', 'жду Z501, стенд собран директором', 'жду Z501 и вход админа',
+    'жду Z501 и sudo-лист', 'жду Z501 и остаток Salad', 'жду Z501 и Azure', 'жду влив Z501 у c1', 'жду Z501 по слову ведущего', 'жду Z501, решение директора'])
+def test_uslovie_krome_z_ne_budit_a_stroka_vedushchemu(prichina):
+    c = Q.otkryt()
+    r = _pauza_s_zav(c, prichina)
+    d = Q.pauza_zavisimosti(c, r)
+    assert d['vid'] == 'somnenie' and d['usloviya'], d
+    assert Q.avto_razbudit(c) == [] and Q.pauza_prichina(c, r)
+    st = Q.pauza_stroki_vedushchemu(c)
+    assert [k for k, _n, _t in st] == ['pauza-somnenie Z500'] and 'код не будит' in st[0][2]
+    assert Q.pauza_mera(c) == (1, 0)      # законное ожидание — не «зря»
+
+
+@pytest.mark.parametrize('prichina', ['жду: ждёт Z501', 'жду: зависимость №034 (Z501)/№037; освобождаю окно r34, вернуть после принятия Z501',
+                                      'жду приёмки Z501 (№1002), код не начат', 'жду Z501.'])
+def test_bez_usloviy_budit(prichina):
+    c = Q.otkryt()
+    _pauza(c, prichina)
+    _prinyataya(c, 'Z501', 'a2')
+    assert [b['z'] for b in Q.avto_razbudit(c)] == ['Z500']
+
+
+def test_bez_z_svoya_z_i_neizvestnaya_ne_budit():
+    c = Q.otkryt()
+    _pauza(c, 'жду: план №1002 не выдан', 'Z500', 'a1')
+    _pauza(c, 'жду: Z510 сама себя', 'Z510', 'a4')
+    _pauza(c, 'жду: Z999 (в очереди нет)', 'Z520', 'a5')
+    vidy = {d['z']: d['vid'] for d in Q.pauzy_s48(c)}
+    assert vidy == {'Z500': 'bez_z', 'Z510': 'bez_z', 'Z520': 'zhdet'}
+    assert Q.avto_razbudit(c) == [] and Q.pauza_stroki_vedushchemu(c) == [] and Q.pauza_mera(c) == (3, 0)
