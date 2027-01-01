@@ -1,6 +1,7 @@
 """Z172-n18 (1): диспетчер r → куда идёт команда (без ssh)."""
 import importlib.util
 import os
+import signal
 import sys
 
 import pytest
@@ -89,6 +90,19 @@ from pathlib import Path  # noqa: E402
 def _git(p, *a):
     return subprocess.run(['git', '-C', str(p), *a], capture_output=True, text=True, check=True,
                           env=dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')).stdout.strip()
+
+
+@pytest.fixture
+def fon(tmp_path):
+    """Команда «фоновый сервер»: живёт, пока тест не проверит (sleep 300 — не зависит от нагрузки cpu1), PID пишется ВНЕ копии, по окончании теста гасится.
+    Раньше `nohup sleep 4` на загруженной cpu1 успевал кончиться до снятия копии — ложный красный (Z3893)."""
+    pidf = tmp_path / 'fon.pid'
+    komanda = f'nohup sleep 300 >/dev/null 2>&1 & echo $! > {pidf}'
+    yield komanda
+    try:
+        os.kill(int(pidf.read_text().strip()), signal.SIGTERM)
+    except (FileNotFoundError, ValueError, ProcessLookupError):
+        pass
 
 
 @pytest.fixture
@@ -312,7 +326,7 @@ def test_cpu1_nedostupen_nastoyashchij_ssh_125(mir, monkeypatch, capsys):
     assert not called and 'НЕ возвращается' in capsys.readouterr().err
 
 
-def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd, monkeypatch):
+def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd, monkeypatch, fon):
     monkeypatch.setenv('NA_AZURE_OSTAVIT', '1')                                         # здесь копию читаем после запуска (Z2298: иначе она снимается)
     rep, kor, scratch = mir
     (rep / 'tools').mkdir()
@@ -326,9 +340,9 @@ def test_na_cpu1_kod_vozvrata_cd_i_preduprezhdenie_o_pravke(mir, capfd, monkeypa
     d = sorted((kor / 'jobs' / 'o2').iterdir())[0]
     assert (d / 'tools' / 'gde.txt').read_text().strip() == str(d / 'tools')            # команда шла в подпапке копии
     assert not (rep / 'tools' / 'gde.txt').exists()
-    assert A.na_cpu1('nohup sleep 4 >/dev/null 2>&1 &', 'o3', str(rep)) == 0              # фоновый «сервер» пережил команду
+    assert A.na_cpu1(fon, 'o3', str(rep)) == 0              # фоновый «сервер» пережил команду
     err = capfd.readouterr().err
-    assert 'остались процессы' in err and 'sleep 4' in err
+    assert 'остались процессы' in err and 'sleep 300' in err
     assert A.na_cpu1('timeout 1 sleep 3 & wait $!', 'o3', str(rep)) == 124 and 'остались' not in capfd.readouterr().err
 
 
@@ -379,10 +393,10 @@ def test_na_cpu1_sboj_snyatiya_ne_menyaet_kod(mir, monkeypatch, capfd):
     assert 'не снята' in err and 'нет связи' in err
 
 
-def test_na_cpu1_zanyato_processami_ne_snimaet_no_ne_oshibka(mir, monkeypatch, capfd):
+def test_na_cpu1_zanyato_processami_ne_snimaet_no_ne_oshibka(mir, monkeypatch, capfd, fon):
     rep, kor, scratch = mir
     monkeypatch.setattr(A, 'OTKAZY', str(scratch.parent / 'otk.log'))
-    assert A.na_cpu1('nohup sleep 4 >/dev/null 2>&1 &', 'o3', str(rep)) == 0              # фоновый «сервер» живёт в копии
+    assert A.na_cpu1(fon, 'o3', str(rep)) == 0              # фоновый «сервер» живёт в копии
     err = capfd.readouterr().err
     assert 'не снята' in err and 'работают процессы' in err and len(_est_kopii(kor, 'o3')) == 1
 
