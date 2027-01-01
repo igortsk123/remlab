@@ -73,9 +73,8 @@ export const magaziniOtvet = z.object({
   svezhest,
   itogo: z.object({ tovarov: z.number().int(), model_est: z.number().int(), /** Сумма принятых по магазинам; `null` — ни один магазин пока не отдаёт. */ model_prinyato: z.number().int().nullable(), trebuyut_vnimaniya: z.number().int() }),
   magaziny: z.array(magazin),
-  /** Файлы фидов, которым не нашёлся магазин (c3 `fajly_fidov.bez_magazina`): строкой «Фид без магазина: пусто».
-   *  `null` — снимок не знает файлов фидов вовсе (нет снимка или нет `feed-freshness.json`, c3 тогда пишет `[]`): «не знаю», а не «потерянных нет» (Z4216). */
-  fidy_bez_magazina: z.array(z.object({ fid: z.string(), offerov: z.number().int(), data_fajla: z.string().nullable() })).nullable(),
+  /** Файлы фидов, которым не нашёлся магазин (c3 `fajly_fidov.bez_magazina`): строкой «Фид без магазина: пусто». */
+  fidy_bez_magazina: z.array(z.object({ fid: z.string(), offerov: z.number().int(), data_fajla: z.string().nullable() })),
 });
 export type MagaziniOtvet = z.infer<typeof magaziniOtvet>;
 

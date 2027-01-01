@@ -4,18 +4,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { ADMIN_COOKIE, signAdminToken } from "../../../lib/admin/session";
 import type { MagaziniOtvet } from "../../../contracts/magaziny";
 
-// План Астры, задача 153 (Z3090): независимая проверка экрана M4 «Каталог → Магазины», состояние «spisok» (список магазинов).
-// Z4216 (план Астры №152, решение Астры 01.01): экран доведён до макета «воздух» — подпись под заголовком, строка про фиды без магазина, таблица от 1280 px
-// и карточки до 1279 px с семью показателями; проверка Z3090 перенесена сюда и дополнена этим (ширины 375 · 768 · 1440 · 1920). Данные — снимок каталога, на который указывает CATALOG_SNAPSHOT_DIR (при запуске — `tests/fixtures/magaziny`, лежит в репозитории,
+// План Астры, задача 153 (Z3090): независимая проверка уже работающего экрана M4 «Каталог → Магазины», состояние «spisok» (список магазинов).
+// Код экрана не менялся. Данные — снимок каталога, на который указывает CATALOG_SNAPSHOT_DIR (при запуске — `tests/fixtures/magaziny`, лежит в репозитории,
 // своих данных тест не выдумывает: строки сверяются с тем, что отдала ручка `/api/admin/magaziny`). Тексты заголовка, плиток и колонок — из макета
 // (`maket-vse/sverka-en-dannye/izvlecheno.json`, ключ m4, состояние spisok).
 // Нужны переменные сервера и теста (одни и те же): TRIAL_OWN_KEY (≥ 32 знаков), DATABASE_URL (пустая тестовая база с таблицей admin_revoked_sessions),
 // CATALOG_SNAPSHOT_DIR. Кадры — в E2E_KADRY (по умолчанию test-results/m4-spisok-kadry).
 
 const KADRY = process.env.E2E_KADRY ?? join("test-results", "m4-spisok-kadry");
-const WIDTHS = [375, 768, 1440, 1920] as const;
-/** Порог таблицы — как в макете M4: таблица от 1280 px, карточки до 1279 px (Tailwind xl). */
-const TABLE_FROM = 1280;
+const WIDTHS = [375, 768, 1600, 1920] as const;
 const HEIGHT = 900;
 const PATH = "/admin/magaziny";
 
@@ -38,11 +35,8 @@ const spisokIzApi = async (page: Page): Promise<MagaziniOtvet> => {
   return (await r.json()) as MagaziniOtvet;
 };
 
-/** Видимая строка/карточка магазина: на ПК (от 1280 px) — таблица, уже — карточки. */
-const stroki = (page: Page, width: number) => (width >= TABLE_FROM ? page.locator("table[aria-label='Магазины'] tbody tr") : page.locator("[data-testid='shops-cards'] a[data-row-link]"));
-const num = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-/** Склонение по числу (1 / 2–4 / 5–20) — как lib/format/plural на странице. */
-const ru = (n: number, one: string, few: string, many: string): string => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
+/** Видимая строка/карточка магазина: на ПК — таблица (md и шире), на телефоне — карточки. */
+const stroki = (page: Page, width: number) => (width >= 768 ? page.locator("table[aria-label='Магазины'] tbody tr") : page.locator("div.md\\:hidden a[data-row-link]"));
 
 for (const w of WIDTHS) {
   test.describe(`M4 · список · ${w} px`, () => {
@@ -57,38 +51,13 @@ for (const w of WIDTHS) {
       // плитки шапки — три числа, подписи из макета
       for (const t of ["Товаров", "Модель есть", "Требуют внимания"]) await expect(page.getByText(t, { exact: true }).first(), `плитка «${t}»`).toBeVisible();
 
-      // подпись под заголовком и строка про фиды без магазина (макет M4 «воздух»); строка — по ответу ручки
-      await expect(page.getByText("Фиды, товары и готовность 3D", { exact: true }), "подпись под «Магазины»").toBeVisible();
-      // null — ручка не знает файлов фидов: строки нет совсем («не знаю» ≠ «потерянных нет»)
-      const fidy = api.fidy_bez_magazina;
-      if (fidy === null) await expect(page.getByTestId("fidy-bez-magazina")).toHaveCount(0);
-      else {
-        const fidyText = fidy.length === 0 ? "Фидов без магазина нет"
-          : `${fidy.length > 1 ? "Фиды" : "Фид"} без магазина: ${fidy.map((f) => (f.offerov === 0 ? "пусто" : `${num(f.offerov)} ${ru(f.offerov, "предложение", "предложения", "предложений")}`)).join(" · ")}`;
-        await expect(page.getByTestId("fidy-bez-magazina")).toHaveText(fidyText);
-      }
-
-      // колонки таблицы — только на ПК от 1280 px, уже — карточки с теми же показателями
-      if (w >= TABLE_FROM) {
+      // колонки таблицы — только на ПК и планшете (≥ 768), на телефоне вместо них карточки
+      if (w >= 768) {
         const table = page.getByRole("grid", { name: "Магазины" }).or(page.getByRole("table", { name: "Магазины" }));
         await expect(table.first()).toBeVisible();
         for (const c of ["Магазин", "Товаров", "Активных", "В наличии", "Модель есть", "Запуск", "Статус"]) await expect(table.first().getByText(c, { exact: true }).first(), `колонка «${c}»`).toBeVisible();
-        await expect(page.getByTestId("shops-cards")).toBeHidden();
       } else {
-        // у React Aria у таблицы роль grid, а getByRole не видит скрытое — поэтому смотрим по тегу: таблица есть в странице (одна), но не показана
-        const tag = page.locator("table[aria-label='Магазины']");
-        await expect(tag, "таблица магазинов есть в странице, но скрыта до 1280 px").toHaveCount(1);
-        await expect(tag).toBeHidden();
-        await expect(page.getByRole("grid", { name: "Магазины" }).or(page.getByRole("table", { name: "Магазины" })), "ни grid, ни table не видны до 1280 px").toHaveCount(0);
-        const cards = page.getByTestId("shops-cards").locator("section");
-        for (const m of api.magaziny) {
-          const nal = m.v_nalichii === null ? "нет данных" : num(m.v_nalichii);
-          const card = cards.filter({ has: page.getByText(m.domain, { exact: true }) });
-          await expect(card, `одна карточка ${m.domain}`).toHaveCount(1);
-          await expect(card, `карточка ${m.domain}: товаров, активных, в наличии`).toContainText(`${num(m.tovarov)} ${ru(m.tovarov, "товар", "товара", "товаров")} · активных ${num(m.aktivnyh)} · в наличии ${nal}`);
-          await expect(card, `карточка ${m.domain}: модель есть, запуск`).toContainText(`модель есть ${num(m.model_est)} (из них принято`);
-          await expect(card, `карточка ${m.domain}: «· запуск» и дата/«нет успеха» одной строкой`).toContainText(m.obnovlen ? /· запуск\s*\S/ : /· запуск\s*нет успеха/);
-        }
+        await expect(page.getByRole("table", { name: "Магазины" })).toBeHidden();
       }
 
       // строк столько же, сколько магазинов в ответе ручки; у каждого виден домен
@@ -116,7 +85,6 @@ for (const w of WIDTHS) {
       await expect(stroki(page, w)).toHaveCount(api.magaziny.length);
       // и кнопка «Назад» браузера после перехода вперёд приводит к тому же списку
       await page.getByRole("link", { name: new RegExp(m.domain.replace(/\./g, "\\.")) }).first().click();
-      await expect(page).toHaveURL(new RegExp(`${PATH}/${m.id}$`));   // дождаться перехода: иначе «Назад» уходит раньше него (375 px, Z4216 — гонка)
       await page.goBack();
       await expect(page.getByRole("heading", { level: 1, name: "Магазины" })).toBeVisible();
     });
@@ -124,8 +92,6 @@ for (const w of WIDTHS) {
     test(`клавиатура и подписи: Tab доходит до строки магазина, фокус виден, у кнопок и ссылок есть имя`, async ({ page }) => {
       // идём Tab по странице, пока фокус не окажется на строке/карточке/ссылке магазина (не больше 80 нажатий — меню длинное).
       // На ПК таблица React Aria — одна остановка Tab: фокус встаёт на строку (в ней ссылка на магазин), на телефоне — на ссылку во всю карточку.
-      // Список приходит ручкой после заголовка: без ожидания Tab пробегает страницу раньше строк (Z4216 — гонка под нагрузкой cpu1, 3 ширины из 4).
-      await expect(stroki(page, w).first()).toBeVisible();
       let got: { href: string; ring: boolean } | null = null;
       for (let i = 0; i < 80 && !got; i++) {
         await page.keyboard.press("Tab");

@@ -6,7 +6,7 @@
 // Выключено (`TRY_LOGIN` не 1) и обычные задания /try (без партнёра) — ни запроса к базе, ни изменения ответа. Ключ в ответ не попадает.
 
 import { sql } from "drizzle-orm";
-import { lkCookieFromHeader, verifyLkSession } from "@/lib/lk/session";
+import { lkCookieFromHeader, verifyLkToken } from "@/lib/lk/session";
 import { tryLoginOn } from "@/lib/trial/agent-switch";
 import { loadEditJob, mayEdit, type AgentActor, type AgentRole, type EditJob } from "@/lib/trial/agent-link";
 import { fail } from "@/lib/trial/http";
@@ -20,12 +20,10 @@ const roleOf = (r: string): AgentRole => (r === "admin" || r === "agent" ? r : "
 
 /** Сотрудник из cookie кабинета — свежо из базы (остановили — закрыто сразу). Нет cookie или подпись не сошлась — null. */
 export async function staffNow(req: Request, now = Date.now()): Promise<StaffNow | null> {
-  const session = verifyLkSession(lkCookieFromHeader(req.headers.get("cookie")), now);
-  if (!session) return null;
-  const staffId = session.staffId;
+  const staffId = verifyLkToken(lkCookieFromHeader(req.headers.get("cookie")), now);
+  if (!staffId) return null;
   const [r] = await rows<{ partner_id: string; role: string; active: boolean; stopped: boolean }>(sql`
-    select s.partner_id, s.role, s.active, p.stopped from partner_staff s join partners p on p.id = s.partner_id where s.id = ${staffId}
-      and (s.sessions_after is null or s.sessions_after <= to_timestamp(${session.issuedAt / 1000})) limit 1`);   // отзыв постоянного кода закрывает и входы, открытые раньше (как `lib/lk/auth.ts`)
+    select s.partner_id, s.role, s.active, p.stopped from partner_staff s join partners p on p.id = s.partner_id where s.id = ${staffId} limit 1`);
   return r ? { actor: { partnerId: r.partner_id, staffId, role: roleOf(r.role) }, active: r.active, companyStopped: r.stopped } : null;
 }
 

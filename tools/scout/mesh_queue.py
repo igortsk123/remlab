@@ -19,7 +19,6 @@
   ~/venvs/scout/bin/python mesh_queue.py --run              # пересчёт demand + ingest + постановка
   ~/venvs/scout/bin/python mesh_queue.py --export batch.json  # экспорт queued-заданий
   ~/venvs/scout/bin/python mesh_queue.py --report           # состояние конвейера
-  ~/venvs/scout/bin/python mesh_queue.py --jobs-vne-sprosa  # сухой счёт: сколько заданий queued вне спроса снимет правило (Z496)
 Повторный --run без изменений каталога обязан дать 0 новых заданий (гейт плана).
 """
 import json
@@ -90,43 +89,6 @@ K1_HOLD = 'k1_prinyat'
 
 def k1_blocks_hunyuan() -> bool:
     return os.environ.get('MESH_K1_BLOCKS_HUNYUAN', '') == '1'
-
-
-# Z496 (Z494 ❓7): задание `queued` у товара, который выпал из спроса (`mesh_demand.status` ≠ wanted), больше никому не нужно, но строка живёт
-# вечно (в базе таких 808, старейшее с 29.08) и считается «в очереди». Включено (`rules/mesh-jobs-vne-sprosa.json`) — такое задание, которое
-# ещё не отправляли (попыток 0, пакета нет), помечается `superseded`; вернулся в спрос — `mesh_scheduler` ставит его снова (см. on conflict там).
-# ВЫКЛ по умолчанию: как раньше, строки не трогаются. Платных вызовов нет, в базе меняется только статус задания.
-JOBS_VNE_SPROSA_RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'mesh-jobs-vne-sprosa.json')
-JOBS_VNE_SPROSA_WHERE = ("j.status = 'queued' and j.attempts = 0 and j.batch_id is null "
-                         "and not exists (select 1 from mesh_demand d where d.sku = j.sku and d.status = 'wanted')")
-
-
-def jobs_vne_sprosa_on(cfg: dict | None = None) -> bool:
-    """Рубильник: файл правила `enabled: true`; `MESH_JOBS_VNE_SPROSA=0` гасит и включённый. Нет файла / битый JSON — ВЫКЛ."""
-    if os.environ.get('MESH_JOBS_VNE_SPROSA') == '0':
-        return False
-    if cfg is None:
-        try:
-            cfg = json.load(open(JOBS_VNE_SPROSA_RULES, encoding='utf-8'))
-        except (OSError, ValueError):
-            return False
-    return isinstance(cfg, dict) and cfg.get('enabled') is True
-
-
-def snyat_zadaniya_vne_sprosa() -> int:
-    """Пометить `superseded` не отправленные задания `queued` у товаров вне спроса; вернуть, сколько снято. Выключено — 0 и в базу не ходит."""
-    if not jobs_vne_sprosa_on():
-        return 0
-    rows = db(f"update mesh_jobs j set status = 'superseded', updated = now() where {JOBS_VNE_SPROSA_WHERE} returning j.job_key")
-    return len([r for r in rows if r and r[0]])
-
-
-def jobs_vne_sprosa_count() -> None:
-    """Сухой счёт (только select): сколько заданий снимет правило, по магазинам и самое старое."""
-    rows = db(f"select split_part(j.sku, ':', 1), count(*), min(j.created)::date from mesh_jobs j where {JOBS_VNE_SPROSA_WHERE} group by 1 order by 2 desc")
-    print(f'[mesh_queue] снимется заданий вне спроса: {sum(int(r[1]) for r in rows if len(r) >= 3)} '
-          f'(рубильник {"ВКЛ" if jobs_vne_sprosa_on() else "ВЫКЛ"}); по магазинам: '
-          + (', '.join(f'{r[0]} {r[1]} (с {r[2]})' for r in rows if len(r) >= 3) or '—'), flush=True)
 
 
 def k1_accepted_sql(skus_sql: str) -> str:
@@ -640,9 +602,6 @@ def run() -> None:
     skus = ','.join(q(s) for s in want) or "''"
     db(f"update mesh_demand set status='not_required' "
        f"where status='wanted' and sku not in ({skus})")
-    snyato = snyat_zadaniya_vne_sprosa()       # Z496: ВЫКЛ → 0 и без обращения к базе
-    if snyato:
-        print(f'[mesh_queue] снято заданий вне спроса (superseded): {snyato}', flush=True)
 
     copy_photo_current()
     got = ingest(INGEST_MAX)
@@ -760,7 +719,5 @@ if __name__ == '__main__':
         export(sys.argv[sys.argv.index('--export') + 1])
     elif '--report' in sys.argv:
         report()
-    elif '--jobs-vne-sprosa' in sys.argv:        # Z496: сухой счёт, только select
-        jobs_vne_sprosa_count()
     else:
         print(__doc__)

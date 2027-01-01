@@ -168,9 +168,6 @@ export const TEKSTY = {
   "screen.env": { ru: "Тест-сайт", en: "Test site" },
   "screen.env.live": { ru: "Рабочий API · планировки списываются по-настоящему", en: "Live API · plans are really deducted" },
   "screen.pick.none": { ru: "— выберите —", en: "— choose —" },
-  // Z4244 (план Астры №650, M7, v-vladelec): владелец ещё не выбрал компанию — подсказка под выбором; компаний в базе нет — «нет данных» серым.
-  "screen.pick.hint": { ru: "Выберите компанию — кнопки станут активными.", en: "Choose a company — the buttons will become active." },
-  "screen.pick.empty": { ru: "нет данных: в базе пока нет ни одной компании", en: "no data: there are no companies in the database yet" },
   "screen.stopped": { ru: "(остановлена)", en: "(stopped)" },
   "screen.kto": { ru: "Проверяем от имени:", en: "Checking on behalf of:" },
   "screen.card.limit": { ru: "1. Остаток", en: "1. Balance" },

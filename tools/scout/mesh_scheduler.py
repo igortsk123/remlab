@@ -163,8 +163,7 @@ def main() -> int:
                # Z186: обогащение устарело (stale/pending) — нового задания на платную генерацию не ставим; вернётся, когда станет current
                "   and exists (select 1 from product_enrichment e where e.shop_mid||':'||e.external_id = d.sku and "
                + PG.enrichment_current('e.enrichment_status') + ") "
-               # Z496: задание, снятое как «вне спроса» (superseded), при возврате товара в спрос оживает; прочие статусы не трогаем
-               "on conflict (job_key) do update set status = 'queued', updated = now() where mesh_jobs.status = 'superseded' returning job_key")
+               "on conflict (job_key) do nothing returning job_key")
         new_keys = [x[0] for x in r if x and x[0]]
         made += len(new_keys)
         for jk in new_keys:

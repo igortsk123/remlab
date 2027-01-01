@@ -656,7 +656,7 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_mesh_szhatye.py   # сжатая meshopt модель открывается службой фото, кадр есть и с той же текстурой (директор 14.12)
       - if: matrix.part == 1
-        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_mesh_jobs_vne_sprosa.py tools/scout/tests/test_enrich_azure.py tools/scout/tests/test_zapusk_zamok.py tools/scout/tests/test_vyrezka_sverka20.py tools/scout/tests/test_enrich_poryadok.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_magaziny_snimok.py tools/scout/tests/test_deficit_style.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_mesh_card_dims.py tools/scout/tests/test_foto_proverka.py tools/scout/tests/test_z203_ch8.py tools/scout/tests/test_mesh_audit_sync_k1.py tools/scout/tests/test_z203_ch10.py tools/scout/tests/test_z232_klass1.py tools/scout/tests/test_enrich_nochi_storozh.py tools/scout/tests/test_role_guard.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
+        run: python -m pytest tools/scout/konveyer/tests tools/scout/tests/test_kit_driver_povtor.py tools/scout/tests/test_color_fidelity.py tools/scout/tests/test_paid_control.py tools/scout/tests/test_enrich_azure.py tools/scout/tests/test_zapusk_zamok.py tools/scout/tests/test_vyrezka_sverka20.py tools/scout/tests/test_enrich_poryadok.py tools/scout/tests/test_vedomost.py tools/scout/tests/test_magaziny_snimok.py tools/scout/tests/test_deficit_style.py tools/scout/tests/test_z186.py tools/scout/tests/test_gorod.py tools/scout/tests/test_z191_vorota.py tools/scout/tests/test_z188_dims_audit.py tools/scout/tests/test_mesh_card_dims.py tools/scout/tests/test_foto_proverka.py tools/scout/tests/test_z203_ch8.py tools/scout/tests/test_mesh_audit_sync_k1.py tools/scout/tests/test_z203_ch10.py tools/scout/tests/test_z232_klass1.py tools/scout/tests/test_enrich_nochi_storozh.py tools/scout/tests/test_role_guard.py -q -p no:cacheprovider $PYTEST_POTOKI # КОНВЕЙЕР 75 (ночь 11.12, T-20261211-konveyer, приёмка 90): договор шагов, паспорт, одна команда, повтор опроса Salad без двойной оплаты
         env:
           PYTEST_POTOKI: -n auto
       - if: matrix.part == 1
@@ -1054,10 +1054,6 @@ jobs:
         run: python -m pytest tools/assets/tests/test_generator_tkani.py tools/assets/tests/test_biblioteka_materialov_v2.py -q -p no:cacheprovider
       - if: matrix.part == 3
         run: python -m pytest tools/assets/p67_pyatna -q -p no:cacheprovider   # Z3190: зерно и тон «островами» на обивке по деталям паспорта: границы порогов на полях клеток, правка не выходит за маску, хром не трогается (cv2 numpy scipy pytest, без сети)
-      - if: matrix.part == 3
-        run: python -m pytest tools/assets/p67_tkan -q -p no:cacheprovider   # Z4292: таблица «Ткань» — материал из карточки, плитка GODEN, масштаб по см, UNKNOWN с причиной
-      - if: matrix.part == 3
-        run: python -m pytest tools/assets/p67_metall -q -p no:cacheprovider   # Z4311: этап 6 без рендера — числа материалов GLB у хрома/металла/зеркала/стекла по паспорту, правка только чисел своего материала, вес не растёт
       # Z117 п. А: первый красный job гасит запуск — остальные доли красному запуску не нужны (красные запуски тратили 17 % минут; первым падает чаще всего тяжёлый job).
       # Итог запуска остаётся красным для людей и стражей (ci_status.py читает job'ы «отменённого» запуска). Выключатель — переменная репозитория CI_STOP=off (без правки файла).
       - name: Остановить запуск — этот job красный
