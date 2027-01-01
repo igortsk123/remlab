@@ -333,9 +333,9 @@ test.describe("Сквозной вход · остановленный сотр�
     const context = await kontekst(browser);
     const page = await context.newPage();
     await vojtiVBrauzere(context, admin);
-    expect((await kogoVidit(page)).status, "остановленная компания читает").toBe(200);
     await page.goto(`${B}/lk/limit`);
     await expect(page, "остановленную не выкидывает на вход").toHaveURL(`${B}/lk/limit`);
+    expect((await kogoVidit(page)).status, "остановленная компания читает").toBe(200);
     await expect(page.getByRole("note")).toContainText("Работа с вами остановлена.");
     await context.close();
     await pg`update partners set stopped = false where id = ${ALFA}`;
