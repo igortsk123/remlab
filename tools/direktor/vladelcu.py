@@ -18,20 +18,28 @@ VLADELEC = 95903801                      # TG владельца (как в pamy
 KODY = {6: 'нет бота на машине', 7: 'Telegram не принял', 8: 'ответ Telegram не получен (доставка неизвестна)'}
 ZAPASNOJ_PO_KODAM = (6, 7)               # только эти отказы заведомо «не доставлено»
 
-SKRIPT = ('f="$HOME/.claude/channels/tg-remlab/.env"; [ -s "$f" ] || f=$(ls "$HOME"/.claude/channels/tg-*/.env 2>/dev/null | head -1); '
-          't=$(sed -n "s/^TELEGRAM_BOT_TOKEN=//p" "$f" 2>/dev/null | tr -d \'"\'); [ -n "$t" ] || exit 6; '
-          'umask 077; td=$(mktemp -d) || exit 8; trap \'rm -rf "$td"\' EXIT; cat > "$td/t"; '
-          'printf \'url = "https://api.telegram.org/bot%s/sendMessage"\\n\' "$t" > "$td/c"; '
-          f'o=$(curl -s -m 20 -K "$td/c" --data-urlencode "chat_id={VLADELEC}" --data-urlencode "text@$td/t") || exit 8; '
-          'case "$o" in *\'"ok":true\'*) ;; *) exit 7;; esac')
+def skript(chat=VLADELEC, tiho=False):
+    """Удалённый скрипт отправки. chat — кому (по умолчанию личка владельца; группа — её chat_id, Z3963: строка авто-Астры в Общее);
+    tiho — без звука (ночью не будить). chat проходит через int(): в скрипт попадает только число."""
+    zvuk = ' --data-urlencode "disable_notification=true"' if tiho else ''
+    return ('f="$HOME/.claude/channels/tg-remlab/.env"; [ -s "$f" ] || f=$(ls "$HOME"/.claude/channels/tg-*/.env 2>/dev/null | head -1); '
+            't=$(sed -n "s/^TELEGRAM_BOT_TOKEN=//p" "$f" 2>/dev/null | tr -d \'"\'); [ -n "$t" ] || exit 6; '
+            'umask 077; td=$(mktemp -d) || exit 8; trap \'rm -rf "$td"\' EXIT; cat > "$td/t"; '
+            'printf \'url = "https://api.telegram.org/bot%s/sendMessage"\\n\' "$t" > "$td/c"; '
+            f'o=$(curl -s -m 20 -K "$td/c" --data-urlencode "chat_id={int(chat)}"{zvuk} --data-urlencode "text@$td/t") || exit 8; '
+            'case "$o" in *\'"ok":true\'*) ;; *) exit 7;; esac')
 
 
-def soobshchit(mashina, tekst, run=subprocess.run):
+SKRIPT = skript()
+
+
+def soobshchit(mashina, tekst, run=subprocess.run, chat=VLADELEC, tiho=False):
     """→ '' — отправлено, иначе причина. Сначала бот машины беды, потом бот pakardev."""
     prichiny = []
+    sh = skript(chat, tiho)
     for m in dict.fromkeys([mashina, 'pakardev']):
         try:
-            r = run(puls.komanda(m, SKRIPT), input=tekst, capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+            r = run(puls.komanda(m, sh), input=tekst, capture_output=True, encoding='utf-8', errors='replace', timeout=60)
         except (KeyError, OSError, subprocess.SubprocessError) as e:
             prichiny.append(f'{m}: {type(e).__name__}')
             continue

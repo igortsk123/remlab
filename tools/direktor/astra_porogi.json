@@ -1,0 +1,22 @@
+{
+  "_zachem": "Z3963 (владелец TG 1913/1916 ❓611 «да», 01.01): пороги авто-Астры. Код tools/direktor/avto_astra.py читает этот файл при КАЖДОМ запуске — поменять порог = поправить число здесь, перевыкладка не нужна.",
+  "prostoj_pct": 25,
+  "_prostoj": "простой окон рабочих (снимки обхода) > prostoj_pct в КАЖДОМ круге снимков за последний час (весь час); кругов за час меньше prostoj_min_krugov — «нет данных», порог не срабатывает",
+  "prostoj_min_krugov": 6,
+  "vlito_dolya_min": 0.5,
+  "_vlito": "влито в main с зелёным «CI gate» за 3 ч < vlito_dolya_min × принято за 3 ч; принятых с SHA меньше prinyato_min — порог не проверяется",
+  "prinyato_min": 2,
+  "otkatov_pula_chas": 2,
+  "_otkaty": "откатов пула (записи otkat в pul-zhurnal.jsonl) за час ≥ otkatov_pula_chas",
+  "ci_krasnyj_min": 30,
+  "_ci": "CI gate на main красный дольше ci_krasnyj_min минут подряд (последний решённый прогон — failure)",
+  "zhdut_cpu1": 20,
+  "_zhdut": "задач во «жду» с причиной про cpu1/Azure больше zhdut_cpu1",
+  "ne_chashche_ch": 3,
+  "zadach_max": 5,
+  "_zadach": "задач из одного ответа Астры в очередь (dobavit --kto astra) не больше zadach_max",
+  "sverka_chasy": [12, 16],
+  "_sverka": "в эти часы (по Лондону) — строка директору: принято сегодня vs влито с зелёным CI",
+  "tihie_chasy": [22, 7],
+  "_tihie": "с 22 до 7 по Лондону строка владельцу уходит без звука (ночью не будить)"
+}
