@@ -397,7 +397,8 @@ def test_na_cpu1_sboj_snyatiya_ne_menyaet_kod(mir, monkeypatch, capfd):
 def test_na_cpu1_zanyato_processami_ne_snimaet_no_ne_oshibka(mir, monkeypatch, capfd, fon):
     rep, kor, scratch = mir
     monkeypatch.setattr(A, 'OTKAZY', str(scratch.parent / 'otk.log'))
-    assert A.na_cpu1(fon, 'o3', str(rep)) == 0              # фоновый «сервер» живёт в копии
+    monkeypatch.setattr(A, 'SNYATIE_PAUZY', (0, 0))                                       # Z3848: повторы есть; сервер живёт дольше них
+    assert A.na_cpu1(fon, 'o3', str(rep)) == 0              # фоновый «сервер» живёт в копии (fon — Z3893)
     err = capfd.readouterr().err
     assert 'не снята' in err and 'работают процессы' in err and len(_est_kopii(kor, 'o3')) == 1
 

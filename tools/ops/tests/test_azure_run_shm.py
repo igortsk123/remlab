@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -102,6 +103,31 @@ def test_uborka_kopii_snimaet_katalog_v_ozu_etoj_kopii(mir, shm):
     (svoj / 'f').write_text('x')
     assert A.snyat_kopiyu('okno1', k) is True
     assert not svoj.exists() and cuzhoj.exists()
+
+
+@pytest.mark.vneshnee_nastoyashchee                         # нужен настоящий setsid (conftest ставит заглушку)
+def test_odin_trap_snimaet_katalog_v_ozu_i_zovet_strahovku_snyatiya(mir, shm, monkeypatch):
+    """Z3909 (сведение Z3807 и Z3848): у скрипта один trap EXIT — bash держит только последний, второй затёр бы первый.
+    Каталог в ОЗУ снят И страховка (cpu_zadanie ochistit --lokalno для этой копии) вызвана — оба на одном выходе."""
+    rep, kor, scratch = mir
+    monkeypatch.setattr(A, 'STRAHOVKA_VSEGDA', True)
+    monkeypatch.setattr(A, 'STRAHOVKA_S', 0)
+    monkeypatch.setattr(A, 'STRAHOVKA_NICE', 0)
+    (kor / 'bin').mkdir()
+    metka = kor / 'metka.txt'
+    (kor / 'bin' / 'cpu_zadanie.py').write_text(f'import sys\nopen({str(metka)!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")\n')
+    k = A.dostavit('okno1', str(rep))
+    skript = A.komanda_cpu1('touch "$TMPDIR/musor"', k)
+    assert 'setsid -f' in skript and 'rm -rf' in skript, 'оба действия должны быть в скрипте'
+    r = subprocess.run(A.CPU1 + [skript], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert os.listdir(f'{shm}/na-azure') == [], 'каталог в ОЗУ снят'
+    for _ in range(300):
+        if metka.exists():
+            break
+        time.sleep(0.1)
+    assert metka.exists(), 'страховка не вызвана: ' + repr(r.stderr[-400:])
+    assert metka.read_text().strip() == f'ochistit --lokalno --okno okno1 --job {os.path.basename(k)}'
 
 
 def test_shm_dir_proveryaet_imena():

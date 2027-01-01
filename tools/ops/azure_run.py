@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -40,6 +41,16 @@ OTKAZY = os.path.expanduser('~/remlab-logs/heavy-slot-otkazy.log')
 # в каждую копию на cpu1 едут ИМЕНА путей ~/remlab-logs pakardev до 2 уровней (без содержимого; *.log — в .gitignore, снимок копии его не видит)
 LOGS_PAKARDEV = os.environ.get('AZURE_RUN_LOGS') or os.path.expanduser('~/remlab-logs')
 SPISOK_LOGS = 'derzhat-kodom-spisok.log'
+# Z3848: снятие копии после прогона держится. Диагноз 01.01: ОДНА попытка ssh (под io full 50–80 % sshd cpu1 сбрасывает соединение, 39 из 53 сбоев),
+# git-замок базы (fs.lock), хвост процессов в копии (ZANYATO), а при SIGTERM/SIGHUP локального azure_run `finally` не шёл вообще.
+SNYATIE_PAUZY = (0, 5, 20)                     # секунд перед 1-й, 2-й, 3-й попыткой снять копию
+STRAHOVKA_S = 90                               # страховка на cpu1: через столько секунд после конца запуска, сама (без ssh pakardev)
+STRAHOVKA_NICE = 19                            # приоритет CPU страховки (в тесте на загруженной cpu1 — 0, иначе голодает)
+STRAHOVKA_POPYTOK = 6                         # … с такими повторами через 30 с
+KOREN_BOEVOJ = '/home/remlab'                  # страховка — только на боевом корне (в тестах KOREN — временная папка)
+STRAHOVKA_VSEGDA = False                       # тест страховки включает её на временном корне
+ITOGI = os.environ.get('AZURE_RUN_ITOGI') or os.path.expanduser('~/remlab-logs/na-azure-itogi')
+ITOGI_MAKS_BAJT = 5_000_000
 GRUPPA = ['-p', 'MemoryHigh=2G', '-p', 'MemoryMax=3G', '-p', 'MemorySwapMax=512M']   # План Astra § 1: стартовые пределы, суммарно на команду
 LEGKIE = {'git', 'ls', 'cat', 'head', 'tail', 'grep', 'rg', 'sed', 'awk', 'wc', 'sort', 'uniq', 'cut', 'tr', 'echo', 'printf', 'test', '[', 'true', 'false',
           'cd', 'pwd', 'date', 'stat', 'du', 'df', 'diff', 'jq', 'mkdir', 'touch', 'cp', 'mv', 'tee', 'basename', 'dirname', 'readlink', 'realpath', 'file',
@@ -733,12 +744,23 @@ def snyat_kopiyu(okno: str, kor: str) -> bool:
     if os.environ.get('NA_AZURE_OSTAVIT') == '1':
         print(f'azure_run: NA_AZURE_OSTAVIT=1 — копия оставлена на cpu1: {kor} (снимет штатная уборка)', file=sys.stderr)
         return False
+    job = os.path.basename(kor.rstrip('/'))
     byl = Z.KOREN
     Z.KOREN = KOREN
+    x: BaseException | None = None
     try:
-        Z.ochistit(okno, os.path.basename(kor.rstrip('/')), _Cpu1())
-        return True
-    except (Z.Oshibka, RuntimeError, subprocess.TimeoutExpired, OSError) as x:
+        for pauza in SNYATIE_PAUZY:                    # Z3848: сбой ssh/замка/хвоста процессов проходит сам — до трёх попыток, не одна
+            if pauza:
+                time.sleep(pauza)
+            try:
+                Z.ochistit(okno, job, _Cpu1())
+                return True
+            except Z.Oshibka as e:
+                if 'нет в реестре' in str(e):          # уже снята (страховкой на cpu1) или чужая — повторять нечего
+                    return True
+                x = e
+            except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+                x = e
         print(f'azure_run: копия на cpu1 не снята ({kor}): {x}', file=sys.stderr)
         zapisat(f'копия не снята: {kor}: {x}')
         return False
@@ -746,7 +768,70 @@ def snyat_kopiyu(okno: str, kor: str) -> bool:
         Z.KOREN = byl
 
 
+def sohranit_itogi(okno: str, kor: str) -> str | None:
+    """Z3848: до снятия копии — новые *.log и *.xml (junit) копии на pakardev: ITOGI/<окно>-<job>.tgz (≤ ITOGI_MAKS_BAJT; ≤50 файлов). Best effort:
+    любая ошибка — None, на код возврата и снятие не влияет. Что уже в git — не берём (только новое в копии)."""
+    job = os.path.basename(kor.rstrip('/'))
+    cmd = (f'cd {shlex.quote(kor)} && l=$(git ls-files -o --exclude-standard 2>/dev/null | grep -E "\\.(log|xml)$" | head -50); '
+           f'[ -n "$l" ] && printf "%s\\n" "$l" | tar czf - -T - 2>/dev/null | head -c {ITOGI_MAKS_BAJT + 1}')
+    try:
+        r = subprocess.run(CPU1 + [cmd], capture_output=True, timeout=120)
+        if r.returncode != 0 or not r.stdout:
+            return None
+        if len(r.stdout) > ITOGI_MAKS_BAJT:
+            print(f'azure_run: итоги копии больше {ITOGI_MAKS_BAJT // 1000000} МБ — не сохранены', file=sys.stderr)
+            return None
+        os.makedirs(ITOGI, exist_ok=True)
+        put = os.path.join(ITOGI, f'{okno}-{job}.tgz')
+        with open(put, 'wb') as f:
+            f.write(r.stdout)
+        print(f'azure_run: итоги (*.log, *.xml) копии сохранены: {put}', file=sys.stderr)
+        return put
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+
+
+class _Signal(BaseException):
+    """SIGTERM/SIGHUP локального azure_run (таймаут инструмента, закрытое окно): без этого `finally` со снятием копии не исполняется (Z3848)."""
+
+    def __init__(self, sig: int) -> None:
+        super().__init__(sig)
+        self.sig = sig
+
+
+def _signaly_vklyuchit() -> dict:
+    staro: dict = {}
+
+    def obr(sig, frame):
+        raise _Signal(sig)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            staro[s] = signal.signal(s, obr)
+        except (ValueError, OSError):                      # не главный поток — оставляем как есть
+            pass
+    return staro
+
+
+def _signaly_vernut(staro: dict) -> None:
+    for s, h in staro.items():
+        try:
+            signal.signal(s, h)
+        except (ValueError, OSError):
+            pass
+
+
 def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -> int:
+    staro = _signaly_vklyuchit()                       # Z3848: SIGTERM/SIGHUP превращаются в исключение — `finally` со снятием копии идёт и тогда
+    try:
+        return _na_cpu1(cmd, okno, koren, podpapka)
+    except _Signal as s:                               # сигнал до/во время доставки копии: копию, если она уже легла, снимает _dopolnit/страховка cron
+        print(f'azure_run: получен сигнал {s.sig}', file=sys.stderr)
+        return 128 + s.sig
+    finally:
+        _signaly_vernut(staro)
+
+
+def _na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -> int:
     try:
         kor = dostavit(okno, koren)
     except Otkaz as x:
@@ -760,15 +845,23 @@ def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -
     print(f'azure_run: cpu1 {kor}', file=sys.stderr)
     try:
         return subprocess.call(CPU1 + [komanda_cpu1(cmd, kor, podpapka)])
+    except _Signal as s:                               # Z3848: SIGTERM/SIGHUP — код 128+сигнал, но копию всё равно снимаем (finally)
+        print(f'azure_run: получен сигнал {s.sig} — снимаю копию на cpu1', file=sys.stderr)
+        return 128 + s.sig
     finally:                                           # любой код возврата, обрыв связи, Ctrl-C: диск cpu1 не копит копии (Z2298)
+        try:
+            sohranit_itogi(okno, kor)
+        except _Signal:                                # второй сигнал во время сохранения итогов снятию не мешает
+            pass
         snyat_kopiyu(okno, kor)
 
 
-def shm_prelyudiya(kor: str) -> str:
+def shm_prelyudiya(kor: str, posle: str = '') -> str:
     """Z3807: кусок скрипта для cpu1 — временные файлы теста в ОЗУ (/dev/shm/na-azure/<окно>-<job>), а не на журналируемый ext4 `/` (io-давление).
     Только если в /dev/shm свободно ≥ Z.SHM_MIN_SVOBODNO_GB (иначе строка в stderr и TMPDIR остаётся прежним); каталог снимает сам запуск на любом выходе
     (trap EXIT: bash запускает его и при SIGHUP/SIGINT/SIGTERM — проверено тестом); страховка — Z.ochistit при снятии копии. NA_AZURE_BEZ_SHM=1 — не переносить (разбор).
-    Имя каталога — из пути копии <КОРЕНЬ>/jobs/<окно>/<job>; не подошло под IMYA_RX — не переносим."""
+    Имя каталога — из пути копии <КОРЕНЬ>/jobs/<окно>/<job>; не подошло под IMYA_RX — не переносим.
+    posle — тело страховки снятия (Z3848, strahovka_telo): у скрипта ОДИН trap EXIT (второй заместил бы первый) — здесь он снимает каталог в ОЗУ и потом зовёт страховку."""
     if os.environ.get('NA_AZURE_BEZ_SHM') == '1':
         return 'echo "azure_run: NA_AZURE_BEZ_SHM=1 — временные файлы на диске" >&2; '
     try:
@@ -777,11 +870,36 @@ def shm_prelyudiya(kor: str) -> str:
         return 'echo "azure_run: имя копии не годится для каталога в /dev/shm — временные файлы на диске" >&2; '
     kq, shq, koren = shlex.quote(kat), shlex.quote(Z.SHM), shlex.quote(f'{Z.SHM}/{Z.SHM_PODPAPKA}')
     mb = Z.SHM_MIN_SVOBODNO_GB * 1024
+    ud = f'case "$shm" in {koren}/?*) rm -rf -- "$shm";; esac' + (f'; {posle}' if posle else '')
     return (f'shm={kq}; mb=$(df -BM --output=avail {shq} 2>/dev/null | tail -n 1 | tr -dc 0-9); '
             f'if [ -n "$mb" ] && [ "$mb" -ge {mb} ] && mkdir -p -- "$shm"; then '
-            f'trap \'case "$shm" in {koren}/?*) rm -rf -- "$shm";; esac\' EXIT; '
+            f'trap {shlex.quote(ud)} EXIT; '
             f'export TMPDIR="$shm" TEMP="$shm" TMP="$shm" PYTEST_DEBUG_TEMPROOT="$shm"; '
             f'else echo "azure_run: {Z.SHM}: свободно ${{mb:-?}} МБ (нужно ≥ {mb}) или каталог не создан — временные файлы остаются на диске" >&2; fi; ')
+
+
+def strahovka_telo(kor: str) -> str:
+    """Z3848: тело страховки СНЯТИЯ на самой cpu1 — не зависит от ssh pakardev (сброс kex_exchange_identification под io full, сигнал/обрыв локального azure_run).
+    Отцепляет (`setsid -f`) низкоприоритетное снятие ЭТОЙ копии штатным
+    `cpu_zadanie.py ochistit --lokalno` (реестр, ссылки, замок базы, проверка процессов — как у обычного): через STRAHOVKA_S с (успеть забрать итоги),
+    до STRAHOVKA_POPYTOK попыток через 30 с; «нет в реестре» = уже снята клиентом — конец. Только боевой корень; NA_AZURE_OSTAVIT=1 — не ставить.
+    Пусто — страховки нет. Z3909: это тело кладётся в ЕДИНСТВЕННЫЙ trap EXIT скрипта (вместе со снятием каталога в ОЗУ Z3807, см. shm_prelyudiya)."""
+    if os.environ.get('NA_AZURE_OSTAVIT') == '1' or not (STRAHOVKA_VSEGDA or KOREN == KOREN_BOEVOJ):
+        return ''
+    okno, job = os.path.basename(os.path.dirname(kor.rstrip('/'))), os.path.basename(kor.rstrip('/'))
+    if not (Z.IMYA_RX.match(okno) and Z.IMYA_RX.match(job)):
+        return ''
+    py = shlex.quote(f'{KOREN}/bin/cpu_zadanie.py')
+    telo = (f'sleep {STRAHOVKA_S}; for i in $(seq 1 {STRAHOVKA_POPYTOK}); do '
+            f'o=$(python3 {py} ochistit --lokalno --okno {shlex.quote(okno)} --job {shlex.quote(job)} 2>&1) && break; '
+            f'case "$o" in *"нет в реестре"*) break;; esac; sleep 30; done')
+    return f'cd /; setsid -f nice -n {STRAHOVKA_NICE} ionice -c2 -n7 bash -c ' + shlex.quote(telo) + ' >/dev/null 2>&1 </dev/null'
+
+
+def strahovka_cpu1(kor: str) -> str:
+    """Z3848: `trap … EXIT; ` со страховкой (strahovka_telo) — для скрипта без переноса временных файлов в ОЗУ; пусто — страховки нет."""
+    telo = strahovka_telo(kor)
+    return f'trap {shlex.quote(telo)} EXIT; ' if telo else ''
 
 
 def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
@@ -791,7 +909,9 @@ def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     snimok = 'snimok() { git status --porcelain -uall; git diff HEAD --numstat; git ls-files -o --exclude-standard -z | xargs -0 -r md5sum; } 2>/dev/null; '
     sq = shlex.quote(f'{kor}/{SPISOK_LOGS}')
     put_py = shlex.quote(f'{KOREN}/venvs/scout/bin')     # Z2583 дыра 3: pytest/python внутри bash -c, env, timeout находятся и без подмены первого слова
-    skript = (f'cd {kq} || exit 126; {shm_prelyudiya(kor)}export PATH={put_py}:$PATH;[ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
+    # Z3909: ОДИН trap EXIT — bash держит только последний; страховка ставится первой (на случай, когда ОЗУ не нужна или не подошла), а если каталог в ОЗУ создан,
+    # shm_prelyudiya заменяет её единым trap: снять каталог, потом страховка.
+    skript = (f'cd {kq} || exit 126; {strahovka_cpu1(kor)}{shm_prelyudiya(kor, strahovka_telo(kor))}export PATH={put_py}:$PATH;[ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
               f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
               f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
               f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; '
