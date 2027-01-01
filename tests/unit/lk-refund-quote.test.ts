@@ -59,7 +59,7 @@ describe("что деньгами не возвращается", () => {
   it("пробный и подаренный пакеты, пакет без цены и с нулевой ценой — мимо; в отказе видно, сколько там осталось", () => {
     const packs = [pack(1, 10, null, "2027-06-01T00:00:00Z", "test"), pack(2, 5, null, "2027-06-01T00:00:00Z", "comp"), pack(3, 4, null, "2027-06-01T00:00:00Z"), pack(4, 6, 0, "2027-06-01T00:00:00Z")];
     expect(refundable(packs, NOW)).toEqual([]);
-    expect(quoteRefund(packs, undefined, NOW)).toEqual({ ok: false, error: "no_balance", available: 0, availableKop: 0, notPaid: 15, expired: 0 });
+    expect(quoteRefund(packs, undefined, NOW)).toEqual({ ok: false, error: "no_balance", available: 0, availableKop: 0, notPaid: 15, expired: 0, noPrice: 10 });
   });
 
   it("вид пакета решает сам по себе: пробный и подаренный с проставленной ценой всё равно не возвращаются", () => {
@@ -112,7 +112,72 @@ describe("деньги — целые копейки", () => {
     expect(q.ok && Number.isInteger(q.sumKop)).toBe(true);
   });
 
-  it("цена не число, ноль, минус — не цена", () => {
-    for (const bad of [null, undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) expect(priceKop(bad), String(bad)).toBeNull();
+  it("цена не число, ноль, минус — не цена; меньше копейки — тоже (иначе пакет «возвращается» на 0 копеек)", () => {
+    for (const bad of [null, undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY, 0.004]) expect(priceKop(bad), String(bad)).toBeNull();
+    expect(priceKop(0.01)).toBe(1);
+    expect(refundable([pack(41, 3, 0.004, "2027-06-01T00:00:00Z")], NOW)).toEqual([]);
+  });
+});
+
+describe("срок — по моменту времени, не по тексту", () => {
+  it("срок со смещением и срок в Z: раньше тот, что раньше по времени", () => {
+    const x = pack(51, 2, 100, "2027-06-01T03:00:00+03:00");   // 00:00Z
+    const y = pack(52, 2, 100, "2027-06-01T01:00:00Z");
+    const q = quoteRefund([y, x], 3, NOW);
+    expect(q.ok && q.lines.map((l) => [l.packId, l.qty])).toEqual([[51, 2], [52, 1]]);
+  });
+
+  it("запись с долями секунды и без — та же шкала времени", () => {
+    const x = pack(53, 1, 100, "2027-06-01T00:00:00.500Z");
+    const y = pack(54, 1, 100, "2027-06-01T00:00:00Z");
+    const q = quoteRefund([x, y], 1, NOW);
+    expect(q.ok && q.lines[0]?.packId).toBe(54);
+  });
+
+  it("дата не разобралась (пусто, мусор) — пакет считается сгоревшим: денег нет, остаток виден в expired", () => {
+    const packs = [pack(55, 4, 199, ""), pack(56, 3, 199, "не дата")];
+    expect(refundable(packs, NOW)).toEqual([]);
+    expect(quoteRefund(packs, undefined, NOW)).toMatchObject({ ok: false, error: "no_balance", expired: 7, notPaid: 0, noPrice: 0 });
+  });
+});
+
+describe("остаток больше размера пакета", () => {
+  it("если размер передан, считается не больше размера — за не купленное деньги не выходят", () => {
+    const q = quoteRefund([{ ...pack(61, 120, 130, "2027-06-01T00:00:00Z"), qty: 100 }], undefined, NOW);
+    expect(q).toMatchObject({ ok: true, qty: 100, sumKop: 100 * 13000, available: 100 });
+    expect(quoteRefund([{ ...pack(61, 120, 130, "2027-06-01T00:00:00Z"), qty: 100 }], 101, NOW)).toMatchObject({ ok: false, error: "too_much", available: 100 });
+  });
+
+  it("размер не передан — остаток как есть; остаток меньше размера не увеличивается", () => {
+    expect(quoteRefund([pack(62, 7, 100, "2027-06-01T00:00:00Z")], undefined, NOW)).toMatchObject({ ok: true, qty: 7 });
+    expect(quoteRefund([{ ...pack(63, 7, 100, "2027-06-01T00:00:00Z"), qty: 100 }], undefined, NOW)).toMatchObject({ ok: true, qty: 7 });
+  });
+});
+
+describe("отказ: куда делся остаток — каждая штука в одной графе", () => {
+  it("сгоревший пробный — только expired; живой пробный — notPaid; оплаченный без цены — noPrice; нулевой остаток не считается", () => {
+    const packs = [
+      pack(71, 3, null, "2027-01-01T00:00:00Z", "test"),   // вышел срок
+      pack(72, 5, null, "2027-06-01T00:00:00Z", "comp"),   // подаренный
+      pack(73, 4, null, "2027-06-01T00:00:00Z"),           // оплачен, цены нет
+      pack(74, 0, null, "2027-06-01T00:00:00Z", "test"),   // пусто
+      pack(75, 2, 199, "2027-01-01T00:00:00Z"),            // оплачен, но срок вышел
+    ];
+    expect(quoteRefund(packs, undefined, NOW)).toEqual({ ok: false, error: "no_balance", available: 0, availableKop: 0, notPaid: 5, expired: 5, noPrice: 4 });
+  });
+});
+
+describe("количество: только число; null — не «вернуть всё»", () => {
+  it("null и строка — bad_qty; не передано — полный возврат", () => {
+    expect(quoteRefund([A, B], null as unknown as number, NOW)).toMatchObject({ ok: false, error: "bad_qty" });
+    expect(quoteRefund([A, B], "3" as unknown as number, NOW)).toMatchObject({ ok: false, error: "bad_qty" });
+    expect(quoteRefund([A, B], undefined, NOW)).toMatchObject({ ok: true, full: true, qty: 57 });
+  });
+});
+
+describe("частичный возврат: доступное показано по всему остатку, а не по взятому", () => {
+  it("available и availableKop — всё возвращаемое, qty и sumKop — взятое", () => {
+    const q = quoteRefund([A, B], 3, NOW);
+    expect(q).toMatchObject({ ok: true, full: false, qty: 3, sumKop: 59700, available: 57, availableKop: 884300 });
   });
 });
