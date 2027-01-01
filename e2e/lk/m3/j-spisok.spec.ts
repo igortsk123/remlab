@@ -52,8 +52,17 @@ async function loginAdmin(context: BrowserContext, base: string): Promise<void> 
   expect((await context.cookies()).some((c) => c.name === "lk_admin"), "после входа есть cookie lk_admin").toBe(true);
 }
 
+/**
+ * GET с cookie входа, подставленной заголовком. Cookie входа помечена `Secure`: запросная часть Playwright (`context.request`) не шлёт такие cookie на `http://` (даже на 127.0.0.1),
+ * а настоящий браузер шлёт — поэтому страницы через `page` работают, а ручки и `context.request` без этого без входа отвечали бы 404 (Z3312, найдено прогоном).
+ */
+async function authGet(context: BrowserContext, url: string) {
+  const c = (await context.cookies()).find((x) => x.name === "lk_admin");
+  return context.request.get(url, { headers: c ? { cookie: `lk_admin=${c.value}` } : {} });
+}
+
 const journal = async (context: BrowserContext, base: string, qs = ""): Promise<Journal> => {
-  const r = await context.request.get(`${base}/api/admin/views${qs}`);
+  const r = await authGet(context, `${base}/api/admin/views${qs}`);
   expect(r.status(), "журнал по ручке").toBe(200);
   return (await r.json()) as Journal;
 };
@@ -62,7 +71,7 @@ const journal = async (context: BrowserContext, base: string, qs = ""): Promise<
 async function seedJournal(context: BrowserContext, base: string): Promise<void> {
   for (let i = 0; i < 3; i += 1) {
     if ((await journal(context, base)).total >= 2) return;
-    const r = await context.request.get(`${base}/api/admin/uploads/export`);
+    const r = await authGet(context, `${base}/api/admin/uploads/export`);
     expect(r.status(), "выгрузка в Excel (пишет запись в журнал)").toBe(200);
   }
   expect((await journal(context, base)).total, "после выгрузок в журнале есть записи").toBeGreaterThanOrEqual(2);
@@ -70,6 +79,8 @@ async function seedJournal(context: BrowserContext, base: string): Promise<void>
 
 /** Только видимое: при ширине ≥768 на странице таблица, при меньшей — карточки; второй вариант лежит в разметке скрытым. */
 const seen = (l: Locator): Locator => l.filter({ visible: true });
+/** Выбор действия — по роли и имени «Действие» (проверяет и подпись списка; на странице два экземпляра — для ПК и телефона, виден один). */
+const actionSelect = (page: Page): Locator => seen(page.getByRole("combobox", { name: "Действие" })).first();
 
 async function openJournal(page: Page, w: number, h: number): Promise<void> {
   await page.setViewportSize({ width: w, height: h });
@@ -93,7 +104,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     const anon = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     expect((await anon.request.get(`${base}/admin/journal`)).status(), "страница без входа").toBe(404);
     expect((await anon.request.get(`${base}/api/admin/views`)).status(), "ручка без входа").toBe(404);
-    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.подделка.00", url: base }]);
+    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.podmena.00", url: base }]);
     expect((await anon.request.get(`${base}/admin/journal`)).status(), "страница с чужой cookie").toBe(404);
     expect((await anon.request.get(`${base}/api/admin/views`)).status(), "ручка с чужой cookie").toBe(404);
     const { phone } = adminPair();
@@ -102,12 +113,12 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
       data: { action: "verify", phone, code: "000000", kind: "perm" },
     });
     expect([401, 429], "неверный код").toContain(bad.status());
-    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("подделка"))).toBe(false);
+    expect((await anon.cookies()).some((c) => c.name === "lk_admin" && c.value.length > 30 && !c.value.includes("podmena"))).toBe(false);
     await anon.close();
 
     const ok = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     await loginAdmin(ok, base);
-    expect((await ok.request.get(`${base}/admin/journal`)).status(), "страница после входа").toBe(200);
+    expect((await authGet(ok, `${base}/admin/journal`)).status(), "страница после входа").toBe(200);
     await ok.close();
   });
 
@@ -115,7 +126,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     const base = baseURL!;
     await loginAdmin(context, base);
     const before = (await journal(context, base)).total;
-    const r = await context.request.get(`${base}/api/admin/uploads/export`);
+    const r = await authGet(context, `${base}/api/admin/uploads/export`);
     expect(r.status(), "выгрузка в Excel").toBe(200);
     const after = await journal(context, base);
     expect(after.total, "запись добавилась ровно одна").toBe(before + 1);
@@ -139,7 +150,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
       await openJournal(page, w, h);
       await expect(page.getByText(LEAD, { exact: true })).toBeVisible();
       await expect(seen(page.getByPlaceholder("Загрузка или партнёр")).first(), "поле поиска").toBeVisible();
-      await expect(seen(page.getByLabel("Действие")).first(), "выбор действия").toBeVisible();
+      await expect(actionSelect(page), "выбор действия").toBeVisible();
       await expect(page.getByText(EMPTY, { exact: true }), "это не пустой журнал").toHaveCount(0);
       if (w >= 768) {
         // react-aria рисует таблицу как grid (или table) со строкой-заголовком: допускаем обе роли
@@ -174,7 +185,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     await loginAdmin(context, base);
     await seedJournal(context, base);
     await openJournal(page, 1600, 900);
-    const search = page.getByPlaceholder("Загрузка или партнёр");
+    const search = seen(page.getByPlaceholder("Загрузка или партнёр")).first();
     await search.fill("zzzzzz-net-takogo");
     await expect(seen(page.getByText(NOT_FOUND, { exact: true })).first()).toBeVisible();
     await expect(seen(page.getByText(ROW_WHAT, { exact: true })), "строк при поиске без совпадений нет").toHaveCount(0);
@@ -182,7 +193,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     await expect(search).toHaveValue("");
     await expect(seen(page.getByText(ROW_WHAT, { exact: true })).first()).toBeVisible();
 
-    const select = seen(page.getByLabel("Действие")).first();
+    const select = actionSelect(page);
     await select.selectOption({ label: "Открыл карточку" });
     await expect(seen(page.getByText(NOT_FOUND, { exact: true })).first()).toBeVisible();
     await select.selectOption({ label: ALL_ACTIONS });
@@ -191,7 +202,7 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
     await expect(seen(page.getByText(ROW_WHAT, { exact: true })).first()).toBeVisible();
   });
 
-  test("доступность: у каждой видимой кнопки и ссылки есть название; поля поиска и действия подписаны; Tab ставит фокус на поле поиска; на телефоне кнопка меню ≥ 44 px", async ({ context, page, baseURL }) => {
+  test("доступность: у каждой видимой кнопки и ссылки есть название; поле поиска и список «Действие» подписаны; Tab ставит фокус на поле поиска; на телефоне кнопка меню ≥ 44 px", async ({ context, page, baseURL }) => {
     const base = baseURL!;
     await loginAdmin(context, base);
     await seedJournal(context, base);
@@ -208,6 +219,8 @@ test.describe("M3 «Журнал просмотров» · j-spisok (списо�
           .map((el) => el.outerHTML.slice(0, 120)),
       );
       expect(nameless, `кнопки, ссылки и поля без названия на ${w}`).toEqual([]);
+      await expect(seen(page.getByRole("textbox", { name: "Номер загрузки или партнёр" })).first(), `поле поиска подписано на ${w}`).toBeVisible();
+      await expect(actionSelect(page), `список «Действие» подписан на ${w}`).toBeVisible();
       let reached = false;
       for (let i = 0; i < 25 && !reached; i += 1) {
         await page.keyboard.press("Tab");
