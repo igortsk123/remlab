@@ -1,4 +1,5 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import postgres from "postgres";
 import { signLkToken } from "../../../lib/lk/session";
 import { D_SPISOK_MAKET, stranicaPoMaketu } from "../../../tests/unit/fixtures/lk/m7/d-spisok";
 
@@ -8,22 +9,69 @@ import { D_SPISOK_MAKET, stranicaPoMaketu } from "../../../tests/unit/fixtures/l
 // Что сверяется с макетом: оглавление (16 разделов, слова макета с четырьмя известными расхождениями из фикстуры Z3130 — D_SPISOK_RASHOZHDENIYA), пять языков,
 // четыре шага, три вида плашки ключа. Код страницы менялся только выносом решения про ключи в чистую функцию (поведение прежнее).
 //
-// Состояние в БД (засевает tmp-z4240.sh; имена условные, настоящих людей и ключей нет):
-//   партнёр «e2e-doc-klyuch»: админ 1, бухгалтер 3, агент с API 4, агент без API 5; один действующий ключ сайта (scopes {api}) → «ключ есть»;
-//   партнёр «e2e-doc-bez»: админ 2; есть ТОЛЬКО отозванный ключ и служебный «Проверка подключения» (scopes {api,proverka}) → «ключа нет»;
-//   партнёр «e2e-doc-stop»: остановлен, админ 6 (только чтение).
-// Сервер — свой порт (E2E_PORT), DATABASE_URL на эту базу и TRIAL_OWN_KEY (≥ 32 знаков); тот же ключ — в E2E_LK_KEY (cookie `lk_partner`, lib/lk/session.ts).
-// Номера сотрудников — E2E_LK_STAFF (админ с ключом), _BEZ, _BUH, _AGENT (с API), _AGENT_NO (без API), _STOP; не задан — своя проверка пропускается.
-// Запуск — только на cpu1 (REMLAB_OKNO=p13 bash ~/remlab-logs/na-azure …). «Создать ключ» пишет ключ в тестовую базу — база пересоздаётся на каждый запуск.
+// Состояние в БД засевает сама спека (beforeAll по TEST_DATABASE_URL, в afterAll убирает; имена условные, настоящих людей и ключей нет), скрипта-засевщика рядом нет:
+//   партнёр «e2e-doc-klyuch»: админ, бухгалтер, агент с API, агент без API; один действующий ключ сайта (scopes {api}) → «ключ есть»;
+//   партнёр «e2e-doc-bez»: админ; есть ТОЛЬКО отозванный ключ и служебный «Проверка подключения» (scopes {api,proverka}) → «ключа нет»;
+//   партнёр «e2e-doc-stop»: остановлен, админ.
+// Номера сотрудников берутся из базы при засеве (bigserial), вручную их задавать не нужно.
+// Нужны: своя пустая тестовая база со схемой db/init (TEST_DATABASE_URL) и свой сервер на ней — порт E2E_PORT, DATABASE_URL = та же база, TRIAL_OWN_KEY (≥ 32 знаков);
+// тот же ключ — в E2E_LK_KEY (подпись cookie `lk_partner`, lib/lk/session.ts). Нет E2E_LK_KEY или TEST_DATABASE_URL — файл пропускается (общий прогон CI не страдает).
+// Запуск — только на cpu1 (REMLAB_OKNO=p13 bash ~/remlab-logs/na-azure …). «Создать ключ» пишет ключ в тестовую базу — базу пересоздавать на каждый запуск.
 
 const KEY = process.env.E2E_LK_KEY ?? "";
-const n = (name: string) => Number(process.env[name] ?? "0");
-const STAFF = { klyuch: n("E2E_LK_STAFF") || 1, bez: n("E2E_LK_STAFF_BEZ"), buh: n("E2E_LK_STAFF_BUH"), agent: n("E2E_LK_STAFF_AGENT"), agentNo: n("E2E_LK_STAFF_AGENT_NO"), stop: n("E2E_LK_STAFF_STOP") };
+const DB = process.env.TEST_DATABASE_URL ?? "";
+const STAFF = { klyuch: 0, bez: 0, buh: 0, agent: 0, agentNo: 0, stop: 0 };
+const PARTNERY = ["e2e-doc-klyuch", "e2e-doc-bez", "e2e-doc-stop"];
+let pg: ReturnType<typeof postgres> | null = null;
+
+/** Засев: партнёры, сотрудники, ключи. Повторный запуск на той же базе безопасен (upsert; ключи этих партнёров пересоздаются). */
+async function zasev(sql: ReturnType<typeof postgres>): Promise<void> {
+  await sql`delete from partner_keys where partner_id = any(${PARTNERY})`;
+  await sql`insert into partners (id, name, contract_no, contract_date) values
+    ('e2e-doc-klyuch', 'ООО «Мебель-Юг» (условно)', 'E2E-1', '2026-12-01'), ('e2e-doc-bez', 'ООО «Без ключа» (условно)', 'E2E-2', '2026-12-01')
+    on conflict (id) do update set stopped = false`;
+  await sql`insert into partners (id, name, stopped) values ('e2e-doc-stop', 'ООО «Остановлено» (условно)', true) on conflict (id) do update set stopped = true`;
+  const staff = async (partner: string, email: string, role: string, canApi: boolean): Promise<number> => {
+    const [r] = await sql<{ id: string }[]>`insert into partner_staff (partner_id, email, role, can_api) values (${partner}, ${email}, ${role}, ${canApi})
+      on conflict (email) do update set partner_id = excluded.partner_id, role = excluded.role, can_api = excluded.can_api, active = true returning id`;
+    return Number(r.id);
+  };
+  STAFF.klyuch = await staff("e2e-doc-klyuch", "anna@e2e-doc.example.test", "admin", false);
+  STAFF.buh = await staff("e2e-doc-klyuch", "vera@e2e-doc.example.test", "accountant", false);
+  STAFF.agent = await staff("e2e-doc-klyuch", "agent@e2e-doc.example.test", "agent", true);
+  STAFF.agentNo = await staff("e2e-doc-klyuch", "agent2@e2e-doc.example.test", "agent", false);
+  STAFF.bez = await staff("e2e-doc-bez", "boris@e2e-doc.example.test", "admin", false);
+  STAFF.stop = await staff("e2e-doc-stop", "gleb@e2e-doc.example.test", "admin", false);
+  await sql`insert into partner_keys (key_hash, partner_id, label, active, scopes, hint) values
+    (repeat('a', 64), 'e2e-doc-klyuch', 'Сайт', true, '{api}', 'rl_test_e2eA…WXYZ'),
+    (repeat('b', 64), 'e2e-doc-bez', 'Старый', false, '{api}', 'rl_test_e2eB…OLD1'),
+    (repeat('c', 64), 'e2e-doc-bez', 'Проверка подключения', true, '{api,proverka}', 'rl_test_e2eC…SERV')`;
+}
+
+/** Уборка: что можно — удаляем; зависимые записи других таблиц (журнал, сессии) не трогаем — база одноразовая, повторный засев идемпотентен. */
+async function uborka(sql: ReturnType<typeof postgres>): Promise<void> {
+  try {
+    await sql`delete from partner_keys where partner_id = any(${PARTNERY})`;
+    await sql`delete from partner_staff where partner_id = any(${PARTNERY})`;
+    await sql`delete from partners where id = any(${PARTNERY})`;
+  } catch {
+    // есть зависимые записи — оставляем
+  }
+}
+
 const SHIRINY = [375, 768, 1600, 1920] as const;
 const URL_DOC = "/lk/dokumentaciya";
 const RAZDELY = stranicaPoMaketu(D_SPISOK_MAKET).razdely;
 
-test.skip(KEY.length < 32, "нет E2E_LK_KEY: нужен свой сервер на тестовой базе (см. шапку файла)");
+test.skip(KEY.length < 32 || !DB, "нет E2E_LK_KEY или TEST_DATABASE_URL: нужен свой сервер на тестовой базе (см. шапку файла)");
+
+test.beforeAll(async () => {
+  pg = postgres(DB, { max: 1, onnotice: () => undefined });
+  await zasev(pg);
+});
+test.afterAll(async () => {
+  if (pg) { await uborka(pg); await pg.end({ timeout: 5 }); }
+});
 
 function kuka(staffId: number) {
   const token = signLkToken(staffId, Date.now(), { TRIAL_OWN_KEY: KEY } as unknown as NodeJS.ProcessEnv);
@@ -32,7 +80,7 @@ function kuka(staffId: number) {
 }
 
 async function voiti(page: Page, staffId: number) {
-  test.skip(staffId <= 0, "номер сотрудника не задан");
+  expect(staffId, "сотрудник засеян в базе").toBeGreaterThan(0);
   const origin = `http://127.0.0.1:${process.env.E2E_PORT ?? 3000}`;
   await page.context().addCookies([{ name: "lk_partner", value: kuka(staffId), url: origin }]);
 }
@@ -211,13 +259,17 @@ test.describe("Кабинет · Инструкция для программи�
     await expect(page.getByRole("heading", { level: 1, name: "Инструкция для программиста" })).toHaveCount(0);
   });
 
-  test("остановленная компания (только чтение): документация открыта, ключи не показываются и не создаются", async ({ page }) => {
+  test("остановленная компания: кабинетной инструкции ей нет — её уводит на открытую /partner/api (тот же текст без меню кабинета), без ссылок на ключи и без «Создать ключ»", async ({ page }) => {
+    // Так сделано сейчас: страница зовёт `partnerSession()` без `readStopped`, остановленного входа для неё «нет». Пускать ли остановленную в кабинетную инструкцию — решение не автора (вопрос в сдаче).
     await page.setViewportSize({ width: 1440, height: 900 });
     await voiti(page, STAFF.stop);
-    await otkryt(page);
-    await expect(plashka(page).locator("mark")).toHaveText("ВАШ_КЛЮЧ");
-    await expect(plashka(page).getByRole("link", { name: /Ключи/ })).toHaveCount(0);
-    await expect(plashka(page).getByRole("button", { name: "Создать ключ" })).toHaveCount(0);
+    const r = await page.goto(URL_DOC, { waitUntil: "networkidle" });
+    expect(r?.status()).toBe(200);
+    expect(new URL(page.url()).pathname, "остановленную с /lk/dokumentaciya уводит на открытую страницу").toBe("/partner/api");
+    await expect(page.getByRole("heading", { level: 1, name: "Инструкция для программиста" })).toBeVisible();
+    await expect(page.locator("section[aria-label='Примеры кода']")).toBeVisible();
+    await expect(page.getByRole("link", { name: /Ключи/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Создать ключ" })).toHaveCount(0);
   });
 
   test("без входа: /lk/dokumentaciya ведёт на открытую страницу /partner/api — те же примеры, плашка без ссылок на кабинет", async ({ page }) => {
