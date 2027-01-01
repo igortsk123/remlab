@@ -25,6 +25,7 @@ def sreda(tmp_path, monkeypatch):
     monkeypatch.setenv('NA_AZURE_ZHURNAL', str(tmp_path / 'zhurnal.jsonl'))
     monkeypatch.setenv('NA_AZURE_POLL_S', '0.02')
     monkeypatch.setenv('NA_AZURE_MSG_S', '0.05')
+    monkeypatch.setenv('NA_AZURE_ZAEM', '0')                    # тесты Z3949 — про жёсткие пулы; заём (Z4243) — в test_na_azure_byudzhet_zaem.py
     for k in ('NA_AZURE_CPU', 'NA_AZURE_KLASS', 'NA_AZURE_PREPUSH', 'NA_AZURE_BEZ_BYUDZHETA', 'NA_AZURE_WAIT',
               'NA_AZURE_BYUDZHET_PREPUSH', 'NA_AZURE_BYUDZHET_PRIEMKA', 'NA_AZURE_BYUDZHET_REZERV'):
         monkeypatch.delenv(k, raising=False)

@@ -12,6 +12,10 @@
           Внутренние пулы режутся средой: PYTEST_XDIST_AUTO_NUM_WORKERS, VITEST_MAX_WORKERS/VITEST_MAX_THREADS, OMP/MKL/OPENBLAS_NUM_THREADS = стоимость (`prefiks_env`).
 Состояние — папка `~/remlab-logs/na-azure-byudzhet` (`NA_AZURE_BYUDZHET`): `zanyato/` — файл на прогон с flock (ядро снимает замок при любом выходе), `ochered/` — билеты FIFO,
           `mutex.lock` — короткий замок на взятие. Бюджет класса: NA_AZURE_BYUDZHET_PREPUSH|PRIEMKA|REZERV (числа). Ожидание — до NA_AZURE_WAIT (1800 с), дальше код 125 «жду: Azure».
+Заём между пулами (Z4243; выкл. NA_AZURE_ZAEM=0): голова очереди класса, которой не хватает места в своём пуле, берёт ядра ЧУЖОГО пула, если у хозяина свободно ≥ нужного
+          и в его очереди никого нет (хозяин ждёт — новых заёмов нет); не больше 75 % пула хозяина взаймы; занято всего ≤ 64 − 4 (NA_AZURE_YADER).
+          Файл в `zanyato/` помечен пулом хозяина (его учёт видит заём), поля `klass` (кто взял) и `zaem_u` (у кого). Идущие прогоны не трогаем — вытесняются только новые заёмы.
+          Журнал: etap=zaem, stroka «заём: хозяин → заёмщик, ядер, окно».
 Журнал `~/remlab-logs/na-azure-zhurnal.jsonl` (`NA_AZURE_ZHURNAL`): etap=byudzhet — klass, cpu, ozhidanie_s, zanyato_pri_vhode, v_ocheredi_pri_vhode, kod, sek.
 Показать очередь и занятость:  python3 tools/ops/na_azure_byudzhet.py --status [--json]"""
 from __future__ import annotations
@@ -30,6 +34,8 @@ import time
 PULY = ('prepush', 'priemka', 'rezerv')
 BYUDZHET_PO_UMOLCHANIYU = {'prepush': 32, 'priemka': 16, 'rezerv': 16}
 STOIMOST_PO_UMOLCHANIYU = 2
+YADER_PO_UMOLCHANIYU, ZAPAS_SISTEME = 64, 4                    # ядер cpu1 и запас системе: занято всего (с заёмами) ≤ 64 − 4
+DOLYA_ZAIMA = 0.75                                              # из чужого пула взаймы — не больше 75 %
 VITEST_PO_UMOLCHANIYU, PLAYWRIGHT_PO_UMOLCHANIYU, PNPM_TEST = 8, 4, 8
 
 
@@ -46,6 +52,14 @@ def papka() -> str:
 
 def byudzhet(pul: str) -> int:
     return max(1, _int(f'NA_AZURE_BYUDZHET_{pul.upper()}', BYUDZHET_PO_UMOLCHANIYU[pul]))
+
+
+def zaem_vkl() -> bool:
+    return os.environ.get('NA_AZURE_ZAEM', '1') != '0'
+
+
+def yader() -> int:
+    return max(1, _int('NA_AZURE_YADER', YADER_PO_UMOLCHANIYU))
 
 
 def zhurnal_put() -> str:
@@ -254,13 +268,45 @@ def _bilety(pul: str) -> list[str]:
 
 
 def ispolzovano(pul: str) -> int:
+    """Занято в пуле (держатели, чей файл помечен этим пулом): свои прогоны и ядра, взятые у него взаймы."""
     return sum(int(z.get('cpu') or 0) for z in zanyato(pul, ubrat_mertvye=False))
 
 
+def vzaimy(pul: str, zan: list[dict] | None = None) -> int:
+    """Сколько ядер пула `pul` сейчас занято ЧУЖИМИ прогонами (заём у него)."""
+    zan = zanyato(pul, ubrat_mertvye=False) if zan is None else zan
+    return sum(int(z.get('cpu') or 0) for z in zan if z.get('zaem_u') == pul)
+
+
+def podobrat_zaem(pul: str, cpu: int) -> str | None:
+    """Вызывать под мьютексом, когда в своём пуле `pul` места нет. Берёт взаймы у чужого пула-хозяина или None.
+    Правила (Z4243): (1) у хозяина свободно ≥ cpu и нет ждущих в его очереди; (2) не больше 75 % его пула взаймы;
+    (3) занято всего (со всеми заёмами) + cpu ≤ ядер − 4. Уже идущее не трогаем: вытесняется только НОВЫЙ заём."""
+    if not zaem_vkl():
+        return None
+    vse = zanyato()
+    vsego = sum(int(z.get('cpu') or 0) for z in vse)
+    if vsego + cpu > yader() - ZAPAS_SISTEME:
+        return None
+    luchshij, svobodno_u = None, 0
+    for hozyain in PULY:
+        if hozyain == pul or _bilety(hozyain):                  # сам себе не хозяин; у хозяина кто-то ждёт — заём не выдаётся
+            continue
+        b = byudzhet(hozyain)
+        u_nego = [z for z in vse if z.get('_imya', '').endswith(f'-{hozyain}.json')]
+        svobodno = b - sum(int(z.get('cpu') or 0) for z in u_nego)
+        if svobodno < cpu or vzaimy(hozyain, u_nego) + cpu > int(b * DOLYA_ZAIMA):
+            continue
+        if svobodno > svobodno_u:
+            luchshij, svobodno_u = hozyain, svobodno
+    return luchshij
+
+
 class Derzhatel:
-    def __init__(self, fd: int, put: str, pul: str, cpu: int, ozhidanie_s: float, zanyato_pri_vhode: int, v_ocheredi: int):
+    def __init__(self, fd: int, put: str, pul: str, cpu: int, ozhidanie_s: float, zanyato_pri_vhode: int, v_ocheredi: int, zaem_u: str | None = None):
         self.fd, self.put, self.pul, self.cpu = fd, put, pul, cpu
         self.ozhidanie_s, self.zanyato_pri_vhode, self.v_ocheredi = ozhidanie_s, zanyato_pri_vhode, v_ocheredi
+        self.zaem_u = zaem_u
 
     def otpustit(self) -> None:
         if self.fd < 0:
@@ -301,13 +347,22 @@ def vzyat(okno: str, komanda: str, pul: str, cpu: int, zhdat_s: float, vyvod=Non
                     ocher = _bilety(pul)
                 zan = zanyato(pul)                              # заодно убирает мёртвых
                 zanyato_sejchas = sum(int(z.get('cpu') or 0) for z in zan)
-                if ocher and ocher[0] == imya_b and zanyato_sejchas + cpu <= b:       # берёт только голова очереди класса (FIFO)
-                    put = os.path.join(papka(), 'zanyato', f'{time.time_ns():020d}-{os.getpid()}-{pul}.json')
+                golova = bool(ocher) and ocher[0] == imya_b                              # берёт только голова очереди класса (FIFO)
+                zaem_u = None
+                if golova and zanyato_sejchas + cpu > b:
+                    zaem_u = podobrat_zaem(pul, cpu)                                     # своего места нет — взаймы у чужого пула
+                if golova and (zanyato_sejchas + cpu <= b or zaem_u):
+                    uchet = zaem_u or pul                                                # файл — в пуле, чьи ядра заняты (хозяин займа)
+                    put = os.path.join(papka(), 'zanyato', f'{time.time_ns():020d}-{os.getpid()}-{uchet}.json')
                     fd = os.open(put, os.O_RDWR | os.O_CREAT, 0o666)
                     fcntl.flock(fd, fcntl.LOCK_EX)
                     os.ftruncate(fd, 0)
-                    os.write(fd, json.dumps({**zapis, 't0': time.time(), 'klass': pul}, ensure_ascii=False).encode())
-                    return Derzhatel(fd, put, pul, cpu, round(time.time() - t_vhod, 1), zanyato_pri_vhode, v_ocheredi)
+                    os.write(fd, json.dumps({**zapis, 't0': time.time(), 'klass': pul, **({'zaem_u': zaem_u} if zaem_u else {})},
+                                            ensure_ascii=False).encode())
+                    if zaem_u:
+                        zhurnal({'etap': 'zaem', 'hozyain': zaem_u, 'zaemshchik': pul, 'cpu': cpu, 'okno': okno,
+                                 'stroka': f'заём: {zaem_u} → {pul}, {cpu} ядер, {okno}'})
+                    return Derzhatel(fd, put, pul, cpu, round(time.time() - t_vhod, 1), zanyato_pri_vhode, v_ocheredi, zaem_u)
             if time.time() - t_vhod > zhdat_s:
                 return None
             if time.time() - sled_soobsh >= soobshchat:
@@ -353,11 +408,13 @@ def pod_byudzhetom(rabota, okno: str, komanda: str, prepush: bool = False, vyvod
                      'komanda': komanda[:300]})
             return 125
         if d.ozhidanie_s >= 1:
-            print(f'azure_run: бюджет CPU cpu1 получен ({pul}, {cpu} CPU) через {d.ozhidanie_s:.0f} с ожидания', file=vyvod)
+            print(f'azure_run: бюджет CPU cpu1 получен ({pul}, {cpu} CPU{f", взаймы у {d.zaem_u}" if d.zaem_u else ""}) через {d.ozhidanie_s:.0f} с ожидания',
+                  file=vyvod)
         t_rab = time.time()
         kod = rabota(prefiks_env(cpu))
         zhurnal({'etap': 'byudzhet', 'okno': okno, 'gde': 'cpu1', 'kod': kod, 'sek': round(time.time() - t_rab), 'klass': pul, 'cpu': cpu, 'otkuda': otkuda,
-                 'ozhidanie_s': d.ozhidanie_s, 'zanyato_pri_vhode': d.zanyato_pri_vhode, 'v_ocheredi_pri_vhode': d.v_ocheredi, 'komanda': komanda[:300]})
+                 'ozhidanie_s': d.ozhidanie_s, 'zanyato_pri_vhode': d.zanyato_pri_vhode, 'v_ocheredi_pri_vhode': d.v_ocheredi,
+                 **({'zaem_u': d.zaem_u} if d.zaem_u else {}), 'komanda': komanda[:300]})
         return kod
     except BaseException as x:
         if d is not None:
@@ -384,9 +441,9 @@ def status() -> dict:
                 z = _tekst(os.path.join(papka(), 'ochered', imya))
                 ocher.append({'okno': z.get('okno'), 'cpu': z.get('cpu'), 'zhdet_s': round(time.time() - float(z.get('t') or time.time())),
                               'komanda': str(z.get('komanda'))[:80]})
-            res[pul] = {'byudzhet': byudzhet(pul), 'zanyato': sum(int(z.get('cpu') or 0) for z in zan),
+            res[pul] = {'byudzhet': byudzhet(pul), 'zanyato': sum(int(z.get('cpu') or 0) for z in zan), 'vzaimy': vzaimy(pul, zan),
                         'idut': [{'okno': z.get('okno'), 'cpu': z.get('cpu'), 'idet_s': round(time.time() - float(z.get('t0') or time.time())),
-                                  'komanda': str(z.get('komanda'))[:80]} for z in zan],
+                                  'klass': z.get('klass'), 'komanda': str(z.get('komanda'))[:80]} for z in zan],
                         'ochered': ocher}
     return res
 
@@ -400,9 +457,9 @@ def main(argv: list[str]) -> int:
         print(json.dumps(s, ensure_ascii=False, indent=1))
         return 0
     for pul, v in s.items():
-        print(f'{pul}: занято {v["zanyato"]}/{v["byudzhet"]} CPU, идут {len(v["idut"])}, ждут {len(v["ochered"])}')
+        print(f'{pul}: занято {v["zanyato"]}/{v["byudzhet"]} CPU (из них взаймы у чужих прогонов {v["vzaimy"]}), идут {len(v["idut"])}, ждут {len(v["ochered"])}')
         for z in v['idut']:
-            print(f'   идёт  {z["okno"]} · {z["cpu"]} CPU · {z["idet_s"]} с · {z["komanda"]}')
+            print(f'   идёт  {z["okno"]} · {z["cpu"]} CPU{" · заём, класс " + str(z["klass"]) if z["klass"] not in (None, pul) else ""} · {z["idet_s"]} с · {z["komanda"]}')
         for z in v['ochered']:
             print(f'   ждёт  {z["okno"]} · {z["cpu"]} CPU · {z["zhdet_s"]} с · {z["komanda"]}')
     return 0
