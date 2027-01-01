@@ -31,7 +31,7 @@ describe("EN-словарь экрана akt", () => {
   });
 
   it("подстановки {…} в паре RU↔EN одинаковые", () => {
-    for (const k of Object.keys(ru)) expect(podstanovki(en[k] ?? ""), k).toEqual(podstanovki(ru[k]));
+    for (const [k, v] of Object.entries(ru)) expect(podstanovki(en[k] ?? ""), k).toEqual(podstanovki(v));
   });
 
   it("спорные слова отмечены только у существующих ключей и с пояснением", () => {
