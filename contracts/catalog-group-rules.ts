@@ -40,6 +40,16 @@ export type StatusPravila = z.infer<typeof statusPravila>;
 export const istochnikResheniya = z.object({ tip: tipIstochnikaPravila, ssylka: z.string().trim().min(1) });
 export type IstochnikResheniya = z.infer<typeof istochnikResheniya>;
 
+/** Строгая дата YYYY-MM-DD: ровно 4+2+2 цифры без хвоста и существующий день календаря (2026-02-30 и 2026-13-01 — отказ). */
+export const dataGgmmdd = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "дата — YYYY-MM-DD")
+  .refine((s) => {
+    const [g, m, d] = s.split("-").map(Number) as [number, number, number];
+    const t = new Date(Date.UTC(g, m - 1, d));
+    return t.getUTCFullYear() === g && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+  }, "такой даты нет в календаре");
+
 /** Одно правило группы по одному звену. Значение проверяется против звена в `gruppaPravil`. */
 export const pravilo = z.object({
   /** Значение из `ZNACHENIYA_PRAVIL[звено]`; `null` — решения нет (только у `nuzhno_reshenie`). */
@@ -50,7 +60,7 @@ export const pravilo = z.object({
   /** Кто и когда решил; `null` — решения нет (у `nuzhno_reshenie`) или паспорт даты не хранит. */
   reshenie: istochnikResheniya.nullable(),
   /** С какой даты правило действует (YYYY-MM-DD); `null` — «Дата не записана». */
-  s_daty: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "дата — YYYY-MM-DD").nullable(),
+  s_daty: dataGgmmdd.nullable(),
 });
 export type Pravilo = z.infer<typeof pravilo>;
 

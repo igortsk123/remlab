@@ -203,6 +203,37 @@ describe("catalog-group-rules: значения по звеньям", () => {
   });
 });
 
+describe("catalog-group-rules: возврат по приёмке Z3478 — четыре поломки, что выжили (A, B, O, Q)", () => {
+  const reshenie = (r: Record<string, unknown>) => s(divan(), "pravila.faktura.reshenie", r);
+
+  it("A: ссылка источника решения — не пустая строка и не пробелы", () => {
+    expect(puti(gruppaPravil.safeParse(reshenie({ tip: "adr", ssylka: "" })))).toContain("pravila.faktura.reshenie.ssylka");
+    expect(puti(gruppaPravil.safeParse(reshenie({ tip: "adr", ssylka: "   " })))).toContain("pravila.faktura.reshenie.ssylka");
+    expect(gruppaPravil.safeParse(reshenie({ tip: "adr", ssylka: "x" })).success).toBe(true);
+  });
+
+  it("B: вид источника — только из закрытого списка adr / pasport / plan / urok", () => {
+    for (const tip of ["adr", "pasport", "plan", "urok"]) expect(gruppaPravil.safeParse(reshenie({ tip, ssylka: "x" })).success).toBe(true);
+    for (const tip of ["blog", "", "ADR", "slack"]) {
+      expect(puti(gruppaPravil.safeParse(reshenie({ tip, ssylka: "x" })))).toContain("pravila.faktura.reshenie.tip");
+    }
+  });
+
+  it("O: в ответе обязана быть свежесть данных — без поля svezhest отказ именно по нему", () => {
+    const bez = structuredClone(otvet());
+    delete bez.svezhest;
+    expect(puti(pravilaOtvet.safeParse(bez))).toContain("svezhest");
+    expect(pravilaOtvet.safeParse(s(otvet(), "svezhest", null)).success).toBe(false);
+  });
+
+  it("Q: дата строго ГГГГ-ММ-ДД — с хвостом, с префиксом, с переводом строки и несуществующая не проходят", () => {
+    for (const d of ["2026-12-29xyz", "x2026-12-29", "2026-12-29 ", "2026-12-29\n", "2026-12-299", "12026-12-29", "26-12-29", "2026-1-9", "2026-13-01", "2026-12-32", "2026-02-30", "2027-02-29"]) {
+      expect(puti(gruppaPravil.safeParse(s(divan(), "pravila.mesh.s_daty", d)))).toContain("pravila.mesh.s_daty");
+    }
+    for (const d of ["2026-12-29", "2028-02-29", "2026-01-01", "2026-12-31"]) expect(gruppaPravil.safeParse(s(divan(), "pravila.mesh.s_daty", d)).success).toBe(true);
+  });
+});
+
 describe("catalog-group-rules: ответ ручки", () => {
   it("годный ответ проходит", () => {
     expect(pravilaOtvet.safeParse(otvet()).success).toBe(true);
