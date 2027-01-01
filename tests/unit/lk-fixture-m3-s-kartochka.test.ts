@@ -144,6 +144,16 @@ describe("Z3321 · M3 s-kartochka: блок «Визиты»", () => {
     expect(v.visits.badge).toBe("подробно — только владельцу");
   });
 
+  it("события внутри визита идут в порядке входа и не пересортировываются по времени", () => {
+    const v = build(withVisit({ events: [
+      { time: "18:44", kind: "shop", detail: "divan.ru" },
+      { time: "18:40", kind: "room", detail: "Гостиная" },
+      { time: "18:43", kind: "photo", detail: "Кадр 1" },
+    ] }));
+    expect(v.visits.list[0]!.events.map((e) => e.time)).toEqual(["18:44", "18:40", "18:43"]);
+    expect(v.visits.list[0]!.events.map((e) => e.label)).toEqual(["Ушёл в магазин", "Комната", "Фото"]);
+  });
+
   it("время события сохраняется как есть, по порядку входа", () => {
     const v = build(M3_S_KARTOCHKA_INPUT);
     expect(v.visits.list[0]!.events.map((e) => e.time)).toEqual(["18:40", "18:41", "18:43", "18:44"]);
@@ -171,6 +181,15 @@ describe("Z3321 · M3 s-kartochka: длительность, падеж, дат�
     expect(plural(21, "a", "b", "c")).toBe("a");
   });
 
+  it("падеж: отрицательное число склоняется как по модулю (−1, −2, −5, −11, −21, −22)", () => {
+    expect(plural(-1, "a", "b", "c")).toBe("a");
+    expect(plural(-2, "a", "b", "c")).toBe("b");
+    expect(plural(-5, "a", "b", "c")).toBe("c");
+    expect(plural(-11, "a", "b", "c")).toBe("c");
+    expect(plural(-21, "a", "b", "c")).toBe("a");
+    expect(plural(-22, "a", "b", "c")).toBe("b");
+  });
+
   it("месяцы: двенадцать коротких названий по порядку", () => {
     expect([...M3_MONTH_SHORT]).toEqual(["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]);
     expect(M3_MONTH_SHORT).toHaveLength(12);
@@ -187,6 +206,11 @@ describe("Z3321 · M3 s-kartochka: длительность, падеж, дат�
     for (const bad of ["2027-02-29", "2027-13-01", "2027-00-10", "2027-04-31", "2027-1-1", "30.12.2026", "2027-01-01T00:00", "", "вчера"]) expect(() => parseIso(bad)).toThrow(RangeError);
   });
 
+  it("parseIso: мусор перед датой или после неё и пятизначный год — ошибка (проверка всей строки)", () => {
+    for (const bad of ["12027-01-01", "x2027-01-01", " 2027-01-01", "2027-01-01x", "2027-01-011"]) expect(() => parseIso(bad)).toThrow(RangeError);
+    expect(() => shortDate("12027-01-01")).toThrow(RangeError);
+  });
+
   it("clock: 00:00 и 23:59 годятся, 24:00, 7:05, 12:60 и мусор — ошибка", () => {
     expect(clock("00:00")).toBe("00:00");
     expect(clock("23:59")).toBe("23:59");
@@ -196,7 +220,7 @@ describe("Z3321 · M3 s-kartochka: длительность, падеж, дат�
 
 describe("Z3321 · M3 s-kartochka: плохой вход — ошибка, а не тихая подмена", () => {
   it("номер ссылки и загрузки — 4 + 2 знака через дефис", () => {
-    for (const bad of ["", "7f3k-2q", "7F3K2Q", "7F3K-2", "7F3K-2QQ", "7F3-K2Q"]) {
+    for (const bad of ["", "7f3k-2q", "7F3K2Q", "7F3K-2", "7F3K-2QQ", "7F3-K2Q", "XX7F3K-2Q", "-7F3K-2Q", " 7F3K-2Q", "7F3K-2Q "]) {
       expect(() => build(withInput({ id: bad }))).toThrow(RangeError);
       expect(() => build(withInput({ uploadId: bad }))).toThrow(RangeError);
     }
@@ -211,6 +235,8 @@ describe("Z3321 · M3 s-kartochka: плохой вход — ошибка, а н
     expect(() => build(withInput({ company: "" }))).toThrow(RangeError);
     expect(() => build(withInput({ company: "  " }))).toThrow(RangeError);
     expect(() => build(withInput({ manager: "" }))).toThrow(RangeError);
+    expect(() => build(withInput({ manager: "   " }))).toThrow(RangeError);
+    expect(() => build(withInput({ manager: "\t" }))).toThrow(RangeError);
   });
 
   it("счётчики: дробные, отрицательные — ошибка; повторных больше всех — ошибка; подробных визитов больше всех — ошибка", () => {
@@ -242,7 +268,7 @@ describe("Z3321 · M3 s-kartochka: плохой вход — ошибка, а н
   it("у события: плохое время, пустая подпись, плохой адрес магазина, плохие номера товаров — ошибка", () => {
     expect(() => build(withVisit({ events: [{ time: "9:00", kind: "room", detail: "Гостиная" }] }))).toThrow(RangeError);
     expect(() => build(withVisit({ events: [{ time: "10:00", kind: "room", detail: " " }] }))).toThrow(RangeError);
-    for (const host of ["", "divan", "https://divan.ru", "divan.ru/x", "DIVAN.RU", "div an.ru"]) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "shop", detail: host }] }))).toThrow(RangeError);
+    for (const host of ["", "divan", "https://divan.ru", "divan.ru/x", "DIVAN.RU", "div an.ru", "divan.r", "divan.", ".ru", "a.b"]) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "shop", detail: host }] }))).toThrow(RangeError);
     for (const [from, to] of [[0, 5], [5, 0], [1.5, 2], [-1, 2], [Number.NaN, 2]] as const) expect(() => build(withVisit({ events: [{ time: "10:00", kind: "replaced", from, to }] }))).toThrow(RangeError);
   });
 
