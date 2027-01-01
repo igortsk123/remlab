@@ -250,7 +250,7 @@ test.describe("Вход в Админ · kod-oshibka · ширины, досту
     await expect(p).toHaveAttribute("maxlength", "6");
     await expect(oshibka(page)).toBeVisible();
     const imena = await page.getByRole("button").evaluateAll((els) => els.map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim()));
-    expect(imena.length, "кнопок на шаге").toBeGreaterThanOrEqual(4);
+    expect(imena.length, "кнопок на шаге (Войти, Изменить номер, Войти постоянным кодом; «Открыть бота» есть только при заданной ссылке на бота)").toBeGreaterThanOrEqual(3);
     for (const n of imena) expect(n.length, "у кнопки нет имени").toBeGreaterThan(0);
   });
 
