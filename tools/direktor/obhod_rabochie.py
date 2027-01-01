@@ -30,6 +30,7 @@ ZADACHI = ('~/.local/share/remlab/zadachi.tsv', '/home/pakar/.local/share/remlab
 SNIPPET = r'''echo "@@@NOW $(date +%H:%M)"
 tmux list-windows -a -F '#{session_name}|#{window_name}|#{window_id}|#{pane_current_path}' 2>/dev/null | while IFS='|' read -r s n i p; do
   echo "@@@W|$s|$n|$i|$p"
+  echo "@@@C $(tmux display-message -p -t "$i" '#{pane_current_command}' 2>/dev/null)"
   tmux capture-pane -p -t "$i" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -16
   buf=$(tmux capture-pane -p -S -2000 -t "$i" 2>/dev/null)
   echo "@@@Z"
@@ -120,6 +121,20 @@ TIMER = re.compile(r'… \((?:\d+m )?\d+s')
 VSTAVKA = re.compile(r'❯ \[Pasted text #\d+')
 DIALOG = ('Enter to confirm', 'Esc to cancel', 'Do you want to', 'trust this folder')
 OBOLOCHKA = re.compile(r'@\S+:\S*\$\s*$')
+OBOLOCHKI = ('bash', 'sh', 'zsh', 'fish', 'dash', 'ksh')      # Z3560: pane_current_command пустой оболочки — claude в окне не запущен
+TUI_CLAUDE = ('❯', '⏵', 'esc to interrupt', 'shift+tab', 'for shortcuts', 'ctrl+t', 'bypass permissions', 'auto mode')      # признаки живого экрана claude в последних строках
+
+
+def bez_sessii_claude(tail, cmd=''):
+    """Z3560 (пул 31.12 00:20 выключился на p28: сессия закрыта /exit, окно — пустой bash, выдача шла в него снова и снова): окно БЕЗ живой сессии claude?
+    (а) последняя непустая строка экрана — приглашение оболочки «user@host:путь$» (claude в последней строке такого не рисует; старые «done»/спиннер в прокрутке не в счёт);
+    (б) передний план окна — оболочка (bash/zsh/…, tmux pane_current_command) и в последних строках нет экрана claude (❯, «esc to interrupt», подвал с режимом). Нет данных о команде — только (а)."""
+    stroki = [x for x in tail if x.strip()]
+    if not stroki:
+        return False
+    if OBOLOCHKA.search(stroki[-1]):
+        return True
+    return str(cmd or '').strip() in OBOLOCHKI and not any(m in x for x in stroki[-6:] for m in TUI_CLAUDE)
 IMYA_REMLAB = re.compile(r'remlab-[a-z]\d+\w*')
 FON = re.compile(r'· \d+ (shell|monitor|agent|task|background task)s?\b')      # незаконченная фоновая задача в подвале окна: окно не бросило работу, а ждёт
 BRIF = re.compile(r'\[рабочий ([^\]]*)\] (Z\d+)')
@@ -167,9 +182,11 @@ def razbor(vyvod):
             seichas = ln[7:].strip()
         elif ln.startswith('@@@W|'):
             p = ln.split('|', 4)
-            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='', p='', sh=[])
+            tek = dict(sessiya=p[1], okno=p[2], id=p[3], cwd=p[4] if len(p) > 4 else '', tail=[], z='', zm='', v='', p='', sh=[], cmd='')
             okna.append(tek)
             rezhim = 'tail'
+        elif ln.startswith('@@@C ') and tek is not None:      # Z3560: команда переднего плана окна (tmux pane_current_command): bash/zsh — claude в окне нет
+            tek['cmd'] = ln[5:].strip()
         elif ln.startswith('@@@DU'):
             continue
         elif ln.startswith('@@@Z'):
@@ -544,6 +561,8 @@ def sobrat(mashina, vyvod, udal=None):
         if not okno_remlab(o['sessiya'], o['okno'], o['cwd'], o.get('z', '')):
             continue
         vid, mins, last = sostoyanie(o['tail'], seichas, o.get('p') or None)
+        if bez_sessii_claude(o['tail'], o.get('cmd', '')):      # Z3560: пустой bash — не простой и не работа: окно закрыто, выдача и пинки его не видят
+            vid, mins = 'zakryt', None
         mins0, ost = mins, None
         if FON.search('\n'.join([x for x in o['tail'] if x.strip()][-3:])) and vid == 'prostoj':      # Z180-n33: фон — работа, пока срок не прошёл; срока нет — не будим, но в таблице ❗
             ost = srok_fona(o['tail'], seichas, mins0)

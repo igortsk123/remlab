@@ -685,7 +685,7 @@ def pometit_figma(c, rows):
 # Теперь решение одно: dopusk_okna → (разрешено, КОД). Его зовут vzyat, vzyat_z, priemka_vybrat (vzyat_priemku) И планировщик пула (raspredelit(dopusk=…)).
 # Чужое направление (vneshnee) и пересечение файлов — понятия круга (родное направление окна и задачи в работе этого круга): их считает raspredelenie_okon.raspredelit; «ресурсы машины» и «окно ведущего» —
 # raspredelenie_okon.svobodnye (mashina_godna) — тоже до выбора окна; здесь — всё, что зависит от пары «задача × окно» и состояния очереди.
-KODY_DOPUSKA = ('avtor', 'ne_okno', 'proveril', 'vozvrat', 'sama', 'figma', 'adres', 'srok', 'ne_gotova', 'aktivnaya', 'vedushchij', 'predel', 'zanyata', 'limit', 'napr', 'ne_ta_z', 'ne_udalos')
+KODY_DOPUSKA = ('avtor', 'ne_okno', 'proveril', 'staryj_put', 'vozvrat', 'sama', 'figma', 'adres', 'srok', 'ne_gotova', 'aktivnaya', 'vedushchij', 'predel', 'zanyata', 'limit', 'napr', 'ne_ta_z', 'ne_udalos')
 
 
 def dopusk_okna(c, zad, okno, sostoyanie=None):
@@ -741,6 +741,8 @@ def dopusk_okna(c, zad, okno, sostoyanie=None):
     avt = avtory_priemki(c, z)
     if kto in avt:
         return False, ('ne_okno' if kto in ne_okna_iz_teksta(zad.get('tekst')) else 'avtor')      # сдавший задачу/названную в тексте Z — или «не pN» из текста приёмки (Z2469)
+    if proverka_starym_putem_dlya_karty(c, z):      # Z3560: у сдачи, на которую заведена карточка «<Z>-priemka[N]», проверка уже взята/закрыта старым путём (priemka-vzyata) — один путь на версию, НИКОМУ не выдаём
+        return False, 'staryj_put'
     if kto in proverivshie_okna(c, z, t):      # Z2715: ОДНО условие для vzyat, vzyat_z, vzyat_priemku и пула — пара (окно, Z) после вердикта/освобождения этим окном или в карантине пула не выдаётся
         return False, 'proveril'
     if vozvrat_chuzhomu(c, zad, kto, t):
@@ -1549,6 +1551,86 @@ def _est_priemka_s3_novee(c, z, ver, tolko_zanyatye=False):
             return True
     return False
 
+# ── Z3560: один путь проверки на версию сдачи ────────────────────────────────────────────────────────────────────────────────────────────────────
+# Инцидент 31.12 23:55–00:09 (Z3198, p1): p1 взяла проверку СТАРЫМ путём (priemka-vzyata 23:55), а карточку «Z3198-priemka» (s3) завёл вручную ведущий v2 — не обход, поэтому
+# eto_priemka() была ложной и очистка Z180-s11 в vzyat_priemku её не тронула; в 00:00 пул выдал p1 эту карточку, она записала вердикт, мерило увидело «повторную выдачу пары» и выключило пул.
+# Теперь: карточка = «<Z>-priemka[N]» (обхода ИЛИ заведённая вручную как приёмка — zadacha_priemki), заведённая после последней сдачи Z; если у этой версии есть проверка старым путём
+# (aktivna — идёт, zakryta — вердикт дан) — карточку не выдаём никому (dopusk_okna → 'staryj_put'), готовую снимаем, выданную тому же окну, что держит проверку, закрываем.
+KARTA_S3_RE = re.compile(r'(.+)-priemka\d*')
+STATUSY_STAROGO_PUTI = ('aktivna', 'zakryta')
+
+
+def osnova_karty_s3(c, z):
+    """Z3560: → (osnova, sozd_t) для карточки «<Z>-priemka[N]» (обхода или заведённой вручную как приёмка), иначе None. Имя «…-priemka-priemka» (приёмка приёмки) — не карточка сдачи."""
+    m = KARTA_S3_RE.fullmatch(str(z))
+    if not m or imya_priemki(m.group(1)) or not zadacha_priemki(c, z):
+        return None
+    r = c.execute('SELECT sozd_t FROM zadachi WHERE z=?', (str(z),)).fetchone()
+    return (m.group(1), int(r['sozd_t'] or 0)) if r else None
+
+
+def proverka_starym_putem(c, osn, versiya=None):
+    """Z3560: {окно: статус} — проверки ТЕКУЩЕЙ (или данной) версии сдачи osn старым путём: aktivna (идёт) и zakryta (вердикт дан). Нет таблицы/сдачи — {}."""
+    if not _tablica_est(c):
+        return {}
+    if versiya is None:
+        versiya = _versiya_sdachi(c, osn)[0]
+    if versiya is None:
+        return {}
+    return {kto_norm(p['proveryayushchij']): p['status'] for p in c.execute(
+        "SELECT proveryayushchij, status FROM priemka_proverka WHERE z=? AND versiya=? AND status IN (?,?) ORDER BY id", (str(osn), versiya) + STATUSY_STAROGO_PUTI)}
+
+
+def proverka_starym_putem_dlya_karty(c, z):
+    """Z3560: → {окно: статус} | {}: карточка s3 «<Z>-priemka[N]» заведена ПОСЛЕ последней сдачи Z, и у этой версии уже есть проверка старым путём. Карточка прежней версии (до пересдачи) — не считается."""
+    k = osnova_karty_s3(c, z)
+    if not k:
+        return {}
+    ver, sdana_t = _versiya_sdachi(c, k[0])
+    if ver is None or k[1] < int(sdana_t or 0):
+        return {}
+    return proverka_starym_putem(c, k[0], ver)
+
+
+def _snyat_karty_starogo_puti(c, t, osn=None):
+    """Z3560: (внутри транзакции вызывающего) готовые карточки s3 сдачи с проверкой старым путём — в «снята»; выданную (vzyata) ТОМУ ЖЕ окну, что держит проверку, — освободить и снять (событие osvobozhdena от обхода:
+    окно не виновато, в счёт его освобождений/пауз не идёт). Выданную другому окну не трогаем — там работа. → [(z, что сделано)]."""
+    res = []
+    shablon = (str(osn) + '-priemka*') if osn else '*-priemka*'
+    for r in c.execute("SELECT id, z, napr, sost, ispolnitel FROM zadachi WHERE z GLOB ? AND sost IN ('gotova','vzyata') ORDER BY id", (shablon,)).fetchall():
+        pr = proverka_starym_putem_dlya_karty(c, r['z'])
+        if not pr:
+            continue
+        kto_ = ', '.join(f'{o} ({"идёт" if st == "aktivna" else "вердикт дан"})' for o, st in sorted(pr.items()))
+        if r['sost'] == 'gotova':
+            c.execute("UPDATE zadachi SET sost=?, shag_t=?, shag='снята' WHERE id=? AND sost='gotova'", (SNYATA, t, r['id']))
+            _log(c, t, r['z'], r['napr'], KTO_PRIEMKI, 'snyata', f'проверка взята старым путём: {kto_} — один путь на версию')
+            res.append((r['z'], 'снята'))
+        elif kto_norm(r['ispolnitel']) in pr:
+            c.execute("UPDATE zadachi SET sost=?, ispolnitel=NULL, shag_t=?, shag='снята', zhdet_prichina=NULL WHERE id=? AND sost='vzyata'", (SNYATA, t, r['id']))
+            _log(c, t, r['z'], r['napr'], KTO_PRIEMKI, 'osvobozhdena', f'была у {r["ispolnitel"]}; проверка этой сдачи у неё старым путём: {kto_}')
+            _log(c, t, r['z'], r['napr'], KTO_PRIEMKI, 'snyata', f'проверка взята старым путём: {kto_} — карточка, выданная тому же окну, закрыта')
+            res.append((r['z'], 'закрыта у ' + str(r['ispolnitel'])))
+    return res
+
+
+def snyat_karty_starogo_puti(c, teper=None, osn=None):
+    """Z3560: публичная обёртка (своя транзакция): обход/пул зовёт в начале круга. → [(z, что сделано)]. Нет таблицы проверок — []."""
+    if not _tablica_est(c):
+        return []
+    t = int(teper if teper is not None else time.time())
+    with _Tx(c):
+        return _snyat_karty_starogo_puti(c, t, osn)
+
+
+def proveryal_starym_putem_okno(c, okno, z_karty):
+    """Z3560: окно `okno` держит или держало (aktivna/zakryta/perenaznachena) проверку сдачи, на которую заведена карточка z_karty «<Z>-priemka[N]»? → статус | ''. Для мерила пула: повторная выдача такой пары — не петля."""
+    m = KARTA_S3_RE.fullmatch(str(z_karty))
+    if not m or not _tablica_est(c):
+        return ''
+    r = c.execute("SELECT status FROM priemka_proverka WHERE z=? AND proveryayushchij=? AND status IN ('aktivna','zakryta','perenaznachena') ORDER BY id DESC LIMIT 1", (m.group(1), kto_norm(okno))).fetchone()
+    return r['status'] if r else ''
+
 
 def priemka_s5_est(c, z):
     """Д5 глаза c6: у ТЕКУЩЕЙ версии сдачи z уже есть проверка по s5 — любого статуса (активная, с вердиктом, переназначенная: версию отдаёт s5, не s3) — второй путь (задача «<Z>-priemka» s3)
@@ -1617,6 +1699,7 @@ def vzyat_priemku(c, kto, napr=None, teper=None, z=None):
             if re.fullmatch(re.escape(x['z']) + r'-priemka\d*', r['z']) and int(r['sozd_t']) >= int(x['sdana_t'] or 0) and eto_priemka(c, r['z']):
                 c.execute("UPDATE zadachi SET sost=?, shag_t=?, shag='снята' WHERE id=? AND sost='gotova'", (SNYATA, t, r['id']))
                 _log(c, t, r['z'], r['napr'], kto_norm(kto), 'snyata', f'сдачу {x["z"]} проверяет {kto_norm(kto)} через vzyat-priemku (s5), второй путь не нужен')
+        _snyat_karty_starogo_puti(c, t, x['z'])      # Z3560: и карточки, заведённые вручную (не обходом), и уже выданная этому же окну
     return x
 
 
@@ -1711,6 +1794,7 @@ def priemka_verdikt(c, z, kto, itog, sha, punkty, prichina='', teper=None):
         v = json.dumps(dict(itog=itog, sha=sha, punkty=punkty, prichina=prichina), ensure_ascii=False)
         c.execute("UPDATE priemka_proverka SET status='zakryta', zakryta_t=?, verdikt=? WHERE id=?", (t, v, p['id']))
         _log(c, t, z, _zadacha(c, z)['napr'], kto_norm(kto), 'priemka-verdikt', f'{itog} {sha}' + (f' · {prichina}' if prichina else ''))
+        _snyat_karty_starogo_puti(c, t, z)      # Z3560: проверка этой версии дана старым путём — карточки «<Z>-priemka[N]» s3 ей не нужны (готовую снять, выданную этому окну закрыть)
     return json.loads(v)
 
 

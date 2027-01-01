@@ -114,8 +114,9 @@ def zapisat(d, put=None):
         f.write(json.dumps(d, ensure_ascii=False) + '\n')
 
 
-def proverka(zap, ran):
-    """zap — круг сейчас, ran — прежние круги окна мерила (по времени). → (причины отката [строки], мерило dict)."""
+def proverka(zap, ran, c=None):
+    """zap — круг сейчас, ran — прежние круги окна мерила (по времени). → (причины отката [строки], мерило dict).
+    Z3560: c — очередь; повторная выдача пары (окно, «<Z>-priemka[N]»), когда это окно держит/держало проверку той же Z старым путём (priemka-vzyata), — НЕ петля: пара уходит в карантин отдельно (m['starye_pary']), пул не выключается."""
     vse = list(ran) + [zap]
     prich = []
     if zap['dubli']:
@@ -136,6 +137,11 @@ def proverka(zap, ran):
                 povtor.add(p)
             vidana[p] = True
     petli = sorted(povtor)
+    starye = []
+    if c is not None and petli:
+        import ochered_rabochih as Q
+        starye = [p for p in petli if Q.proveryal_starym_putem_okno(c, pary_karantina([p])[0][0], pary_karantina([p])[0][1])]
+        petli = [p for p in petli if p not in starye]
     if petli:
         prich.append('петля (пара окно+Z выдана повторно): ' + ', '.join(petli[:3]))
     if len(vse) >= 2 and all(r.get('vkl') and r.get('nazn', 0) > 0 and r.get('vydano', 0) == 0 for r in vse[-2:]):
@@ -154,6 +160,7 @@ def proverka(zap, ran):
     if any(r['nazn'] >= VOSEM[0] and r['vydano'] < VOSEM[1] for r in vse):
         nenorma.append(f'при {VOSEM[0]}+ назначениях выдано меньше {VOSEM[1]}')
     m['nenorma'] = nenorma
+    m['starye_pary'] = starye      # Z3560: повторы «окно держит проверку этой Z старым путём» — не петля, в карантин с пометкой
     m['petli_pary'] = petli      # Z2715: пары «<машина> <окно> <Z>» — их krug ставит в карантин, а не выключает пул
     m['otkazy'] = list(zap.get('otkazy') or [])      # Z180-ochered-s33: невыданные назначения ЭТОГО круга — в строку мерила
     return prich, m
@@ -195,7 +202,7 @@ def pary_karantina(petli):
     return res
 
 
-def karantin_petli(petli, tx, teper, put=None):
+def karantin_petli(petli, tx, teper, put=None, ne_petlya=False):
     """Z2715 (директор 18:33): петля пары (окно, Z) → пара в карантин на KARANTIN_MIN мин (файл pul-karantin.json), ❗ строка ХОД, журнал сбрасывается (как после отката: те же две выдачи не поймают пару снова),
     пул остаётся включённым и выдаёт остальным; карантин читают vzyat/vzyat_z/vzyat_priemku и расчёт пула (ochered_rabochih.proverivshie_okna). Не записался файл — выключаем пул, как до Z2715 (защита не слабее)."""
     import ochered_rabochih as Q
@@ -207,8 +214,9 @@ def karantin_petli(petli, tx, teper, put=None):
                      hod=f'❗ ПУЛ: петля {tx}; карантин не записан ({osh})' + (f', выключить тоже не удалось ({osh2})' if osh2 else ', пул выключен') + '. Включить после разбора: printf on > ~/.local/state/remlab/vydacha-pul.txt', pusta=False)]
     zapisat(dict(otkat=int(teper), prichina=tx, karantin=[f'{o} {z}' for o, z in pary]), put)
     spisok = ', '.join(f'{o} {z}' for o, z in pary)
+    nach = 'карточка приёмки выдана окну, которое уже проверяет/проверило эту сдачу старым путём (priemka-vzyata) — НЕ петля' if ne_petlya else 'пара (окно, Z) выдана повторно'
     return [dict(okno='пул: карантин', napr='?', z=None, itog=f'ПАРА В КАРАНТИНЕ {KARANTIN_MIN} мин: {spisok} ({tx})',
-                 hod=f'❗ ПУЛ: пара (окно, Z) выдана повторно — в карантин на {KARANTIN_MIN} мин: {spisok}. Пул НЕ выключен, остальным выдаёт; пара не назначается ни в круге, ни в vzyat-priemku, через {KARANTIN_MIN} мин снимается сама. '
+                 hod=f'❗ ПУЛ: {nach} — в карантин на {KARANTIN_MIN} мин: {spisok}. Пул НЕ выключен, остальным выдаёт; пара не назначается ни в круге, ни в vzyat-priemku, через {KARANTIN_MIN} мин снимается сама. '
                      f'Причина: {tx}. Разобрать, почему пара вернулась (журнал {ZHURNAL}).', pusta=False)]
 
 
@@ -216,13 +224,19 @@ def krug(rows, stroki, ved, svodka, c, teper, suho, put=None):
     """Итоги круга для obhod: → [dict-строки] (мерило + при откате ❗ в ХОД). В боевом круге пишет журнал и при причине выключает пул."""
     ran = chitat(teper, put)
     zap = zapis_kruga(rows, stroki, ved, svodka, c, teper, suho=suho, ot=ran[-1]['t'] if ran else None)
-    prich, m = proverka(zap, ran)
+    prich, m = proverka(zap, ran, c)
     itog = stroka_merila(m, suho)
     out = [dict(okno='пул: мерило', napr='?', z=None, itog=itog, hod=None, pusta=False)]
     if not suho:
         zapisat(zap, put)
+    starye = []
+    if m.get('starye_pary') and not suho:      # Z3560: не петля — пару в карантин, пул не трогаем (даже когда есть другая авария: та решается ниже как обычно)
+        starye = karantin_petli(m['starye_pary'], f'повторная выдача пары по проверке старым путём: {", ".join(m["starye_pary"][:3])}', teper, put, ne_petlya=True)
+    elif m.get('starye_pary'):
+        out.append(dict(okno='пул: откат', napr='?', z=None, itog=f'в боевом режиме пара ушла бы в карантин (проверка взята старым путём, не петля): {", ".join(m["starye_pary"][:3])}', hod=None, pusta=False))
     if not prich:
-        return out
+        return out + starye
+    out += starye
     tx = '; '.join(prich)
     drugie = [p for p in prich if not p.startswith(PREFIKS_PETLI)]
     karantin = bool(m.get('petli_pary')) and not drugie      # Z2715: только петля пары — пул НЕ выключаем, пару в карантин; другие аварии — откат, как раньше

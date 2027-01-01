@@ -318,6 +318,11 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
             kto = f'замок заливки недоступен ({pr})' if pr else 'замок заливки занят (zalivka.lock)'
             return [dict(okno='пул окон', napr='?', z=None, itog=f'{kto} — круг выдачи пропущен', hod=None, pusta=False)] + \
                 [dict(okno=f'{s["mashina"]} {s["okno"]}', napr=s.get('napravlenie') or '?', z=None, itog=f'не выдаю: {kto} — круг пропущен', hod=None, pusta=False, molch=True) for s in stroki]
+        if not suho:
+            try:      # Z3560: карточки «<Z>-priemka[N]» сдач, чью проверку уже взяли/закрыли старым путём, — снять до расчёта (готовые) или закрыть (выданные тому же окну)
+                Q.snyat_karty_starogo_puti(c, int(teper))
+            except Exception:      # noqa: BLE001 — очистка не должна ронять круг
+                pass
         gody, otsev_ad = okna_pula(stroki, ved, hod, hod_tekst, sost, teper, c, Q, propusk, konf, mesto_gb=mesto_gb, karta=karta)
         by_okno = {f'{s["mashina"]} {s["okno"]}': s for s in gody}
         zhivye_kruga = {Q.kto_norm(O.korotkoe(s['okno'])) for s in gody}      # s31: «жив и свободен» = окно в списке кандидатов круга
