@@ -1,7 +1,7 @@
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { dSpisok, D_SPISOK_MAKET, D_SPISOK_RASHOZHDENIYA, D_SPISOK_VHOD, type DSpisokVhod } from "./fixtures/lk/m7/d-spisok";
+import { dSpisok, D_SPISOK_MAKET, D_SPISOK_RASHOZHDENIYA, D_SPISOK_VHOD, stranicaPoMaketu, type DSpisokVhod } from "./fixtures/lk/m7/d-spisok";
 
 // M7 «Инструкция для программиста», состояние d-spisok (план Астры №628, Z3130): данные из макета собираются из известных входных значений,
 // вид предсказуем и совпадает с тем, что рисует сама страница (ApiDocs + PrimeryKoda). Страницу тест не меняет.
@@ -33,8 +33,19 @@ function shagiStranicy(v: DSpisokVhod) {
 }
 
 describe("d-spisok: известные входные → вид из макета", () => {
-  it("функция на входных макета даёт ровно вид макета (16 разделов, 5 языков, 4 шага, плашка «ВАШ_КЛЮЧ → ваш ключ»)", () => {
-    expect(dSpisok(D_SPISOK_VHOD, D_SPISOK_MAKET.razdely)).toEqual(D_SPISOK_MAKET);
+  it("слова макета — дословно из izvlecheno.json: подсказки четырёх шагов и их заголовки", () => {
+    expect(D_SPISOK_MAKET.shagi.map((s) => [s.zagolovok, s.podskazka])).toEqual([
+      ["Отправить планировку", "Файл плана → номер задания"],
+      ["Дождаться готовности", "Раз в 30 секунд, обычно 4–10 минут"],
+      ["Забрать тур и чертёж", "Ссылка на тур и чертёж (SVG)"],
+      ["Если ошибка", "Код и подсказка; 429 и 503 — повторить позже"],
+    ]);
+    expect(D_SPISOK_MAKET.razdely[9]).toBe("Сообщения на ваш адрес");
+  });
+
+  it("функция на входных даёт вид макета, как его рисует страница (16 разделов, 5 языков, 4 шага, плашка «ВАШ_КЛЮЧ → ваш ключ»)", () => {
+    const naStranice = stranicaPoMaketu(D_SPISOK_MAKET);
+    expect(dSpisok(D_SPISOK_VHOD, naStranice.razdely)).toEqual(naStranice);
     expect(D_SPISOK_MAKET.schetchiki).toEqual({ razdelov: 16, yazykov: 5, shagov: 4 });
     expect(D_SPISOK_MAKET.razdely.indexOf("Примеры кода")).toBe(D_SPISOK_MAKET.razdely.indexOf("Быстрый старт") + 1);
   });
@@ -46,21 +57,33 @@ describe("d-spisok: известные входные → вид из макет
     expect(D_SPISOK_VHOD).toEqual(vhod);
   });
 
-  it("оглавление страницы — те же 16 разделов в том же порядке, что в макете, кроме записанных расхождений подписи", () => {
-    const zamena = new Map(D_SPISOK_RASHOZHDENIYA.map((r) => [r.maket, r.stranica]));
-    const ozhidaemo = D_SPISOK_MAKET.razdely.map((r) => zamena.get(r) ?? r);
-    expect(razdelyStranicy(D_SPISOK_VHOD)).toEqual(ozhidaemo);
-    // каждая запись расхождения относится к разделу макета и меняет подпись (иначе запись лишняя и прячет настоящее совпадение)
-    for (const r of D_SPISOK_RASHOZHDENIYA) {
-      expect(D_SPISOK_MAKET.razdely).toContain(r.maket);
-      expect(r.stranica).not.toBe(r.maket);
-    }
-    expect(D_SPISOK_RASHOZHDENIYA).toHaveLength(1);
+  it("оглавление страницы — те же 16 разделов в том же порядке, что в макете, кроме записанного расхождения подписи", () => {
+    expect(razdelyStranicy(D_SPISOK_VHOD)).toEqual(stranicaPoMaketu(D_SPISOK_MAKET).razdely);
   });
 
-  it("языки и шаги страницы — как в макете; активны первый язык и первый шаг", () => {
+  it("языки и шаги страницы — как в макете, кроме записанных расхождений подсказок; активны первый язык и первый шаг", () => {
     expect(yazykiStranicy(D_SPISOK_VHOD)).toEqual(D_SPISOK_MAKET.yazyki);
-    expect(shagiStranicy(D_SPISOK_VHOD)).toEqual(D_SPISOK_MAKET.shagi);
+    expect(shagiStranicy(D_SPISOK_VHOD)).toEqual(stranicaPoMaketu(D_SPISOK_MAKET).shagi);
+  });
+
+  it("расхождения макета и страницы — ровно четыре (оглавление + подсказки шагов 1–3); каждая запись нужна, лишней нет, новое уронит тест", () => {
+    expect(D_SPISOK_RASHOZHDENIYA).toHaveLength(4);
+    expect(D_SPISOK_RASHOZHDENIYA.map((r) => (r.gde === "razdel" ? "razdel" : `shag${r.n}`))).toEqual(["razdel", "shag1", "shag2", "shag3"]);
+    for (const r of D_SPISOK_RASHOZHDENIYA) {
+      expect(r.stranica, "запись меняет текст (иначе прячет совпадение)").not.toBe(r.maket);
+      if (r.gde === "razdel") expect(D_SPISOK_MAKET.razdely).toContain(r.maket);
+      else expect(D_SPISOK_MAKET.shagi.find((s) => s.n === r.n)?.podskazka).toBe(r.maket);
+    }
+    // без записей страница с макетом не совпадает (записи нужны) — и по оглавлению, и по подсказкам
+    expect(razdelyStranicy(D_SPISOK_VHOD)).not.toEqual(stranicaPoMaketu(D_SPISOK_MAKET, []).razdely);
+    expect(shagiStranicy(D_SPISOK_VHOD)).not.toEqual(stranicaPoMaketu(D_SPISOK_MAKET, []).shagi);
+    // без любой одной записи — тоже не совпадает (лишних записей нет, каждая держит своё расхождение)
+    for (const [i, r] of D_SPISOK_RASHOZHDENIYA.entries()) {
+      const bezOdnoj = D_SPISOK_RASHOZHDENIYA.filter((_, j) => j !== i);
+      const naStranice = stranicaPoMaketu(D_SPISOK_MAKET, bezOdnoj);
+      const sovpalo = JSON.stringify(razdelyStranicy(D_SPISOK_VHOD)) === JSON.stringify(naStranice.razdely) && JSON.stringify(shagiStranicy(D_SPISOK_VHOD)) === JSON.stringify(naStranice.shagi);
+      expect(sovpalo, `без записи «${r.maket}» сверка обязана падать`).toBe(false);
+    }
   });
 
   it("выбор языка и шага переключает активный пункт и на странице, и в функции", () => {
