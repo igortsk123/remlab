@@ -308,3 +308,70 @@ def test_neobyazatelnyj_etap_zaglushka_ne_lomaet_pass(tmp_path, status):
     assert s["tovary"]["n01"]["status"] == "PASS_KEEP" and s["tovary"]["n01"]["prichina"] == ""
     assert s["tovary"]["n02"]["status"] == "PASS_NEDOSTOVERNO" and "dop" in s["tovary"]["n02"]["prichina"]
     assert s["Q"]["n"] == 1
+
+
+def test_granicy_nomera_tovara_n67_da_n68_i_n0_net(tmp_path):
+    """приёмка c4 (Z3486): знаменатель 1..67 — n67 и n66 берём, n68 и n0 — «лишний протокол», в свод и в Q не попадают"""
+    for pid in ("n66", "n67", "n68", "n0"):
+        polozhit(tmp_path, pid, protokol(pid))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n66"]["status"] == "PASS_KEEP" and s["tovary"]["n67"]["status"] == "PASS_KEEP"
+    assert sorted(s["lishnie_protokoly"]) == sorted([os.path.join("n0", "itog-protokol.json"), os.path.join("n68", "itog-protokol.json")])
+    assert "n68" not in s["tovary"] and "n00" not in s["tovary"] and len(s["tovary"]) == 67
+    assert s["Q"]["n"] == 2 and s["Q"]["iz"] == 67
+
+
+def test_klyuch_otkaza_net_u_prinyatyh_pass_a_u_nedostovernogo_est(tmp_path):
+    """приёмка c4 (Z3486): у PASS_EDITED и PASS_KEEP причины отказа нет, у PASS_NEDOSTOVERNO — названа"""
+    polozhit(tmp_path, "n1", protokol("n1", izm_pravka()))
+    polozhit(tmp_path, "n2", protokol("n2"))
+    polozhit(tmp_path, "n3", protokol("n3", ves="НАРУШЕНИЕ"))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n01"]["status"] == "PASS_EDITED" and s["tovary"]["n01"]["klyuch_otkaza"] is None
+    assert s["tovary"]["n02"]["status"] == "PASS_KEEP" and s["tovary"]["n02"]["klyuch_otkaza"] is None
+    assert s["tovary"]["n03"]["status"] == "PASS_NEDOSTOVERNO" and s["tovary"]["n03"]["klyuch_otkaza"] == "вес: НАРУШЕНИЕ"
+    assert s["prichiny_otkazov"] == {"вес: НАРУШЕНИЕ": ["n03"]}
+
+
+def test_sostoyanie_unknown_schitaetsya_najdennym_ne_propuskom_i_ne_molchit(tmp_path):
+    """приёмка c4 (Z3486): дефект в состоянии unknown — исполнитель его увидел: «найдено» и «unknown», не «пропущено»; на контрпримере — ложное"""
+    unk = {"defekty": [{"pravilo": "R07", "part_id": "d1", "oblast": "a", "sostoyanie": "unknown"}]}
+    kor = tmp_path / "p"
+    kor.mkdir()
+    polozhit(kor, "n1", protokol("n1", izm_pravka(unk)))
+    polozhit(kor, "n2", protokol("n2", izm_pravka(unk)))
+    et = _etalony(tmp_path, [("R07", "defekt", "n1", "владелец"), ("R07", "kontrprimer", "n2", "владелец")])
+    t = S.svod(str(kor), etalony=et)["tablica_pravil"]["R07"]
+    assert t["najdeno"]["n"] == 2 and t["unknown"]["n"] == 2
+    assert t["propuscheno"]["n"] == 0 and t["lozhnyh"]["n"] == 1
+    assert t["lozhnyh"]["istochniki"] == [os.path.join("n2", "itog-protokol.json")]
+
+
+@pytest.mark.parametrize("status", ["PLAN", "ZAGLUSHKA", "NET_KODA", "NE_ZAPUSCHEN"])
+def test_etap_plan_i_zaglushki_ne_rabota_tovar_ne_izmeren(tmp_path, status):
+    """приёмка c4 (Z3486): обязательный этап PLAN (как заглушка) — данных исполнителя нет, товар «не измерен», нули в таблицу не идут"""
+    polozhit(tmp_path, "n1", protokol("n1", [etap("cvet", "OK"), etap("tkan", status)], status="INCOMPLETE"))
+    polozhit(tmp_path, "n2", protokol("n2", [etap("cvet", "KEEP"), etap("tkan", "OK")], status="INCOMPLETE"))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n01"]["izmeren_ispolnitelyami"] is False
+    assert s["tovary"]["n02"]["izmeren_ispolnitelyami"] is True
+
+
+def test_bez_obyazatelnyh_etapov_tovar_ne_izmeren_i_nuli_ne_risuyutsya(tmp_path):
+    """приёмка c4 (Z3486, мутант M13 p21): нет ни одного обязательного этапа (пустой список или одни необязательные) — исполнителей не было, «измерен» нельзя"""
+    polozhit(tmp_path, "n1", protokol("n1", [], status="INCOMPLETE"))
+    polozhit(tmp_path, "n2", protokol("n2", [etap("dop", "OK", obyaz=False)], status="INCOMPLETE"))
+    polozhit(tmp_path, "n3", protokol("n3", [etap("cvet", "OK")], status="INCOMPLETE"))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n01"]["izmeren_ispolnitelyami"] is False
+    assert s["tovary"]["n02"]["izmeren_ispolnitelyami"] is False
+    assert s["tovary"]["n03"]["izmeren_ispolnitelyami"] is True
+
+
+def test_etap_keep_ne_prichina_otkaza_kak_OK(tmp_path):
+    """приёмка c4 (Z3486): этап KEEP — «правка не нужна», то же что OK: причиной отказа называется настоящий неработающий этап, а не KEEP"""
+    polozhit(tmp_path, "n1", protokol("n1", [etap("cvet", "KEEP"), etap("tkan", "NE_ZAPUSCHEN"), etap("proverki", "NE_ZAPUSCHEN")], status="INCOMPLETE"))
+    polozhit(tmp_path, "n2", protokol("n2", [etap("cvet", "KEEP"), etap("dop", "ZAGLUSHKA"), etap("proverki", "OK")]))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n01"]["klyuch_otkaza"] == "этап tkan: NE_ZAPUSCHEN"
+    assert s["tovary"]["n02"]["status"] == "PASS_NEDOSTOVERNO" and s["tovary"]["n02"]["klyuch_otkaza"] == "этап dop: ZAGLUSHKA"
