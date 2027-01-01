@@ -201,12 +201,26 @@ test.describe("M3 · s-nenajdeno · Ссылки покупателей — «Н
         return bad;
       });
       expect(bezImeni, "элементы без подписи").toEqual([]);
-      // на телефоне кнопки и чип — не меньше 44 px (правило «цели ≥ 44»)
+      // «Сбросить фильтры» — 44 px на ВСЕХ ширинах: в макете m3 `.btn{min-height:44px}` без исключений, в коде — своя min-h-11 у этой кнопки
+      // (кнопка size md сама по себе 40 px). На 768–1920 её держит только своя min-h-11 — убрать её или сжать кнопку → падает здесь.
+      const sbros = await page.getByRole("button", { name: "Сбросить фильтры" }).boundingBox();
+      expect(sbros, "«Сбросить фильтры» видна").not.toBeNull();
+      expect(sbros!.height, `«Сбросить фильтры» на ${v.w}: высота как в макете, 44 px`).toBeGreaterThanOrEqual(43.5);
+      // на телефоне цели ≥ 44 (общее правило celi44): × на чипе, «Сбросить» и три списка фильтров. Списки size md сами по себе ниже 44 —
+      // их держит ТОЛЬКО общее правило (components/base/celi44.ts по метке data-celi44 в раскладке Админа): выключить правило или метку → падает здесь.
       if (v.w <= 425) {
-        for (const loc of [page.getByRole("button", { name: "Сбросить фильтры" }), chip(page, "7 дней"), page.getByRole("button", { name: "Сбросить", exact: true })]) {
+        expect(await page.locator("[data-celi44]").count(), "на странице есть метка общего правила data-celi44").toBeGreaterThan(0);
+        const celi: [string, ReturnType<Page["getByRole"]>][] = [
+          ["× на чипе «7 дней»", chip(page, "7 дней")],
+          ["«Сбросить»", page.getByRole("button", { name: "Сбросить", exact: true })],
+          ["список «Компания»", page.getByRole("combobox", { name: "Компания" })],
+          ["список «Агент»", page.getByRole("combobox", { name: "Агент" })],
+          ["список «Период»", page.getByRole("combobox", { name: "Период" })],
+        ];
+        for (const [name, loc] of celi) {
           const b = await loc.boundingBox();
-          expect(b, "элемент виден").not.toBeNull();
-          expect(b!.height, "высота цели нажатия").toBeGreaterThanOrEqual(43.5);
+          expect(b, `${name} виден`).not.toBeNull();
+          expect(b!.height, `${name}: высота цели нажатия на телефоне`).toBeGreaterThanOrEqual(43.5);
         }
       }
       await snimok(page, testInfo, `s-nenajdeno-${v.w}`);
