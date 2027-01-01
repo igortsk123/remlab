@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-pytest.importorskip('cv2')
+import cv2  # noqa: E402,F401 — в CI есть (requirements-ci-scout-*.txt); молчаливый пропуск не допускаем
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'p67_zashchita'))

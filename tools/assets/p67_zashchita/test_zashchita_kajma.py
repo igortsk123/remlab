@@ -78,7 +78,7 @@ def test_tkan_berutsya_iz_repo_a_ne_iz_mnt():
     """_tkan() в чистом процессе (без TKAN_KOD, без наших путей в sys.path) находит модуль в tools/assets/p67_tkan рядом с репо — один источник"""
     import subprocess
     pytest = __import__('pytest')
-    pytest.importorskip('cv2')
+    import cv2  # noqa: F401 — в CI есть (requirements-ci-scout-selftest.txt); молчаливый пропуск не допускаем
     kod = ("import sys; sys.path.insert(0, %r); import zashchita_sosedej as Z; T = Z._tkan(); print(T.__file__)" % HERE)
     env = {k: v for k, v in os.environ.items() if k not in ('TKAN_KOD', 'PYTHONPATH')}
     out = subprocess.run([sys.executable, '-I', '-c', kod], capture_output=True, text=True, env=env, cwd='/')
