@@ -182,8 +182,10 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
     expect(m.text).not.toMatch(/Готово|Вы подключены|Поделиться/);
     expect(m.reply_markup?.keyboard).toBeUndefined();
     const b = m.reply_markup?.inline_keyboard;
-    expect(b).toHaveLength(1);
+    expect(b).toHaveLength(2);                                  // Z3489: под кнопкой-ссылкой — отдельной строкой «Скопировать код» (`tests/unit/lk-login-copy-button.test.ts`)
     expect(b![0]).toHaveLength(1);
+    expect(b![1]).toHaveLength(1);
+    expect(b![1]![0]!.text).toBe("📋 Скопировать код");
     expect(b![0]![0]!.text).toBe("Войти в кабинет");
     expect(b![0]![0]!.url).toMatch(new RegExp(`^${STEND}/lk/vhod/t/[A-Za-z0-9_-]{32,}$`));
   });

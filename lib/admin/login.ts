@@ -155,7 +155,7 @@ export async function issueAdminCode(
   });
   if (!made) return "recent";
   const t = lh ? token : null;
-  await send(chat, text(code, t), typeof markup === "function" ? markup(t) : markup, { html: opts.html }).catch(() => false);
+  await send(chat, text(code, t), typeof markup === "function" ? markup(t, code) : markup, { html: opts.html }).catch(() => false);
   return "issued";
 }
 

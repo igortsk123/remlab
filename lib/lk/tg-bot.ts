@@ -95,9 +95,14 @@ export const TG_BOT_RESEND_SEC = 10;
 /** Сообщение с кодом: код в `<code>` — касание копирует; срок и «никому» — одной строкой; кнопка-ссылка — на одноразовый вход. Ссылки нет — просим ввести код на сайте. */
 const codeText = (admin: boolean) => (code: string, token: string | null) =>
   `${admin ? "Код для входа в «Админ»" : "Код для входа"}: <code>${code}</code>\nДействует ${TG_CODE_MINUTES} минут. Никому не сообщайте.${token && lkLinkBase() ? "" : "\nВведите его на сайте."}`;
-const linkMarkup = (admin: boolean) => (token: string | null) => {
+/** Кнопка «Скопировать код» (Bot API `copy_text`, Z3489): копирование одним касанием вместо долгого нажатия на `<code>`. Под кнопкой-ссылкой — отдельной строкой, чтобы ссылка осталась первой кнопкой. */
+export const COPY_CODE_BUTTON = "📋 Скопировать код";
+const linkMarkup = (admin: boolean) => (token: string | null, code = "") => {
   const base = lkLinkBase();
-  return token && base ? { inline_keyboard: [[{ text: admin ? "Войти в Админ" : "Войти в кабинет", url: `${base}/lk/vhod/t/${token}` }]] } : undefined;
+  if (!(token && base)) return undefined;
+  const rows: Array<Array<Record<string, unknown>>> = [[{ text: admin ? "Войти в Админ" : "Войти в кабинет", url: `${base}/lk/vhod/t/${token}` }]];
+  if (code) rows.push([{ text: COPY_CODE_BUTTON, copy_text: { text: code } }]);
+  return { inline_keyboard: rows };
 };
 
 /** Вид сообщения с кодом для кнопки сайта «Получить код в Телеграме»: тот же, что у бота (код копируется, кнопка-ссылка); промежуток между кодами — прежний, раз в минуту. */

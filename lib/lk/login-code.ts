@@ -134,8 +134,8 @@ export async function bindTgContact(phone: string, chatId: number): Promise<void
 
 /** Сообщение боту: текст, клавиатура (`reply_markup`) и вид текста (`html` — `parse_mode=HTML`, код в `<code>` копируется по касанию). */
 export type Sender = (chatId: number, text: string, markup?: Record<string, unknown>, opts?: { html?: boolean }) => Promise<boolean>;
-/** Клавиатура сообщения; функция получает токен ссылки входа этого кода (null — ссылки нет: нет ключа кодов), чтобы собрать кнопку-ссылку. */
-export type Markup = Record<string, unknown> | ((token: string | null) => Record<string, unknown> | undefined);
+/** Клавиатура сообщения; функция получает токен ссылки входа этого кода (null — ссылки нет: нет ключа кодов), чтобы собрать кнопку-ссылку, и сам код — для кнопки «Скопировать код» (Z3489). */
+export type Markup = Record<string, unknown> | ((token: string | null, code: string) => Record<string, unknown> | undefined);
 /** Вид сообщения с кодом: текст, клавиатура и настройки выпуска. Один у бота и у кнопки сайта ( в ): код копируется, кнопка-ссылка ведёт на одноразовый вход (Z177-n76). */
 export type CodeFormat = { text: (code: string, token: string | null) => string; markup?: Markup; opts?: IssueOpts };
 export type IssueOpts = {
@@ -216,7 +216,7 @@ export async function issueTgCode(
   });
   if (!made) return "recent";
   const t = lh ? token : null;   // нет ключа кодов — ссылки нет (подписать нечем)
-  await send(chat, text(code, t), typeof markup === "function" ? markup(t) : markup, { html: opts.html }).catch(() => false);
+  await send(chat, text(code, t), typeof markup === "function" ? markup(t, code) : markup, { html: opts.html }).catch(() => false);
   return "issued";
 }
 
