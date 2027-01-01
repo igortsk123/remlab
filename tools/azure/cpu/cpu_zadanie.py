@@ -44,6 +44,10 @@ MAKS_PRAVOK_MB = 50
 MAKS_FAJL_MB = 10
 MAKS_NOVYH_MB = 50
 IMYA_RX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$')
+# Z3807: временные файлы тестов — в ОЗУ (/dev/shm), не на журналируемый ext4 `/` (там io-давление full 56–60 %). Один источник для azure_run и уборки.
+SHM = '/dev/shm'
+SHM_PODPAPKA = 'na-azure'
+SHM_MIN_SVOBODNO_GB = 25                  # свободно в SHM меньше — TMPDIR остаётся на диске (общий потолок ≈20 ГБ из 63)
 SHA_RX = re.compile(r'^[0-9a-f]{40}$')
 
 # что НЕ едет на cpu1: каталоги — по имени на любом уровне; файлы — по маске имени
@@ -360,6 +364,13 @@ def podgotovit(okno: str, job: str, sha: str | None = None, rabota: str = '.', t
     return plan
 
 
+def shm_dir(okno: str, job: str) -> str:
+    """Каталог временных файлов запуска в ОЗУ: <SHM>/na-azure/<окно>-<job> (имена проверены IMYA_RX — ни «/», ни «..»)."""
+    proverit_imya(okno, 'окно')
+    proverit_imya(job, 'job-id')
+    return f'{SHM}/{SHM_PODPAPKA}/{okno}-{job}'
+
+
 def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False, baza: str | None = None, bez_reestra: bool = False) -> dict:
     """baza/bez_reestra — только для копий старого диспетчера (base.git, до реестра): снимаются по явному окну и job, с той же проверкой процессов."""
     proverit_imya(okno, 'окно')
@@ -376,6 +387,7 @@ def ochistit(okno: str, job: str, transport, _posle_sboya: bool = False, baza: s
     rc, out = transport.run(
         f'set -e; B={B}; {zamok_cmd("$B")}{reg}{zan}'
         f'git -C {B} worktree remove --force {D}; '
+        f'rm -rf -- {_q(shm_dir(okno, job))}; '        # страховка Z3807: каталог временных файлов ЭТОЙ копии в ОЗУ (штатно его снимает сам запуск)
         f'for r in $(git -C {B} for-each-ref --format="%(refname)" refs/jobs/{okno}/{job}/); do git -C {B} update-ref -d "$r"; done; '
         + (f'git -C {B} update-ref -d refs/jobs/{okno}/{job} 2>/dev/null || true; ' if bez_reestra else '')   # у старого диспетчера ссылка — сам refs/jobs/<окно>/<job>
         + f'rm -f -- {R}; echo ok')

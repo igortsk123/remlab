@@ -764,6 +764,26 @@ def na_cpu1(cmd: str, okno: str, koren: str | None = None, podpapka: str = '') -
         snyat_kopiyu(okno, kor)
 
 
+def shm_prelyudiya(kor: str) -> str:
+    """Z3807: кусок скрипта для cpu1 — временные файлы теста в ОЗУ (/dev/shm/na-azure/<окно>-<job>), а не на журналируемый ext4 `/` (io-давление).
+    Только если в /dev/shm свободно ≥ Z.SHM_MIN_SVOBODNO_GB (иначе строка в stderr и TMPDIR остаётся прежним); каталог снимает сам запуск на любом выходе
+    (trap EXIT; HUP/INT/TERM → exit → тот же trap); страховка — Z.ochistit при снятии копии. NA_AZURE_BEZ_SHM=1 — не переносить (разбор).
+    Имя каталога — из пути копии <КОРЕНЬ>/jobs/<окно>/<job>; не подошло под IMYA_RX — не переносим."""
+    if os.environ.get('NA_AZURE_BEZ_SHM') == '1':
+        return 'echo "azure_run: NA_AZURE_BEZ_SHM=1 — временные файлы на диске" >&2; '
+    try:
+        kat = Z.shm_dir(os.path.basename(os.path.dirname(kor.rstrip('/'))), os.path.basename(kor.rstrip('/')))
+    except Z.Oshibka:
+        return 'echo "azure_run: имя копии не годится для каталога в /dev/shm — временные файлы на диске" >&2; '
+    kq, shq, koren = shlex.quote(kat), shlex.quote(Z.SHM), shlex.quote(f'{Z.SHM}/{Z.SHM_PODPAPKA}')
+    mb = Z.SHM_MIN_SVOBODNO_GB * 1024
+    return (f'shm={kq}; mb=$(df -BM --output=avail {shq} 2>/dev/null | tail -n 1 | tr -dc 0-9); '
+            f'if [ -n "$mb" ] && [ "$mb" -ge {mb} ] && mkdir -p -- "$shm"; then '
+            f'trap \'case "$shm" in {koren}/?*) rm -rf -- "$shm";; esac\' EXIT; trap "exit 129" HUP; trap "exit 130" INT; trap "exit 143" TERM; '
+            f'export TMPDIR="$shm" TEMP="$shm" TMP="$shm" PYTEST_DEBUG_TEMPROOT="$shm"; '
+            f'else echo "azure_run: {Z.SHM}: свободно ${{mb:-?}} МБ (нужно ≥ {mb}) или каталог не создан — временные файлы остаются на диске" >&2; fi; ')
+
+
 def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     """Строка для ssh: команда — отдельным `bash -c` (её cd/exit/set -e не ломают проверку), до и после — снимок (git status -uall, numstat, md5 новых):
     команда изменила файлы в копии cpu1 — сказать, что в рабочую копию они НЕ вернутся (генератор, правка скриптом, отчёты)."""
@@ -771,7 +791,7 @@ def komanda_cpu1(cmd: str, kor: str, podpapka: str = '') -> str:
     snimok = 'snimok() { git status --porcelain -uall; git diff HEAD --numstat; git ls-files -o --exclude-standard -z | xargs -0 -r md5sum; } 2>/dev/null; '
     sq = shlex.quote(f'{kor}/{SPISOK_LOGS}')
     put_py = shlex.quote(f'{KOREN}/venvs/scout/bin')     # Z2583 дыра 3: pytest/python внутри bash -c, env, timeout находятся и без подмены первого слова
-    skript = (f'cd {kq} || exit 126; export PATH={put_py}:$PATH; [ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
+    skript = (f'cd {kq} || exit 126; {shm_prelyudiya(kor)}export PATH={put_py}:$PATH;[ -f {sq} ] && export DERZHAT_KODOM_SPISOK={sq}; {snimok}s0=$(snimok); bash -c {shlex.quote(cmd)}; rc=$?; '
               f's1=$(snimok); if [ "$s0" != "$s1" ]; then '
               f'echo "azure_run: ❗ команда изменила файлы в копии на cpu1 ({kor}) — в рабочую копию они НЕ вернутся:" >&2; '
               f'printf "%s\\n" "$s1" | grep -vxF -f <(printf "%s\\n" "$s0") | head -20 >&2; fi; '
