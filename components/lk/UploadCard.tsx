@@ -12,6 +12,8 @@ import { LoadingIndicator } from "@/components/application/loading-indicator/loa
 import { ACT_COLOR, STATUS_COLOR, Pill, dash } from "@/components/lk/upload-bits";
 import { ACTIVATION_LABEL, BUYER_NOT_ACTIVE, FREE_PROBE, STATUS_LABEL, fmtDateTime, ORIGIN_LABEL } from "@/lib/admin/uploads-view";
 import { VIEW_LABEL, daysLeftLabel, fmtDate, type CardData, type ClientEvent } from "@/lib/admin/card-view";
+import { UploadResult } from "@/components/lk/UploadResult";
+import { cardResult } from "@/lib/admin/card-result";
 
 const MASK = "••••••••••••";
 const bare = (url: string): string => url.replace(/^https?:\/\//, "");
@@ -123,6 +125,12 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
     note("copy_buyer");
   };
 
+  const copyTour = async () => {   // адрес тура — та же ссылка покупателя: в журнале просмотров это «скопировал ссылку покупателя»
+    if (!card?.buyerUrl) return;
+    if (await copy(card.buyerUrl, "tour")) setMsg(null);
+    note("copy_buyer");
+  };
+
   const back = (
     <Button size="sm" color="link-color" iconLeading={ChevronLeft} href={backHref}>
       Все загрузки
@@ -189,6 +197,9 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
       )}
       {msg && <p role="status" className="note">{msg}</p>}
 
+      {/* План Астры №485: автор, состояние и доступный результат — сверху, из настоящих данных карточки. */}
+      <UploadResult r={cardResult(c)} copied={copied === "tour"} onCopy={() => void copyTour()} onOpen={() => note("open_buyer")} />
+
       {/* Карточки одного ряда — одной высоты (владелец, TG 5181): на ПК пять карточек стоят рядами по две, на телефоне — одним столбцом. */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="contents">
@@ -221,7 +232,7 @@ export function UploadCard({ id, backHref = "/admin/uploads" }: { id: string; ba
                 <Button size="sm" color="secondary" onPress={() => void copyBuyer()}>{copied === "buyer" ? "Скопировано ✓" : "Копировать"}</Button>
               </LinkBox>
             )}
-            {manual && <ManualCopyField text={manual.text} label={manual.key === "agent" ? "Ссылка агента" : "Ссылка покупателя"} onClose={closeManual} />}
+            {manual && <ManualCopyField text={manual.text} label={manual.key === "agent" ? "Ссылка агента" : manual.key === "tour" ? "Адрес тура" : "Ссылка покупателя"} onClose={closeManual} />}
             {c.buyerUrl && c.activation === "no" && (
               <p role="status" className="note">{BUYER_NOT_ACTIVE}</p>
             )}
