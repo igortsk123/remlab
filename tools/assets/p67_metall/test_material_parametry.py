@@ -287,6 +287,72 @@ def test_main_pishet_tolko_ukazannoe(tmp_path):
     assert M.oshibki('chrome', M.razobrat((tmp_path / 'o.glb').read_bytes())[0]['materials'][1]) == []
 
 
+# ── Z4311 (круг 2, приёмка p18): карта metallicRoughness у металла; выжившие поломки ──────────────────────────────────────────────────────
+def test_metall_karta_mr_ne_oshibka_i_ne_snimaetsya():
+    """пример p18: у металла блеск лежит в карте, roughnessFactor нет — правка не должна снимать карту и делать металл матовым (roughness 1 по умолчанию)"""
+    g, p = odna('metal', mat('m', 1.0, None, [0.2, 0.2, 0.2, 1], metallicRoughnessTexture=True))
+    o, novyj = M.proverit(g, p, ispravit=True)
+    assert det(o)['verdict'] == 'ok' and novyj is None                        # карта у металла — не ошибка
+    g, p = odna('black_metal', mat('m', 0.4, None, [0.2, 0.2, 0.2, 1], metallicRoughnessTexture=True))
+    o, novyj = M.proverit(g, p, ispravit=True)
+    assert det(o)['verdict'] == 'ispravleno'
+    pbr = M.razobrat(novyj)[0]['materials'][1]['pbrMetallicRoughness']
+    assert pbr['metallicFactor'] == 1.0 and 'metallicRoughnessTexture' in pbr and 'roughnessFactor' not in pbr   # карта осталась, roughness не выдумали
+    o2, novyj2 = M.proverit(novyj, p, ispravit=True)
+    assert det(o2)['verdict'] == 'ok' and novyj2 is None
+
+
+@pytest.mark.parametrize('m,r', [(1.0, 0.05), (0.3, 0.4)])
+def test_zerkalo_karta_mr_oshibka_i_snimaetsya(m, r):
+    g, p = odna('mirror', mat('zerkalo', m, r, [0.75, 0.76, 0.79, 1], metallicRoughnessTexture=True))
+    assert det(M.proverit(g, p)[0])['verdict'] == 'ispravit'                  # карта множит числа зеркала
+    o, novyj = M.proverit(g, p, ispravit=True)
+    pbr = M.razobrat(novyj)[0]['materials'][1]['pbrMetallicRoughness']
+    assert det(o)['verdict'] == 'ispravleno' and 'metallicRoughnessTexture' not in pbr and pbr['roughnessFactor'] <= 0.05 and pbr['metallicFactor'] == 1.0
+
+
+def test_chisla_po_umolchaniyu_kak_v_gltf():
+    """нет metallicFactor — по glTF он 1: хром, зеркало и металл без него годны"""
+    assert det(M.proverit(*odna('chrome', mat('k', None, 0.15, [0.8, 0.8, 0.82, 1])))[0])['verdict'] == 'ok'
+    assert det(M.proverit(*odna('mirror', mat('z', None, 0.05, [0.75, 0.76, 0.79, 1])))[0])['verdict'] == 'ok'
+    assert det(M.proverit(*odna('metal', mat('m')))[0])['verdict'] == 'ok'
+    assert M.chisla(mat('q'))['metallic'] == 1.0 and M.chisla(mat('q'))['roughness'] == 1.0
+
+
+def test_steklo_pravka_chisla_metallic_i_roughness():
+    g, p = odna('glass', mat('steklo', 0.5, 0.5, [0.9, 0.95, 1, 1]))
+    pbr = M.razobrat(M.proverit(g, p, ispravit=True)[1])[0]['materials'][1]['pbrMetallicRoughness']
+    assert pbr['metallicFactor'] == 0.0 and pbr['roughnessFactor'] == 0.05 and pbr['baseColorFactor'][3] == 0.3
+
+
+def test_primitiv_bez_materiala_net_svoego():
+    g = glb([mat('obivka', 0, 0.8)], [[(0, 10)], [(None, 4)]])
+    p = pasport({'part_id': 'obivka', 'material': 'fabric', 'faces': {'0': vse_grani(10)}},
+                {'part_id': 'x', 'material': 'chrome', 'faces': {'1': vse_grani(4)}})
+    o, novyj = M.proverit(g, p, ispravit=True)
+    d = det(o)
+    assert d['verdict'] == 'net_svoego' and novyj is None and d['materialy_glb'] == ['без материала']
+    assert any('нет материала' in x for x in d['prichiny'])
+
+
+def test_potolok_rosta_vesa(monkeypatch):
+    """правка, выросшая больше потолка, отказывается; потолок — 1 КБ"""
+    assert M.PRIBAVKA_MAX == 1024
+    g, p = odna('chrome', mat('khrom', c=[0.8, 0.8, 0.82, 1]))                # чисел нет → правка добавляет два поля
+    assert M.proverit(g, p, ispravit=True)[1] is not None
+    monkeypatch.setattr(M, 'PRIBAVKA_MAX', 0)
+    with pytest.raises(ValueError, match='растит вес'):
+        M.proverit(g, p, ispravit=True)
+
+
+def test_bin_ne_menyalsya_lovit_izmenenie(monkeypatch):
+    g, p = odna('chrome', mat('khrom', 0, 0.9, [0.8, 0.8, 0.8, 1]))
+    assert M.proverit(g, p, ispravit=True)[0]['bin_ne_menyalsya'] is True
+    iskh = M.sobrat
+    monkeypatch.setattr(M, 'sobrat', lambda js, k: iskh(js, [(tip, d + bytes(4)) for tip, d in k]))
+    assert M.proverit(g, p, ispravit=True)[0]['bin_ne_menyalsya'] is False
+
+
 def test_nomerov_tovarov_v_kode_net():
     t = open(M.__file__, encoding='utf-8').read()
     assert not re.search(r'\bn\d{1,3}\b', t)

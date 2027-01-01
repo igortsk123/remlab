@@ -7,10 +7,10 @@
 
 ЧТО ДОЛЖНО БЫТЬ (паспорт Z4296, правила pasport-detalej-rules.json: у chrome/mirror/glass тон — пресет материала, рисунка нет):
   хром (chrome)        — metallic ≥ 0,9, roughness ≤ 0,25, baseColor светлый нейтральный (среднее ≥ 0,6, разброс каналов ≤ 0,06), без текстур цвета и metallicRoughness;
-  металл (metal, black_metal) — metallic ≥ 0,9 без карты metallicRoughness; тон и шероховатость — с фото, этот шаг их не судит;
+  металл (metal, black_metal) — только metallic ≥ 0,9; карту metallicRoughness не судит и не снимает (блеск металла с фото может лежать в ней), тон и шероховатость — с фото, этот шаг их не судит;
   зеркало (mirror)     — metallic = 1, roughness ≤ 0,05, без карты metallicRoughness;
   стекло (glass)       — KHR_materials_transmission с transmissionFactor > 0, либо alphaMode BLEND и альфа baseColor < 1 (альфа при OPAQUE не действует — не стекло).
-Карта metallicRoughness умножает числа материала, и без картинки итог не узнать — поэтому у этих деталей карты быть не должно (правка её снимает).
+Карта metallicRoughness умножает числа материала, и без картинки итог не узнать — поэтому у хрома и зеркала карты быть не должно (правка её снимает вместе с выставлением roughness). У металла карта остаётся: roughness там не выставляется, без карты он стал бы матовым (1,0 по умолчанию glTF).
 
 ДЕТАЛЬ → МАТЕРИАЛ GLB. Грани детали: faces паспорта {меш: [грани]} (зеркала Z3200) или pack_ids через пак деталей (detali.json: grani {меш: [грани]}).
 Если их нет — материал с именем, оканчивающимся на «_<pack_id>» (так сборщик p67 называет материал детали), уверенность «косвенно».
@@ -167,7 +167,7 @@ def oshibki(semejstvo, mat):
     """→ список причин, почему числа материала не те (пустой — годен). Значения по умолчанию — как в glTF (metallic и roughness 1, цвет белый)."""
     c = chisla(mat)
     er = []
-    if semejstvo in ('chrome', 'metal', 'mirror') and c['karta_mr']:
+    if semejstvo in ('chrome', 'mirror') and c['karta_mr']:
         er.append('есть карта metallicRoughness — итог блеска без картинки не узнать')
     if semejstvo == 'chrome':
         if c['metallic'] < KHROM_METALLIC_MIN:
@@ -199,9 +199,9 @@ def oshibki(semejstvo, mat):
 
 
 def _postavit(semejstvo, mat):
-    """выставить числа материала (на месте); текстуры цвета у хрома и карту metallicRoughness снимает ссылкой — картинки в GLB остаются, вес не растёт"""
+    """выставить числа материала (на месте); текстуру цвета у хрома и карту metallicRoughness у хрома и зеркала (они же ставят roughness) снимает ссылкой — картинки в GLB остаются, вес не растёт; у металла карта остаётся"""
     pbr = mat.setdefault('pbrMetallicRoughness', {})
-    if semejstvo in ('chrome', 'metal', 'mirror'):
+    if semejstvo in ('chrome', 'mirror'):
         pbr.pop('metallicRoughnessTexture', None)
     if semejstvo == 'chrome':
         pbr.pop('baseColorTexture', None)
