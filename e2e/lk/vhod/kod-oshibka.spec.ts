@@ -12,6 +12,10 @@ import { test, expect, type Page, type TestInfo } from "@playwright/test";
 //   заголовок «Введите код из Телеграма» (в макете «Код из Телеграма»), поле «Код из Телеграма или постоянный код» (в макете «Код»), «Открыть бота в Телеграме» (в макете «Открыть бота»),
 //   «Неверный код. Проверьте код из бота или введите постоянный код.» (в макете — «…или введите постоянный.»).
 
+// Как у остальных спек e2e/lk (общий CI берёт всю папку): без пары Админа (LK_E2E_ADMIN_PAIR) и без тестовой базы (TEST_DATABASE_URL, в CI она есть) файл пропускается; пропуск ≠ зелёный.
+// Сам файл ни пару, ни базу не читает (ответы «Админа» подменены в браузере) — условие нужно только для единообразия с соседями.
+test.skip(!process.env.LK_E2E_ADMIN_PAIR && !process.env.TEST_DATABASE_URL, "нет ни LK_E2E_ADMIN_PAIR=<телефон>:<6 цифр>, ни TEST_DATABASE_URL: пропуск ≠ зелёный");
+
 const SHIRINY = [375, 768, 1600, 1920] as const;
 /** Пример номера из самой формы и макета. Ответы сервера подменены — никуда не отправляется. */
 const TEL = "+7 900 123-45-67";
@@ -83,6 +87,35 @@ test.describe("Вход в Админ · kod-oshibka · действия", () =>
     await podmenitServer(page);
     await dojtiDoKoda(page);
     await expect(pole(page)).toBeFocused();
+  });
+
+  test("первый шаг («Телефон»): курсор уже стоит в поле телефона — до всякого ввода", async ({ page }) => {
+    await podmenitServer(page);
+    await page.goto("/admin/vhod", { waitUntil: "load" });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Вход в «Админ»");
+    await expect(page.getByLabel("Телефон")).toBeFocused();
+  });
+
+  test("отсчёт «ещё раз» идёт по секунде: за 500 мс число то же, за 1000 мс — на единицу меньше, за три секунды — на три (не чаще и не реже раза в секунду)", async ({ page }) => {
+    await podmenitServer(page);
+    await page.clock.install();
+    await kodOshibka(page);
+    const otschet = page.getByRole("status");
+    // Часы тикаем короткими шагами с настоящей паузой: отсчёт — цепочка setTimeout по одному тику, а React дорисовывает тик только между шагами
+    // (залп runFor(1000) прокручивает цепочку с шагом 500 мс в один тик — поэтому проверка на одном большом шаге такую поломку не видит).
+    const idti = async (ms: number) => {
+      await page.clock.runFor(ms);
+      await page.waitForTimeout(150);
+    };
+    await expect(otschet).toContainText("через 60");
+    await idti(500);
+    await expect(otschet, "за 500 мс отсчёт не меняется").toContainText("через 60");
+    await idti(500);
+    await expect(otschet, "за 1000 мс — на единицу").toContainText("через 59");
+    await idti(1000);
+    await expect(otschet).toContainText("через 58");
+    await idti(1000);
+    await expect(otschet, "за три секунды — на три").toContainText("через 57");
   });
 
   test("правка поля убирает красную строку и подсветку, введённое остаётся", async ({ page }) => {
