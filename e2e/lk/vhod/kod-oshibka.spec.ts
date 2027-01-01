@@ -58,6 +58,7 @@ async function kodOshibka(page: Page, kod = "123456") {
 /** Кадр в папку отчёта прогона (`test-results/…`) и во вложения теста. */
 async function kadr(page: Page, testInfo: TestInfo, imya: string) {
   const path = testInfo.outputPath(`${imya}.png`);
+  await page.waitForTimeout(600);                    // после ответа «Войти» ещё проявляется (переход) — снимаем, когда кнопка уже не бледная
   await page.screenshot({ path, fullPage: false });
   await testInfo.attach(imya, { path, contentType: "image/png" });
 }
@@ -136,10 +137,18 @@ test.describe("Вход в Админ · kod-oshibka · действия", () =>
     await kodOshibka(page);
     await expect(page.getByRole("status")).toContainText("Отправить код ещё раз можно через");
     await expect(page.getByRole("button", { name: "Отправить код ещё раз" })).toHaveCount(0);
-    await page.clock.runFor(30_000);                 // середина минуты: отсчёт идёт, кнопки ещё нет (ловит отсчёт короче 60 секунд)
-    await expect(page.getByRole("status")).toContainText("Отправить код ещё раз можно через");
+    // Часы тикаем по одной секунде с короткой настоящей паузой: отсчёт на странице — цепочка setTimeout по одному тику, и в боевой сборке (`pnpm start`, как в CI)
+    // React не успевает дорисовать секунду, если прокрутить минуту залпом (на `next dev` залп проходил, на боевой сборке кнопка за 62 с не появлялась).
+    const tik = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        await page.clock.runFor(1000);
+        await page.waitForTimeout(25);
+      }
+    };
+    await tik(30);                                   // середина минуты: отсчёт идёт и показывает «через 30», кнопки ещё нет (ловит отсчёт короче 60 секунд)
+    await expect(page.getByRole("status")).toContainText("через 30");
     await expect(page.getByRole("button", { name: "Отправить код ещё раз" })).toHaveCount(0);
-    for (let i = 0; i < 32; i++) await page.clock.runFor(1000);
+    await tik(31);
     const eshche = page.getByRole("button", { name: "Отправить код ещё раз" });
     await expect(eshche).toBeVisible();
     await eshche.click();
