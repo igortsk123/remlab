@@ -272,3 +272,39 @@ def test_podtverzhdenie_tolko_esli_proverki_OK_a_ne_KEEP(tmp_path):
     polozhit(tmp_path, "n2", protokol("n2", [etap("cvet", "KEEP"), etap("proverki", "OK")]))
     s = S.svod(str(tmp_path))
     assert s["Q"]["n"] == 2 and s["doli"]["podtverzhdeno_nezavisimoj_proverkoj"]["n"] == 1
+
+
+def test_q_proc_po_chastyam_delitsya_na_chislo_tovarov_chasti(tmp_path):
+    """приёмка p21 (Z3486, мутант M23): процент Q по частям 45 и 22 — от числа товаров ЧАСТИ, не от 67 (Z3402 §6.3)"""
+    r = tmp_path / "r.tsv"
+    r.write_text("id\tchast\tsemya\tgruppy_zamechanij\tnazvanie\n" + "".join("n%02d\t%s\ta\tG\tx\n" % (i, "nastroika45" if i <= 45 else "proverka22") for i in range(1, 68)), encoding="utf-8")
+    for pid in ("n1", "n2", "n46"):
+        polozhit(tmp_path, pid, protokol(pid))
+    s = S.svod(str(tmp_path), razdelenie=str(r))
+    a, b = s["Q_po_chastyam"]["nastroika45"], s["Q_po_chastyam"]["proverka22"]
+    assert (a["n"], a["iz"], a["q_proc"]) == (2, 45, 4.44)      # 2/45, а не 2/67 = 2,99
+    assert (b["n"], b["iz"], b["q_proc"]) == (1, 22, 4.55)      # 1/22, а не 1/67 = 1,49
+    assert s["Q"]["q_proc"] == 4.48                             # общий: 3/67
+    assert s["Q"]["n"] == a["n"] + b["n"] and s["Q"]["iz"] == a["iz"] + b["iz"]
+
+
+def test_q_proc_chasti_bez_tovarov_protokola_ne_nol_delenie(tmp_path):
+    """часть, где ни у кого нет протокола, — 0,0 %, а не None и не падение; другая часть не затронута"""
+    r = tmp_path / "r.tsv"
+    r.write_text("id\tchast\tsemya\tgruppy_zamechanij\tnazvanie\nn01\tnastroika45\ta\tG\tx\nn02\tproverka22\tb\tG\tx\n", encoding="utf-8")
+    polozhit(tmp_path, "n1", protokol("n1"))
+    s = S.svod(str(tmp_path), razdelenie=str(r))
+    assert s["Q_po_chastyam"]["nastroika45"]["q_proc"] == 100.0 and s["Q_po_chastyam"]["proverka22"]["q_proc"] == 0.0
+
+
+@pytest.mark.parametrize("status", ["ZAGLUSHKA", "NET_KODA", "NE_ZAPUSCHEN"])
+def test_neobyazatelnyj_etap_zaglushka_ne_lomaet_pass(tmp_path, status):
+    """приёмка p21 (Z3486, мутант M19): интегратор игнорирует необязательные этапы — свод тоже; тот же этап обязательный даёт PASS_NEDOSTOVERNO"""
+    opc = [etap("cvet", "KEEP"), etap("dop", status, obyaz=False), etap("proverki", "OK")]
+    polozhit(tmp_path, "n1", protokol("n1", opc))
+    obyaz = [etap("cvet", "KEEP"), etap("dop", status, obyaz=True), etap("proverki", "OK")]
+    polozhit(tmp_path, "n2", protokol("n2", obyaz))
+    s = S.svod(str(tmp_path))
+    assert s["tovary"]["n01"]["status"] == "PASS_KEEP" and s["tovary"]["n01"]["prichina"] == ""
+    assert s["tovary"]["n02"]["status"] == "PASS_NEDOSTOVERNO" and "dop" in s["tovary"]["n02"]["prichina"]
+    assert s["Q"]["n"] == 1
