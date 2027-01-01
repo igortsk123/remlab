@@ -1,16 +1,18 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { join, resolve } from "node:path";
+import { expect, test as base, type Page } from "@playwright/test";
 import { ADMIN_COOKIE, signAdminToken } from "../../../lib/admin/session";
 import type { MagaziniOtvet } from "../../../contracts/magaziny";
+import { skipWithoutDb, startOwnServer, type OwnServer } from "../support/own-server";
 
 // План Астры, задача 153 (Z3090): независимая проверка экрана M4 «Каталог → Магазины», состояние «spisok» (список магазинов).
 // Z4216 (план Астры №152, решение Астры 01.01): экран доведён до макета «воздух» — подпись под заголовком, строка про фиды без магазина, таблица от 1280 px
 // и карточки до 1279 px с семью показателями; проверка Z3090 перенесена сюда и дополнена этим (ширины 375 · 768 · 1440 · 1920). Данные — снимок каталога, на который указывает CATALOG_SNAPSHOT_DIR (при запуске — `tests/fixtures/magaziny`, лежит в репозитории,
 // своих данных тест не выдумывает: строки сверяются с тем, что отдала ручка `/api/admin/magaziny`). Тексты заголовка, плиток и колонок — из макета
 // (`maket-vse/sverka-en-dannye/izvlecheno.json`, ключ m4, состояние spisok).
-// Нужны переменные сервера и теста (одни и те же): TRIAL_OWN_KEY (≥ 32 знаков), DATABASE_URL (пустая тестовая база с таблицей admin_revoked_sessions),
-// CATALOG_SNAPSHOT_DIR. Кадры — в E2E_KADRY (по умолчанию test-results/m4-spisok-kadry).
+// Z4393: сервер у файла СВОЙ (общий помощник `../support/own-server.ts`, Z4330): на СВОЕЙ пустой базе со схемой `db/init`, с выдуманными ключом и входом, снимком каталога
+// `tests/fixtures/magaziny` и самоуборкой (сервер гасится, база удаляется). Нужна только `TEST_DATABASE_URL` (сервер Postgres, где можно создавать базы):
+// без неё файл пропускается целиком, с ней — РАБОТАЕТ, а не пропускается. Кадры — в E2E_KADRY (по умолчанию test-results/m4-spisok-kadry).
 
 const KADRY = process.env.E2E_KADRY ?? join("test-results", "m4-spisok-kadry");
 const WIDTHS = [375, 768, 1440, 1920] as const;
@@ -19,15 +21,26 @@ const TABLE_FROM = 1280;
 const HEIGHT = 900;
 const PATH = "/admin/magaziny";
 
+skipWithoutDb();
+
+// свой сервер файла: ключ подписи входа — выдуманный (сервер и проверка подписывают одним и тем же), снимок каталога лежит в репозитории
+const KEY = "m4-spisok-test-only-own-key-0123456789abcdef";
+const ENV = { TRIAL_OWN_KEY: KEY, NODE_ENV: "test" } as NodeJS.ProcessEnv;   // для подписи входа в проверке (тип ProcessEnv требует NODE_ENV)
+let server: OwnServer | undefined;
+// страницы и запросы идут на свой сервер файла; поднимается при первом тесте работника (beforeAll для этого рано: адрес нужен уже при создании страницы), гасится в afterAll
+const test = base.extend({
+  baseURL: async ({}, provide) => {
+    server ??= await startOwnServer({ tag: "m4spisok", env: { TRIAL_OWN_KEY: KEY, CATALOG_SNAPSHOT_DIR: resolve("tests/fixtures/magaziny") } });
+    await provide(server.baseURL);
+  },
+});
+test.afterAll(async () => { await server?.stop(); });
 // боевая сборка на общей cpu1 отвечает по 10–30 с на страницу: запас, чтобы проверки не падали по времени
 test.describe.configure({ timeout: 90_000 });
-// без ключа владельца `signAdminToken` даёт null, и addCookies падает «expected string, got object» (CI: общий сервер e2e без TRIAL_OWN_KEY;
-// спека попала в CI с Z3826 — деление частей видит подпапки). Как у соседней `kategorii.spec.ts`: пропуск ≠ зелёный, запуск — по шапке файла.
-test.skip(!process.env.TRIAL_OWN_KEY, "нет TRIAL_OWN_KEY: сервер не знает подписи входа — см. шапку файла; пропуск ≠ зелёный");
 
 async function otkryt(page: Page, baseURL: string | undefined, width: number) {
   await page.setViewportSize({ width, height: HEIGHT });
-  await page.context().addCookies([{ name: ADMIN_COOKIE, value: signAdminToken(Date.now())!, url: baseURL! }]);
+  await page.context().addCookies([{ name: ADMIN_COOKIE, value: signAdminToken(Date.now(), ENV)!, url: baseURL! }]);
   await page.goto(PATH);
   await expect(page.getByRole("heading", { level: 1, name: "Магазины" })).toBeVisible();
 }
@@ -175,7 +188,7 @@ test.describe("M4 · список · права: кто видит, кто не�
   });
 
   test("просроченная cookie входа — 404", async ({ page, baseURL }) => {
-    const old = signAdminToken(Date.now() - 3 * 60 * 60 * 1000)!;   // вход живёт 2 часа
+    const old = signAdminToken(Date.now() - 3 * 60 * 60 * 1000, ENV)!;   // вход живёт 2 часа
     await page.context().addCookies([{ name: ADMIN_COOKIE, value: old, url: baseURL! }]);
     expect((await page.goto(PATH))?.status()).toBe(404);
   });

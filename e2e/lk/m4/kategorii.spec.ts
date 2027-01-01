@@ -9,17 +9,17 @@
 // журнальные; счётчики; выбор категории). `git grep -i категори` по `components/admin/magaziny`, `lib/admin/magaziny`, `contracts/magaziny.ts`
 // и `app/admin/(kabinet)/magaziny` — пусто, в снимке каталога у товара только `rol` (диван/кресло/…), дерева категорий нет.
 //
-// Запуск ТОЛЬКО на cpu1 (`bash ~/remlab-logs/na-azure …`), свой порт и ПУСТАЯ тестовая база со схемой `db/init` (нужна таблица
-// `admin_revoked_sessions` — «вошёл ли ещё»). Серверу и тесту нужны одинаковые переменные (без `TRIAL_OWN_KEY` тесты пропускаются):
-//   E2E_PORT=<свой> TRIAL_OWN_KEY=<≥32 знаков, выдуманный> DATABASE_URL=<пустая база> CATALOG_SNAPSHOT_DIR=tests/fixtures/magaziny
-//   ADMIN_PHONES=+79000000001,+79000000002 ADMIN_OWNER_PHONES=+79000000001 E2E_KADRY_DIR=<папка для кадров>
-//   pnpm exec playwright test e2e/lk/m4/kategorii.spec.ts
+// Z4393: сервер у файла СВОЙ (общий помощник `../support/own-server.ts`, Z4330): на СВОЕЙ пустой базе со схемой `db/init` (нужна таблица `admin_revoked_sessions` — «вошёл ли ещё»),
+// с выдуманными ключом и телефонами, снимком каталога `tests/fixtures/magaziny` и самоуборкой (сервер гасится, база удаляется). Нужна только `TEST_DATABASE_URL`
+// (сервер Postgres, где можно создавать базы): без неё файл пропускается целиком, с ней — РАБОТАЕТ, а не пропускается. Запуск на cpu1 (`bash ~/remlab-logs/na-azure …`):
+//   E2E_KADRY_DIR=<папка для кадров> pnpm exec playwright test e2e/lk/m4/kategorii.spec.ts
 // Ключ и телефоны — выдуманные, только для этого прогона; настоящих ключей и данных здесь нет.
 
-import { expect as baseExpect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect as baseExpect, test as base, type BrowserContext, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { ADMIN_COOKIE, signAdminToken } from "../../../lib/admin/session";
+import { ADMIN_PHONE_DIGITS, skipWithoutDb, startOwnServer, type OwnServer } from "../support/own-server";
 
 const MID = 900001; // hoff.ru из tests/fixtures/magaziny (CATALOG_SNAPSHOT_DIR)
 const SHOP = `/admin/magaziny/${MID}`;
@@ -29,15 +29,30 @@ const STAFF_PHONE = "79000000002";
 const WIDTHS = [375, 768, 1600, 1920] as const;
 const KADRY = process.env.E2E_KADRY_DIR ?? path.join("test-results", "lk-m4-kategorii");
 
+skipWithoutDb();
+// свой сервер файла: ключ подписи входа — выдуманный (сервер и проверка подписывают одним и тем же); в ADMIN_PHONES — и вход помощника (он входит своей парой)
+const KEY = "m4-kategorii-test-only-own-key-0123456789abcdef";
+const ENV = { TRIAL_OWN_KEY: KEY, NODE_ENV: "test" } as NodeJS.ProcessEnv;   // для подписи входа в проверке (тип ProcessEnv требует NODE_ENV)
+let server: OwnServer | undefined;
+// страницы и запросы идут на свой сервер файла; поднимается при первом тесте работника (beforeAll для этого рано: адрес нужен уже при создании страницы), гасится в afterAll
+const test = base.extend({
+  baseURL: async ({}, provide) => {
+    server ??= await startOwnServer({
+      tag: "m4kateg",
+      env: { TRIAL_OWN_KEY: KEY, ADMIN_PHONES: `+${ADMIN_PHONE_DIGITS},+${OWNER_PHONE},+${STAFF_PHONE}`, ADMIN_OWNER_PHONES: `+${OWNER_PHONE}`, CATALOG_SNAPSHOT_DIR: path.resolve("tests/fixtures/magaziny") },
+    });
+    await provide(server.baseURL);
+  },
+});
+test.afterAll(async () => { await server?.stop(); });
+
 // сервер на cpu1 отвечает не мгновенно, когда рядом идут другие проверки: ждём дольше, чем 5 с по умолчанию
 const expect = baseExpect.configure({ timeout: 15_000 });
 
 test.describe("M4 · магазин · состояние kategorii (Z3094)", () => {
   test.describe.configure({ timeout: 60_000 });
-  test.skip(!process.env.TRIAL_OWN_KEY, "нет TRIAL_OWN_KEY: сервер не знает подписи входа — см. шапку файла; пропуск ≠ зелёный");
-
   const vojti = async (context: BrowserContext, baseURL: string | undefined, phone: string) => {
-    const token = signAdminToken(Date.now(), process.env, phone);
+    const token = signAdminToken(Date.now(), ENV, phone);
     expect(token, "вход не подписан: TRIAL_OWN_KEY короче 32 знаков").toBeTruthy();
     await context.addCookies([{ name: ADMIN_COOKIE, value: token!, url: baseURL! }]);
   };
@@ -64,9 +79,9 @@ test.describe("M4 · магазин · состояние kategorii (Z3094)", ()
   });
 
   test("права: подделанная и просроченная cookie входа — 404", async ({ browser, baseURL }) => {
-    const good = signAdminToken(Date.now(), process.env, STAFF_PHONE)!;
+    const good = signAdminToken(Date.now(), ENV, STAFF_PHONE)!;
     const forged = good.slice(0, -4) + (good.endsWith("0000") ? "1111" : "0000"); // подпись испорчена
-    const expired = signAdminToken(Date.now() - 3 * 60 * 60 * 1000, process.env, STAFF_PHONE)!; // выдана 3 ч назад, живёт 2 ч
+    const expired = signAdminToken(Date.now() - 3 * 60 * 60 * 1000, ENV, STAFF_PHONE)!; // выдана 3 ч назад, живёт 2 ч
     for (const [name, value] of [["подделана", forged], ["просрочена", expired]] as const) {
       const ctx = await browser.newContext({ baseURL });
       try {
