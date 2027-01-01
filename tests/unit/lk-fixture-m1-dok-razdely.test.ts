@@ -27,6 +27,11 @@ const MAKET_STRINGS = [
 ] as const;
 /** Чего в izvlecheno.json нет, а в макете есть (maket.html: `TOC`, `DOCBODY`): 16 названий разделов — в раскрытом списке и в боковом оглавлении — и подпись «Разделы» ×2 со стрелкой «▴». */
 const FROM_MAKET_HTML = [...DOK_SECTIONS, ...DOK_SECTIONS, "Разделы", "Разделы", "▴"] as const;
+/** 16 названий разделов — переписаны руками из макета (vozdukh/m1/maket.html, строка 98, `const SEC = [...]`), НЕ из DOK_SECTIONS: порядок и написание (с «ё») сверяются с макетом (круг 2, вердикт r21). */
+const RAZDELY_MAKET = [
+  "Быстрый старт", "Примеры кода", "Все методы", "Подключение и доступ", "Как идёт одна планировка", "Отправить планировку", "Статус планировки", "Продлить тур",
+  "Чертёж", "Сообщения на ваш адрес", "Лимит и ограничения", "Ошибки", "Данные и срок хранения", "Проверка связи", "Версии", "Частые вопросы",
+] as const;
 
 /** Все строки вида (кроме видов частей и блоков), по порядку; пробелы и переводы строк схлопнуты, как в izvlecheno.json. */
 const leaves = (v: unknown, out: string[] = []): string[] => {
@@ -74,6 +79,11 @@ describe("состояние dok-razdely экрана M1: вид из входн
     expect(v.toc.open).toBe(true);
     expect(v.toc.arrow).toBe("▴");
     expect(v.toc.items.map((i) => i.label)).toEqual([...DOK_SECTIONS]);
+    expect(v.toc.items.map((i) => i.label)).toEqual([...RAZDELY_MAKET]);            // порядок и написание — как в макете, а не как в константе фикстуры
+    expect(v.sideToc.items.map((i) => i.label)).toEqual([...RAZDELY_MAKET]);
+    expect(DOK_EXPECTED.toc.items.map((i) => i.label)).toEqual([...RAZDELY_MAKET]);
+    expect(DOK_EXPECTED.sideToc.items.map((i) => i.label)).toEqual([...RAZDELY_MAKET]);
+    expect([...DOK_SECTIONS]).toEqual([...RAZDELY_MAKET]);
     expect(v.toc.items).toHaveLength(16);
     expect(v.toc.items.filter((i) => i.current).map((i) => i.label)).toEqual(["Быстрый старт"]);
     expect(v.sideToc.items).toEqual(v.toc.items);
