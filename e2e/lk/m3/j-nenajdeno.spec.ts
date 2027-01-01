@@ -13,7 +13,7 @@ import { TRIAL_DB, TRIAL_ETAZHI_BASE, TRIAL_ETAZHI_OWN_KEY } from "../../trial-e
 test.skip(!TRIAL_DB, "нужна TEST_DATABASE_URL");
 
 const BASE = TRIAL_ETAZHI_BASE;
-const OWN_ENV = { TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY } as NodeJS.ProcessEnv;
+const OWN_ENV = { TRIAL_OWN_KEY: TRIAL_ETAZHI_OWN_KEY } as unknown as NodeJS.ProcessEnv;
 const CHAS = 60 * 60 * 1000;
 const WIDTHS = [375, 768, 1600, 1920] as const;
 /** Строка, которой нет ни в номере загрузки, ни в названии партнёра (латиница + метка времени: партнёры и номера загрузок так не называются). */
@@ -55,7 +55,7 @@ test.describe("M3 · журнал просмотров · «Ничего не н
       "подпись испорчена": nastoyashaya.slice(0, -64) + (podpis[0] === "0" ? "1" : "0") + podpis.slice(1),
       "вход просрочен (3 ч назад)": cookieValue(Date.now() - 3 * CHAS),
       "мусор вместо cookie": "abc",
-      "подписано чужим ключом": signAdminToken(Date.now(), { TRIAL_OWN_KEY: "Chuzhoj0Klyuch0123456789abcdefABCDEFghij" } as NodeJS.ProcessEnv)!,
+      "подписано чужим ключом": signAdminToken(Date.now(), { TRIAL_OWN_KEY: "Chuzhoj0Klyuch0123456789abcdefABCDEFghij" } as unknown as NodeJS.ProcessEnv)!,
     };
     for (const [imya, znachenie] of Object.entries(plohie)) {
       const ctx = await browser.newContext({ storageState: "e2e/cookies-seen.json" });
