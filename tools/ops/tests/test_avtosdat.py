@@ -216,3 +216,33 @@ def test_sdacha_osvobozhdaet_okno_dlya_vydachi_v_tom_zhe_kruge(tmp_path):
         Q.vzyat(c, 'a12', napr=1)      # пока Z430 в работе — вторую не дадут
     sd(c, '[12:01] a12 Z430 СДАЛ\n')
     assert Q.vzyat(c, 'a12', napr=1)['z'] == 'Z432'
+
+
+def test_z3974_soputstvuyushchaya_z_v_stroke_ne_sdacha_zhivaya_stroka_c8_01_01(tmp_path):
+    """Z3974 (01.01 11:36): «ВЗЯЛ c8 Z3954-приёмка … Z3956 сдана, Z3912 в ожидании Z3911» засчиталось сдачей Z3912 (c8 её держала) — Z после запятой шла в пределах 30 знаков."""
+    c = baza(tmp_path, ('Z3912', 'c8'))
+    hod = '[11:50] c8 ВЗЯЛ Z3954-приёмка (пачка 9) · Z3279 идёт · Z3956 сдана, Z3912 в ожидании Z3911\n'
+    assert O.z_u_slova_sdachi(hod.split('] ', 1)[1]) == {'Z3956'}
+    assert sd(c, hod, 12, 5) == []      # Z3956 не взята c8, Z3912 сданной не названа
+    assert sost(c, 'Z3912')['sost'] == 'vzyata'
+
+
+def test_z3974_dve_z_v_stroke_kazhdoe_slovo_beret_svoi_nomera():
+    z = O.z_u_slova_sdachi
+    assert z('Z430 сдана, Z431 в работе') == {'Z430'}
+    assert z('Z430 в работе, Z431 сдана') == {'Z431'}
+    assert z('сдал Z430, Z431 жду') == {'Z430', 'Z431'}      # «СДАЛ Z430, Z431» — список через запятую
+    assert z('Z430 и Z431 сданы') == {'Z430', 'Z431'} and z('Z430, Z431 и Z432 сданы') == {'Z430', 'Z431', 'Z432'} and z('Z430/Z431 сданы') == {'Z430', 'Z431'}
+    assert z('СДАЛ Z440, Z441 в ожидании Z442') == {'Z440', 'Z441'}      # Z442 — уже другая мысль
+    assert z('Z430 сдал, Z431 взял') == {'Z430'}
+    assert z('Z430 СДАЛ Z431') == {'Z431'}      # глагол берёт номер справа
+    assert z('Z430 сдана. Z431 ждёт') == {'Z430'}
+    assert z('Z3956 сдана, Z3912 в ожидании Z3911') == {'Z3956'}
+
+
+def test_z3974_chuzhaya_stroka_ne_sdaet_zadachu_drugogo_okna(tmp_path):
+    """Сдаёт только исполнитель: автор строки (окно) = ispolnitel Z; номер — у слова «сдана», не любой в строке."""
+    c = baza(tmp_path, ('Z3912', 'p17'), ('Z3956', 'c8'))
+    rows = sd(c, '[12:01] c8 Z3956 сдана, Z3912 в ожидании Z3911\n[12:02] c8 Z3912 сдана\n')
+    assert [(r['okno'], r['z']) for r in rows] == [('c8', 'Z3956')]      # Z3912 взята p17, строка c8 её не сдаёт
+    assert sost(c, 'Z3912')['sost'] == 'vzyata' and sost(c, 'Z3956')['sost'] == 'na_priemke'

@@ -2198,22 +2198,52 @@ SDAT_CHASTICHNO = re.compile(r'(?i)(?:частичн\w*|часть|подгот�
 SDAT_BLIZKO = 30      # Z и слово сдачи — рядом: не дальше 30 знаков, без «;», скобок и конца предложения между ними («Z415 (взята; замер 12:00). Приёмки q10 сданы» — не сдача Z415)
 
 
+SDAT_SPISOK = re.compile(r'(?i)^\s*(?:,|/|\+|и|а\s+также)?\s*$')      # Z3974: между номерами ОДНОГО списка — только запятая, «и», «/», «+» («Z430 и Z431 СДАНЫ», «СДАЛ Z1, Z2»); любой другой текст — уже другая мысль
+
+
+def _gap_blizko(gap):
+    return len(gap) <= SDAT_BLIZKO and not re.search(r'[;()]|\.\s', gap)
+
+
 def z_u_slova_sdachi(tek):
-    """Номера Z, которые строка ХОД называет сданными: Z вплотную к СДАЛ/СДАНА/СДАНО/СДАНЫ (до или после), не «не сдал»."""
+    """Номера Z, которые строка ХОД называет сданными. Z3974 (01.01 11:36, «Z3956 сдана, Z3912 в ожидании Z3911» засчитало сданной и Z3912): каждое слово сдачи берёт номера ОДНОГО списка рядом с собой,
+    а не все Z в пределах 30 знаков. Причастие (СДАНА/СДАНО/СДАНЫ) согласуется с номером — ищем номера ДО слова, и только если их нет — сразу ПОСЛЕ («СДАНО Z458»); глагол (СДАЛ/СДАЛА/СДАЛИ) —
+    наоборот: «СДАЛ Z440», а без номера после — «Z430 СДАЛ». Список — номера через запятую/«и»/«/»/«+»; номер за другим текстом («Z3912 в ожидании») в список не входит. «не сдал», «частично сдано» — не сдача."""
     itog = set()
+    zs = list(HOD_Z.finditer(tek))
     for mm in SDAT_SLOVO.finditer(tek):
         pre = tek[:mm.start()]
         if SDAT_NE.search(pre) or SDAT_CHASTICHNO.search(pre):
             continue
-        for mz in HOD_Z.finditer(tek):
-            if mz.end() <= mm.start():
-                gap = tek[mz.end():mm.start()]
-            elif mz.start() >= mm.end():
-                gap = tek[mm.end():mz.start()]
-            else:
-                continue
-            if len(gap) <= SDAT_BLIZKO and not re.search(r'[;()]|\.\s', gap):
-                itog.add('Z' + mz.group(0)[1:])
+        do = [z for z in zs if z.end() <= mm.start()]
+        posle = [z for z in zs if z.start() >= mm.end()]
+
+        def spisok_do():
+            if not do or not _gap_blizko(tek[do[-1].end():mm.start()]):
+                return []
+            res, i = [do[-1]], len(do) - 2
+            while i >= 0 and SDAT_SPISOK.match(tek[do[i].end():res[-1].start()]):
+                res.append(do[i])
+                i -= 1
+            return res
+
+        def spisok_posle():
+            if not posle or not _gap_blizko(tek[mm.end():posle[0].start()]):
+                return []
+            res, i = [posle[0]], 1
+            while i < len(posle) and SDAT_SPISOK.match(tek[res[-1].end():posle[i].start()]):
+                res.append(posle[i])
+                i += 1
+            return res
+
+        prichastie = mm.group(0).lower().startswith('сдан')
+        vplotnuyu = bool(posle) and not tek[mm.end():posle[0].start()].strip()      # «СДАЛ Z440» — номер сразу за глаголом (только пробелы)
+        if prichastie:
+            vybor = spisok_do() or spisok_posle()
+        else:
+            vybor = (spisok_posle() if vplotnuyu else []) or spisok_do() or spisok_posle()
+        for mz in vybor:
+            itog.add('Z' + mz.group(0)[1:])
     return itog
 
 
