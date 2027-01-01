@@ -20,6 +20,17 @@ def test_kazhdyj_fajl_v_odnoj_chasti():
     assert sorted(got) == sorted(files), 'файлы потеряны или продублированы'
 
 
+def test_spec_v_podpapke_tozhe_v_chasti():
+    """Z3826: e2e/lk/m4/kategorii.spec.ts лежал в подпапке, а деление брало только e2e/*.spec.ts — спека не шла ни в одной части CI. Каждая *.spec.ts под e2e/ — в делении."""
+    na_diske = []
+    for root, _dirs, names in os.walk(os.path.join(S.REPO, 'e2e')):
+        na_diske += [os.path.relpath(os.path.join(root, n), S.REPO).replace(os.sep, '/') for n in names if n.endswith('.spec.ts')]
+    assert sorted(na_diske) == S.spec_files(), 'деление не видит часть спек (подпапки?)'
+    w = S.load()
+    plan = S.assign(S.spec_files(), w['parts'], w)
+    assert all(1 <= plan[f] <= w['parts'] for f in na_diske if f.count('/') > 1), 'спека из подпапки не попала в часть'
+
+
 def test_chislo_chastej_kak_v_ci():
     import yaml
     with open(os.path.join(S.REPO, '.github', 'workflows', 'ci.yml'), encoding='utf-8') as f:

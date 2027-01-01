@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Деление e2e/*.spec.ts на части CI по ВРЕМЕНИ файлов (T-20261218-z85-vykladka, Z85).
+"""Деление e2e/**/*.spec.ts на части CI по ВРЕМЕНИ файлов (T-20261218-z85-vykladka, Z85).
 
 Раньше `pnpm e2e --shard=N/4` делил по ЧИСЛУ тестов: flat3d.spec.ts (одна `serial`-группа, 260 с) и 20 быстрых проверок попадали в разные части, e2e (1) шла 8,4 мин, e2e (4) — 3,6.
 Теперь каждая часть запускает `pnpm e2e $(python tools/ops/e2e_shards.py --list N/4)`: файлы раскладываются жадно по весам (секунды файла) в самую лёгкую часть. Файл целиком в одной части.
@@ -46,7 +46,7 @@ def parse_spec(spec: str) -> tuple[int, int]:
 
 
 def spec_files(root: Path = REPO) -> list[str]:
-    return sorted(str(p.relative_to(root)) for p in (root / 'e2e').glob('*.spec.ts'))
+    return sorted(p.relative_to(root).as_posix() for p in (root / 'e2e').rglob('*.spec.ts'))   # и в подпапках (e2e/lk/m4/…): Playwright (testDir ./e2e) их находит сам, а деление по маске e2e/*.spec.ts их терял — спека не шла ни в одной части CI (Z3826)
 
 
 def main(argv: list[str]) -> int:
