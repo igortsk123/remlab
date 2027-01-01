@@ -14,7 +14,30 @@ const KEY = "o".repeat(40);
 const mkEnv = (o: Record<string, string | undefined>): NodeJS.ProcessEnv => o as unknown as NodeJS.ProcessEnv;
 const ENV = mkEnv({ TRIAL_OWN_KEY: KEY });
 
+// Z3844 (доработка Z3052, CHANGES REQUIRED p3 в Z3227): ожидания записаны РУКАМИ, а не берутся из `ROLE_DEFS` фикстуры — иначе тихая смена флагов роли
+// (мутант «у agent-try включён API») проходит незамеченной, а от фикстуры зависят спеки 140, 141 и 997. Права считаны по `lib/access/roles.ts`:
+// admin — все 15; accountant — 5; агент — 3 своих + 2 за «пробу» (create.try, create.lk) + 2 за API (create.api, docs.view).
+const LITERAL = [
+  { id: "alfa/admin", staffRole: "admin", canTry: false, canApi: false, home: "/lk/zadaniya", perms: 15, phone: "70000101000" },
+  { id: "alfa/accountant", staffRole: "accountant", canTry: false, canApi: false, home: "/lk/limit", perms: 5, phone: "70000102000" },
+  { id: "alfa/agent-full", staffRole: "agent", canTry: true, canApi: true, home: "/try", perms: 7, phone: "70000103000" },
+  { id: "alfa/agent-try", staffRole: "agent", canTry: true, canApi: false, home: "/try", perms: 5, phone: "70000104000" },
+  { id: "alfa/agent-api", staffRole: "agent", canTry: false, canApi: true, home: "/lk/zadaniya", perms: 5, phone: "70000105000" },
+  { id: "alfa/agent-none", staffRole: "agent", canTry: false, canApi: false, home: "/lk/zadaniya", perms: 3, phone: "70000106000" },
+  { id: "beta/admin", staffRole: "admin", canTry: false, canApi: false, home: "/lk/zadaniya", perms: 15, phone: "70000201000" },
+  { id: "beta/accountant", staffRole: "accountant", canTry: false, canApi: false, home: "/lk/limit", perms: 5, phone: "70000202000" },
+  { id: "beta/agent-full", staffRole: "agent", canTry: true, canApi: true, home: "/try", perms: 7, phone: "70000203000" },
+] as const;
+const lit = (id: string) => LITERAL.find((x) => x.id === id)!;
+
 describe("lk-roles: набор ролей без базы", () => {
+  it("литеральная таблица 9 случаев (записана руками): id, роль, флаги, куда ведёт вход, число прав, телефон; agent-try — без API", () => {
+    expect(LK_ROLE_CASES.map((c) => ({ id: c.id, staffRole: c.staffRole, canTry: c.canTry, canApi: c.canApi, home: c.home, perms: c.perms.length, phone: c.phone }))).toEqual(LITERAL.map((x) => ({ ...x })));
+    expect(roleCase("alfa", "agent-try").canApi).toBe(false);          // именно этот флаг сменил мутант p3
+    expect(roleCase("alfa", "agent-try").perms).not.toContain("plans.create.api");
+    expect(roleCase("alfa", "agent-api").canTry).toBe(false);
+  });
+
   it("9 случаев: 6 в Альфе (все роли и флаги агента), 3 в Бете", () => {
     expect(LK_ROLE_CASES.filter((c) => c.company === "alfa").map((c) => c.role)).toEqual(["admin", "accountant", "agent-full", "agent-try", "agent-api", "agent-none"]);
     expect(LK_ROLE_CASES.filter((c) => c.company === "beta").map((c) => c.role)).toEqual(["admin", "accountant", "agent-full"]);
@@ -121,8 +144,8 @@ describe.skipIf(!URL)("lk-roles: seed и вход на пустой настоя
     const staff = await pg`select partner_id, phone, role, can_try, can_api, active from partner_staff where partner_id like ${E2E_PARTNER_PREFIX + "%"} order by phone`;
     expect(staff).toHaveLength(9);
     expect(await pg`select id from partners where id like ${E2E_PARTNER_PREFIX + "%"}`).toHaveLength(2);
-    for (const c of LK_ROLE_CASES) {
-      expect(staff.find((r) => r.phone === c.phone)).toMatchObject({ partner_id: LK_COMPANIES[c.company].id, role: c.staffRole, can_try: c.canTry, can_api: c.canApi, active: true });
+    for (const x of LITERAL) {        // ожидания из литеральной таблицы, не из фикстуры (Z3844)
+      expect(staff.find((r) => r.phone === x.phone), x.id).toMatchObject({ partner_id: LK_COMPANIES[x.id.startsWith("alfa") ? "alfa" : "beta"].id, role: x.staffRole, can_try: x.canTry, can_api: x.canApi, active: true });
     }
     const b = await seedLkRoles(pg, DBENV);
     expect([...b.byId.values()].map((x) => x.staffId)).toEqual([...a.byId.values()].map((x) => x.staffId));
@@ -133,7 +156,8 @@ describe.skipIf(!URL)("lk-roles: seed и вход на пустой настоя
     const s = await seedLkRoles(pg, DBENV);
     for (const r of s.byId.values()) {
       const me = await asPartner(r.cookie);
-      expect(me, r.id).toMatchObject({ id: r.companyId, staffId: r.staffId, staffRole: r.staffRole, canTry: r.canTry && r.staffRole === "agent", canApi: r.canApi && r.staffRole === "agent" });
+      const x = lit(r.id);            // что должно быть — из литеральной таблицы (Z3844)
+      expect(me, r.id).toMatchObject({ id: r.companyId, staffId: r.staffId, staffRole: x.staffRole, canTry: x.canTry && x.staffRole === "agent", canApi: x.canApi && x.staffRole === "agent" });
     }
     const alfa = await asPartner(s.get("alfa", "admin").cookie);
     const beta = await asPartner(s.get("beta", "admin").cookie);
@@ -170,6 +194,25 @@ describe.skipIf(!URL)("lk-roles: seed и вход на пустой настоя
       await pg`delete from partner_staff where partner_id = 'keep-other-co'`;
       await pg`delete from partners where id = 'keep-other-co'`;
     }
+  });
+
+  it("cleanup не трогает сотрудника с чужим телефоном даже внутри тестовой компании (вместе с ним остаётся и компания), потом убирает всё (Z3844)", async () => {
+    await cleanupLkRoles(pg, DBENV);
+    await seedLkRoles(pg, DBENV);
+    const alfa = LK_COMPANIES.alfa.id;
+    const chuzhoj = "79005550000";                                    // не из вымышленного диапазона 70000…
+    await pg`insert into partner_staff (partner_id, phone, role, name) values (${alfa}, ${chuzhoj}, 'agent', 'Посторонний') on conflict do nothing`;
+    try {
+      await cleanupLkRoles(pg, DBENV);
+      expect(await pg`select id from partner_staff where phone = ${chuzhoj}`, "чужой телефон удалён").toHaveLength(1);
+      expect(await pg`select id from partner_staff where phone like ${E2E_PHONE_PREFIX + "%"}`, "свои не убраны").toHaveLength(0);
+      expect(await pg`select id from partners where id = ${alfa}`, "компания с чужим сотрудником удалена").toHaveLength(1);
+      expect(await pg`select id from partners where id = ${LK_COMPANIES.beta.id}`, "пустая Бета не убрана").toHaveLength(0);
+    } finally {
+      await pg`delete from partner_staff where phone = ${chuzhoj}`;
+      await cleanupLkRoles(pg, DBENV);
+    }
+    expect(await pg`select id from partners where id like ${E2E_PARTNER_PREFIX + "%"}`).toHaveLength(0);
   });
 
   it("охранник: боевой режим и чужой адрес — seed и cleanup не ходят в базу", async () => {
