@@ -77,8 +77,7 @@ def test_posle_svoego_verdikta_para_ne_vydaetsya(c, z, avtor, okno_, itog):
     assert Q.vzyat_z(c, okno_, z + '-priemka', teper=T0 + 16 * MIN) is None
     assert Q.vzyat(c, okno_, napr=3, teper=T0 + 16 * MIN) is None
     assert {x['z']: x['sost'] for x in Q.spisok(c)}[z + '-priemka'] == 'gotova'
-    drugoe = Q.vzyat_z(c, 'p7', z + '-priemka', teper=T0 + 17 * MIN)      # другому окну — можно
-    assert drugoe and drugoe['ispolnitel'] == 'p7'
+    assert Q.vzyat_z(c, 'p7', z + '-priemka', teper=T0 + 17 * MIN) is None      # Z3560: вердикт по этой версии уже дан старым путём — карточку s3 не выдаём НИКОМУ (один путь на версию; было: другому окну можно)
 
 
 def test_pul_ne_vydaet_pary_posle_verdikta_a_drugomu_vydaet(c):
@@ -91,7 +90,7 @@ def test_pul_ne_vydaet_pary_posle_verdikta_a_drugomu_vydaet(c):
     rows = krug_pula(c, [stroka_okna('work:remlab-p21')], T0 + 16 * MIN)
     assert vydano(rows) == {}
     rows = krug_pula(c, [stroka_okna('work:remlab-p21'), stroka_okna('work:remlab-p7')], T0 + 17 * MIN)
-    assert vydano(rows).get('algor work:remlab-p7') == 'Z2640-priemka' and 'algor work:remlab-p21' not in vydano(rows)
+    assert vydano(rows) == {}      # Z3560: и другому окну — нет: вердикт по версии дан старым путём, второй путь (карточка s3) не нужен
 
 
 def test_s5_vzyat_priemku_posle_verdikta_toj_zhe_versii_net(c):
@@ -159,7 +158,7 @@ def test_zhivoj_krug_para_posle_verdikta_ne_vydaetsya_pul_ne_vyklyuchaetsya(c, m
         assert not [x for x in rows if x.get('hod')]      # и мерило не видит петли: ❗ нет
         assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'      # пул не выключен
     rows, err = zhivoj_krug([p21, p7], T0 + 40 * MIN)
-    assert err is None and 'pakardev work:remlab-p7' in vydano(rows) and 'pakardev work:remlab-p21' not in vydano(rows)      # другому окну выдаёт
+    assert err is None and vydano(rows) == {}      # Z3560: карточку после вердикта старым путём не выдаём никому (было: другому окну выдавалась)
     assert (mir / 'pul.txt').read_text(encoding='utf-8').strip() == 'on'
 
 
