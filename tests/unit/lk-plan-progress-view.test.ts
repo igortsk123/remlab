@@ -142,6 +142,18 @@ describe("как выглядит на экране (статическая ра
     const h = html(ready({ furniture: "none", photos: "none" }), 30);
     expect((h.match(/data-state="skipped"/g) ?? []).length).toBe(2);
   });
+  it("список этапов без номеров наружу: у ol есть list-none и нет list-inside/list-decimal (на странице номера 1. 2. 3. торчали за край и слипались с текстом, Z4170 круг 2)", () => {
+    const ol = /<ol\b[^>]*>/.exec(html(reading(), 3))?.[0] ?? "";
+    expect(ol, "список этапов должен быть в разметке").not.toBe("");
+    const classes = (/class="([^"]*)"/.exec(ol)?.[1] ?? "").split(/\s+/);
+    expect(classes).toContain("list-none");
+    expect(classes.filter((c) => /^list-(inside|outside|decimal|disc)$/.test(c))).toEqual([]);
+    // галочки ✓ ● ○ — состояние этапа, они есть в каждой строке: номер им не нужен
+    expect((html(reading(), 3).match(/aria-hidden="true">[✓●○—] </g) ?? []).length).toBe(7);
+  });
+  it("у списка этапов есть название для чтения с экрана: «Этапы задания» — именно на ol, а не где-то в блоке", () => {
+    expect(html(reading(), 3)).toMatch(/<ol\b[^>]*aria-label="Этапы задания"/);
+  });
 });
 
 describe("кабинет только показывает: в PlansView — оба места, команд нет", () => {
@@ -151,6 +163,12 @@ describe("кабинет только показывает: в PlansView — о�
     expect((view.match(/<PlanProgress pipeline=\{p\.pipeline\} now=\{now\} \/>/g) ?? []).length).toBe(2);
     expect(view).toMatch(/pipeline\?: PlanPipeline \| null/);
     expect(view).toMatch(/dependencies=\{\[[^\]]*\bnow\b[^\]]*\]\}/);      // таблица перерисуется, когда время идёт
+  });
+  it("«сейчас» обновляется раз в минуту (60 000 мс) и таймер снимается при уходе со страницы", () => {
+    const m = /setInterval\(\(\) => setNow\(new Date\(\)\), ([0-9_]+)\)/.exec(view);
+    expect(m, "в PlansView должен быть setInterval, который обновляет «сейчас»").not.toBeNull();
+    expect(Number(m![1]!.replace(/_/g, ""))).toBe(60000);
+    expect(view).toMatch(/return \(\) => clearInterval\(t\)/);
   });
   it("прежнее на месте: статус-плашка, ссылка покупателя, «Чертёж», «Редактор», «Изменить», «Продлить», «Снять», «Загрузить планировку»", () => {
     for (const s of ["<Pill color={COLOR[p.status]}>{STATUS_LABEL[p.status]}</Pill>", "Ссылка покупателя", ">Чертёж<", ">Редактор<", ">Изменить<", ">Продлить<", ">Снять<", "Загрузить планировку", "Снять публикацию", "Продлить тур на 365 дней"]) expect(view, s).toContain(s);
