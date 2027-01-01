@@ -115,8 +115,9 @@ def podpis(p, cfg):
     return cfg['prefiks'] + ', '.join(chast) + cfg['suffiks']
 
 
-def reshit_kartochku(n, p, koren, cfg, baza_bajt, tek_put):
-    """-> dict: novaya (bool), prichina, put (новый файл или None), sha256, bajt, ves (статус ворот для нового)"""
+def reshit_kartochku(n, p, koren, cfg, baza_bajt, tek_put, bylo_mery=None, znaki=None):
+    """-> dict: novaya (bool), prichina, put (новый файл или None), sha256, bajt, ves (статус ворот для нового)
+    bylo_mery — {'nNN': {ключ меры: число}} меры принятой владельцем модели (Z4273): задано — подмена только если по каждой мере новая не хуже «Было»; None — защита выключена"""
     def net(prichina):
         return {'novaya': False, 'prichina': prichina, 'put': None, 'sha256': None, 'bajt': None, 'ves': None}
     if p is None:
@@ -143,7 +144,14 @@ def reshit_kartochku(n, p, koren, cfg, baza_bajt, tek_put):
         return {'novaya': False, 'prichina': 'вес: %s — %s' % (st, pv), 'put': put, 'sha256': sha, 'bajt': bajt, 'ves': st}
     if tek_put and os.path.isfile(tek_put) and sha256_file(tek_put) == sha:
         return {'novaya': False, 'prichina': 'без изменений: выход протокола равен модели на странице', 'put': put, 'sha256': sha, 'bajt': bajt, 'ves': st}
-    return {'novaya': True, 'prichina': '', 'put': put, 'sha256': sha, 'bajt': bajt, 'ves': st}
+    nh = None
+    if bylo_mery is not None:
+        import zamechaniya_vladelca as ZV      # Z4273: «принятое не хуже» — меры и направления из реестра замечаний
+        nh = ZV.reshenie_po_protokolu(bylo_mery.get('n%02d' % n), p, znaki or {})
+        if not nh['podmena']:
+            return {'novaya': False, 'prichina': 'не хуже «Было»: подмена запрещена, остаётся принятая модель — ' + '; '.join(nh['prichiny'])[:700],
+                    'put': put, 'sha256': sha, 'bajt': bajt, 'ves': st, 'ne_huzhe': nh}
+    return {'novaya': True, 'prichina': '', 'put': put, 'sha256': sha, 'bajt': bajt, 'ves': st, 'ne_huzhe': nh}
 
 
 def otnositelnyj_bezopasen(s):
@@ -160,7 +168,7 @@ def vyhod_dopustim(out, tek):
     return True, ''
 
 
-def sobrat(tek, koren, manifest, out, cfg):
+def sobrat(tek, koren, manifest, out, cfg, bylo_mery=None, znaki=None):
     """-> paket (dict). Пишет в out. Исключение ValueError — отказ до записи."""
     ok, why = vyhod_dopustim(out, tek)
     if not ok:
@@ -188,11 +196,13 @@ def sobrat(tek, koren, manifest, out, cfg):
         nw = atribut(mv.group(0), 'data-nw')
         tek_put = os.path.join(tek, otn)
         baza = (man.get(n) or {}).get('baza_bajt')
-        r = reshit_kartochku(n, prot.get(n), koren, cfg, baza, tek_put)
+        r = reshit_kartochku(n, prot.get(n), koren, cfg, baza, tek_put, bylo_mery, znaki)
         if r['novaya'] and nw is not None and nw != otn:
             r = {'novaya': False, 'prichina': 'на странице по умолчанию показана не «новая» модель (data-nw ≠ data-src) — не трогаю', 'put': None, 'sha256': None, 'bajt': None, 'ves': None}
         zapis = {'n': n, 'novaya': r['novaya'], 'prichina': r['prichina'], 'bylo_fajl': otn, 'bylo_bajt': os.path.getsize(tek_put) if os.path.isfile(tek_put) else None,
                  'bylo_sha256': sha256_file(tek_put) if os.path.isfile(tek_put) else None, 'baza_bajt': baza}
+        if r.get('ne_huzhe') is not None:
+            zapis['ne_huzhe'] = r['ne_huzhe']
         if not os.path.isfile(tek_put):
             problemy.append('карточка %d: файла модели %s нет в текущей странице' % (n, otn))
         else:
@@ -340,10 +350,19 @@ def main(argv=None):
     ap.add_argument('--manifest', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--konfig', default=os.path.join(HERE, 'a14_podpisi.json'))
+    ap.add_argument('--bylo-mery', help='Z4273: json {nNN: {ключ меры: число}} — меры принятой владельцем модели; задан — новая модель не подменяет принятую, если хоть по одной мере хуже')
     a = ap.parse_args(argv)
     try:
         cfg = chitat_konfig(a.konfig)
-        p = sobrat(a.tekushchaya, a.protokoly, a.manifest, a.out, cfg)
+        bylo_mery = znaki = None
+        if a.bylo_mery:
+            import zamechaniya_vladelca as ZV
+            with open(a.bylo_mery, encoding='utf-8') as fh:
+                bylo_mery = json.load(fh)
+            znaki = ZV.prochitat_reestr()['znaki_mer']
+        else:
+            print('защита «не хуже Было» выключена: нет --bylo-mery')
+        p = sobrat(a.tekushchaya, a.protokoly, a.manifest, a.out, cfg, bylo_mery, znaki)
     except (ValueError, OSError) as e:
         print('ОТКАЗ: %s' % e)
         return 2

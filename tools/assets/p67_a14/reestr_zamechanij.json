@@ -1,0 +1,629 @@
+{
+ "versiya": "zam-1",
+ "istochnik": "Z3884 reestr_zhalob_3d.tsv (владелец TG 1550–1758, 20 жалоб); меры — ключи этапа proverki интегратора (proverki_a08.json a08-2)",
+ "zamechanij": 20,
+ "q": {
+  "min": 64,
+  "iz": 67,
+  "opisanie": "порог готовности плана Астры §6.6: не меньше 64 из 67 товаров со статусом PASS (PASS_EDITED или PASS_KEEP свода Z3486)"
+ },
+ "znaki_mer": {
+  "R07.zapisej_vne_maski": [
+   "<=",
+   0
+  ],
+  "R07.rost_chuzhogo_zerna": [
+   "<=",
+   0.1
+  ],
+  "zashchita.p99_de00_max": [
+   "<=",
+   1.0
+  ],
+  "R07.dolya_izmenenij_sverh_kontrolnogo_szhatiya": [
+   "<=",
+   0.01
+  ],
+  "R22.otrazhenie_menyaetsya_s_okruzheniem": [
+   "==",
+   1
+  ],
+  "R11.ostrovov_cveta_vyshe_poroga": [
+   "<=",
+   0
+  ],
+  "R10.dolya_ostrovov_gladkih": [
+   "<",
+   0.05
+  ],
+  "R12.dolya_temnyh_pyaten": [
+   "<=",
+   0.003
+  ],
+  "R13.anomalnaya_dolya_ploshchadi": [
+   "<=",
+   0.0005
+  ],
+  "R13.skoplenij_tochek": [
+   "<=",
+   0
+  ],
+  "R15.dE00_dereva_i_panelej": [
+   "<=",
+   5.0
+  ],
+  "R15.dE00_obivki_v_atlase": [
+   "<=",
+   3.0
+  ],
+  "R15.dE00_kadra_posle_kompensacii_sveta": [
+   "<=",
+   5.0
+  ],
+  "R14.dE00_mezhdu_odinakovymi_detalyami": [
+   "<=",
+   3.0
+  ],
+  "R19.shov_p95_dE00": [
+   "<=",
+   5.0
+  ],
+  "R18.pik_avtokorrelyacii": [
+   "<=",
+   0.35
+  ],
+  "R17.sigma_L": [
+   ">=",
+   1.0
+  ],
+  "R20.dolya_kromki_s_ryabyu": [
+   "<=",
+   0.01
+  ],
+  "R21.otnoshenie_spiny_k_licu": [
+   ">=",
+   0.5
+  ],
+  "R08.kontrast_C": [
+   ">=",
+   1.2
+  ],
+  "R08.dolya_poverhnosti_so_strukturoj": [
+   ">=",
+   0.95
+  ],
+  "R09.klass_sovpal": [
+   "==",
+   1
+  ],
+  "R22.dE00_osnovy_hroma_p95": [
+   "<=",
+   3.0
+  ],
+  "R22.pokrytie_otrazhayushchih_detalej": [
+   ">=",
+   0.95
+  ],
+  "R04.neopredelennaya_vidimaya_dolya": [
+   "<=",
+   0.01
+  ],
+  "R04.pokrytie_trebuemoj_detali": [
+   ">=",
+   0.95
+  ],
+  "R04.chistota_maski": [
+   ">=",
+   0.99
+  ],
+  "R06.konfliktnyh_zapisej": [
+   "<=",
+   0
+  ],
+  "R16.volokno_na_neprozrachnom_odnotone": [
+   "<=",
+   0
+  ]
+ },
+ "zamechaniya": [
+  {
+   "id": "ZH-01",
+   "tg": [
+    1550
+   ],
+   "tovary_vladelca": [
+    "n17",
+    "n28",
+    "n39",
+    "n52"
+   ],
+   "tovar_slovami": "n17 n28 n39 n52",
+   "detal": "металлические ножки и крестовина",
+   "slova_vladelca": "на металлических ножках фактура ткани",
+   "pravilo": "R07",
+   "rezhim": "mery",
+   "mery": [
+    "R07.zapisej_vne_maski",
+    "R07.rost_chuzhogo_zerna",
+    "zashchita.p99_de00_max"
+   ],
+   "pochemu_eti_mery": "записи вне маски считает этап (ноль бывает и когда этап ничего не менял), поэтому нужны и меры состояния: рост чужого зерна на металле и сдвиг цвета защищённых деталей",
+   "mera_v_reestre": "R07.zapisej_vne_maski",
+   "porog_v_reestre": "<= 0",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "Z2304 14:21: из 6 моделей с новой тканью чистых 0; FAIL n17 n28 n39 n52 (у n28 ножки тронуты); n42 n48 UNKNOWN (нет пака)",
+   "staryj_fajl": "страница 30-31.12 до Z2305 (прежние подмены)",
+   "chto_delat": "исполнитель кладёт меру в izmereniya; без контроля перекодирования шум сжатия даёт ложные FAIL (n17 1,3 % и n52 3,0 % при допуске 1 %, ХОД №301) — Z3877"
+  },
+  {
+   "id": "ZH-02",
+   "tg": [
+    1551
+   ],
+   "tovary_vladelca": [
+    "n45",
+    "n48",
+    "n65"
+   ],
+   "tovar_slovami": "все 67 (факт: n45 n48 n65)",
+   "detal": "файл модели",
+   "slova_vladelca": "вес не раздувать: не больше +5 % к базе и 5 МБ",
+   "pravilo": "R23",
+   "rezhim": "ves",
+   "mery": [],
+   "pochemu_eti_mery": "вес кандидата против базы: ≤ +5 % и ≤ 5 МБ (поле ves протокола, ворота Z2303)",
+   "mera_v_reestre": "r23 (vorota_vesa_stranica_v2)",
+   "porog_v_reestre": "новый > 5 242 880 Б или 100×новый > 105×база",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "64 ОК, 3 НАРУШЕНИЕ: n45 +6,79 %, n48 +28,83 %, n65 +5,03 % (n65 исправлен 03:47, n48 — 01:15; слепок старее)",
+   "staryj_fajl": "manifest-67-baza.tsv (слепок страницы)",
+   "chto_delat": "ничего — ворота уже работают; слепок манифеста обновлять перед итогом"
+  },
+  {
+   "id": "ZH-03",
+   "tg": [
+    1553,
+    1554,
+    1733
+   ],
+   "tovary_vladelca": [
+    "n06",
+    "n20",
+    "n21"
+   ],
+   "tovar_slovami": "n20 n21 (шкаф с зеркалом), n06",
+   "detal": "зеркальные панели",
+   "slova_vladelca": "в зеркало запеклась комната с фото — как дыра; зеркало серое",
+   "pravilo": "R22",
+   "rezhim": "mery",
+   "mery": [
+    "R22.otrazhenie_menyaetsya_s_okruzheniem"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R22.otrazhenie_menyaetsya_s_okruzheniem",
+   "porog_v_reestre": "== 1 (≥5 L* на ≥20 % поверхности между двумя средами; контраст p95-p5 по L* ≤ 3)",
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "код критерия есть, мутанты зеркала убиты (p21), но на этих СТАРЫХ файлах мера не запускалась — FAIL не показан",
+   "staryj_fajl": "n20 1238148 Б sha 8c2a1b88 и n06 gotovo-1230 1971152 Б — файлы до прохода зеркал",
+   "chto_delat": "прогнать zerkalo_v_hrom на старых n06 n20 n21 — ждём FAIL; на новых (paket-zerkala) — OK; пока не прогнано, R22 по зеркалам не считается"
+  },
+  {
+   "id": "ZH-04",
+   "tg": [
+    1555,
+    1556
+   ],
+   "tovary_vladelca": [
+    "n45"
+   ],
+   "tovar_slovami": "n45 (комод)",
+   "detal": "задняя стенка, крышка",
+   "slova_vladelca": "пятна и острова тона",
+   "pravilo": "R11",
+   "rezhim": "mery",
+   "mery": [
+    "R11.ostrovov_cveta_vyshe_poroga"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R11.ostrovov_cveta_vyshe_poroga",
+   "porog_v_reestre": "<= 0 (ΔE00 > 6, ≥1 % и ≥150 текселей)",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "v2 — FAIL (2,0 % / ΔE 13,0); v3 со сравнением с «Было» — как_в_Было, OK (2,1 % / 12,6): настоящее слабое пятно потеряно, 1 → 0 (отчёт Z2601)",
+   "staryj_fajl": "страница n45 (до Z2601)",
+   "chto_delat": "оставить v3 как «внесённое ухудшение» и добавить независимую проверку КОНЕЧНОГО состояния (Астра §2.2); до этого R11 на n45 не ловит — ❓ p21 «оставить или нет» открыт"
+  },
+  {
+   "id": "ZH-05",
+   "tg": [
+    1731,
+    1732
+   ],
+   "tovary_vladelca": [
+    "n03"
+   ],
+   "tovar_slovami": "n03 (кровать Табия, букле)",
+   "detal": "спинка, задняя сторона (детали d0 s0.0 s1.0 s2 s3.0)",
+   "slova_vladelca": "ткань пятнами на спинке; просмотри весь диван, научи систему",
+   "pravilo": "R10",
+   "rezhim": "mery",
+   "mery": [
+    "R10.dolya_ostrovov_gladkih"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R10.dolya_ostrovov_gladkih",
+   "porog_v_reestre": "< 0,05 (клетки 8 px, остров ≥ 6 клеток)",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "зерно островами FAIL 8,6-10,4 % (зона obivka.z2 10,4 %, 246 островов; порог 5 %); «Было» — без зерна; posle2 — 0 %; ворота tkan_ne_na_metall тоже FAIL (d0 34 %)",
+   "staryj_fajl": "страница 5fab2428 (1 137 428 Б) — то, что видел владелец",
+   "chto_delat": "оговорка: зоны по цвету, в паспорте p7 все детали n03 = unknown (только измерение); мера по 9 тканевым моделям — этап II открыт"
+  },
+  {
+   "id": "ZH-06",
+   "tg": [
+    1746
+   ],
+   "tovary_vladelca": [
+    "n23"
+   ],
+   "tovar_slovami": "n23 (стул Берри, рогожка)",
+   "detal": "сиденье",
+   "slova_vladelca": "фактура видна, но тёмные размытые пятна",
+   "pravilo": "R12",
+   "rezhim": "mery",
+   "mery": [
+    "R12.dolya_temnyh_pyaten"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R12.dolya_temnyh_pyaten",
+   "porog_v_reestre": "<= 0,003 (падение L* > 6 на ≥0,3 % после отделения зерна)",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "тон островами FAIL во всех 4 зонах (10-90 %); зерно: C = 1,52 «видно» — то есть зерно хорошее, основа плохая; R12 как таковая не считается",
+   "staryj_fajl": "страница e8c55a8b (1 737 820 Б = gotovo-1230)",
+   "chto_delat": "написать R12 по Астре (отделить зерно, сравнить по двум видам); пороги П — калибровка на 67"
+  },
+  {
+   "id": "ZH-07",
+   "tg": [
+    1754,
+    1755
+   ],
+   "tovary_vladelca": [
+    "n55"
+   ],
+   "tovar_slovami": "n55 (диван Онте, букле)",
+   "detal": "низ подушки",
+   "slova_vladelca": "тёмные точки внизу на подушке",
+   "pravilo": "R13",
+   "rezhim": "mery",
+   "mery": [
+    "R13.anomalnaya_dolya_ploshchadi",
+    "R13.skoplenij_tochek"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R13.anomalnaya_dolya_ploshchadi",
+   "porog_v_reestre": "<= 0,0005 и скоплений 0 (ΔL* > 12 в окне 16×16)",
+   "mera_vosproizvodit": "NET_AVTOPROVERKI",
+   "bylo_na_starom": "нет замера: кода нет",
+   "staryj_fajl": "gotovo-1230/n55.glb sha 6797c529 (1 890 236 Б = страница)",
+   "chto_delat": "написать R13 (аномальные тексели против окна медианы, петли букле не считать — по маске структуры); тест: n55 FAIL, чистые ткани OK"
+  },
+  {
+   "id": "ZH-08",
+   "tg": [
+    1734
+   ],
+   "tovary_vladelca": [
+    "n06"
+   ],
+   "tovar_slovami": "n06",
+   "detal": "дерево",
+   "slova_vladelca": "оттенок дерева вообще не подходит под фото — не допускать такой ошибки",
+   "pravilo": "R15",
+   "rezhim": "mery",
+   "mery": [
+    "R15.dE00_dereva_i_panelej"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R15.dE00_dereva_i_panelej",
+   "porog_v_reestre": "<= 5 (цель 3)",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "ΔE00 к фото 8,3 (в «Было» 6,1) — FAIL; кандидат ton-it3 — 0,7. ⚠ по 31 модели с деревом 20 «не совпали» из-за света просмотрщика (кадр светлее на 6 L) — мерить по атласу, не по кадру",
+   "staryj_fajl": "страница 3f807fdd (1 979 708 Б)",
+   "chto_delat": "R15 считать по атласу; кадровую меру — только после компенсации света"
+  },
+  {
+   "id": "ZH-09",
+   "tg": [
+    1736
+   ],
+   "tovary_vladelca": [
+    "n11"
+   ],
+   "tovar_slovami": "n11 (стол)",
+   "detal": "ножка: шов, два тона, рыжая полоса",
+   "slova_vladelca": "шов на ножке",
+   "pravilo": "R19",
+   "rezhim": "mery",
+   "mery": [
+    "R19.shov_p95_dE00"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R19.shov_p95_dE00",
+   "porog_v_reestre": "<= 5",
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "не измерено: paket-derevo.tsv — n11 «НЕТ ФАЙЛА: net_paka_odnorodnost», шов не посчитан",
+   "staryj_fajl": "gotovo-1230/n11.glb sha 837200b2 (912 396 Б = страница)",
+   "chto_delat": "посчитать p95 ΔE00 по обе стороны UV-шва ножки на 837200b2 — ждём FAIL; «нет измерения» = UNKNOWN, не «продолжить»"
+  },
+  {
+   "id": "ZH-10",
+   "tg": [
+    1738
+   ],
+   "tovary_vladelca": [
+    "n11"
+   ],
+   "tovar_slovami": "n11",
+   "detal": "дерево ножек и столешницы",
+   "slova_vladelca": "полосы, неестественно; такого дерева не бывает",
+   "pravilo": "R18",
+   "rezhim": "mery",
+   "mery": [
+    "R18.pik_avtokorrelyacii"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R18.pik_avtokorrelyacii",
+   "porog_v_reestre": "<= 0,35 (и в библиотеке направленность > 0,88 при σL < 1,6)",
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "не измерено на этом файле; в моей приёмке Z3196 мутант M34 (окно автокорреляции) выжил — порог 0,35 не закреплён тестом",
+   "staryj_fajl": "gotovo-1230/n11.glb sha 837200b2",
+   "chto_delat": "прогнать R18 на 837200b2 (ждём > 0,35) и на кандидате; дописать тест границы 0,35"
+  },
+  {
+   "id": "ZH-11",
+   "tg": [
+    1739,
+    1740
+   ],
+   "tovary_vladelca": [
+    "n15"
+   ],
+   "tovar_slovami": "n15 (стол Лесли-2, берёза)",
+   "detal": "столешница (крышка)",
+   "slova_vladelca": "дерево без рисунка; даже если на фото не видно — подобрать, но чтобы текстура была видна",
+   "pravilo": "R17",
+   "rezhim": "mery",
+   "mery": [
+    "R17.sigma_L"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R17.sigma_L",
+   "porog_v_reestre": ">= 1,0",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "медиана σL окон 1,09 — R17 НЕ падает, хотя крышка по глазу плоская; окон с σL ≥ 0,8 — 75 %; плитка white_maple σL 0,83 — FAIL",
+   "staryj_fajl": "gotovo-1230/n15.glb sha 06c9838f (1 038 276 Б = страница)",
+   "chto_delat": "R17 считать ПО ДЕТАЛИ (крышка отдельно) и долей окон, не медианой всей модели; плитку с σL < 1,0 не допускать"
+  },
+  {
+   "id": "ZH-12",
+   "tg": [
+    1739,
+    1740
+   ],
+   "tovary_vladelca": [
+    "n15"
+   ],
+   "tovar_slovami": "n15",
+   "detal": "край столешницы",
+   "slova_vladelca": "рябь на краю, рваный край",
+   "pravilo": "R20",
+   "rezhim": "mery",
+   "mery": [
+    "R20.dolya_kromki_s_ryabyu"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R20.dolya_kromki_s_ryabyu",
+   "porog_v_reestre": "<= 0,01 длины кромки",
+   "mera_vosproizvodit": "NET_AVTOPROVERKI",
+   "bylo_na_starom": "нет замера: кода нет",
+   "staryj_fajl": "gotovo-1230/n15.glb sha 06c9838f",
+   "chto_delat": "написать R20: рендер ±10 % и поворот камеры, доля кромки с высокочастотным отличием; тест — n15 FAIL"
+  },
+  {
+   "id": "ZH-13",
+   "tg": [
+    1741
+   ],
+   "tovary_vladelca": [
+    "n16"
+   ],
+   "tovar_slovami": "n16 (кровать Имми, рогожка)",
+   "detal": "изголовье",
+   "slova_vladelca": "гладкое как пластик, плетения нет",
+   "pravilo": "R08",
+   "rezhim": "mery",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R08.kontrast_C",
+   "porog_v_reestre": ">= 1,2 (≤ 0,95 — не видна)",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C 0,94-0,95 — «не видно» (Z3198 p20); в таблице 18 тканей a13 n16 НЕТ (ткань не принята) — та проверка его не видела",
+   "staryj_fajl": "gotovo-1230/n16.glb sha 84359ade (1 559 048 Б = страница)",
+   "chto_delat": "R08 мерить на ВСЕХ товарах со словом ткани в названии или карточке, а не только на «принятых»"
+  },
+  {
+   "id": "ZH-14",
+   "tg": [
+    1742,
+    1743
+   ],
+   "tovary_vladelca": [
+    "n17"
+   ],
+   "tovar_slovami": "n17 (кресло Шерман, Велюр)",
+   "detal": "обивка",
+   "slova_vladelca": "выглядит как кожа, в названии Велюр; смотри название и характеристики",
+   "pravilo": "R08",
+   "rezhim": "mery",
+   "mery": [
+    "R08.kontrast_C",
+    "R09.klass_sovpal"
+   ],
+   "pochemu_eti_mery": "велюр, а выглядит как кожа: и видимость фактуры, и совпадение класса ткани с паспортом",
+   "mera_v_reestre": "R08.kontrast_C",
+   "porog_v_reestre": ">= 1,2",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "C = 0,92 «не видно» (C_фото 1,48, R = 0,62) на gotovo-1230; на 17f59266 (файле владельца) не мерили — другая версия",
+   "staryj_fajl": "страница 17f59266 (1 284 784 Б, замена r3); a13 мерил gotovo-1230",
+   "chto_delat": "повторить замер на 17f59266; R09.klass_sovpal («велюр против кожи») кода не имеет — берёт из паспорта p7"
+  },
+  {
+   "id": "ZH-15",
+   "tg": [
+    1742,
+    1743,
+    1745
+   ],
+   "tovary_vladelca": [
+    "n17"
+   ],
+   "tovar_slovami": "n17",
+   "detal": "хромированная крестовина",
+   "slova_vladelca": "на хроме пятна; везде отличать и править хром",
+   "pravilo": "R22",
+   "rezhim": "mery",
+   "mery": [
+    "R22.dE00_osnovy_hroma_p95"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R22.dE00_osnovy_hroma_p95",
+   "porog_v_reestre": "<= 3 (покрытие ≥ 0,95)",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "хром в паспортах p7 есть ТОЛЬКО у n17: 15 кусков — 6 применить, 2 оставить, 6 на просмотр, 1 осколок; p95 ΔE00 основы на старом файле не записан",
+   "staryj_fajl": "страница 17f59266",
+   "chto_delat": "записать p95 ΔE00 основы хрома на 17f59266; у остальных 66 «нет хрома в паспорте» = UNKNOWN, не OK"
+  },
+  {
+   "id": "ZH-16",
+   "tg": [
+    1748,
+    1750
+   ],
+   "tovary_vladelca": [
+    "n03"
+   ],
+   "tovar_slovami": "n03 и все с тканью в названии",
+   "detal": "обивка",
+   "slova_vladelca": "в названии Рогожка/Букле — смотри категории, это надо обрабатывать",
+   "pravilo": "R02",
+   "rezhim": "pravilo",
+   "mery": [
+    "R02"
+   ],
+   "pochemu_eti_mery": "R02 — правило целиком: назначение материала из названия и категорий, споров нет",
+   "mera_v_reestre": "R02 (r02 — проверяющий считает сам)",
+   "porog_v_reestre": "100 % явных указаний привязаны к роли; споров 0",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "у n03 в паспорте «Букле» в названии, но все детали material = unknown (отчёт Z3190 §6) — R02 должен дать не OK; число по 67 не считалось",
+   "staryj_fajl": "паспорта на 67",
+   "chto_delat": "посчитать долю явных указаний с привязкой по 67; это вход для R08"
+  },
+  {
+   "id": "ZH-17",
+   "tg": [
+    1749
+   ],
+   "tovary_vladelca": [
+    "n29"
+   ],
+   "tovar_slovami": "n29 (стул Торвальд, Букле)",
+   "detal": "сиденье",
+   "slova_vladelca": "в названии Букле, сиденье гладкое",
+   "pravilo": "R08",
+   "rezhim": "mery",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R08.kontrast_C",
+   "porog_v_reestre": ">= 1,2",
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "C = 1,04 «на границе» (0,95 < C < 1,20) — по порогу это не FAIL",
+   "staryj_fajl": "gotovo-1230/n29.glb sha 371a68e6 (2 224 716 Б = страница)",
+   "chto_delat": "зону 0,95-1,20 вести как UNKNOWN (PASS невозможен), иначе правило пропускает жалобу"
+  },
+  {
+   "id": "ZH-18",
+   "tg": [
+    1752,
+    1753
+   ],
+   "tovary_vladelca": [
+    "n37"
+   ],
+   "tovar_slovami": "n37 (стул Фэмили, Велюр)",
+   "detal": "обивка",
+   "slova_vladelca": "в названии Велюр, обивка гладкая",
+   "pravilo": "R08",
+   "rezhim": "mery",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R08.kontrast_C",
+   "porog_v_reestre": ">= 1,2",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C = 0,62 «не видно» — FAIL",
+   "staryj_fajl": "gotovo-1230/n37.glb sha 08d3ec75 (1 965 892 Б = страница)",
+   "chto_delat": "ничего: мера ловит. Астра №8 п.4: исключения для «гладкой ткани» нет (R = 0,74 в a13 — доля сохранённого контраста, класс не подтверждает); правило №7 остаётся: C ≥ 1,20 вблизи, ΔE00 ≤ 3, контраст к эталону 0,30–1,30, покрытие ≥ 95 %; при C = 0,62 автоприёмка запрещена"
+  },
+  {
+   "id": "ZH-19",
+   "tg": [
+    1754,
+    1755
+   ],
+   "tovary_vladelca": [
+    "n55"
+   ],
+   "tovar_slovami": "n55 (диван Онте, Букле)",
+   "detal": "обивка",
+   "slova_vladelca": "в названии Букле, обивка гладкая",
+   "pravilo": "R08",
+   "rezhim": "mery",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "pochemu_eti_mery": "",
+   "mera_v_reestre": "R08.kontrast_C",
+   "porog_v_reestre": ">= 1,2",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C = 0,31 «не видно» — FAIL (учтена только часть дивана: белое на белом)",
+   "staryj_fajl": "gotovo-1230/n55.glb sha 6797c529 (1 890 236 Б = страница)",
+   "chto_delat": "ничего по сути; считать C по всей обивке, не по части силуэта"
+  },
+  {
+   "id": "ZH-20",
+   "tg": [
+    1757,
+    1758
+   ],
+   "tovary_vladelca": [],
+   "tovar_slovami": "все 67 → 1000",
+   "detal": "вся модель",
+   "slova_vladelca": "всё системно, чтобы масштабировать на 1000",
+   "pravilo": "R23",
+   "rezhim": "Q",
+   "mery": [],
+   "pochemu_eti_mery": "доля товаров, прошедших все этапы (статус PASS протокола): порог 64 из 67 (план Астры §6.6)",
+   "mera_v_reestre": "r23 + мерка «доля прошедших все этапы»",
+   "porog_v_reestre": "по плану Астры §3",
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "«доказанных 0 из 67» (менеджер 2, 21:30): мерка не считается, пока исполнители не кладут меры в izmereniya — нет числа = UNKNOWN",
+   "staryj_fajl": "итоговый протокол прогона",
+   "chto_delat": "подключить проверяющего Z3850 после приёмки Z3405 (❓61); каждый исполнитель кладёт ключи таблицы"
+  }
+ ]
+}

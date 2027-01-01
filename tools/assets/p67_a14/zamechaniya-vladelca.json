@@ -1,0 +1,1596 @@
+{
+ "versiya": "zam-svod-1",
+ "kogda": "2027-01-01 16:10:46",
+ "vhody": {
+  "protokolov": 67,
+  "reestr": "zam-1"
+ },
+ "svodka": {
+  "iz": 20,
+  "zakryto": 0,
+  "otkryto": 20,
+  "vernulos": 0,
+  "stroka": "ваши замечания: закрыто 0 из 20, вернулось 0"
+ },
+ "zamechaniya": [
+  {
+   "id": "ZH-01",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1550
+   ],
+   "slova_vladelca": "на металлических ножках фактура ткани",
+   "detal": "металлические ножки и крестовина",
+   "pravilo": "R07",
+   "mery": [
+    "R07.zapisej_vne_maski",
+    "R07.rost_chuzhogo_zerna",
+    "zashchita.p99_de00_max"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "Z2304 14:21: из 6 моделей с новой тканью чистых 0; FAIL n17 n28 n39 n52 (у n28 ножки тронуты); n42 n48 UNKNOWN (нет пака)",
+   "tovary": [
+    {
+     "tovar": "n17",
+     "status": "UNKNOWN",
+     "mery": {
+      "R07.zapisej_vne_maski": {
+       "status": "OK",
+       "etap": "korpus",
+       "bylo": null,
+       "stalo": 0
+      },
+      "R07.rost_chuzhogo_zerna": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "zashchita.p99_de00_max": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    },
+    {
+     "tovar": "n28",
+     "status": "UNKNOWN",
+     "mery": {
+      "R07.zapisej_vne_maski": {
+       "status": "OK",
+       "etap": "korpus",
+       "bylo": null,
+       "stalo": 0
+      },
+      "R07.rost_chuzhogo_zerna": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "zashchita.p99_de00_max": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    },
+    {
+     "tovar": "n39",
+     "status": "UNKNOWN",
+     "mery": {
+      "R07.zapisej_vne_maski": {
+       "status": "OK",
+       "etap": "korpus",
+       "bylo": null,
+       "stalo": 0
+      },
+      "R07.rost_chuzhogo_zerna": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "zashchita.p99_de00_max": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    },
+    {
+     "tovar": "n52",
+     "status": "UNKNOWN",
+     "mery": {
+      "R07.zapisej_vne_maski": {
+       "status": "OK",
+       "etap": "korpus",
+       "bylo": null,
+       "stalo": 0
+      },
+      "R07.rost_chuzhogo_zerna": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "zashchita.p99_de00_max": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 63,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 63,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n17: UNKNOWN; n28: UNKNOWN; n39: UNKNOWN; n52: UNKNOWN; тот же тип: не измерено у 63"
+  },
+  {
+   "id": "ZH-02",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1551
+   ],
+   "slova_vladelca": "вес не раздувать: не больше +5 % к базе и 5 МБ",
+   "detal": "файл модели",
+   "pravilo": "R23",
+   "mery": [],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "64 ОК, 3 НАРУШЕНИЕ: n45 +6,79 %, n48 +28,83 %, n65 +5,03 % (n65 исправлен 03:47, n48 — 01:15; слепок старее)",
+   "tovary": [
+    {
+     "tovar": "n45",
+     "status": "OK",
+     "mery": {
+      "ves": {
+       "status": "OK",
+       "etap": "ves",
+       "bylo": null,
+       "stalo": {
+        "bajt": 990436,
+        "baza_bajt": 946340
+       }
+      }
+     }
+    },
+    {
+     "tovar": "n48",
+     "status": "OK",
+     "mery": {
+      "ves": {
+       "status": "OK",
+       "etap": "ves",
+       "bylo": null,
+       "stalo": {
+        "bajt": 1124220,
+        "baza_bajt": 1124220
+       }
+      }
+     }
+    },
+    {
+     "tovar": "n65",
+     "status": "OK",
+     "mery": {
+      "ves": {
+       "status": "OK",
+       "etap": "ves",
+       "bylo": null,
+       "stalo": {
+        "bajt": 1806960,
+        "baza_bajt": 1806960
+       }
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 64,
+    "ok": 62,
+    "fail": 2,
+    "unknown": 0,
+    "fail_spisok": [
+     "n03",
+     "n50"
+    ],
+    "unknown_spisok": []
+   },
+   "prichina": "тот же тип: FAIL у 2 (n03, n50)"
+  },
+  {
+   "id": "ZH-03",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1553,
+    1554,
+    1733
+   ],
+   "slova_vladelca": "в зеркало запеклась комната с фото — как дыра; зеркало серое",
+   "detal": "зеркальные панели",
+   "pravilo": "R22",
+   "mery": [
+    "R22.otrazhenie_menyaetsya_s_okruzheniem"
+   ],
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "код критерия есть, мутанты зеркала убиты (p21), но на этих СТАРЫХ файлах мера не запускалась — FAIL не показан",
+   "tovary": [
+    {
+     "tovar": "n06",
+     "status": "UNKNOWN",
+     "mery": {
+      "R22.otrazhenie_menyaetsya_s_okruzheniem": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    },
+    {
+     "tovar": "n20",
+     "status": "NE_PRIMENIMO",
+     "mery": {
+      "R22.otrazhenie_menyaetsya_s_okruzheniem": {
+       "status": "NE_PRIMENIMO",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    },
+    {
+     "tovar": "n21",
+     "status": "NE_PRIMENIMO",
+     "mery": {
+      "R22.otrazhenie_menyaetsya_s_okruzheniem": {
+       "status": "NE_PRIMENIMO",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 5,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 5,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n17",
+     "n27",
+     "n28",
+     "n39",
+     "n56"
+    ]
+   },
+   "prichina": "n06: UNKNOWN; n20: NE_PRIMENIMO; n21: NE_PRIMENIMO; мера воспроизводит жалобу не полностью (NET_ZAMERA): зелёная мера замечание не закрывает; тот же тип: не измерено у 5"
+  },
+  {
+   "id": "ZH-04",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1555,
+    1556
+   ],
+   "slova_vladelca": "пятна и острова тона",
+   "detal": "задняя стенка, крышка",
+   "pravilo": "R11",
+   "mery": [
+    "R11.ostrovov_cveta_vyshe_poroga"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "v2 — FAIL (2,0 % / ΔE 13,0); v3 со сравнением с «Было» — как_в_Было, OK (2,1 % / 12,6): настоящее слабое пятно потеряно, 1 → 0 (отчёт Z2601)",
+   "tovary": [
+    {
+     "tovar": "n45",
+     "status": "UNKNOWN",
+     "mery": {
+      "R11.ostrovov_cveta_vyshe_poroga": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 66,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n45: UNKNOWN; мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 66"
+  },
+  {
+   "id": "ZH-05",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1731,
+    1732
+   ],
+   "slova_vladelca": "ткань пятнами на спинке; просмотри весь диван, научи систему",
+   "detal": "спинка, задняя сторона (детали d0 s0.0 s1.0 s2 s3.0)",
+   "pravilo": "R10",
+   "mery": [
+    "R10.dolya_ostrovov_gladkih"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "зерно островами FAIL 8,6-10,4 % (зона obivka.z2 10,4 %, 246 островов; порог 5 %); «Было» — без зерна; posle2 — 0 %; ворота tkan_ne_na_metall тоже FAIL (d0 34 %)",
+   "tovary": [
+    {
+     "tovar": "n03",
+     "status": "UNKNOWN",
+     "mery": {
+      "R10.dolya_ostrovov_gladkih": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 23,
+    "ok": 1,
+    "fail": 1,
+    "unknown": 21,
+    "fail_spisok": [
+     "n55"
+    ],
+    "unknown_spisok": [
+     "n16",
+     "n17",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n03: UNKNOWN; тот же тип: FAIL у 1 (n55); тот же тип: не измерено у 21"
+  },
+  {
+   "id": "ZH-06",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1746
+   ],
+   "slova_vladelca": "фактура видна, но тёмные размытые пятна",
+   "detal": "сиденье",
+   "pravilo": "R12",
+   "mery": [
+    "R12.dolya_temnyh_pyaten"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "тон островами FAIL во всех 4 зонах (10-90 %); зерно: C = 1,52 «видно» — то есть зерно хорошее, основа плохая; R12 как таковая не считается",
+   "tovary": [
+    {
+     "tovar": "n23",
+     "status": "UNKNOWN",
+     "mery": {
+      "R12.dolya_temnyh_pyaten": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 66,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n23: UNKNOWN; мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 66"
+  },
+  {
+   "id": "ZH-07",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1754,
+    1755
+   ],
+   "slova_vladelca": "тёмные точки внизу на подушке",
+   "detal": "низ подушки",
+   "pravilo": "R13",
+   "mery": [
+    "R13.anomalnaya_dolya_ploshchadi",
+    "R13.skoplenij_tochek"
+   ],
+   "mera_vosproizvodit": "NET_AVTOPROVERKI",
+   "bylo_na_starom": "нет замера: кода нет",
+   "tovary": [
+    {
+     "tovar": "n55",
+     "status": "UNKNOWN",
+     "mery": {
+      "R13.anomalnaya_dolya_ploshchadi": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "R13.skoplenij_tochek": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 66,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n55: UNKNOWN; мера воспроизводит жалобу не полностью (NET_AVTOPROVERKI): зелёная мера замечание не закрывает; тот же тип: не измерено у 66"
+  },
+  {
+   "id": "ZH-08",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1734
+   ],
+   "slova_vladelca": "оттенок дерева вообще не подходит под фото — не допускать такой ошибки",
+   "detal": "дерево",
+   "pravilo": "R15",
+   "mery": [
+    "R15.dE00_dereva_i_panelej"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "ΔE00 к фото 8,3 (в «Было» 6,1) — FAIL; кандидат ton-it3 — 0,7. ⚠ по 31 модели с деревом 20 «не совпали» из-за света просмотрщика (кадр светлее на 6 L) — мерить по атласу, не по кадру",
+   "tovary": [
+    {
+     "tovar": "n06",
+     "status": "NE_PRIMENIMO",
+     "mery": {
+      "R15.dE00_dereva_i_panelej": {
+       "status": "NE_PRIMENIMO",
+       "etap": null,
+       "prichina": "мера не требуется для этого товара (не в списке мер правила)",
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 10,
+    "ok": 0,
+    "fail": 2,
+    "unknown": 8,
+    "fail_spisok": [
+     "n26",
+     "n29"
+    ],
+    "unknown_spisok": [
+     "n14",
+     "n15",
+     "n18",
+     "n22",
+     "n30",
+     "n46",
+     "n50",
+     "n55"
+    ]
+   },
+   "prichina": "n06: NE_PRIMENIMO; тот же тип: FAIL у 2 (n26, n29); тот же тип: не измерено у 8"
+  },
+  {
+   "id": "ZH-09",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1736
+   ],
+   "slova_vladelca": "шов на ножке",
+   "detal": "ножка: шов, два тона, рыжая полоса",
+   "pravilo": "R19",
+   "mery": [
+    "R19.shov_p95_dE00"
+   ],
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "не измерено: paket-derevo.tsv — n11 «НЕТ ФАЙЛА: net_paka_odnorodnost», шов не посчитан",
+   "tovary": [
+    {
+     "tovar": "n11",
+     "status": "UNKNOWN",
+     "mery": {
+      "R19.shov_p95_dE00": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 66,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n12",
+     "n13",
+     "n14",
+     "n15",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n11: UNKNOWN; мера воспроизводит жалобу не полностью (NET_ZAMERA): зелёная мера замечание не закрывает; тот же тип: не измерено у 66"
+  },
+  {
+   "id": "ZH-10",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1738
+   ],
+   "slova_vladelca": "полосы, неестественно; такого дерева не бывает",
+   "detal": "дерево ножек и столешницы",
+   "pravilo": "R18",
+   "mery": [
+    "R18.pik_avtokorrelyacii"
+   ],
+   "mera_vosproizvodit": "NET_ZAMERA",
+   "bylo_na_starom": "не измерено на этом файле; в моей приёмке Z3196 мутант M34 (окно автокорреляции) выжил — порог 0,35 не закреплён тестом",
+   "tovary": [
+    {
+     "tovar": "n11",
+     "status": "NE_PRIMENIMO",
+     "mery": {
+      "R18.pik_avtokorrelyacii": {
+       "status": "NE_PRIMENIMO",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 10,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 10,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n14",
+     "n15",
+     "n18",
+     "n22",
+     "n26",
+     "n29",
+     "n30",
+     "n46",
+     "n50",
+     "n55"
+    ]
+   },
+   "prichina": "n11: NE_PRIMENIMO; мера воспроизводит жалобу не полностью (NET_ZAMERA): зелёная мера замечание не закрывает; тот же тип: не измерено у 10"
+  },
+  {
+   "id": "ZH-11",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1739,
+    1740
+   ],
+   "slova_vladelca": "дерево без рисунка; даже если на фото не видно — подобрать, но чтобы текстура была видна",
+   "detal": "столешница (крышка)",
+   "pravilo": "R17",
+   "mery": [
+    "R17.sigma_L"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "медиана σL окон 1,09 — R17 НЕ падает, хотя крышка по глазу плоская; окон с σL ≥ 0,8 — 75 %; плитка white_maple σL 0,83 — FAIL",
+   "tovary": [
+    {
+     "tovar": "n15",
+     "status": "OK",
+     "mery": {
+      "R17.sigma_L": {
+       "status": "OK",
+       "etap": "derevo",
+       "bylo": null,
+       "stalo": 1.9573369026184082
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 9,
+    "ok": 4,
+    "fail": 2,
+    "unknown": 3,
+    "fail_spisok": [
+     "n18",
+     "n29"
+    ],
+    "unknown_spisok": [
+     "n22",
+     "n30",
+     "n46"
+    ]
+   },
+   "prichina": "мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: FAIL у 2 (n18, n29); тот же тип: не измерено у 3"
+  },
+  {
+   "id": "ZH-12",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1739,
+    1740
+   ],
+   "slova_vladelca": "рябь на краю, рваный край",
+   "detal": "край столешницы",
+   "pravilo": "R20",
+   "mery": [
+    "R20.dolya_kromki_s_ryabyu"
+   ],
+   "mera_vosproizvodit": "NET_AVTOPROVERKI",
+   "bylo_na_starom": "нет замера: кода нет",
+   "tovary": [
+    {
+     "tovar": "n15",
+     "status": "UNKNOWN",
+     "mery": {
+      "R20.dolya_kromki_s_ryabyu": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 66,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n01",
+     "n02",
+     "n03",
+     "n04",
+     "n05",
+     "n06",
+     "n07",
+     "n08",
+     "n09",
+     "n10",
+     "n11",
+     "n12",
+     "n13",
+     "n14",
+     "n16",
+     "n17",
+     "n18",
+     "n19",
+     "n20",
+     "n21",
+     "n22",
+     "n23",
+     "n24",
+     "n25",
+     "n26",
+     "n27",
+     "n28",
+     "n29",
+     "n30",
+     "n31",
+     "n32",
+     "n33",
+     "n34",
+     "n35",
+     "n36",
+     "n37",
+     "n38",
+     "n39",
+     "n40",
+     "n41",
+     "n42",
+     "n43",
+     "n44",
+     "n45",
+     "n46",
+     "n47",
+     "n48",
+     "n49",
+     "n50",
+     "n51",
+     "n52",
+     "n53",
+     "n54",
+     "n55",
+     "n56",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n62",
+     "n63",
+     "n64",
+     "n65",
+     "n66",
+     "n67"
+    ]
+   },
+   "prichina": "n15: UNKNOWN; мера воспроизводит жалобу не полностью (NET_AVTOPROVERKI): зелёная мера замечание не закрывает; тот же тип: не измерено у 66"
+  },
+  {
+   "id": "ZH-13",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1741
+   ],
+   "slova_vladelca": "гладкое как пластик, плетения нет",
+   "detal": "изголовье",
+   "pravilo": "R08",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C 0,94-0,95 — «не видно» (Z3198 p20); в таблице 18 тканей a13 n16 НЕТ (ткань не принята) — та проверка его не видела",
+   "tovary": [
+    {
+     "tovar": "n16",
+     "status": "UNKNOWN",
+     "mery": {
+      "R08.kontrast_C": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 23,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 23,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n03",
+     "n17",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n29",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n55",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n16: UNKNOWN; тот же тип: не измерено у 23"
+  },
+  {
+   "id": "ZH-14",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1742,
+    1743
+   ],
+   "slova_vladelca": "выглядит как кожа, в названии Велюр; смотри название и характеристики",
+   "detal": "обивка",
+   "pravilo": "R08",
+   "mery": [
+    "R08.kontrast_C",
+    "R09.klass_sovpal"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "C = 0,92 «не видно» (C_фото 1,48, R = 0,62) на gotovo-1230; на 17f59266 (файле владельца) не мерили — другая версия",
+   "tovary": [
+    {
+     "tovar": "n17",
+     "status": "UNKNOWN",
+     "mery": {
+      "R08.kontrast_C": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      },
+      "R09.klass_sovpal": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 23,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 23,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n03",
+     "n16",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n29",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n55",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n17: UNKNOWN; мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 23"
+  },
+  {
+   "id": "ZH-15",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1742,
+    1743,
+    1745
+   ],
+   "slova_vladelca": "на хроме пятна; везде отличать и править хром",
+   "detal": "хромированная крестовина",
+   "pravilo": "R22",
+   "mery": [
+    "R22.dE00_osnovy_hroma_p95"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "хром в паспортах p7 есть ТОЛЬКО у n17: 15 кусков — 6 применить, 2 оставить, 6 на просмотр, 1 осколок; p95 ΔE00 основы на старом файле не записан",
+   "tovary": [
+    {
+     "tovar": "n17",
+     "status": "UNKNOWN",
+     "mery": {
+      "R22.dE00_osnovy_hroma_p95": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 5,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 5,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n06",
+     "n27",
+     "n28",
+     "n39",
+     "n56"
+    ]
+   },
+   "prichina": "n17: UNKNOWN; мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 5"
+  },
+  {
+   "id": "ZH-16",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1748,
+    1750
+   ],
+   "slova_vladelca": "в названии Рогожка/Букле — смотри категории, это надо обрабатывать",
+   "detal": "обивка",
+   "pravilo": "R02",
+   "mery": [
+    "R02"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "у n03 в паспорте «Букле» в названии, но все детали material = unknown (отчёт Z3190 §6) — R02 должен дать не OK; число по 67 не считалось",
+   "tovary": [
+    {
+     "tovar": "n03",
+     "status": "OK",
+     "mery": {
+      "R02": {
+       "status": "OK",
+       "etap": "proverki",
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 66,
+    "ok": 48,
+    "fail": 0,
+    "unknown": 18,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n14",
+     "n15",
+     "n18",
+     "n21",
+     "n22",
+     "n26",
+     "n30",
+     "n31",
+     "n34",
+     "n35",
+     "n40",
+     "n46",
+     "n55",
+     "n56",
+     "n57",
+     "n61",
+     "n63",
+     "n67"
+    ]
+   },
+   "prichina": "мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 18"
+  },
+  {
+   "id": "ZH-17",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1749
+   ],
+   "slova_vladelca": "в названии Букле, сиденье гладкое",
+   "detal": "сиденье",
+   "pravilo": "R08",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "mera_vosproizvodit": "CHASTICHNO",
+   "bylo_na_starom": "C = 1,04 «на границе» (0,95 < C < 1,20) — по порогу это не FAIL",
+   "tovary": [
+    {
+     "tovar": "n29",
+     "status": "UNKNOWN",
+     "mery": {
+      "R08.kontrast_C": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 23,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 23,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n03",
+     "n16",
+     "n17",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n55",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n29: UNKNOWN; мера воспроизводит жалобу не полностью (CHASTICHNO): зелёная мера замечание не закрывает; тот же тип: не измерено у 23"
+  },
+  {
+   "id": "ZH-18",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1752,
+    1753
+   ],
+   "slova_vladelca": "в названии Велюр, обивка гладкая",
+   "detal": "обивка",
+   "pravilo": "R08",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C = 0,62 «не видно» — FAIL",
+   "tovary": [
+    {
+     "tovar": "n37",
+     "status": "NE_PRIMENIMO",
+     "mery": {
+      "R08.kontrast_C": {
+       "status": "NE_PRIMENIMO",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 24,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 24,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n03",
+     "n16",
+     "n17",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n29",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n55",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n37: NE_PRIMENIMO; тот же тип: не измерено у 24"
+  },
+  {
+   "id": "ZH-19",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1754,
+    1755
+   ],
+   "slova_vladelca": "в названии Букле, обивка гладкая",
+   "detal": "обивка",
+   "pravilo": "R08",
+   "mery": [
+    "R08.kontrast_C"
+   ],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "C = 0,31 «не видно» — FAIL (учтена только часть дивана: белое на белом)",
+   "tovary": [
+    {
+     "tovar": "n55",
+     "status": "UNKNOWN",
+     "mery": {
+      "R08.kontrast_C": {
+       "status": "UNKNOWN",
+       "etap": null,
+       "bylo": null,
+       "stalo": null
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 23,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 23,
+    "fail_spisok": [],
+    "unknown_spisok": [
+     "n03",
+     "n16",
+     "n17",
+     "n20",
+     "n23",
+     "n26",
+     "n28",
+     "n29",
+     "n30",
+     "n39",
+     "n40",
+     "n42",
+     "n48",
+     "n49",
+     "n52",
+     "n57",
+     "n58",
+     "n59",
+     "n60",
+     "n61",
+     "n63",
+     "n65",
+     "n66"
+    ]
+   },
+   "prichina": "n55: UNKNOWN; тот же тип: не измерено у 23"
+  },
+  {
+   "id": "ZH-20",
+   "status": "otkryto",
+   "zakryto_kogda": null,
+   "vozvratov": 0,
+   "tg": [
+    1757,
+    1758
+   ],
+   "slova_vladelca": "всё системно, чтобы масштабировать на 1000",
+   "detal": "вся модель",
+   "pravilo": "R23",
+   "mery": [],
+   "mera_vosproizvodit": "VOSPROIZVEDENO",
+   "bylo_na_starom": "«доказанных 0 из 67» (менеджер 2, 21:30): мерка не считается, пока исполнители не кладут меры в izmereniya — нет числа = UNKNOWN",
+   "tovary": [
+    {
+     "tovar": "vse",
+     "status": "FAIL",
+     "mery": {
+      "Q": {
+       "status": "FAIL",
+       "etap": "svod",
+       "bylo": null,
+       "stalo": {
+        "proshlo": 0,
+        "iz": 67
+       }
+      }
+     }
+    }
+   ],
+   "tip": {
+    "primenimo": 0,
+    "ok": 0,
+    "fail": 0,
+    "unknown": 0,
+    "fail_spisok": [],
+    "unknown_spisok": []
+   },
+   "prichina": "vse: FAIL"
+  }
+ ]
+}
