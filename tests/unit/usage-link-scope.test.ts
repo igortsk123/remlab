@@ -187,3 +187,51 @@ describe("итоги: честные числа", () => {
     expect(JSON.stringify(ALL)).toBe(before);
   });
 });
+
+// Доработка по вердикту r18 (круг 1).
+describe("ссылка без единого посещения — такая же ссылка", () => {
+  const fresh = row("fresh", staffOwner("42", "partner-1"), 0, 0, 0, null);   // создана, по ней ещё никто не ходил
+  const freshMate = row("fresh-mate", staffOwner("43", "partner-1"), 0, 0, 0, null);
+
+  it("входит в строки и считается в «ссылок» и «без отметки» (нули не выбрасывают ссылку)", () => {
+    const r = scopeLinks(viewer(false), [fresh]);
+    expect(ids(r.rows)).toEqual(["fresh"]);
+    expect(r.totals).toEqual({ links: 1, visits: 0, picks: 0, shopClicks: 0, byOutcome: {}, noOutcome: 1 });
+  });
+
+  it("ссылка коллеги с нулями: без флага не видна, с флагом входит и в строки, и в «ссылок»/«без отметки»", () => {
+    expect(ids(scopeLinks(viewer(false), [freshMate]).rows)).toEqual([]);
+    const r = scopeLinks(viewer(true), [fresh, freshMate, ...ALL.slice(0, 2)]);
+    expect(ids(r.rows)).toEqual(["fresh", "fresh-mate", "own-a", "own-b"]);
+    expect(r.totals).toEqual({ links: 4, visits: 15, picks: 5, shopClicks: 2, byOutcome: { won: 1 }, noOutcome: 3 });
+  });
+
+  it("ссылка с нулями и с исходом — в своём исходе, а не в «без отметки»", () => {
+    const won = row("won0", staffOwner("42", "partner-1"), 0, 0, 0, "won");
+    expect(totalsOf([won])).toEqual({ links: 1, visits: 0, picks: 0, shopClicks: 0, byOutcome: { won: 1 }, noOutcome: 0 });
+  });
+});
+
+describe("«свой» менеджер или сотрудник из ДРУГОЙ компании не становится своим, даже если получатель отчёта — компания зрителя", () => {
+  // автор записан в partner-2, а отчёт уходит в partner-1 (перенос ссылки между компаниями): принадлежность «автор» проверяется по компании автора отдельно от получателя
+  const crossManager: LinkOwner = { ...managerOwner("mgr-7", "partner-2"), recipient: { kind: "company", companyId: companyId.parse("partner-1") } } as LinkOwner;
+  const crossStaff: LinkOwner = { ...staffOwner("42", "partner-2"), recipient: { kind: "company", companyId: companyId.parse("partner-1") } } as LinkOwner;
+
+  it("менеджер с тем же номером, но из другой компании: не своя — без флага не видна, с флагом только отдела", () => {
+    expect(relationOf(viewer(false), crossManager)).toBeNull();
+    expect(relationOf(viewer(true), crossManager)).toBe("team");
+  });
+
+  it("сотрудник с тем же номером из другой компании: не своя — без флага не видна, с флагом только отдела", () => {
+    expect(relationOf(viewer(false), crossStaff)).toBeNull();
+    expect(relationOf(viewer(true), crossStaff)).toBe("team");
+  });
+
+  it("исход такой ссылки менять нельзя, а в итоги она входит только с флагом", () => {
+    const rows = [row("cross-m", crossManager, 6, 3, 1, null), row("cross-s", crossStaff, 4, 2, 0, null)];
+    expect(scopeLinks(viewer(false), rows).rows).toEqual([]);
+    const on = scopeLinks(viewer(true), rows);
+    expect(on.rows.map((r) => [r.id, r.relation, r.canOutcome])).toEqual([["cross-m", "team", false], ["cross-s", "team", false]]);
+    expect(on.totals.visits).toBe(10);
+  });
+});
