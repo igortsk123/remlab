@@ -11,8 +11,8 @@
 #   • копия git (файл .git): `git status` чист и HEAD лежит хоть в одной ветке (иначе коммиты потеряются) → `git worktree remove` БЕЗ --force;
 #   • клон git (папка .git): чист, нет коммитов вне remotes и нет stash — или рядом bundle <корень>/arhiv-a8/<имя>.bundle → rm;
 #   • не-git (только cpu1): внутри нет вложенного .git; сперва мелкий код (*.py *.sh *.mjs *.ts *.tsx *.js *.json *.md ≤1 МБ) — в tgz в --arhiv, потом rm;
-#     tgz не записался — папка не трогается.
-# НЕ ТРОГАЕТ НИКОГДА (cpu1): 3D-данные (z116n8, z167*, a5w*, c4-n59, a3-p67*), jobs*, repo, venv*, remlab-*, arhiv*, snyato*, mnt, na-azure*, скрытые; rm — только
+#     tgz не записался — папка не трогается; есть 3D-файлы (glb gltf obj ply fbx blend stl usdz) — не трогается (в tgz идёт только код).
+# НЕ ТРОГАЕТ НИКОГДА (cpu1): 3D-данные (z116n8, z167*, a5w*, c4-n59, a3-p67*, n41, a3-n44), jobs*, repo, venv*, remlab-*, arhiv*, snyato*, mnt, na-azure*, скрытые; rm — только
 #   --one-file-system и только прямой потомок корня. Журнал снятого — --zhurnal (по умолчанию <корень>/uborka-okon.log); итог одной строкой в stdout.
 set -u
 vid='' koren='' chasy='' rezhim=suho arhiv='' zhurnal=''
@@ -40,7 +40,7 @@ command -v ionice >/dev/null 2>&1 && tishe='ionice -c3'
 command -v nice >/dev/null 2>&1 && tishe="$tishe nice -n19"
 
 if [ "$vid" = cpu1 ]; then
-  ZASHCHITA='^(z116n8|z167.*|a5w.*|c4-n59|a3-p67.*|jobs.*|repo|venv.*|remlab-.*|arhiv.*|snyato.*|mnt|na-azure.*|\..*)$'
+  ZASHCHITA='^(z116n8|z167.*|a5w.*|c4-n59|a3-p67.*|n41|a3-n44|jobs.*|repo|venv.*|remlab-.*|arhiv.*|snyato.*|mnt|na-azure.*|\..*)$'
   IMYA='^([a-z][0-9]{1,2}(-.+)?|tp|tmp-.+|a8-.+)$'
 else                                                            # в ~/remlab-wt копии зовут и remlab-p21-z…: защита — только скрытые
   ZASHCHITA='^\..*$'
@@ -108,7 +108,9 @@ for d in "$koren"/*/; do
         [ -z "$(git -C "$d" stash list 2>/dev/null | head -1)" ] || { propusk "$n" 'stash, bundle нет'; continue; }
       fi ;;
     papka)
-      [ -z "$(find "$d" -xdev -mindepth 1 -name .git -print -quit 2>/dev/null)" ] || { propusk "$n" 'внутри git — вручную'; continue; } ;;
+      [ -z "$(find "$d" -xdev -mindepth 1 -name .git -print -quit 2>/dev/null)" ] || { propusk "$n" 'внутри git — вручную'; continue; }
+      [ -z "$(find "$d" -xdev -type f \( -iname '*.glb' -o -iname '*.gltf' -o -iname '*.obj' -o -iname '*.ply' -o -iname '*.fbx' -o -iname '*.blend' \
+        -o -iname '*.stl' -o -iname '*.usdz' \) -print -quit 2>/dev/null)" ] || { propusk "$n" '3D-данные (glb/obj/ply…) — вручную'; continue; } ;;
   esac
   s=$(du -smx "$d" 2>/dev/null | cut -f1); s=${s:-0}
   kandidaty=$((kandidaty + 1)); mb_vsego=$((mb_vsego + s))

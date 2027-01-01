@@ -64,7 +64,7 @@ def cpu1(tmp_path, repo):
     papka(k, 'r7')                                     # старое окно, не git — снимается с архивом кода
     papka(k, 'tmp-abc')                                # tmp-* — снимается
     papka(k, 'a4-z183b')                               # окно с задачей — снимается
-    for imya in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x', 'foo', 'mnt'):
+    for imya in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'n41', 'a3-n44', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x', 'foo', 'mnt'):
         papka(k, imya)                                 # защищённые и чужие имена — не трогаются
     vl = papka(k, 'r9')                                # есть вложенный .git — вручную
     (vl / 'sub').mkdir()
@@ -81,6 +81,9 @@ def cpu1(tmp_path, repo):
     (k / 'arhiv-a8').mkdir()
     git('bundle', 'create', str(k / 'arhiv-a8' / 'a8-q3.bundle'), '--all', cwd=k / 'a8-q3')
     os.symlink(str(k / 'r7'), str(k / 'r6'))            # ссылка — не трогается
+    papka(k, 'a16-n59', ('run.py',))
+    (k / 'a16-n59' / 'sub').mkdir()
+    (k / 'a16-n59' / 'sub' / 'kreslo.GLB').write_bytes(b'glTF')   # 3D-данные в окне — не в архив кода, значит не трогаем
     sostarit(k)
     papka(k, 'r8')                                     # свежее окно — нет
     return k
@@ -102,9 +105,10 @@ def test_cpu1_primenit(cpu1):
     est = set(os.listdir(cpu1))
     for n in ('r7', 'tmp-abc', 'a4-z183b', 'a8-q1', 'a8-q3'):
         assert n not in est, n
-    for n in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x', 'foo', 'mnt',
-              'r8', 'r9', 'a8-q2', 'r6'):
+    for n in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'n41', 'a3-n44', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x',
+              'foo', 'mnt', 'r8', 'r9', 'a8-q2', 'r6', 'a16-n59'):
         assert n in est, n
+    assert 'ПРОПУСК a16-n59: 3D-данные' in r.stdout
     assert 'ПРОПУСК r8: файл новее 24 ч' in r.stdout
     assert 'ПРОПУСК r9: внутри git' in r.stdout
     assert 'ПРОПУСК a8-q2: коммиты вне remotes' in r.stdout
