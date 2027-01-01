@@ -12,9 +12,10 @@ import type { LkPartner } from "@/lib/lk/auth";
 // Тест чистый (без базы): решения принимают сами функции, вход и лимиты подменены.
 //
 // Что закреплено «зелёным» (так сейчас и должно быть): права берутся из `staffRole`, а не из старого `role`; меню, «дом», ворота `perm`/`role:"admin"`, редактор задания и экран /try
-// нового типа бухгалтерских возможностей не дают. Что НАЙДЕНО и закреплено `it.fails` (сейчас дыра; когда починят — тест покраснеет и его надо перевернуть в обычный):
-//   · ворота `gate({ role: "accountant" })` пускают любой не-админ-тип (сейчас ни одна ручка такого условия не просит — это проверяет сканер ниже);
-//   · `GET /api/usage/partner` отдаёт в отчёт старое `role`: агент и новый тип видят отчёт «как бухгалтер» (вся компания + остаток пакета), хотя отчёт умеет сужать агента.
+// нового типа бухгалтерских возможностей не дают. Что было НАЙДЕНО дырой (it.fails) и починено в Z4231 — теперь это обычные проверки:
+//   · ворота `gate({ role: "accountant" })` пускали любой не-админ-тип — теперь сравнивают настоящую роль (`staffRole`); ни одна ручка такого условия не просит (сканер ниже);
+//   · `GET /api/usage/partner` отдавал в отчёт старое `role`: агент и новый тип видели отчёт «как бухгалтер» (вся компания + остаток пакета + список агентов) — теперь вид отчёта `usageRoleOf(staffRole)`.
+// Что в отчёте получает каждый вид — по данным, на настоящей базе: `tests/unit/usage-partner-vid-z4231.test.ts`.
 
 vi.mock("@/lib/lk/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/lk/auth")>()),
@@ -31,6 +32,7 @@ import { agentActorOfRequest } from "@/lib/trial/agent-actor";
 import { mayEdit } from "@/lib/trial/agent-link";
 import { tryScreen } from "@/lib/trial/agent-screen";
 import { buildPartnerUsage } from "@/lib/usage/partner-report";
+import { usageRoleOf } from "@/lib/usage/scope";
 import { GET as usageGet } from "@/app/api/usage/partner/route";
 
 const NEW = "manager";   // новый тип: в StaffRole его нет
@@ -122,8 +124,15 @@ describe("ворота ручек (lib/lk/gate.ts)", () => {
     expect(await gateOutcome(P("agent"), { perm: "finance.view" })).toBe("denied:403:forbidden_perm");
   });
 
-  it.fails("ДЫРА (латентная): ворота `{ role: \"accountant\" }` не должны пускать новый тип — сейчас пускают (отказано только агенту); починить: сравнивать с staffRole", async () => {
-    expect(await gateOutcome(P(NEW), { role: "accountant" })).toMatch(/^denied/);
+  it("ворота `{ role: \"accountant\" }` не пускают новый тип (Z4231: сравнивают настоящую роль, а не старое `role`); бухгалтера пускают, администратору закрыты", async () => {
+    expect(await gateOutcome(P(NEW), { role: "accountant" })).toBe("denied:403:forbidden_role");
+    expect(await gateOutcome(P("accountant"), { role: "accountant" })).toBe("pass");
+    expect(await gateOutcome(P("admin"), { role: "accountant" })).toBe("denied:403:forbidden_role");
+  });
+
+  it("ворота `{ role: \"admin\" }` по-прежнему пускают только администратора (бухгалтер, агент, новый тип — 403)", async () => {
+    expect(await gateOutcome(P("admin"), { role: "admin" })).toBe("pass");
+    for (const r of ["accountant", "agent", NEW]) expect(await gateOutcome(P(r), { role: "admin" }), r).toBe("denied:403:forbidden_role");
   });
 });
 
@@ -163,12 +172,29 @@ describe("отчёт использования GET /api/usage/partner берё�
     expect(await roleSeen(P("admin"))).toBe("admin");
   });
 
-  it.fails("ДЫРА: агенту в отчёт должно уходить «agent» (сузить до своих заданий, без остатка пакета) — сейчас уходит «accountant»", async () => {
+  it("агенту в отчёт уходит «agent» — отчёт сужается до его заданий, без остатка пакета и списка сотрудников (Z4231)", async () => {
     expect(await roleSeen(P("agent"))).toBe("agent");
   });
 
-  it.fails("ДЫРА: новому типу в отчёт не должно уходить «accountant» (вся компания, остаток пакета, итоги по агентам) — сейчас уходит", async () => {
-    expect(await roleSeen(P(NEW))).not.toBe("accountant");
+  it("новому типу в отчёт уходит самый узкий вид «agent», не «accountant» (вся компания, остаток пакета, итоги по агентам)", async () => {
+    expect(await roleSeen(P(NEW))).toBe("agent");
+  });
+
+  it("контроль: бухгалтеру по-прежнему «accountant» (итоги и остаток компании), партнёру-администратору «admin»", async () => {
+    expect(await roleSeen(P("accountant"))).toBe("accountant");
+    expect(await roleSeen(P("admin"))).toBe("admin");
+  });
+
+  it("компания и сотрудник берутся из сессии, а не из запроса", async () => {
+    vi.mocked(partnerOfRequest).mockResolvedValue(P("agent", { id: "pX", staffId: 9 }));
+    await usageGet(new Request("https://x.test/api/usage/partner?partner=чужая&staffId=1&role=admin"));
+    expect(vi.mocked(buildPartnerUsage).mock.calls.at(-1)![0]).toEqual({ partnerId: "pX", staffId: 9, role: "agent" });
+  });
+
+  it("usageRoleOf: широкий вид — только admin и accountant; неизвестное, пустое и чужое — «agent»", () => {
+    expect(usageRoleOf("admin")).toBe("admin");
+    expect(usageRoleOf("accountant")).toBe("accountant");
+    for (const r of ["agent", "manager", "", null, undefined, "Admin", "company_key"]) expect(usageRoleOf(r as string), String(r)).toBe("agent");
   });
 });
 
@@ -182,9 +208,9 @@ describe("сканер: кто ещё читает старое представ
     expect(bad).toEqual([]);
   });
 
-  it("старое `p.role` читают в ручках ровно четыре файла, каждый разобран: company (=== admin), trial (=== admin), session (отдаёт), usage/partner (передаёт в отчёт — дыра выше)", () => {
+  it("старое `p.role` читают в ручках ровно три файла, каждый разобран: company (=== admin), trial (=== admin), session (отдаёт); usage/partner после Z4231 его не читает", () => {
     const who = files.filter((f) => /\bp\.role\b/.test(readFileSync(f, "utf8"))).sort();
-    expect(who).toEqual(["app/api/lk/company/route.ts", "app/api/lk/session/route.ts", "app/api/trial/route.ts", "app/api/usage/partner/route.ts"]);
+    expect(who).toEqual(["app/api/lk/company/route.ts", "app/api/lk/session/route.ts", "app/api/trial/route.ts"]);
   });
 
   it("ворота `role:` в ручках просят только \"admin\"", () => {

@@ -7,6 +7,12 @@ export type UsageRole = "admin" | "accountant" | "agent";
 export type UsageActor = { partnerId: string; staffId: number; role: UsageRole };
 export type TestMode = "real" | "test" | "all";
 
+/** Вид отчёта по НАСТОЯЩЕЙ роли сотрудника (`LkPartner.staffRole`, не старому `role`: там агент и любой новый тип выглядят «бухгалтером» и получили бы вид бухгалтера).
+ *  Широкий вид (вся компания, остаток пакета, итоги по агентам) — только admin и accountant; любая другая роль, в том числе ещё не заведённая, получает самый узкий — «agent»:
+ *  только свои задания, без остатка пакета и списка сотрудников (Z4231). */
+export const usageRoleOf = (staffRole: string | null | undefined): UsageRole =>
+  staffRole === "admin" || staffRole === "accountant" ? staffRole : "agent";
+
 export type Scope = {
   /** undefined — все компании (только владелец); null — задания без компании. */
   partnerId?: string | null;

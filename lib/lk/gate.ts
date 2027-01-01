@@ -18,7 +18,8 @@ export async function gate(req: Request, key: string, limit: number, opts: { rol
   const p = await staffOfRequest(req);   // остановленную компанию пускаем, чтобы ответить 403 company_stopped (Р2); ручки чтения готового просят readStopped
   if (!p) return json({ error: "unauthorized" }, 401);
   if (p.companyStopped && opts.readStopped !== true) return companyStopped();
-  if (opts.role && (p.role !== opts.role || p.staffRole === "agent")) return json({ error: "forbidden_role" }, 403);
+  // по НАСТОЯЩЕЙ роли: старое `p.role` у агента и любого нового типа — «accountant», оно пустило бы их в ворота бухгалтера (Z4231; прежняя отдельная проверка агента — частный случай)
+  if (opts.role && p.staffRole !== opts.role) return json({ error: "forbidden_role" }, 403);
   if (opts.perm && !can({ role: p.staffRole, staffId: p.staffId, canTry: p.canTry, canApi: p.canApi }, opts.perm)) return json({ error: "forbidden_perm" }, 403);
   const rate = await checkLimits({ paid: false, rules: [{ key: `${key}:${p.id}`, limit, windowSec: 600 }] });
   if (!rate.ok) return json({ error: "rate" }, 429, { "Retry-After": String(Math.max(1, rate.retryAfterSec ?? 60)) });

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { partnerOfRequest } from "@/lib/lk/auth";
 import { guard } from "@/lib/ratelimit/http";
 import { buildPartnerUsage, usageCsv } from "@/lib/usage/partner-report";
+import { usageRoleOf } from "@/lib/usage/scope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,9 @@ export async function GET(req: Request): Promise<Response> {
   const p = await partnerOfRequest(req);
   if (!p) return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: NO_STORE });
   const q = new URL(req.url).searchParams;
-  const out = await buildPartnerUsage({ partnerId: p.id, staffId: p.staffId, role: p.role }, { from: q.get("from"), to: q.get("to"), agent: q.get("agent") });
+  // вид отчёта — по настоящей роли (`staffRole`); старое поле `role` (legacyRole) у агента и нового типа — «accountant» и открыло бы им всю компанию, остаток пакета и список агентов (Z4231)
+  const actor = { partnerId: p.id, staffId: p.staffId, role: usageRoleOf(p.staffRole) };
+  const out = await buildPartnerUsage(actor, { from: q.get("from"), to: q.get("to"), agent: q.get("agent") });
   if (q.get("format") === "csv") {
     return new Response(usageCsv(out), { headers: { ...NO_STORE, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="ispolzovanie.csv"' } });
   }
