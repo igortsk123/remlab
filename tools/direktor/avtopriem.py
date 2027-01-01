@@ -327,7 +327,7 @@ def stroka_prinyatiya(d):
     return f'автоприём {d["z"]} по PASS {d["istochnik"]}, SHA {d["sha"]}'
 
 
-def _zamok(d):
+def _zamok_priemki(d):
     """Проверка ВНУТРИ транзакции prinyat: база перечитана и совпадает со снимком разбора (версия, вердикты, нет CR, статус)."""
     def proverka(c, r):
         d2 = _baza_odnoj(c, r)
@@ -360,7 +360,7 @@ def primenit(c, okr, teper=None, propushcheno=None, otmecheno=None):
         if d['reshenie'] != 'prinyat':
             continue
         try:
-            Q.prinyat(c, d['z'], KTO_AVTO, teper=teper, proverka=_zamok(d))
+            Q.prinyat(c, d['z'], KTO_AVTO, teper=teper, proverka=_zamok_priemki(d))
         except Q.OcheredError as e:
             d.update(reshenie='vedushchij', prichina=str(e))
             if propushcheno is not None:
