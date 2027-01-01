@@ -89,7 +89,7 @@ describe("q70 · nenajdeno — данные состояния", () => {
     const m = sostoyanieNenajdeno(vkhod({ magazin: "Мебель-Юг" }));
     expect(m.pustoj.tekst).toBe("У Мебель-Юг нет моделей с браком.");
     expect(m.filtry.magazin).toBe("Магазин: Мебель-Юг");
-    expect(m.aktivnyeFiltry[0].ariaLabel).toBe("Убрать фильтр: магазин Мебель-Юг");
+    expect(m.aktivnyeFiltry[0]?.ariaLabel).toBe("Убрать фильтр: магазин Мебель-Юг");
 
     const p4 = sostoyanieNenajdeno(vkhod({ nomerPartii: 4 }));
     expect(p4.partiya).toMatchObject({ podpis: "Партия 4 из 62", ot: 61, do: 80 });
@@ -106,7 +106,7 @@ describe("q70 · nenajdeno — данные состояния", () => {
     expect(dr.schetchik).toMatchObject({ iz: "из 200", procent: 38 });      // 37,5 → 38
     expect(dr.schetchik.podskazka).toBe("«Ок» и «Брак» ставите вы. «Брак» сам уходит на переделку. Просмотрено, но не решено: 7. Проверено 38 %.");
     expect(dr.partiya.podpis).toBe("Партия 2 из 4");
-    expect(dr.chipy[0].schetchik).toBe("75/200");
+    expect(dr.chipy[0]?.schetchik).toBe("75/200");
   });
 
   it("без 3D на сервере плашка пустая (не «3D на сервере»)", () => {
