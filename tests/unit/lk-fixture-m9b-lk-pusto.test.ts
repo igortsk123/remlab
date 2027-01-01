@@ -39,6 +39,39 @@ describe("M9b «Подключение сайта»: состояние lk-pusto
     expect(lkPustoDefaultView()).toEqual(lkPustoView(LK_PUSTO_INPUT));
   });
 
+  it("весь вид целиком равен литералу, записанному вручную: ни лишнего поля, ни пропавшего (Z3934, поломка №19 p15)", () => {
+    // Литерал переписан руками с макета, не вызовом функции: toStrictEqual ловит и лишнее поле (даже со значением undefined), и пропавшее, на любом уровне.
+    const item = (label: string, current = false) => ({ label, current });
+    expect(lkPustoDefaultView()).toStrictEqual({
+      state: "lk-pusto",
+      screen: "m9b",
+      logo: "RemLab Кабинет",
+      menu: [
+        { group: "Работа", items: [item("Задания"), item("Подключение сайта", true), item("Компания")] },
+        {
+          group: "Деньги",
+          items: [
+            item("Лимит"), item("История"), item("Отчёт"), item("Возврат остатка"),
+            item("Отчёт для акта"), item("Месячный акт"), item("Подписка"), item("Доход по ссылкам"),
+          ],
+        },
+        { group: "Справка", items: [item("Инструкция для программиста")] },
+      ],
+      company: "ООО «Мебель-Юг» (условно)",
+      account: { text: "Анна К. · администратор", logout: "Выйти" },
+      heading: "Подключение сайта",
+      lead: "Где открывается окно с квартирой.",
+      empty: {
+        title: "Сайтов пока нет",
+        text: "Окно пока нигде не откроется. Пришлите адрес сайта в чат.",
+        action: { label: "Написать в чат", kind: "primary" },
+      },
+      demoNote: "Макет · данные условные",
+      menuButtonLabel: "Меню",
+      counts: { groups: 3, items: 12, current: 1, sites: 0, actions: 1 },
+    });
+  });
+
   it("текущий пункт меню один — «Подключение сайта», в группе «Работа»", () => {
     const v = lkPustoDefaultView();
     const current = v.menu.flatMap((g) => g.items.filter((i) => i.current).map((i) => `${g.group}/${i.label}`));
