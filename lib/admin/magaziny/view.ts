@@ -98,7 +98,8 @@ export function buildMagaziny(s: SnimokMagaziny | null, now: number): MagaziniOt
       trebuyut_vnimaniya: magaziny.filter((m) => m.status !== "Успех").length,
     },
     magaziny,
-    fidy_bez_magazina: (s?.fajly_fidov ?? []).filter((f) => f.bez_magazina).map((f) => ({ fid: f.fid, offerov: f.offerov, data_fajla: f.data_fajla })),
+    // пустой `fajly_fidov` у c3 значит «файла свежести фидов нет» — это «не знаю», не «ни одного потерянного» (Z4216)
+    fidy_bez_magazina: s && s.fajly_fidov.length > 0 ? s.fajly_fidov.filter((f) => f.bez_magazina).map((f) => ({ fid: f.fid, offerov: f.offerov, data_fajla: f.data_fajla })) : null,
   };
 }
 
