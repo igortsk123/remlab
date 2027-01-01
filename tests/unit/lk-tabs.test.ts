@@ -20,12 +20,15 @@ const hooks = vi.hoisted(() => {
     initial: undefined as unknown,
     setCalls: [] as unknown[],
     effects: [] as Array<() => void>,
+    /** Зависимости каждого useEffect этого прохода (`undefined` — эффект без списка). */
+    deps: [] as Array<unknown[] | undefined>,
     useState(init: unknown): [unknown, (v: unknown) => void] {
       h.initial = typeof init === "function" ? (init as () => unknown)() : init;
       return [h.state === undefined ? h.initial : h.state, (v) => void h.setCalls.push(v)];
     },
-    useEffect(fn: () => void): void {
+    useEffect(fn: () => void, deps?: unknown[]): void {
       h.effects.push(fn);
+      h.deps.push(deps);
     },
   };
   return h;
@@ -35,7 +38,7 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...actual,
     useState: (init: unknown) => (hooks.fake ? hooks.useState(init) : (actual.useState as (i: unknown) => unknown)(init)),
-    useEffect: (fn: () => void, deps?: unknown[]) => (hooks.fake ? hooks.useEffect(fn) : (actual.useEffect as (f: () => void, d?: unknown[]) => void)(fn, deps)),
+    useEffect: (fn: () => void, deps?: unknown[]) => (hooks.fake ? hooks.useEffect(fn, deps) : (actual.useEffect as (f: () => void, d?: unknown[]) => void)(fn, deps)),
   };
 });
 
@@ -190,9 +193,10 @@ function prohod(p: Partial<TabsProps> = {}, state?: unknown) {
   hooks.state = state;
   hooks.setCalls = [];
   hooks.effects = [];
+  hooks.deps = [];
   try {
     const el = Tabs({ id: "t", items: ITEMS, ...p }) as ReactElement<BaseProps>;
-    return { base: el.props, setCalls: hooks.setCalls, effects: hooks.effects, initial: hooks.initial };
+    return { base: el.props, setCalls: hooks.setCalls, effects: hooks.effects, deps: hooks.deps, initial: hooks.initial };
   } finally {
     hooks.fake = false;
   }
@@ -276,5 +280,59 @@ describe("К9 вкладки: проводка компонента (что ух
     const a = prohod({ storage: broken });
     expect(() => a.base.onSelectionChange("put")).not.toThrow();
     expect(a.setCalls).toEqual(["put"]);
+  });
+
+  // Z3895 (доделка Z3177, выжили B6 и B7): раньше во всех проходах id набора был «t», и запись/чтение под жёстким ключом «t» тесты не отличали.
+  it("набор с другим id (m4-tovar, не «t»): выбор пишется под ключом ИМЕННО этого набора", () => {
+    const st = fakeStorage();
+    const a = prohod({ id: "m4-tovar", storage: st });
+    a.base.onSelectionChange("put");
+    expect(storageKey("m4-tovar")).not.toBe(storageKey("t"));
+    expect(st.data).toEqual({ "lk-tabs:v1:m4-tovar": "put" });
+    expect(Object.keys(st.data)).toEqual([storageKey("m4-tovar")]);
+    expect(a.setCalls).toEqual(["put"]);
+  });
+
+  it("набор с другим id: эффект читает ключ этого набора — не «t» и не чужой", () => {
+    const svoj = fakeStorage({ [storageKey("m4-tovar")]: "nal", [storageKey("t")]: "put" });
+    const a = prohod({ id: "m4-tovar", storage: svoj });
+    a.effects[0]!();
+    expect(a.setCalls).toEqual(["nal"]);
+    // сохранено только под «t» — у набора m4-tovar ничего нет, значит первая доступная
+    const chuzhoj = fakeStorage({ [storageKey("t")]: "put" });
+    const b = prohod({ id: "m4-tovar", storage: chuzhoj });
+    b.effects[0]!();
+    expect(b.setCalls).toEqual(["har"]);
+  });
+
+  it("записал выбором — прочитал после перезагрузки: у набора m4-tovar и у m9b-staff вкладки не мешают друг другу", () => {
+    const st = fakeStorage();
+    prohod({ id: "m4-tovar", storage: st }).base.onSelectionChange("nal");
+    prohod({ id: "m9b-staff", storage: st }).base.onSelectionChange("put");
+    expect(st.data).toEqual({ "lk-tabs:v1:m4-tovar": "nal", "lk-tabs:v1:m9b-staff": "put" });
+    const a = prohod({ id: "m4-tovar", storage: st });
+    a.effects[0]!();
+    expect(a.setCalls).toEqual(["nal"]);
+    const b = prohod({ id: "m9b-staff", storage: st });
+    b.effects[0]!();
+    expect(b.setCalls).toEqual(["put"]);
+  });
+
+  // B7: зависимости эффекта. Проверяем СПИСОК зависимостей, который компонент передал в useEffect (подмена его записывает). Сам браузерный сценарий
+  // «сменили набор — прочиталось новое сохранённое» здесь не проверен: e2e вкладок (Playwright) в проекте нет — см. отчёт, «не закрыто».
+  it("зависимости эффекта: id набора, режим (управляемый или нет) и состав вкладок с пометкой недоступных", () => {
+    const a = prohod({ id: "m4-tovar", storage: null });
+    expect(a.deps).toEqual([["m4-tovar", false, "har|put|sti!|nal"]]);
+    const c = prohod({ id: "m4-tovar", storage: null, selectedId: "put" });
+    expect(c.deps).toEqual([["m4-tovar", true, "har|put|sti!|nal"]]);
+  });
+
+  it("зависимости меняются вместе с набором: другой id, другой состав или «недоступна» вместо «доступна» — другой список (эффект прочитает заново)", () => {
+    const base = prohod({ id: "t", storage: null }).deps[0]!;
+    expect(prohod({ id: "u", storage: null }).deps[0]).not.toEqual(base);
+    expect(prohod({ id: "t", storage: null, items: ITEMS.slice(0, 2) }).deps[0]).not.toEqual(base);
+    expect(prohod({ id: "t", storage: null, items: ITEMS.map((i) => (i.id === "sti" ? { ...i, disabled: false } : i)) }).deps[0]).not.toEqual(base);
+    // одинаковый набор в новом массиве — те же зависимости: эффект не перечитывает хранилище на каждую отрисовку
+    expect(prohod({ id: "t", storage: null, items: ITEMS.map((i) => ({ ...i })) }).deps[0]).toEqual(base);
   });
 });
