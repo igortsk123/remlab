@@ -16,12 +16,14 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import ssl
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -104,11 +106,30 @@ def zapisat(put: str, sn: dict) -> None:
 
 # ── читатели ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+def lokalnyj(baza: str) -> bool:
+    """Адрес тест-стенда в закрытой сети (localhost, частный IP, *.local) — там сертификат самоподписанный. Боевой адрес — нет."""
+    host = (urllib.parse.urlparse(baza).hostname or '').lower()
+    if host == 'localhost' or host.endswith('.local'):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
+
+
+def kontekst(baza: str) -> ssl.SSLContext:
+    """Сертификат проверяем всегда, кроме локального адреса (стенд с самоподписанным)."""
+    ctx = ssl.create_default_context()
+    if lokalnyj(baza):
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
 def zdorovje(baza: str) -> dict:
     """`/api/health` → {'site': …, 'db': …}. 503 сайт отдаёт с телом — читаем и его (база упала — это беда, а не «не прочиталось»)."""
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx = kontekst(baza)
     try:
         with urllib.request.urlopen(urllib.request.Request(baza.rstrip('/') + '/api/health', headers={'User-Agent': 'remlab-lk-system-snapshot'}),
                                     timeout=TAJMAUT_S, context=ctx) as r:

@@ -69,6 +69,22 @@ describe("сводка системы: давность", () => {
     }
   });
 
+  it("пороги буквальными числами: копия 1500 мин — свежо, 1561 — устарело; сайт 15/16; расход 90/91", () => {
+    expect(classifySource("backup", good(1500), NOW).state).toBe("ok");
+    expect(classifySource("backup", good(1561), NOW).state).toBe("ustarelo");
+    expect(classifySource("backup", good(1560), NOW).state).toBe("ok");
+    expect(classifySource("site", good(15), NOW).state).toBe("ok");
+    expect(classifySource("site", good(16), NOW).state).toBe("ustarelo");
+    expect(classifySource("spend", good(90), NOW).state).toBe("ok");
+    expect(classifySource("spend", good(91), NOW).state).toBe("ustarelo");
+  });
+
+  it("у устаревшей строки подпись не показывается; возраст и время последней успешной проверки — есть", () => {
+    const old = classifySource("site", good(16, "версия 7"), NOW);
+    expect(old.podpis).toBeNull();
+    expect(old.ageMinutes).toBe(16);
+  });
+
   it("у каждого источника свой порог: 20 минут — расход свеж, сайт устарел", () => {
     expect(classifySource("spend", good(20), NOW).state).toBe("ok");
     expect(classifySource("site", good(20), NOW).state).toBe("ustarelo");
@@ -89,6 +105,10 @@ describe("сводка системы: давность", () => {
     const stale = buildOverview(snap(allGood(), ago(SNAPSHOT_STALE_MINUTES + 1)), NOW);
     if (fresh.kind !== "snimok" || stale.kind !== "snimok") throw new Error("снимок");
     expect(fresh.quiet).toBe(true);
+    const lit = buildOverview(snap(allGood(), ago(31)), NOW);
+    if (lit.kind !== "snimok") throw new Error("снимок");
+    expect(lit.quiet).toBe(false); // сборщик 31 минуту назад — буквально не тихо
+    expect(buildOverview(snap(allGood(), ago(30)), NOW)).toMatchObject({ quiet: true });
     expect(stale.collectorStale).toBe(true);
     expect(stale.quiet).toBe(false);
     expect(stale.overall).toBe("ustarelo");
@@ -108,6 +128,13 @@ describe("сводка системы: сбой чтения и беда", () =>
     const row = classifySource("machines", { proverka: ago(1), uspeh: null, ok: null, oshibka: "нет связи" }, NOW);
     expect(row.state).toBe("ne-chitaetsya");
     expect(row.ageMinutes).toBeNull();
+    expect(row.lastOk).toBe("Успешной проверки не было");
+  });
+
+  it("попытка была, успеха не было, текста ошибки нет — всё равно «не читается», а не «нет данных» и не «ok»", () => {
+    const row = classifySource("alarms", { proverka: ago(1), uspeh: null, ok: true, podpis: "тихо", oshibka: null }, NOW);
+    expect(row.state).toBe("ne-chitaetsya");
+    expect(row.podpis).toBeNull();
     expect(row.lastOk).toBe("Успешной проверки не было");
   });
 

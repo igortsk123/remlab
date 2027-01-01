@@ -126,3 +126,62 @@ def test_zdorovje_baza_skipped_ne_uspeh(monkeypatch):
     assert r['site']['ok'] is True
     assert isinstance(r['db'], str)                       # про базу ничего не известно → сбой чтения, не «ok»
     assert S.primenit(None, r['db'], T0)['ok'] is None
+
+
+def test_uspeh_posle_sboya_snimaet_oshibku():
+    sboj = S.primenit(S.primenit(None, {'ok': True, 'podpis': 'a'}, T0), RuntimeError('x'), T0 + timedelta(minutes=5))
+    assert sboj['oshibka']
+    z = S.primenit(sboj, {'ok': True, 'podpis': 'b'}, T0 + timedelta(minutes=10))
+    assert z['oshibka'] is None and z['ok'] is True and z['podpis'] == 'b' and z['uspeh'] == t(10)
+    assert S.primenit(S.primenit(sboj, {}, T0), {'ok': False}, T0)['oshibka'] is None     # и «беда» (ok False) — тоже прочитанный ответ
+
+
+def test_stroka_oshibki_pishetsya_v_oshibku_i_obrezaetsya_do_200():
+    prev = S.primenit(None, {'ok': True, 'podpis': 'отвечает'}, T0)
+    z = S.primenit(prev, 'нет связи с сервером', T0 + timedelta(minutes=5))
+    assert z['oshibka'] == 'нет связи с сервером' and z['uspeh'] == t(0) and z['ok'] is True
+    dlinnaya = S.primenit(prev, 'я' * 500, T0)
+    assert dlinnaya['oshibka'] == 'я' * 200
+    iskl = S.primenit(prev, RuntimeError('я' * 500), T0)
+    assert len(iskl['oshibka']) == 200 and iskl['oshibka'].startswith('RuntimeError: ')
+
+
+class _Otvet:
+    def __init__(self, obj): self._b = json.dumps(obj).encode()
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self, n): return self._b
+
+
+def test_zdorovje_site_ok_false_i_baza_fail(monkeypatch):
+    monkeypatch.setattr(S.urllib.request, 'urlopen', lambda *a, **k: _Otvet({'ok': False, 'version': '7', 'checks': {'db': 'fail'}}))
+    r = S.zdorovje('https://x.invalid')
+    assert r['site']['ok'] is False
+    assert r['db'] == {'ok': False, 'podpis': 'не отвечает'}
+    monkeypatch.setattr(S.urllib.request, 'urlopen', lambda *a, **k: _Otvet({'ok': True, 'version': '7', 'checks': {'db': 'ok'}}))
+    r = S.zdorovje('https://x.invalid')
+    assert r['site'] == {'ok': True, 'podpis': 'версия 7'}
+    assert r['db'] == {'ok': True, 'podpis': 'отвечает'}
+
+
+def test_zdorovje_503_s_telom_eto_beda_a_ne_sboj(monkeypatch):
+    import io
+    telo = json.dumps({'ok': False, 'version': '7', 'checks': {'db': 'fail'}}).encode()
+
+    def padaet(*a, **k):
+        raise S.urllib.error.HTTPError('https://x.invalid/api/health', 503, 'Service Unavailable', {}, io.BytesIO(telo))
+    monkeypatch.setattr(S.urllib.request, 'urlopen', padaet)
+    r = S.zdorovje('https://x.invalid')
+    assert r['site']['ok'] is False and r['db']['ok'] is False
+    z = S.primenit(None, r['db'], T0)
+    assert z['ok'] is False and z['oshibka'] is None and z['uspeh'] == t(0)     # беда прочитана — это успех чтения
+
+
+def test_sertifikat_proveryaetsya_tolko_ne_na_lokalnom_adrese():
+    for lok in ('https://192.168.0.44:8443', 'https://localhost:3000', 'http://10.1.2.3', 'https://stend.local', 'https://127.0.0.1'):
+        assert S.lokalnyj(lok), lok
+        assert S.kontekst(lok).verify_mode == S.ssl.CERT_NONE, lok
+    for boevoj in ('https://remont-lab.online', 'https://8.8.8.8', 'https://example.local.ru', 'https://localhost.evil.com'):
+        assert not S.lokalnyj(boevoj), boevoj
+        ctx = S.kontekst(boevoj)
+        assert ctx.verify_mode == S.ssl.CERT_REQUIRED and ctx.check_hostname is True, boevoj
