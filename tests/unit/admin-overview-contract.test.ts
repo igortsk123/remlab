@@ -130,6 +130,12 @@ describe("admin-overview · ответ: данные, «нет данных», �
   it.each([
     ["окно не 30 дней", { ...full(), period: { ...period, days: 7 } }],
     ["нет одной плитки периода", { ...full(), period_totals: { state: "ok", data: { ...metrics, queued: undefined } } }],
+    // Круг 2 (CR p16, Q7): ключ плитки именно ПРОПУЩЕН, а не равен undefined, и лишний ключ не допускается — плиток ровно пять.
+    ["плитка периода пропущена целиком (ключа queued нет)", { ...full(), period_totals: { state: "ok", data: Object.fromEntries(Object.entries(metrics).filter(([k]) => k !== "queued")) } }],
+    ["лишняя плитка периода (шестой ключ)", { ...full(), period_totals: { state: "ok", data: { ...metrics, refunds: { value: 1, test: 0 } } } }],
+    ["плитки периода пустым объектом", { ...full(), period_totals: { state: "ok", data: {} } }],
+    // Круг 2 (CR p16, Q2): у каждой карточки внимания ссылка с отбором списка обязательна.
+    ["карточка внимания без ссылки", { ...full(), attention: { state: "ok", data: [{ kind: "low_left", count: 2, partners: [], last_at: null }] } }],
     ["плитка без разбивки на тестовые", { ...full(), period_totals: { state: "ok", data: { ...metrics, plans: { value: 3 } } } }],
     ["отрицательное число", { ...full(), period_totals: { state: "ok", data: { ...metrics, plans: { value: -1, test: 0 } } } }],
     ["карточка внимания с нулём", { ...full(), attention: { state: "ok", data: [{ kind: "low_left", count: 0, partners: [], last_at: null, link }] } }],
@@ -142,6 +148,27 @@ describe("admin-overview · ответ: данные, «нет данных», �
     ["ok без данных", { ...full(), system: { state: "ok" } }],
   ])("нарушение отвергается: %s", (_имя, bad) => {
     expect(adminOverview.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("admin-overview · круг 2 (CR p16): литералы, которые не должны тихо меняться", () => {
+  it("Q4: разделы Админа в ссылках — ровно четыре, «Журнал просмотров» (journal) не исчезает", () => {
+    expect([...ADMIN_SECTIONS]).toEqual(["partners", "scheta", "uploads", "journal"]);
+  });
+
+  it("Q8: единица каждой карточки внимания задана: заявка на пополнение — «планы», тревоги («alarms») только у блока «Система»", () => {
+    expect(Object.fromEntries(ATTENTION_KINDS.map((k) => [k, ATTENTION_SPEC[k].unit]))).toEqual({
+      package_ended: "partners",
+      low_left: "partners",
+      topup_request: "plans",
+      upload_errors: "uploads",
+    });
+    expect(OVERVIEW_BLOCKS.system.unit).toBe("alarms");
+    for (const id of OVERVIEW_BLOCK_IDS) if (id !== "system") expect(OVERVIEW_BLOCKS[id].unit, id).not.toBe("alarms");
+  });
+
+  it("у каждой карточки внимания в описании есть ссылка с отбором списка", () => {
+    for (const k of ATTENTION_KINDS) expect(Object.keys(ATTENTION_SPEC[k].link.query).length, k).toBeGreaterThan(0);
   });
 });
 
