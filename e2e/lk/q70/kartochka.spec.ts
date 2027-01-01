@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
+import net from "node:net";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
@@ -18,8 +19,20 @@ const DB = process.env.TEST_DATABASE_URL;
 test.skip(!DB, "нужна TEST_DATABASE_URL (пустая тестовая база)");
 test.describe.configure({ mode: "serial" });
 
-const PORT = Number(process.env.Q70_E2E_PORT) || 3011;
-const BASE = `http://127.0.0.1:${PORT}`;
+// порт — свободный, выбирает ОС (прежний фиксированный 3011 мог быть занят чужим или забытым сервером, и тест тогда бы ходил не на свой сервер)
+let PORT = Number(process.env.Q70_E2E_PORT) || 0;
+let BASE = "";
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const p = (s.address() as net.AddressInfo).port;
+      s.close(() => resolve(p));
+    });
+  });
+}
 const SECRET = "e2e-q70-secret-0123456789abcdef";
 const SKU = "e2e-q70-80412345";
 const NAME = "Диван-кровать Мелоди серый";
@@ -36,6 +49,7 @@ const cookie = () => createHmac("sha256", SECRET).update("mesh-review-ok").diges
 async function waitUp(): Promise<void> {
   const end = Date.now() + 120_000;
   while (Date.now() < end) {
+    if (server && server.exitCode !== null) throw new Error(`свой сервер приложения закрылся с кодом ${server.exitCode}`);
     try {
       if ((await fetch(`${BASE}/lab/mesh-check`)).status < 500) return;
     } catch {
@@ -70,6 +84,8 @@ test.beforeAll(async () => {
   itemId = row!.id;
   await cleanItem();
   // сервер — напрямую (не через `pnpm start`: обёртку гасили, а сам next-server оставался работать) и своей группой процессов, чтобы погасить целиком
+  if (!PORT) PORT = await freePort();
+  BASE = `http://127.0.0.1:${PORT}`;
   server = spawn(process.execPath, [path.join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(PORT)], {
     env: { ...process.env, DATABASE_URL: DB!, MESH_REVIEW_SECRET: SECRET, REMLAB_FAKE_AI: "1" },
     stdio: "ignore",
