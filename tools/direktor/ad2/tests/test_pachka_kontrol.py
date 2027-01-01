@@ -104,9 +104,10 @@ def test_v_main_vremya_ostanavlivaetsya(c):
 
 def test_zakryta_tozhe_v_main(c):
     zad(c, 'Z1', pass_t=10)
-    pachka(c, ['Z1'], sost='zakryta', sozd=12, izm=70)
+    pachka(c, ['Z1'], sost='zakryta', sozd=12, izm=100)      # PASS → main 90 мин: дольше порога, но влита — задержкой уже не считается
     r = kak(c, 'Z1', 600)
-    assert r['v_main'] and r['pass_min'] == 60 and r['dolgo'] is False
+    assert r['v_main'] and r['pass_min'] == 90 and r['dolgo'] is False
+    assert K.preduprezhdeniya([r]) == []
 
 
 def test_poslednyaya_pachka_zadachi(c):
