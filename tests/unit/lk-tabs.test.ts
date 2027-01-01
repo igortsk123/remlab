@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +8,9 @@ import {
 // Z3177 (план Астры, 010, К9 «Вкладки», О1): стрелки и Tab работают, активная вкладка восстановлена; длинная подпись обрезается.
 // Без браузера: логика — чистые функции (`nextTabId`, `restoreActive`, хранение), разметка — `renderToStaticMarkup`.
 // Файл — `.test.ts`, а не `.test.tsx`, как в плане: `vitest.config.ts` запускает только `tests/unit/**/*.test.ts` (окружение node), `.tsx` не запустился бы никогда.
+
+// Боевой `components/application/tabs/tabs.tsx` не импортирует React, а vitest собирает JSX по-старому (`React.createElement`): даём ему React глобально, чужой файл не правим.
+(globalThis as { React?: unknown }).React = React;
 
 const ITEMS: LkTabItem[] = [
   { id: "har", label: "Характеристики" },
