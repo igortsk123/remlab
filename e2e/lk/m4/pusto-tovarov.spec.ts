@@ -39,8 +39,10 @@ test.beforeAll(async () => {
   test.setTimeout(180_000);
   pg = postgres(DB!, { max: 1, onnotice: () => undefined });
   await pg.unsafe(readFileSync(path.resolve("db/init/082-admin-revoked-sessions.sql"), "utf8")); // вход «Админ» сверяется со списком отозванных
-  server = spawn("node_modules/.bin/next", ["start", "-p", String(PORT)], {
+  // сервер — напрямую через node (не через `node_modules/.bin/next`: это shell-обёртка, её гасили, а сам next-server оставался жить) и своей группой процессов, чтобы погасить целиком
+  server = spawn(process.execPath, [path.join(process.cwd(), "node_modules/next/dist/bin/next"), "start", "-p", String(PORT)], {
     stdio: "ignore",
+    detached: true,
     env: {
       ...process.env,
       DATABASE_URL: DB!,
@@ -59,7 +61,13 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  server?.kill("SIGTERM");
+  if (server?.pid) {
+    try {
+      process.kill(-server.pid); // вся группа своего сервера
+    } catch {
+      server.kill();
+    }
+  }
   await pg?.end({ timeout: 2 });
 });
 
