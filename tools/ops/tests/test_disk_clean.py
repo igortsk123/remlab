@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import gzip
+import re
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import disk_clean as dc  # noqa: E402
 
 OLD = time.time() - 30 * 86400
+DATED_LOG_RX = re.compile(r'^\d{4}-\d\d-\d\d_')     # датированный журнал — по шаблону, не по году (с 01.01.2027 прогон пишет журнал 2027-…)
 NOREFS = ([], [])
 
 
@@ -603,4 +605,4 @@ def test_log_rotation(home):
         (d / x).write_text('x')
     run(home, rules)
     left = sorted(os.listdir(d))
-    assert '2026-01-01_000000.log' not in left and 'чужой.log' in left and len([x for x in left if x.startswith('2026-')]) == 2
+    assert '2026-01-01_000000.log' not in left and 'чужой.log' in left and len([x for x in left if DATED_LOG_RX.match(x)]) == 2
