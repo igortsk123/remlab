@@ -5,13 +5,16 @@
 // Допуск — тот же, что у отметки владельца (`otmetkaDopusk`): вход «Админ» живой + роль владельца (`ADMIN_OWNER_PHONES`) + частота. Не владелец — 404 (ручку не нащупать).
 // Хранение — журнал «Админ» `admin_audit_log` (только дописывается, «кто» — маска телефона входа); своей таблицы нет, миграции нет:
 //   `pipeline.command` — команда (ключ повтора, что видел владелец, что было и что стало; отказ тоже, с `ok = false`);
-//   `pipeline.command.closed` — исполнитель конвейера закрыл принятую команду (`closePipelineCommand`): работа сделана или снята.
-// Принятая и не закрытая команда — ОТКРЫТАЯ РАБОТА: пока она открыта, этап в её состоянии (повтор в очереди, остановлен, на разборе), и вторая такая же работа
-// не принимается. Время в снимке не сравниваем: `stadii.<k>.s` — метка исходных данных стадии, не время смены знака, а у части стадий её нет (разбор Z4163).
-// Закрыта (или команд не было) — верен снимок каталога (c3, `tovary-<mid>.json`).
+//   `pipeline.command.closed` — исполнитель конвейера закрыл работу (`closePipelineCommand`) и сказал, чем кончилось (прошёл / не прошёл / снята).
+// РАБОТА ЭТАПА — последняя принятая команда с этим этапом (`toStage`); новая принятая команда этапа заменяет прежнюю (исполнитель берёт только последнюю,
+// закрыть можно только её). Состояние этапа:
+//   работа не закрыта — состояние, в которое её привела команда (в очереди, остановлен, на разборе), вторая такая же работа не принимается;
+//   закрыта, а снимок каталога сделан не позже закрытия — исход закрытия (снимок пишется раз в сутки и ещё не знает, чем кончилось);
+//   закрыта раньше снимка или команд не было — знак стадии в снимке (c3, `tovary-<mid>.json`).
+// Время стадий в снимке (`stadii.<k>.s`) не используется: это метка исходных данных, не время смены знака, и у части стадий её нет (разбор Z4163).
 // Повтор: команды по одному объекту идут по очереди (`pg_advisory_xact_lock` на объект, read committed); та же команда (тот же номер у того же объекта) второй раз —
 // прежний ответ с `replayed: true`, новой строки нет; тот же номер с другим содержимым — 409 `key_reused`.
-// «Продолжить» пройденного этапа ставит в очередь следующий — только если он «не дошёл» (не в работе, не в очереди, не остановлен, не на разборе).
+// «Продолжить» пройденного этапа ставит в очередь следующий — только если он «не дошёл» и нужен товару (не «не нужна»).
 
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
@@ -47,20 +50,28 @@ type Znak = SnimokTovar["stadii"]["vybor"]["znak"];
 /** Знак стадии в снимке → состояние для команд: ✅ прошёл · ❌ не прошёл · ⏳ в работе · ○ не дошёл · «не нужна» — команд нет (как «не дошёл»). */
 export const ZNAK_STATE: Readonly<Record<Znak, ControlState>> = { ok: "done", fail: "failed", wip: "running", wait: "not_reached", na: "not_reached" };
 
-/** Что снимок знает об объекте: знак каждой стадии. */
-export type ObjectReading = Record<PipelineStage, Znak>;
+/** Что снимок знает об объекте: знак каждой стадии и когда снимок сделан (ISO). */
+export type ObjectReading = { znak: Record<PipelineStage, Znak>; sdelano: string };
 
-/** Открытые (принятые и не закрытые) работы объекта: этап → состояние, в которое его привела последняя принятая команда. */
-export type OpenWork = Partial<Record<PipelineStage, ControlState>>;
+/** Чем исполнитель закрыл работу: этап прошёл, не прошёл, работа снята. */
+export const CLOSE_OUTCOMES = ["done", "failed", "stopped"] as const;
+export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 
-/** Состояние этапа сейчас: есть открытая работа — её состояние; нет — снимок. */
-export function stateOf(reading: ObjectReading, stage: PipelineStage, open: OpenWork): ControlState {
-  return open[stage] ?? ZNAK_STATE[reading[stage]];
+/** Работа этапа — последняя принятая команда с этим этапом: куда она привела этап и закрыта ли (исход и время закрытия, ISO). */
+export type StageWork = { to: ControlState; closed: { outcome: CloseOutcome; at: string } | null };
+export type Works = Partial<Record<PipelineStage, StageWork>>;
+
+/** Состояние этапа сейчас: открытая работа → её состояние; закрыта, а снимок не новее закрытия → исход закрытия; иначе — снимок. */
+export function stateOf(reading: ObjectReading, stage: PipelineStage, works: Works): ControlState {
+  const w = works[stage];
+  if (w && !w.closed) return w.to;
+  if (w?.closed && !(Date.parse(reading.sdelano) > Date.parse(w.closed.at))) return w.closed.outcome;
+  return ZNAK_STATE[reading.znak[stage]];
 }
 
 /** Все стадии до `stage` (не включая) пройдены в снимке — исходники для неё есть. */
 function sourcesFor(reading: ObjectReading, stage: PipelineStage): boolean {
-  for (let s = previousStage(stage); s !== null; s = previousStage(s)) if (reading[s] !== "ok") return false;
+  for (let s = previousStage(stage); s !== null; s = previousStage(s)) if (reading.znak[s] !== "ok") return false;
   return true;
 }
 
@@ -68,30 +79,30 @@ function sourcesFor(reading: ObjectReading, stage: PipelineStage): boolean {
  * Контекст для `decideCommand`: состояние этапа сейчас; исходники — для «Продолжить» у пройденного этапа это следующий этап (всё до него пройдено),
  * для остальных — сам этап; качество — проверка этапа пройдена в снимке (✅).
  */
-export function contextOf(reading: ObjectReading, stage: PipelineStage, open: OpenWork, command: PipelineCommandInput["command"]): CommandContext {
-  const currentState = stateOf(reading, stage, open);
+export function contextOf(reading: ObjectReading, stage: PipelineStage, works: Works, command: PipelineCommandInput["command"]): CommandContext {
+  const currentState = stateOf(reading, stage, works);
   const target = command === "continue" && currentState === "done" ? (nextStage(stage) ?? stage) : stage;
-  return { currentState, sourcesPresent: sourcesFor(reading, target), qualityPassed: reading[stage] === "ok" };
+  return { currentState, sourcesPresent: sourcesFor(reading, target), qualityPassed: reading.znak[stage] === "ok" };
 }
 
-/** Решение по команде: контракт №1007 + «Продолжить» ставит следующий этап в очередь, только если тот «не дошёл» (иначе там уже идёт или стоит работа). */
-export function decide(c: Pick<PipelineCommandInput, "command" | "stage" | "seenState">, reading: ObjectReading, open: OpenWork) {
-  const ctx = contextOf(reading, c.stage, open, c.command);
+/** Решение по команде: контракт №1007 + «Продолжить» ставит следующий этап в очередь, только если тот «не дошёл» и нужен товару. */
+export function decide(c: Pick<PipelineCommandInput, "command" | "stage" | "seenState">, reading: ObjectReading, works: Works) {
+  const ctx = contextOf(reading, c.stage, works, c.command);
   const d = decideCommand(c, ctx);
-  if (d.ok && d.stage !== c.stage && stateOf(reading, d.stage, open) !== "not_reached") {
+  if (d.ok && d.stage !== c.stage && (stateOf(reading, d.stage, works) !== "not_reached" || reading.znak[d.stage] === "na")) {
     return { ctx, d: { ok: false as const, code: "not_allowed_from_state" as const, text: REFUSAL_TEXTS.not_allowed_from_state } };
   }
   return { ctx, d };
 }
 
-/** Объект из снимка каталога: номер товара `<mid>_<внешний>` → знаки его стадий; нет снимка, магазина или товара — null. */
+/** Объект из снимка каталога: номер товара `<mid>_<внешний>` → знаки его стадий и время снимка; нет снимка, магазина или товара — null. */
 export async function readFromSnapshot(objectId: string, dir: string = snapshotDir()): Promise<ObjectReading | null> {
   const p = parseProductId(objectId);
   if (!p) return null;
   const snimok = await readTovary(p.mid, dir);
   const t = snimok?.poId.get(objectId);
   if (!snimok || !t || t.mid !== p.mid) return null;
-  return Object.fromEntries(PIPELINE_STAGES.map((s) => [s, t.stadii[s].znak])) as ObjectReading;
+  return { znak: Object.fromEntries(PIPELINE_STAGES.map((s) => [s, t.stadii[s].znak])) as ObjectReading["znak"], sdelano: snimok.sdelano };
 }
 
 // ── Отправка ─────────────────────────────────────────────────────────────────
@@ -142,19 +153,22 @@ function resultOf(s: Stored, replayed: boolean): CommandResult {
   return { ok: false, replayed, code, text: REFUSAL_TEXTS[code] };
 }
 
-/** Открытые работы объекта: по каждому этапу — последняя принятая команда, если её ключ не закрыт исполнителем. */
-async function openWork(tx: Tx, objectId: string): Promise<OpenWork> {
-  const r = await q<{ stage: PipelineStage; to: ControlState; closed: boolean }>(tx, sql`select distinct on (c.detail->>'toStage') c.detail->>'toStage' as stage, c.detail->>'to' as "to",
-      exists (select 1 from admin_audit_log z where z.action = ${PIPELINE_COMMAND_CLOSED_ACTION} and z.detail->>'objectId' = ${objectId} and z.detail->>'key' = c.detail->>'key') as closed
-    from admin_audit_log c where c.action = ${PIPELINE_COMMAND_ACTION} and c.detail->>'objectId' = ${objectId} and c.detail->>'ok' = 'true'
-    order by c.detail->>'toStage', c.id desc`);
-  const out: OpenWork = {};
-  for (const x of r) if (!x.closed) out[x.stage] = x.to;
+/** Работы объекта: по каждому этапу — последняя принятая команда с этим этапом и её закрытие (если есть). */
+async function worksOf(tx: Tx, objectId: string): Promise<Works> {
+  const r = await q<{ stage: PipelineStage; to: ControlState; outcome: CloseOutcome | null; closed_at: string | null }>(tx, sql`
+    select w.stage, w."to", z.detail->>'outcome' as outcome, to_char(z.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as closed_at
+    from (select distinct on (c.detail->>'toStage') c.detail->>'toStage' as stage, c.detail->>'to' as "to", c.detail->>'key' as key
+          from admin_audit_log c where c.action = ${PIPELINE_COMMAND_ACTION} and c.detail->>'objectId' = ${objectId} and c.detail->>'ok' = 'true'
+          order by c.detail->>'toStage', c.id desc) w
+    left join lateral (select detail, at from admin_audit_log x where x.action = ${PIPELINE_COMMAND_CLOSED_ACTION} and x.detail->>'objectId' = ${objectId}
+          and x.detail->>'key' = w.key order by x.id limit 1) z on true`);
+  const out: Works = {};
+  for (const x of r) out[x.stage] = { to: x.to, closed: x.outcome && x.closed_at ? { outcome: x.outcome, at: x.closed_at } : null };
   return out;
 }
 
 /**
- * Исполнить команду (вызывающий уже проверил, что это владелец). Одна транзакция: очередь по объекту → повтор по ключу → открытые работы → решение → строка журнала.
+ * Исполнить команду (вызывающий уже проверил, что это владелец). Одна транзакция: очередь по объекту → повтор по ключу → работы этапов → решение → строка журнала.
  * Отказ тоже пишется в журнал (с `ok = false`): повтор того же номера даёт тот же ответ, а владелец видит в журнале, что команду не приняли и почему.
  */
 export async function submitPipelineCommand(c: PipelineCommandInput, reading: ObjectReading, actor: string): Promise<CommandResult> {
@@ -168,7 +182,7 @@ export async function submitPipelineCommand(c: PipelineCommandInput, reading: Ob
         const s = jsonOf<Stored>(prev.detail);
         return samePayload(s, c) ? resultOf(s, true) : { ok: false, replayed: true, code: "key_reused", text: KEY_REUSED_TEXT };
       }
-      const { ctx, d } = decide(c, reading, await openWork(tx, c.objectId));
+      const { ctx, d } = decide(c, reading, await worksOf(tx, c.objectId));
       const stored: Stored = {
         key,
         commandId: c.commandId,
@@ -191,19 +205,24 @@ export async function submitPipelineCommand(c: PipelineCommandInput, reading: Ob
 }
 
 /**
- * Исполнитель конвейера закрыл принятую команду (работа сделана или снята): после этого этап снова считается по снимку. `key` — `pipelineCommandKey`.
- * → true — закрыта сейчас; false — такой принятой команды нет или она уже закрыта (повтор закрытия ничего не пишет).
+ * Исполнитель конвейера закрыл работу этапа: `outcome` — чем кончилось (прошёл / не прошёл / снята). До следующего снимка этап считается по этому исходу.
+ * `key` — `pipelineCommandKey` принятой команды. → true — закрыта сейчас; false — такой принятой команды нет, она уже заменена более новой командой этапа
+ * или уже закрыта (повтор закрытия ничего не пишет).
  */
-export async function closePipelineCommand(objectId: string, key: string, outcome: string, actor: string): Promise<boolean> {
+export async function closePipelineCommand(objectId: string, key: string, outcome: CloseOutcome, actor: string, note = ""): Promise<boolean> {
+  if (!(CLOSE_OUTCOMES as readonly string[]).includes(outcome)) return false;
   return db().transaction(
     async (tx) => {
       await lockObject(tx, objectId);
-      const [c] = await q<{ n: number }>(tx, sql`select count(*)::int as n from admin_audit_log
-        where action = ${PIPELINE_COMMAND_ACTION} and detail->>'objectId' = ${objectId} and detail->>'key' = ${key} and detail->>'ok' = 'true'`);
+      const [cur] = await q<{ key: string }>(tx, sql`select l.detail->>'key' as key from admin_audit_log c
+        join admin_audit_log l on l.action = c.action and l.detail->>'objectId' = c.detail->>'objectId' and l.detail->>'toStage' = c.detail->>'toStage' and l.detail->>'ok' = 'true'
+        where c.action = ${PIPELINE_COMMAND_ACTION} and c.detail->>'objectId' = ${objectId} and c.detail->>'key' = ${key} and c.detail->>'ok' = 'true'
+        order by l.id desc limit 1`);
+      if (!cur || cur.key !== key) return false;
       const [z] = await q<{ n: number }>(tx, sql`select count(*)::int as n from admin_audit_log
         where action = ${PIPELINE_COMMAND_CLOSED_ACTION} and detail->>'objectId' = ${objectId} and detail->>'key' = ${key}`);
-      if (!c!.n || z!.n) return false;
-      await tx.execute(auditInsert(PIPELINE_COMMAND_CLOSED_ACTION, null, { objectId, key, outcome: outcome.slice(0, 300) }, actor));
+      if (z!.n) return false;
+      await tx.execute(auditInsert(PIPELINE_COMMAND_CLOSED_ACTION, null, { objectId, key, outcome, note: note.slice(0, 300) }, actor));
       return true;
     },
     { isolationLevel: "read committed" },
@@ -217,7 +236,7 @@ export type PipelineCommandDeps = {
   dopusk?: OtmetkaDopuskDeps;
   /** «Кто» для журнала; по умолчанию маска телефона из cookie входа. */
   actor?: (req: Request) => string;
-  /** Знаки стадий объекта; по умолчанию снимок каталога. */
+  /** Знаки стадий объекта и время снимка; по умолчанию снимок каталога. */
   read?: (objectId: string) => Promise<ObjectReading | null>;
 };
 

@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type postgresT from "postgres";
-import type { ObjectReading, PipelineCommandDeps } from "@/lib/admin/pipeline-command";
+import type { ObjectReading, PipelineCommandDeps, StageWork } from "@/lib/admin/pipeline-command";
 import { ZNAK_STATE, contextOf, decide, stateOf } from "@/lib/admin/pipeline-command";
 
 // Z4163 (план Астры №1008): команда владельца конвейеру — ТОЛЬКО владелец отправляет, повтор не запускает вторую работу.
@@ -11,19 +11,28 @@ import { ZNAK_STATE, contextOf, decide, stateOf } from "@/lib/admin/pipeline-com
 
 const URL = process.env.TEST_DATABASE_URL;
 
-function reading(over: Partial<ObjectReading> = {}): ObjectReading {
-  return { vybor: "ok", zagruzka: "ok", gabarity: "ok", stili: "wip", model: "wait", ...over };
-}
+/** Снимок, сделанный давно (до любых команд теста), и снимок «из будущего» (после любых закрытий). */
+const OLD = "2026-01-01T00:00:00.000Z";
+const NEW = "2099-01-01T00:00:00.000Z";
+type Znaki = ObjectReading["znak"];
 
-describe("состояние и решение по команде — снимок и открытые работы (чисто)", () => {
+function reading(over: Partial<Znaki> = {}, sdelano = OLD): ObjectReading {
+  return { znak: { vybor: "ok", zagruzka: "ok", gabarity: "ok", stili: "wip", model: "wait", ...over }, sdelano };
+}
+const open = (to: StageWork["to"]): StageWork => ({ to, closed: null });
+const closed = (outcome: "done" | "failed" | "stopped", at = "2026-06-01T00:00:00.000Z"): StageWork => ({ to: "waiting", closed: { outcome, at } });
+
+describe("состояние и решение по команде — снимок и работы этапов (чисто)", () => {
   it("знак снимка → состояние: ✅ прошёл, ❌ не прошёл, ⏳ в работе, ○ и «не нужна» — не дошёл", () => {
     expect(ZNAK_STATE).toEqual({ ok: "done", fail: "failed", wip: "running", wait: "not_reached", na: "not_reached" });
   });
-  it("открытая работа этапа важнее снимка; нет открытой — снимок", () => {
+  it("открытая работа этапа важнее снимка; закрытая — исход закрытия, пока снимок не новее закрытия; потом — снимок", () => {
     const r = reading({ stili: "fail" });
     expect(stateOf(r, "stili", {})).toBe("failed");
-    expect(stateOf(r, "stili", { stili: "waiting" })).toBe("waiting");
-    expect(stateOf(r, "stili", { model: "waiting" })).toBe("failed");
+    expect(stateOf(r, "stili", { stili: open("waiting") })).toBe("waiting");
+    expect(stateOf(r, "stili", { model: open("waiting") })).toBe("failed");
+    expect(stateOf(r, "stili", { stili: closed("done") })).toBe("done");
+    expect(stateOf(reading({ stili: "fail" }, NEW), "stili", { stili: closed("done") })).toBe("failed");
   });
   it("исходники: повтор этапа — все этапы до него пройдены; «Продолжить» пройденного — всё до следующего; качество — ✅ этапа", () => {
     expect(contextOf(reading({ stili: "fail" }), "stili", {}, "retry")).toEqual({ currentState: "failed", sourcesPresent: true, qualityPassed: false });
@@ -31,17 +40,19 @@ describe("состояние и решение по команде — сним�
     expect(contextOf(reading({ stili: "wait" }), "gabarity", {}, "continue")).toEqual({ currentState: "done", sourcesPresent: true, qualityPassed: true });
     expect(contextOf(reading({ zagruzka: "fail" }), "gabarity", {}, "continue").sourcesPresent).toBe(false);
   });
-  it("«Продолжить» пройденного: следующий этап «не дошёл» — в очередь; в работе, в очереди, остановлен, не прошёл — отказ", () => {
+  it("«Продолжить» пройденного: следующий этап «не дошёл» — в очередь; в работе, в очереди, остановлен, не прошёл, закрыт, «не нужна» — отказ", () => {
     const c = { command: "continue", stage: "gabarity", seenState: "done" } as const;
     expect(decide(c, reading({ stili: "wait" }), {}).d).toEqual({ ok: true, to: "waiting", stage: "stili" });
-    for (const [r, open] of [
+    for (const [r, w] of [
       [reading({ stili: "wip" }), {}],
       [reading({ stili: "fail" }), {}],
       [reading({ stili: "ok" }), {}],
-      [reading({ stili: "wait" }), { stili: "waiting" }],
-      [reading({ stili: "wait" }), { stili: "stopped" }],
+      [reading({ stili: "na" }), {}],
+      [reading({ stili: "wait" }), { stili: open("waiting") }],
+      [reading({ stili: "wait" }), { stili: open("stopped") }],
+      [reading({ stili: "wait" }), { stili: closed("failed") }],
     ] as const) {
-      expect(decide(c, r, open).d).toMatchObject({ ok: false, code: "not_allowed_from_state" });
+      expect(decide(c, r, w).d).toMatchObject({ ok: false, code: "not_allowed_from_state" });
     }
   });
 });
@@ -182,17 +193,45 @@ describe.skipIf(!URL)("команда владельца конвейеру — 
     expect(await raboty(o)).toBe(2);
   });
 
-  it("исполнитель закрыл работу — этап снова по снимку: новый «Повторить» принимается; закрыть дважды или чужое — нельзя", async () => {
+  const keyOf = (o: string, c: { commandId: string }) => `${o}|${c.commandId}`;      // pipelineCommandKey (контракт №1007)
+
+  it("исполнитель закрыл работу «не прошёл» — новый «Повторить» принимается; закрыть дважды, несуществующее или неизвестным исходом — нельзя", async () => {
     const o = obj();
     const c = cmd(o);
     expect((await send(c, owner())).status).toBe(200);
     expect((await send(cmd(o), owner())).status).toBe(409);
-    const key = `${o}|${c.commandId}`;      // pipelineCommandKey (контракт №1007)
-    expect(await L.pc.closePipelineCommand(o, key, "этап снова не прошёл", "исполнитель")).toBe(true);
-    expect(await L.pc.closePipelineCommand(o, key, "ещё раз", "исполнитель")).toBe(false);
-    expect(await L.pc.closePipelineCommand(o, `${o}|нет-такой`, "x", "исполнитель")).toBe(false);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, c), "bogus" as "done", "исполнитель")).toBe(false);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, c), "failed", "исполнитель", "этап снова не прошёл")).toBe(true);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, c), "failed", "исполнитель")).toBe(false);
+    expect(await L.pc.closePipelineCommand(o, `${o}|нет-такой`, "failed", "исполнитель")).toBe(false);
     expect((await send(cmd(o), owner())).status).toBe(200);
     expect(await raboty(o)).toBe(2);
+  });
+
+  it("закрыта «прошёл», а снимок старый (ещё «не прошёл») — второй «Повторить» НЕ принимается; новый снимок — решает он", async () => {
+    const o = obj();
+    const c = cmd(o);
+    expect((await send(c, owner())).status).toBe(200);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, c), "done", "исполнитель")).toBe(true);
+    const again = await send(cmd(o), owner(reading({ stili: "fail" }, OLD)));
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "stale_view" });
+    expect(await raboty(o)).toBe(1);
+    expect((await send(cmd(o), owner(reading({ stili: "fail" }, NEW)))).status).toBe(200);
+    expect(await raboty(o)).toBe(2);
+  });
+
+  it("новая команда этапа заменяет прежнюю: закрыть заменённую нельзя, закрытие последней возвращает этап снимку только после нового снимка", async () => {
+    const o = obj();
+    const a = cmd(o);
+    expect((await send(a, owner())).status).toBe(200);
+    const b = cmd(o, { command: "stop", seenState: "waiting", reason: "сниму" });
+    expect((await send(b, owner())).status).toBe(200);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, a), "done", "исполнитель")).toBe(false);
+    expect(await L.pc.closePipelineCommand(o, keyOf(o, b), "stopped", "исполнитель")).toBe(true);
+    const cont = await send(cmd(o, { command: "continue", seenState: "stopped" }), owner());
+    expect(await cont.json()).toMatchObject({ ok: true, from: "stopped", to: "waiting" });
+    expect(await raboty(o)).toBe(3);
   });
 
   it("тот же номер команды с другим содержимым — 409 key_reused, в журнал не пишется; тот же номер у другого товара — своя команда", async () => {
