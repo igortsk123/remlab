@@ -220,7 +220,7 @@ describe("Z3321 · M3 s-kartochka: плохой вход — ошибка, а н
     expect(() => build(withInput({ copied: -1 }))).toThrow(RangeError);
     expect(() => build(withInput({ copied: 0.5 }))).toThrow(RangeError);
     expect(() => build(withInput({ visitsTotal: 3, visitsRepeat: 4, visits: [] }))).toThrow(RangeError);
-    expect(() => build(withInput({ visitsTotal: 1 }))).toThrow(RangeError); // в входе два подробных визита
+    expect(() => build(withInput({ visitsTotal: 1, visitsRepeat: 0 }))).toThrow(RangeError); // во входе два подробных визита, всего один
   });
 
   it("плохая дата создания, окончания тура и визита — ошибка", () => {
