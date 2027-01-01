@@ -7,10 +7,10 @@ import { ChevronRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { cx } from "@/utils/cx";
-import { fmtDateTime } from "@/lib/admin/dates";
 import { Failed, Freshness, Loading, PageHead, Pill, useLoad } from "@/components/admin/magaziny/bits";
 import { realApi, type Api } from "@/components/admin/magaziny/api";
-import { ITOG_COLOR, ITOG_LABEL, feedName, num, numOrNone, quarantineLine, runStamp, shopHref } from "@/components/admin/magaziny/model";
+import { ITOG_COLOR, ITOG_LABEL, feedName, num, quarantineLine, runStamp, shopHref } from "@/components/admin/magaziny/model";
+import { feedLines } from "@/components/admin/magaziny/feed-lines";
 import type { Fid, ItogFida, Svezhest } from "@/contracts/magaziny";
 
 /** «2026-12-29» → «29.12». */
@@ -47,11 +47,11 @@ export function Chart({ days, threshold }: { days: Fid["istoriya"]; threshold: n
   );
 }
 
-function Row({ label, children, href }: { label: string; children: ReactNode; href?: string }) {
+function Row({ label, children, href, muted }: { label: string; children: ReactNode; href?: string; muted?: boolean }) {
   const body = (
     <>
-      <span className={cx("text-sm", href ? "font-semibold text-primary" : "text-tertiary")}>{label}</span>
-      <span className="flex items-center gap-1 text-right text-sm font-semibold text-primary tabular-nums">{children}{href && <ChevronRight aria-hidden className="size-4 text-fg-quaternary" />}</span>
+      <span className={cx("shrink-0 text-sm", href ? "font-semibold text-primary" : "text-tertiary")}>{label}</span>
+      <span className={cx("flex items-center gap-1 text-right text-sm tabular-nums", muted ? "font-normal text-tertiary" : "font-semibold text-primary")}>{children}{href && <ChevronRight aria-hidden className="size-4 text-fg-quaternary" />}</span>
     </>
   );
   const cls = "flex min-h-14 items-center justify-between gap-4 border-b border-secondary px-5 last:border-b-0";
@@ -73,13 +73,9 @@ export function FeedPage({ mid, domain, feed, index, total, svezhest, now, nalic
       {svezhest && <Freshness iso={svezhest.fidy} staleAfterH={svezhest.fidy_stale_after_h} now={now} />}
       {line && <p role="status" className="note">{line}</p>}
       <div className="overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs">
-        <Row label="Адрес">{feed.url ?? `${domain}/…`}</Row>
-        <Row label="Следующий запуск">{feed.sleduyushchij_start ? fmtDateTime(feed.sleduyushchij_start) : "нет данных"}</Row>
-        <Row label="Файл фида">{feed.fajl ? `${feed.fajl.offerov === 0 ? "пусто" : `${num(feed.fajl.offerov)} предложений`}${feed.fajl.data_fajla ? ` · ${fmtDateTime(feed.fajl.data_fajla)}` : ""}` : "нет данных"}</Row>
-        <Row label="Последний запуск">{feed.zagruzhen ? fmtDateTime(feed.zagruzhen) : "Не запускался"}</Row>
-        <Row label="Последний успешный">{feed.poslednij_uspeshnyj.kogda ? fmtDateTime(feed.poslednij_uspeshnyj.kogda) : "—"}{was !== null ? ` · ${num(was)}` : ""}</Row>
-        <Row label="Наличие в фиде">{numOrNone(nalichie ?? null)}</Row>
-        <Row label="Товары фида" href={`${shopHref(mid)}?fid=${encodeURIComponent(feed.id)}`}>{num(feed.tovarov)}</Row>
+        {feedLines(feed, domain, nalichie).map((l) => (
+          <Row key={l.label} label={l.label} muted={l.muted} href={l.link ? `${shopHref(mid)}?fid=${encodeURIComponent(feed.id)}` : undefined}>{l.value}</Row>
+        ))}
       </div>
       <section className="card flex flex-col gap-4">
         <div role="heading" aria-level={2} className="text-md font-semibold text-primary">Принято товаров по дням, 30 дней</div>
