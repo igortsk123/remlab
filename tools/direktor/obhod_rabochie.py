@@ -1893,7 +1893,7 @@ def z_dvazhdy(hod_tekst, ved, hod, teper, Q, c, minut=Z_DVAZHDY_MIN):
             ved_b = nazv.get(nr, '?') if nr else '?'
             kogo = f'ведущему №{r["napr"]} ({ved_a})' if str(r['napr']) == nr or not nr.isdigit() else f'ведущим №{r["napr"]} ({ved_a}) и №{nr} ({ved_b})'
             tx = (f'❗ ДУБЛЬ НОМЕРА {z}: в ХОД [{m.group(1)}:{m.group(2)}] строка «{kak}» про окно {okno_n}, но {pochemu}; {kogo}: одна Z у двух — '
-                  f'сверьте, кто работает, и свободный номер даст «ochered-rabochih novyj-nomer»')
+                  f'сверьте, кто работает, и свободный номер без гонки даёт «ochered-rabochih dobavit N --tekst \'… {{Z}} …\'» (номер и вставка одной транзакцией; «novyj-nomer» только подсказывает)')
             itog.append((f'z-dvazhdy {okno_n} {z}', tx))
     return itog
 

@@ -204,15 +204,38 @@ def dobavit(c, z, napr, kto='', prioritet=5, srok='', tekst='', teper=None):
     if not re.fullmatch(r'Z\d+[\w-]*', str(z)):
         raise OcheredError(f'номер задачи {z}: ожидаю вид Z180-n33')
     with _Tx(c):
-        st = c.execute('SELECT id, sost FROM zadachi WHERE z=?', (z,)).fetchone()
-        if st and st['sost'] != SNYATA:
-            raise OcheredError(f'{z}: уже есть в очереди')
-        if st:      # снятую Z кладут заново: Z уникален, поэтому запись обновляется целиком (снятие остаётся в журнале sobytiya)
-            c.execute("UPDATE zadachi SET napr=?, prioritet=?, ispolnitel=NULL, sost='gotova', shag_t=?, shag='добавлена', zhdet_prichina=NULL, srok=?, rezultat=NULL, tekst=?, sozd_t=?, vozvrat=NULL WHERE id=?",
-                      (int(napr), int(prioritet), t, srok, tekst, t, st['id']))
-        else:
-            c.execute('INSERT INTO zadachi (z, napr, prioritet, srok, tekst, sozd_t, shag_t, shag) VALUES (?,?,?,?,?,?,?,?)', (z, int(napr), int(prioritet), srok, tekst, t, t, 'добавлена'))
-        _log(c, t, z, int(napr), kto, 'dobavlena', tekst)
+        _polozhit(c, z, napr, kto, prioritet, srok, tekst, t)
+    return dict(_zadacha(c, z))
+
+
+def _polozhit(c, z, napr, kto, prioritet, srok, tekst, t):
+    """Запись задачи в очередь; вызывать ВНУТРИ открытой транзакции (_Tx)."""
+    st = c.execute('SELECT id, sost FROM zadachi WHERE z=?', (z,)).fetchone()
+    if st and st['sost'] != SNYATA:
+        raise OcheredError(f'{z}: уже есть в очереди')
+    if st:      # снятую Z кладут заново: Z уникален, поэтому запись обновляется целиком (снятие остаётся в журнале sobytiya)
+        c.execute("UPDATE zadachi SET napr=?, prioritet=?, ispolnitel=NULL, sost='gotova', shag_t=?, shag='добавлена', zhdet_prichina=NULL, srok=?, rezultat=NULL, tekst=?, sozd_t=?, vozvrat=NULL WHERE id=?",
+                  (int(napr), int(prioritet), t, srok, tekst, t, st['id']))
+    else:
+        c.execute('INSERT INTO zadachi (z, napr, prioritet, srok, tekst, sozd_t, shag_t, shag) VALUES (?,?,?,?,?,?,?,?)', (z, int(napr), int(prioritet), srok, tekst, t, t, 'добавлена'))
+    _log(c, t, z, int(napr), kto, 'dobavlena', tekst)
+
+
+ZAMENA_Z = '{Z}'      # Z4230: в тексте задачи, выдаваемой с авто-номером, это место занимает выданный номер
+
+
+def dobavit_avto(c, napr, kto='', prioritet=5, srok='', tekst='', teper=None, reestr='', hod=''):
+    """Z4230: задача с АВТО-номером. Номер (на единицу больше самого большого в очереди, реестре и ХОД, см. novyj_nomer) и вставка строки — в ОДНОЙ транзакции BEGIN IMMEDIATE:
+    два одновременных вызова не получат один номер (раньше novyj_nomer только читал, а dobavit клал позже — ведущие брали один номер). Очередь читается внутри замка;
+    `reestr` и `hod` — уже прочитанный текст (ssh в замке не держим): это снимок на момент вызова. `{Z}` в тексте заменяется выданным номером. → dict задачи."""
+    t = int(teper if teper is not None else time.time())
+    if int(napr) not in NAPR:
+        raise OcheredError(f'направление {napr}: бывает 1–7')
+    if not 1 <= int(prioritet) <= 9:
+        raise OcheredError(f'приоритет {prioritet}: бывает 1 (первым) – 9')
+    with _Tx(c):
+        z = novyj_nomer(c, reestr, hod)['z']
+        _polozhit(c, z, napr, kto, prioritet, srok, str(tekst).replace(ZAMENA_Z, z), t)
     return dict(_zadacha(c, z))
 
 
@@ -1891,7 +1914,7 @@ def main(argv=None):
     `priemka-spisok` «на запись» открываются; сами эти команды в таблицы ничего не пишут. Сухие пробы ОБХОДА открывают базу только для чтения (otkryt_chtenie) и таблицу проверок читают через _tablica_est."""
     a = list(sys.argv[1:] if argv is None else argv)
     if not a or a[0] in ('-h', '--help'):
-        print('ochered-rabochih dobavit Z|- napr [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] (в тексте задачи кода — «' + FORMAT_FAJLOV + '»; без путей по смыслу — «файлы: нет — причина») | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
+        print('ochered-rabochih dobavit Z|- napr (без Z — номер выдаётся сам, в тексте {Z} = выданный номер) [--kto K] [--prior N] [--srok ЧЧ:ММ] [--tekst Т] (в тексте задачи кода — «' + FORMAT_FAJLOV + '»; без путей по смыслу — «файлы: нет — причина») | vzyat --kto K [--napr N] | shag Z --kto K ТЕКСТ | zhdet Z --kto K [ПРИЧИНА] | '
               'novyj-nomer [--bez-hod] | sdat Z --kto K [--dalshe [--napr N]] РЕЗУЛЬТАТ | prinyat Z --kto K | vernut Z --kto K ПРИЧИНА | spisok [--napr N] [--json] | zapas | metriki N [--chas H] [--vedushchie] | osvobodit Z --kto K [--zhdet] [ПРИЧИНА] | razbudit Z --kto K [ПРИЧИНА] | snyat Z --kto K --prichina ТЕКСТ (только готовую) | zastoyalis [--min M] | metriki-vse [--chas H]')
         return 0
     if not dostupna():
@@ -1912,13 +1935,14 @@ def main(argv=None):
                 a.remove('--bez-hod')
             hod_fajl, reestr_fajl = _arg(a, '--hod-fajl'), _arg(a, '--reestr')
             hod_tekst = ''
-            avto = len(a) == 1 and a[0].isdigit()      # «dobavit N …» без номера — следующий свободный Z (очередь + реестр + ХОД; только чтение)
+            if len(a) == 2 and a[0] in ('-', 'Z-avto') and a[1].isdigit():      # «dobavit - N …» — то же, что «dobavit N …»
+                a = [a[1]]
+            avto = len(a) == 1 and a[0].isdigit()      # «dobavit N …» без номера — следующий свободный Z (очередь + реестр + ХОД); Z4230: номер и вставка — одна транзакция BEGIN IMMEDIATE
             if avto:
                 hod_tekst, hod_ok = ('', False) if bez_hoda else _chitat_hod(hod_fajl)
                 if not hod_ok and not bez_hoda:
                     raise OcheredError('ХОД не прочитан — номер без него может совпасть с выданным вручную (Z420); повтори или явно --bez-hod')
-                z_nov = novyj_nomer(c, _chitat_reestr(reestr_fajl), hod_tekst)['z']
-                r = dobavit(c, z_nov, a[0], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
+                r = dobavit_avto(c, a[0], kto=kto, prioritet=prior, srok=srok, tekst=tekst, reestr=_chitat_reestr(reestr_fajl), hod=hod_tekst)
             else:
                 r = dobavit(c, a[0], a[1], kto=kto, prioritet=prior, srok=srok, tekst=tekst)
             print(f'{r["z"]} добавлена' + (' (номер выдан автоматически)' if avto else '') + f': направление {r["napr"]}, приоритет {r["prioritet"]}')
@@ -1991,7 +2015,7 @@ def main(argv=None):
             print(f'{r["z"]}\tпоследний занятый {r["posledniy"]} (' + ', '.join(f'{k} {v}' for k, v in r['po_istochnikam'].items()) + ')')
             if not hod_ok:
                 print('❗ ХОД не прочитан — номер по очереди и реестру; перед записью найди Z в ХОД: ssh pakar@192.168.0.44 "grep -c Z' + r['z'][1:] + ' ~/remlab-logs/T-20261225-proverka/hod.txt"')
-            print('номер не резервируется: сразу клади задачу — ochered-rabochih dobavit ' + r['z'] + ' N …')
+            print('номер не резервируется — между этим вызовом и dobavit его может занять другой ведущий (Z4230: три случая за час). Без гонки: «ochered-rabochih dobavit N --tekst \'… {Z} …\'» — номер выдаётся и задача кладётся одной транзакцией, первой строкой печатается выданный номер')
         elif kom == 'zapas':
             for n, d in zapas(c).items():
                 print(f'направление {n}: готово {d["zapas"]} · взято {d["vzyata"]} · на приёмке {d["na_priemke"]} · принято {d["prinyata"]}' + (' · запас ниже целевых двух (работу не придумываем; но при направлении < 100 % и пустой очереди обход сам просит ведущего положить пункты сверки — Z436)' if d['nizhe_celi'] else ''))
