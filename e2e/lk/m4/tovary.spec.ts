@@ -6,12 +6,13 @@ import { DEFAULT_QUERY, type ListQuery } from "../../../components/admin/magazin
 
 // Z3092 · задача плана Астры №156 (тип В, макет M4, состояние «tovary»): независимая e2e-проверка уже работающего экрана
 // «Админ → Магазины → hoff.ru → Товары» (`/admin/magaziny/101`, `components/admin/magaziny/ProductsList.tsx`).
-// Что проверяет: (1) права — без входа 404, владелец видит «Скачать список (CSV)», сотрудник — нет; (2) действия состояния — поиск, три списка,
+// Что проверяет: (1) права — ручки списка/фидов/CSV на снимке tests/fixtures/magaziny: владелец 200, без входа и с подделанной cookie 404; владелец видит «Скачать список (CSV)», сотрудник — нет; (2) действия состояния — поиск, три списка,
 // «Состояние», сброс, «Ничего не найдено», вкладка «Фиды», ошибка списка с «Повторить»; (3) ширины 375/768/1600/1920 без горизонтальной прокрутки страницы;
 // (4) доступность — у каждой кнопки/поля/ссылки есть имя, фокус виден; (5) по одному кадру на ширину — в папку отчёта M4_OUT/kadry.
 // Данные ручек `/api/admin/magaziny/**` подменяются заглушкой по макету (`zaglushki.ts`, те же типы, что у настоящих ручек) — проверяется экран, а не снимок каталога.
 // Подписи экрана — из состояния `tovary` макета M4 (`maket-vse/sverka-en-dannye/izvlecheno.json`, ключ `m4.states.tovary`); список подписей ниже сверен с ним.
 // Окружение (без него файл пропускается — общий прогон CI не страдает): приложение с базой и входом по телефону, поднятое отдельно (изолированное, на cpu1):
+//   приложение запускать с CATALOG_SNAPSHOT_DIR=<корень>/tests/fixtures/magaziny (проверка доступа идёт по настоящим ручкам, магазин 900001; M4_SNIMOK_MID — другой);
 //   M4_BASE_URL — адрес приложения; M4_OWNER — «телефон:код» владельца (в ADMIN_PHONES, ADMIN_CODES и ADMIN_OWNER_PHONES); M4_STAFF — «телефон:код» сотрудника
 //   (в ADMIN_PHONES и ADMIN_CODES, но не владельца; нет — проверка прав сотрудника пропускается); M4_OUT — папка отчёта (по умолчанию .data/e2e-lk-m4).
 // Телефон и код в отчёты и кадры не попадают.
@@ -23,6 +24,10 @@ const OUT = process.env.M4_OUT ?? ".data/e2e-lk-m4";
 const SHOP = 101; // hoff.ru — как в макете M4
 const URL_SHOP = `/admin/magaziny/${SHOP}`;
 const WIDTHS = [375, 768, 1600, 1920] as const;
+// Настоящие ручки (не заглушка экрана) читают снимок каталога: приложение запускается с CATALOG_SNAPSHOT_DIR=tests/fixtures/magaziny, там магазин 900001 (hoff.ru).
+// M4_SNIMOK_MID — другой номер магазина из снимка, если приложение поднято на другом.
+const SNIMOK = process.env.M4_SNIMOK_MID ?? "900001";
+const RUCHKI = [`/api/admin/magaziny`, `/api/admin/magaziny/${SNIMOK}/tovary`, `/api/admin/magaziny/${SNIMOK}/fidy`, `/api/admin/magaziny/${SNIMOK}/tovary.csv`];
 
 test.describe.configure({ mode: "serial" });
 test.skip(!BASE || !OWNER.includes(":"), "нет M4_BASE_URL / M4_OWNER — приложение со входом не поднято, экран не проверяется");
@@ -80,14 +85,19 @@ async function otkryt(page: Page, shirina: number): Promise<void> {
 
 test.beforeEach(async ({ context }) => { await context.clearCookies(); });
 
-test("права: без входа экрана и ручек нет (404)", async ({ page, context }) => {
+test("права: без входа экрана и ручек нет (404), владелец на тех же адресах получает 200", async ({ page, context }) => {
   const r = await page.goto(`${BASE}${URL_SHOP}`, { waitUntil: "domcontentloaded" });
   expect(r?.status(), "страница без входа").toBe(404);
   await expect(page.getByText("hoff.ru")).toHaveCount(0);
-  for (const url of [`/api/admin/magaziny`, `/api/admin/magaziny/${SHOP}/tovary`, `/api/admin/magaziny/${SHOP}/tovary.csv`]) {
-    const a = await context.request.get(`${BASE}${url}`, { failOnStatusCode: false });
-    expect(a.status(), `${url} без входа`).toBe(404);
-  }
+  const status = async (url: string) => (await context.request.get(`${BASE}${url}`, { failOnStatusCode: false })).status();
+  // Положительный контроль: сперва владелец на этих адресах получает 200 — иначе «404 без входа» ничего не доказывает (магазина нет в снимке → 404 при любом входе).
+  await vojti(context, OWNER);
+  for (const url of RUCHKI) expect(await status(url), `${url} у владельца: снимок каталога подключён? (CATALOG_SNAPSHOT_DIR=tests/fixtures/magaziny, магазин ${SNIMOK})`).toBe(200);
+  // Те же адреса без входа и с подделанной cookie — 404.
+  await context.clearCookies();
+  for (const url of RUCHKI) expect(await status(url), `${url} без входа`).toBe(404);
+  await context.addCookies([{ name: "lk_admin", value: `1800000000000.${"0".repeat(64)}`, url: BASE }]);
+  for (const url of RUCHKI) expect(await status(url), `${url} с подделанной cookie`).toBe(404);
 });
 
 test("права: владелец видит «Скачать список (CSV)» с теми же фильтрами, сотрудник — нет", async ({ page, context }) => {
@@ -199,6 +209,12 @@ for (const w of WIDTHS) {
     expect(kor.y, `ширина ${w}: первая строка списка выше верхнего края кадра или под липкой шапкой (y=${Math.round(kor.y)}, низ шапки ${Math.round(shapka)})`).toBeGreaterThanOrEqual(shapka);
     expect(kor.y + kor.height, `ширина ${w}: первая строка списка ниже нижнего края кадра (низ=${Math.round(kor.y + kor.height)}, окно ${okno})`).toBeLessThanOrEqual(okno);
     await expect(pervaya, `ширина ${w}: первая строка списка видна на кадре (хоть частью по ширине)`).toBeInViewport();
+    // На телефоне (карточки, без внутренней прокрутки) первая карточка целиком по ширине в окне: не левее края и не шире окна.
+    if (w < 768) {
+      const inner = await page.evaluate(() => window.innerWidth);
+      expect(kor.x, `ширина ${w}: первая карточка левее левого края окна (x=${Math.round(kor.x)})`).toBeGreaterThanOrEqual(0);
+      expect(kor.x + kor.width, `ширина ${w}: первая карточка шире окна (правый край ${Math.round(kor.x + kor.width)} > ${inner})`).toBeLessThanOrEqual(inner);
+    }
     const papka = join(OUT, "kadry");
     mkdirSync(papka, { recursive: true });
     const fajl = join(papka, `tovary-${w}.png`);
