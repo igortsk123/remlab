@@ -246,3 +246,13 @@ def test_sliyanie_v_sborke_kod_vhoda(tmp_path):
     assert out.returncode == 4, (out.stdout, out.stderr)
     assert 'слияния' in out.stderr and itog is None
     bez_ostatkov(r, tmp_path)
+
+
+@pytest.mark.parametrize('lomy', [('Z104', 'Z105'), ('Z101', 'Z104', 'Z105')])
+def test_vinovnye_v_konce_odin_fajl(tmp_path, lomy):
+    """Z4285 (возврат r8, мутант M16): на repo_odin_fajl лишний откат групп правее точки не проходит «без следа» — обе/все виновные в конце находятся, копий не остаётся."""
+    r, baza, sborka = repo_odin_fajl(tmp_path, lomy=lomy)
+    out, itog = zapusk(r, baza, sborka, tmp_path, TEST_LYUBOJ_LOM)
+    assert out.returncode == 0, (out.stdout, out.stderr, itog)
+    assert [x['zadacha'] for x in itog['gruppy']] == list(lomy), itog
+    bez_ostatkov(r, tmp_path)
