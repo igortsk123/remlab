@@ -135,32 +135,46 @@ describe.skipIf(!URL)("пакет партнёра: восстановление
     delete process.env.PARTNER_SECRET_KEY;
   });
 
-  it("сбой между готовностью и расчётом: повторная обработка пишет итог один раз на задание — готово списывается, не-планировка возвращается; ещё проходы ничего не меняют", async () => {
+  it("сбой между готовностью и расчётом: повторная обработка пишет итог один раз на задание — готово списывается, не-планировка возвращается, задания в очереди и в работе не считаются; ещё проходы ничего не меняют", async () => {
     const key = await partner("p-r1", 10);
     const a = await post(key, "r1-done");
     const b = await post(key, "r1-notplan");
+    const w = await post(key, "r1-running");   // будет взято воркером и не закончено к моменту повторной обработки
+    const q = await post(key, "r1-queued");    // останется в очереди
     await slomat();
     await done(a);
     await notPlan(b);
-    expect([await status(a), await status(b)]).toEqual(["done", "failed"]);      // статусы записаны
+    const cw = await take(w);
+    expect([await status(a), await status(b), await status(w), await status(q)]).toEqual(["done", "failed", "running", "queued"]);   // статусы записаны
     expect([await kinds(a), await kinds(b)]).toEqual([["reserve"], ["reserve"]]); // итога нет
     expect(await itog()).toBe(0);
     expect(await messages()).toEqual([]);
     expect(await L.settle.settleIfOn(L.dbm.db(), sql`${a}`), "сбой расчёта при смене статуса сообщается (false), а не прячется").toBe(false);
     expect(await kinds(a)).toEqual(["reserve"]);                                  // и половины итога после него нет
-    expect(await vid("p-r1")).toMatchObject({ remaining: 8, reserved: 2 });      // оба резерва висят
+    expect(await vid("p-r1")).toMatchObject({ remaining: 6, reserved: 4 });      // все четыре резерва висят
     await pochinit();
 
-    expect(await L.limit.settleAll()).toBe(2);                                   // повторная обработка — оба
+    expect(await L.limit.settleAll()).toBe(2);                                   // повторная обработка — только закончившиеся (готово и не-планировка)
     expect([await kinds(a), await kinds(b)]).toEqual([["reserve", "charge"], ["reserve", "refund"]]);
-    expect(await vid("p-r1")).toMatchObject({ remaining: 9, reserved: 0 });      // 10 − 1 списана; не-планировка вернулась
+    expect([await kinds(w), await kinds(q)], "задание в работе и в очереди рассчитывать рано: у них только резерв").toEqual([["reserve"], ["reserve"]]);
+    expect([await status(w), await status(q)]).toEqual(["running", "queued"]);
+    expect(await vid("p-r1")).toMatchObject({ remaining: 7, reserved: 2 });      // 10 − 1 списана; не-планировка вернулась; два задания ещё держат резерв
     expect(await messages(a)).toEqual(["plan.ready"]);
     expect(await messages(b)).toEqual(["plan.failed"]);
+    expect([await messages(w), await messages(q)]).toEqual([[], []]);
 
-    for (let i = 0; i < 3; i++) expect(await L.limit.settleAll()).toBe(0);       // сколько ни повторяй — то же
+    for (let i = 0; i < 3; i++) expect(await L.limit.settleAll()).toBe(0);       // сколько ни повторяй — то же, незаконченные по-прежнему не считаются
     expect(await itog()).toBe(2);
-    expect(await vid("p-r1")).toMatchObject({ remaining: 9, reserved: 0 });
-    expect((await messages()).sort()).toEqual(["plan.failed", "plan.ready"]);
+    expect([await kinds(w), await kinds(q)]).toEqual([["reserve"], ["reserve"]]);
+
+    // потом они заканчиваются — каждое списывается ровно один раз
+    expect(await L.repo.acceptResult({ id: cw.id, attempt: cw.attempt, leaseToken: cw.leaseToken, furniture: true }, JSON.stringify({ version: 1 }), "e".repeat(64))).toBe("ok");
+    await done(q);
+    expect(await L.limit.settleAll()).toBe(0);                                   // итог уже записан при готовности (сбоя нет) — повторная обработка ничего не добавляет
+    expect([await kinds(w), await kinds(q)]).toEqual([["reserve", "charge"], ["reserve", "charge"]]);
+    expect(await itog()).toBe(4);
+    expect(await vid("p-r1")).toMatchObject({ remaining: 7, reserved: 0 });      // 10 − 3 списаны, возврат одной не-планировки
+    expect((await messages()).sort()).toEqual(["plan.failed", "plan.ready", "plan.ready", "plan.ready"]);
   });
 
   it("одновременные проходы восстановления (два таймера, ручной запуск): итог и сообщение по каждому заданию — ровно одно, ни один проход не падает", async () => {
