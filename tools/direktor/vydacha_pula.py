@@ -371,8 +371,6 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 except Q.OcheredError as e:
                     row['itog'] = f'не выдана: {e}'
                     row['z'] = None
-                    if isinstance(e, Q.PredelVzyatyhError):
-                        row['okno_ne_gotovo'] = 'predel'      # Z3913: состояние окна (взятых ≥ предела), не сбой пула
                     if isinstance(e, Q.UzheVzyataError):
                         sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                         return False
@@ -399,7 +397,7 @@ def vydacha_pula(stroki, ved, hod, hod_tekst, zapusk, sost, teper, propusk=(), s
                 row['itog'] = f'не выдана: {e}'
                 row['z'] = None
                 if isinstance(e, Q.PredelVzyatyhError):
-                    row['okno_ne_gotovo'] = 'predel'      # Z3913
+                    row['okno_ne_gotovo'] = 'predel'      # Z3913: состояние окна (взятых ≥ предела, гонка между расчётом и vzyat_z), не сбой пула; проверка приёмки предел не считает (_predel_vzyatyh)
                 if isinstance(e, Q.UzheVzyataError):
                     sost[f'vzy {s["mashina"]} {s["okno"]}'] = teper
                     return False
