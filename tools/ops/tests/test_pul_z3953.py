@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'direktor'))
 import obhod_rabochie as O  # noqa: E402
 import ochered_rabochih as Q  # noqa: E402
+import priemka_zadachami as PZ  # noqa: E402
 import pul_merilo as PM  # noqa: E402
 import raspredelenie_okon as R  # noqa: E402
 import vydacha_pula as VP  # noqa: E402
@@ -329,6 +330,36 @@ def test_otkaz_po_sostoyaniyu_okna_dva_kruga_ne_vyklyuchayut_pul(mir, monkeypatc
     z = zhurnal(mir)
     assert [x['nazn'] for x in z] == [1, 1] and [x['nevina'] for x in z] == [1, 1] and [x['vydano'] for x in z] == [0, 0]
     assert pul(mir) == 'on'
+
+
+def krug_priemki(mir, monkeypatch, e):
+    """Настоящая сдача Z900 → обход создал «Z900-priemka» → пул назначает её окну a7 по пути s5 (vzyat_priemku), а очередь отказывает по состоянию окна (или настоящим сбоем)."""
+    (mir / 'priemka.txt').write_text('all\n', encoding='utf-8')
+    monkeypatch.setattr(PZ, 'PRIEMKA_VKL', str(mir / 'priemka.txt'))
+    c = Q.otkryt()
+    Q.dobavit(c, 'Z900', 3, kto='dir', prioritet=3, tekst='бриф', teper=_t(2, 0))
+    Q.vzyat_z(c, 'a8', 'Z900', teper=_t(2, 30))
+    Q.sdat(c, 'Z900', 'a8', 'SHA abc123 · отчёт', teper=_t(3, 0))
+    PZ.priemka_zadachami(c, Q, _t(3, 20), vkl={'all'})
+    monkeypatch.setattr(Q, 'vzyat_priemku', oshibka(e))
+    rows1, _ = obh([_s(7)], teper=_t(3, 40))
+    rows2, _ = obh([_s(7)], teper=_t(3, 50))
+    return rows1, rows2
+
+
+def test_otkaz_vzyat_priemku_po_sostoyaniyu_okna_dva_kruga_ne_vyklyuchayut_pul(mir, monkeypatch):      # путь s5 (выдача проверки), а не vzyat_z
+    rows1, _ = krug_priemki(mir, monkeypatch, Q.UzheVzyataError('a7: уже взята Z5 — сначала сдай её'))
+    assert any('не выдана' in r['itog'] for r in rows1), [r['itog'] for r in rows1]
+    z = zhurnal(mir)
+    assert [x['nazn'] for x in z] == [1, 1] and [x['nevina'] for x in z] == [1, 1] and [x['vydano'] for x in z] == [0, 0], z
+    assert pul(mir) == 'on'
+
+
+def test_nastoyashchij_otkaz_vzyat_priemku_po_prezhnemu_vyklyuchaet_pul(mir, monkeypatch):      # контроль пути s5: прочий отказ — два круга без выдач → откат
+    krug_priemki(mir, monkeypatch, Q.OcheredError('a7: для a9'))
+    z = zhurnal(mir)
+    assert [x['nevina'] for x in z[:2]] == [0, 0] and [x['vydano'] for x in z[:2]] == [0, 0], z
+    assert pul(mir) == 'off'
 
 
 def test_okno_zanyalo_aktivnuyu_mezhdu_raschyotom_i_vzyat_z_ne_vyklyuchaet_pul(mir, monkeypatch):      # настоящая гонка: окно берёт СВОЮ задачу сразу после расчёта пула
