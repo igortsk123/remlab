@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import React, { createElement } from "react";
+import React, { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CodeStepProps } from "@/components/lk/login/CodeStep";
@@ -27,6 +27,48 @@ const props = (state: LoginState, over: Partial<CodeStepProps> = {}): CodeStepPr
 });
 const html = (state: LoginState, over: Partial<CodeStepProps> = {}): string => renderToStaticMarkup(createElement(CodeStep, props(state, over)));
 const tag = (markup: string, re: RegExp): string => re.exec(markup)?.[0] ?? "";
+
+/** Открытая тег-строка кнопки по её подписи: `<button …>` (без класса) — чтобы видеть `disabled`, `data-loading`. */
+const buttonTag = (markup: string, label: string): string => {
+  for (const part of markup.split("<button").slice(1)) {
+    const inner = part.slice(0, part.indexOf("</button>"));
+    if (inner.slice(inner.indexOf(">") + 1).replace(/<[^>]*>/g, "") === label) return inner.slice(0, inner.indexOf(">") + 1).replace(/ class="[^"]*"/, "");
+  }
+  return "";
+};
+
+// Дерево элементов шага без отрисовки: у шага нет хуков, поэтому его можно вызвать как функцию и достать обработчики (`onSubmit`, `onPress`, `onChange`) из пропсов.
+type El = ReactElement<{ children?: ReactNode } & Record<string, unknown>>;
+const elements = (n: ReactNode, out: El[] = []): El[] => {
+  if (Array.isArray(n)) n.forEach((c) => elements(c, out));
+  else if (isValidElement(n)) {
+    out.push(n as El);
+    elements((n as El).props.children, out);
+  }
+  return out;
+};
+const textOf = (n: ReactNode): string => (Array.isArray(n) ? n.map(textOf).join("") : typeof n === "string" || typeof n === "number" ? String(n) : isValidElement(n) ? textOf((n as El).props.children) : "");
+const tree = (state: LoginState, over: Partial<CodeStepProps> = {}): El[] => elements(CodeStep(props(state, over)));
+const fire = (fn: unknown, ...args: unknown[]): void => (fn as (...a: unknown[]) => void)(...args);
+/** Нажать кнопку шага по подписи (`onPress`). */
+const press = (els: El[], label: string): void => {
+  const b = els.find((e) => typeof e.type !== "string" && textOf(e.props.children) === label);
+  expect(b, `кнопка «${label}» есть`).toBeDefined();
+  fire(b!.props.onPress);
+};
+/** Отправить форму (Enter или «Войти»); сообщает, был ли `preventDefault`. */
+const submitForm = (els: El[]): boolean => {
+  let prevented = false;
+  fire(els.find((e) => e.type === "form")!.props.onSubmit, { preventDefault: () => { prevented = true; } });
+  return prevented;
+};
+/** Ввести в поле кода. */
+const typeCode = (els: El[], raw: string): void => fire(els.find((e) => typeof e.type !== "string" && "onChange" in e.props)!.props.onChange, raw);
+
+/** Состояния для разметки: открыт вход (отсчёт повтора прошёл), закрыт вход (429), запрос в пути. */
+const open = (): LoginState => ticks(afterSent(), RESEND_SEC);
+const closed = (): LoginState => run([{ type: "failed", status: 429, now: T0, retryAfterSec: 120, during: "request" }], open());
+const inFlight = (): LoginState => run([{ type: "resend", now: T0 }], open());
 
 describe("шаг кода: сроки как на сервере", () => {
   it("повтор — столько же секунд, сколько ждёт сервер между кодами", () => {
@@ -172,5 +214,125 @@ describe("шаг кода: разметка", () => {
 
   it("одинаковый вход — одинаковая разметка (без часов и случайных чисел)", () => {
     expect(html(afterSent())).toBe(html(afterSent()));
+  });
+});
+
+// Z3854, круг 1 (вердикт p5): слова и отключённость — по разметке, а не по модели; слова — литералами из `components/lk/LoginForm.tsx` (шаг «code», строки 256–279),
+// а не через `CODE_STEP_TEXT` (иначе тест сверял бы слова сам с собой).
+describe("шаг кода: слова как в LoginForm (литералы)", () => {
+  it("заголовок, подпись поля, подсказка, кнопки и ссылка на бота", () => {
+    const markup = html(afterSent());
+    const text = markup.replace(/<[^>]*>/g, "");
+    expect(text).toContain("Введите код из Телеграма");
+    expect(text).toContain("Код из Телеграма или постоянный код");
+    expect(markup).toContain('placeholder="6 цифр"');
+    expect(text).toContain("Он действует 10 минут и сработает один раз.");
+    expect(buttonTag(markup, "Войти")).not.toBe("");
+    expect(text).toContain("Открыть бота в Телеграме");
+    expect(text).toContain("Изменить номер");
+    expect(text).toContain("Войти постоянным кодом");
+    expect(text).toContain("Отправить код ещё раз можно через 60\u00A0с");
+  });
+
+  it("кнопка повтора после отсчёта и плашка закрытого входа — те же слова", () => {
+    expect(buttonTag(html(open()), "Отправить код ещё раз")).not.toBe("");
+    expect(html(closed()).replace(/<[^>]*>/g, "")).toContain("Слишком много попыток. Вход откроется в 14:35.");
+  });
+
+  it("заголовок один и размечен как заголовок первого уровня", () => {
+    expect(html(afterSent())).toMatch(/<div role="heading" aria-level="1"[^>]*>Введите код из Телеграма<\/div>/);
+  });
+});
+
+describe("шаг кода: отключённость и загрузка — в разметке кнопок", () => {
+  it("вход открыт: ни «Войти», ни повтор, ни «Изменить номер», ни «Войти постоянным кодом» не отключены и не крутятся", () => {
+    const markup = html(open());
+    for (const label of ["Войти", "Отправить код ещё раз", "Изменить номер", "Войти постоянным кодом"]) {
+      const t = buttonTag(markup, label);
+      expect(t, `кнопка «${label}» есть`).not.toBe("");
+      expect(t, `«${label}» не отключена`).not.toMatch(/disabled/);
+      expect(t, `«${label}» не крутится`).not.toMatch(/data-loading/);
+    }
+  });
+
+  it("вход закрыт (429), отсчёт повтора прошёл: «Войти» и «Отправить код ещё раз» отключены в разметке, «Изменить номер» и «Войти постоянным кодом» — нет", () => {
+    const markup = html(closed());
+    expect(buttonTag(markup, "Войти")).toMatch(/ disabled=""/);
+    expect(buttonTag(markup, "Отправить код ещё раз")).toMatch(/ disabled=""/);
+    expect(buttonTag(markup, "Изменить номер")).not.toMatch(/disabled/);
+    expect(buttonTag(markup, "Войти постоянным кодом")).not.toMatch(/disabled/);
+    expect(buttonTag(markup, "Войти")).not.toMatch(/data-loading/);   // закрытый вход — не «ожидание»
+  });
+
+  it("запрос в пути: «Войти» крутится (`data-loading`), повтор отключён; выход с шага («Изменить номер», «Войти постоянным кодом») доступен", () => {
+    const markup = html(inFlight());
+    expect(buttonTag(markup, "Войти")).toMatch(/data-loading="true"/);
+    expect(buttonTag(markup, "Отправить код ещё раз")).toMatch(/ disabled=""/);
+    expect(buttonTag(markup, "Изменить номер")).not.toMatch(/disabled/);
+    expect(buttonTag(markup, "Войти постоянным кодом")).not.toMatch(/disabled/);
+  });
+
+  it("плашка закрытого входа — `role=\"alert\"`, только при закрытом входе", () => {
+    expect(html(closed())).toMatch(/<p role="alert"[^>]*>Слишком много попыток\. Вход откроется в 14:35\.<\/p>/);
+    expect(html(open())).not.toContain('role="alert"');
+    expect(html(inFlight())).not.toContain('role="alert"');
+  });
+
+  it("обратный отсчёт повтора — `role=\"status\"`, пока идёт", () => {
+    expect(html(afterSent())).toMatch(/<p role="status"[^>]*>Отправить код ещё раз можно через 60\u00A0с<\/p>/);
+    expect(html(open())).not.toContain('role="status"');
+  });
+});
+
+describe("шаг кода: что уходит наружу (обработчики из пропсов)", () => {
+  it("«Войти» / Enter при открытом входе — `onSubmit` с набранным кодом, страница не перезагружается", () => {
+    const sent: string[] = [];
+    const els = tree(open(), { code: "123456", onSubmit: (c) => sent.push(c) });
+    expect(submitForm(els)).toBe(true);   // preventDefault
+    expect(sent).toEqual(["123456"]);
+  });
+
+  it("вход закрыт — форма не отправляется (но страница не перезагружается)", () => {
+    const sent: string[] = [];
+    const els = tree(closed(), { code: "123456", onSubmit: (c) => sent.push(c) });
+    expect(submitForm(els)).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it("запрос уже в пути — повторная отправка не уходит", () => {
+    const sent: string[] = [];
+    const els = tree(inFlight(), { code: "123456", onSubmit: (c) => sent.push(c) });
+    expect(submitForm(els)).toBe(true);
+    expect(sent).toEqual([]);
+  });
+
+  it("кнопки шага зовут свои обработчики: повтор, смена номера, постоянный код — по одному разу и каждая свой", () => {
+    const calls: string[] = [];
+    const els = tree(open(), { onResend: () => calls.push("resend"), onChangePhone: () => calls.push("phone"), onPerm: () => calls.push("perm") });
+    press(els, "Отправить код ещё раз");
+    press(els, "Изменить номер");
+    press(els, "Войти постоянным кодом");
+    expect(calls).toEqual(["resend", "phone", "perm"]);
+  });
+
+  it("поле кода: вводится только цифры (`onCodeChange`), на шестой цифре отправка сама (`onSubmit`), пока запрос не в пути и вход открыт", () => {
+    const changes: string[] = [];
+    const sent: string[] = [];
+    const over = { onCodeChange: (d: string) => changes.push(d), onSubmit: (c: string) => sent.push(c) };
+    typeCode(tree(open(), over), "12a3");
+    expect(changes).toEqual(["123"]);
+    expect(sent).toEqual([]);
+    typeCode(tree(open(), over), "123 456");
+    expect(changes).toEqual(["123", "123456"]);
+    expect(sent).toEqual(["123456"]);
+    typeCode(tree(inFlight(), over), "654321");   // запрос в пути: цифры принимаются, отправки нет
+    typeCode(tree(closed(), over), "111111");   // вход закрыт: то же
+    expect(changes).toEqual(["123", "123456", "654321", "111111"]);
+    expect(sent).toEqual(["123456"]);
+  });
+
+  it("поле кода получает фокус при появлении шага (`autoFocus`)", () => {
+    const field = tree(afterSent()).find((e) => typeof e.type !== "string" && "onChange" in e.props)!;
+    expect(field.props.autoFocus).toBe(true);
   });
 });
