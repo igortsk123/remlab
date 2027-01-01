@@ -69,8 +69,9 @@ async function otkryt(page: Page): Promise<void> {
   await page.context().addCookies(vhod());
   const r = await page.goto(base + URL_PAGE);
   expect(r?.status(), "страница «Магазины» с входом владельца").toBe(200);
-  await expect(page.getByRole("heading", { level: 1, name: "Магазины" })).toBeVisible();
   await expect(page.getByText("Снимка каталога ещё нет")).toBeVisible(); // дождаться загрузки данных (до этого «Загружаем магазины…»)
+  // заголовок — ПОСЛЕ загрузки: у экрана загрузки и у готового списка он рисуется в разных местах кода, проверять надо готовый (мутант g)
+  await expect(page.getByRole("heading", { level: 1, name: "Магазины" })).toBeVisible();
 }
 
 test.describe("M4 Магазины · pusto (снимка каталога ещё нет)", () => {
