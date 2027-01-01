@@ -178,7 +178,7 @@ export const TEKSTY = {
   "screen.btn.send": { ru: "Загрузить планировку", en: "Upload a plan" },
   "screen.btn.status": { ru: "Статус", en: "Status" },
   "screen.file.types": { ru: "JPEG, PNG, WebP, PDF или HEIC (фото с iPhone)", en: "JPEG, PNG, WebP, PDF or HEIC (iPhone photo)" },
-  "screen.file.name": { ru: "Файл: {name}", en: "File: {name}" },
+  "screen.file.name": { ru: "Файл: {name} · {size}", en: "File: {name} · {size}" },   // Z4242: размер — как в макете m7 v-otvety («Файл выбран · 2,4 МБ»)
   "screen.ref.label": { ru: "Номер (необязательно)", en: "Number (optional)" },
   "screen.ref.placeholder": { ru: "proverka-<время>", en: "proverka-<time>" },
   "screen.recent.label": { ru: "Планировка", en: "Plan" },

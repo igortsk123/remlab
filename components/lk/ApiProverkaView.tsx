@@ -14,6 +14,7 @@ import { Otvet, Shapka, ZaprosKarta, type Answer, type Raw } from "@/components/
 import { KlyuchPole, type KeySource } from "@/components/lk/api-konsol/KlyuchPole";
 import { OWN_KEY_READY } from "@/lib/lk/api-proverka-klyuch";
 import { limitText } from "@/lib/lk/api-proverka-text";
+import { razmer } from "@/lib/lk/api-proverka-spisat";
 import { tekst, type KlyuchTeksta, type Yazyk } from "@/lib/lk/api-proverka-teksty";
 import { FILE_DAMAGED } from "@/lib/trial/steps";
 
@@ -171,7 +172,7 @@ export function ApiProverkaView({ appUrl, company, companies, pick0, lang = "ru"
         <FileTrigger acceptedFileTypes={ACCEPT.split(",")} onSelect={(list) => onFile(list?.[0] ?? null)}>
           <Button size="xl" color="secondary" className="w-full sm:w-auto" isDisabled={!ready || busy !== null}>{tekst("btn.pick_file", lang)}</Button>
         </FileTrigger>
-        <p className="text-sm text-tertiary">{file ? tekst("screen.file.name", lang, { name: file.name }) : tekst("screen.file.types", lang)}</p>
+        <p className="text-sm text-tertiary">{file ? tekst("screen.file.name", lang, { name: file.name, size: razmer(file.size, lang) }) : tekst("screen.file.types", lang)}</p>
         <Input label={tekst("screen.ref.label", lang)} size="md" value={ref} onChange={(v) => setRef(v)} placeholder={autoRef.current || tekst("screen.ref.placeholder", lang)} maxLength={120} />
         <Button size="xl" color="primary" className="w-full sm:w-auto" isDisabled={!ready || !file || busy !== null} isLoading={busy === "upload"} onPress={() => void onUpload()}>{tekst("screen.btn.send", lang)}</Button>
         <Otvet a={upload} lang={lang} />
