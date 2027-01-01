@@ -2,6 +2,7 @@
 // Каждое событие — своя схема `detail` (zod): лишние поля отсекаются, размер ограничен. Имена в стиле плана Astra § 6.2 (`группа.событие`).
 
 import { z } from "zod";
+import { REBUILD_ERR } from "@/lib/trial/rebuild-kody";
 
 export type Channel = "lk" | "try" | "api" | "buyer" | "system";
 export const CHANNELS: readonly Channel[] = ["lk", "try", "api", "buyer", "system"];
@@ -19,10 +20,20 @@ const empty = z.object({});
 const staffTarget = z.object({ target_staff_id: z.number().int().min(1).optional() });
 const idStr = z.string().regex(/^[A-Za-z0-9_.:-]{1,64}$/);
 const hostStr = z.string().regex(/^[a-z0-9]([a-z0-9.-]{0,78}[a-z0-9])?$/);
+const causeStr = z.string().regex(/^[a-z0-9_]{1,40}$/);
+const versionNum = z.number().int().min(0).max(1_000_000);
+/** Шесть состояний фото комнаты (`lib/trial/foto-actual.ts`, `RoomFotoState`). */
+export const ROOM_FOTO_STATES = ["none", "queued", "shooting", "ready", "stale", "failed"] as const;
+/** Фото (Е, Z4173): поля событий `render.*` — те, что реально шлёт `lib/trial/foto-actual.ts` (`room_key` и `job_id` идут колонками, не в `detail`). `version` — версия данных тура, обязательна у каждого
+ *  события фото: по ней история отвечает «какая версия комнаты снята». Лишние поля отсекаются схемой, необязательные могут отсутствовать. */
 const render = z.object({
-  version: z.number().int().min(0).max(1_000_000).optional(), cause: z.string().regex(/^[a-z0-9_]{1,40}$/).optional(),
+  version: versionNum, cause: causeStr.optional(),
   durationMs: z.number().int().min(0).max(86_400_000).optional(), reason: z.string().max(80).optional(),
+  scene_sig: z.string().regex(/^[A-Za-z0-9:_.|-]{1,120}$/).optional(), frame_key: z.string().regex(/^\S{1,200}$/).optional(),
+  executor: z.string().regex(/^[a-z0-9_]{1,24}$/).optional(), cost_rub: z.number().min(0).max(100_000).optional(),
 });
+/** Пересборка (Д, Z4173): имена `rebuild.started|done|failed` и поля — как в `lib/trial/rebuild-events.ts` (`jobId` идёт колонкой). `rebuildId` есть у каждого события — по нему события одной пересборки собираются в историю. */
+const rebuildId = z.object({ rebuildId: idStr });
 
 export const EVENTS = {
   // агент и публикация (Г, Б)
@@ -47,7 +58,18 @@ export const EVENTS = {
   // приём (В): отказ до создания задания (имя из kontrakt-v § 6; старое `job.rejected` принимается как синоним, см. emit.ts)
   "intake.rejected": z.object({ why: z.string().regex(/^[a-z0-9_]{1,40}$/) }),
   // фото (Е)
-  "render.queued": render, "render.started": render, "render.ready": render, "render.invalidated": render, "render.failed": render,
+  "render.queued": render, "render.started": render, "render.ready": render,
+  // устарело: причина и прежнее состояние обязательны — по ним видно, что именно сделало фото неактуальным
+  "render.invalidated": render.extend({ cause: causeStr, prev_state: z.enum(ROOM_FOTO_STATES) }),
+  // сбой: код причины обязателен (отказ до заказа или сбой исполнителя), `refusal` — отказ, а не сбой
+  "render.failed": render.extend({ reason: z.string().min(1).max(80), refusal: z.boolean().optional() }),
+  // пересборка (Д)
+  "rebuild.started": rebuildId.extend({ kind: z.string().regex(/^[a-z0-9_]{1,40}$/).optional(), attempt: z.number().int().min(0).max(100).optional() }),
+  "rebuild.done": rebuildId.extend({
+    version: versionNum, cause: causeStr.optional(), durationMs: z.number().int().min(0).max(86_400_000).optional(),
+    affectedRooms: z.array(idStr).max(200).optional(),
+  }),
+  "rebuild.failed": rebuildId.extend({ code: z.enum(REBUILD_ERR) }),
 } as const;
 
 export type UsageEventName = keyof typeof EVENTS;
