@@ -90,6 +90,53 @@ def test_count_is_select_only():
     assert s.startswith('select') and 'update' not in s and 'delete' not in s
 
 
+def test_count_has_same_guards_as_update():
+    """Сухой счёт считает ровно то, что снимет update: то же условие WHERE (CR r8: счёт без WHERE считал бы все задания, в т.ч. отправленные и нужные)."""
+    import contextlib
+    import io
+    old, fake = MQ.db, FakeDb([['112923', '5', '2026-08-29'], ['900001', '3', '2026-10-12']])
+    MQ.db = fake
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            MQ.jobs_vne_sprosa_count()
+    finally:
+        MQ.db = old
+    assert len(fake.sql) == 1
+    s = ' '.join(fake.sql[0].split())
+    assert f'where {MQ.JOBS_VNE_SPROSA_WHERE} group by' in s          # условие то же, что у снятия, и стоит до group by
+    for part in ("j.status = 'queued'", 'j.attempts = 0', 'j.batch_id is null',
+                 "not exists (select 1 from mesh_demand d where d.sku = j.sku and d.status = 'wanted')"):
+        assert part in s                                              # в спросе / отправлено / повторено — в счёт не входит
+    assert 'from mesh_jobs j' in s
+    line = out.getvalue()
+    assert 'снимется заданий вне спроса: 8 ' in line and '112923 5 (с 2026-08-29)' in line and '900001 3 (с 2026-10-12)' in line
+
+
+def test_count_empty_prints_zero():
+    import contextlib
+    import io
+    old, fake = MQ.db, FakeDb([])
+    MQ.db = fake
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            MQ.jobs_vne_sprosa_count()
+    finally:
+        MQ.db = old
+    assert 'снимется заданий вне спроса: 0 ' in out.getvalue() and out.getvalue().rstrip().endswith('—')
+
+
+def test_run_calls_snyatie_after_demand_update_before_ingest():
+    """`run()` зовёт снятие заданий вне спроса: после пометки `not_required` и до приёма фото (CR r8: без вызова правило лежало бы мёртвым)."""
+    import inspect
+    src = inspect.getsource(MQ.run)
+    call = src.find('snyat_zadaniya_vne_sprosa()')
+    assert call > 0 and src.count('snyat_zadaniya_vne_sprosa()') == 1
+    assert 0 < src.find("set status='not_required'") < call < src.find('copy_photo_current()')
+    assert 'snyato = snyat_zadaniya_vne_sprosa()' in src and 'if snyato:' in src[call:]      # результат используется, не отброшен
+
+
 def test_scheduler_revives_superseded_only():
     src = open(os.path.join(os.path.dirname(HERE), 'mesh_scheduler.py'), encoding='utf-8').read()
     assert "on conflict (job_key) do update set status = 'queued', updated = now() where mesh_jobs.status = 'superseded' returning job_key" in src
