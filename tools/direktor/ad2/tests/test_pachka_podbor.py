@@ -453,3 +453,28 @@ def test_prinyataya_no_ne_vlitaya_ostayotsya_v_podbore(c):
     Q.prinyat(c, 'Z1', 'dir', teper=T0 + 50)
     assert c.execute("SELECT sost FROM zadachi WHERE z='Z1'").fetchone()['sost'] == 'prinyata'
     assert {x['z'] for x in P.odobrennye(c)} == {'Z1', 'Z2', 'Z3'}
+
+
+@pytest.mark.parametrize('sost', ['vozvrashchena', 'vzyata', 'snyata', 'gotova'])
+def test_pass_no_zadacha_ne_v_priemke_ne_schitaetsya_odobrennoj(c, sost):
+    """У задачи есть PASS текущей версии, но она уже НЕ в приёмке (ведущий вернул, взяли снова, сняли, освободили): ни odobrennye, ни podbor её не берут."""
+    for i in range(3):
+        odobrena(c, f'Z{i + 1}', odobr=T0 + i)
+    assert {x['z'] for x in P.odobrennye(c)} == {'Z1', 'Z2', 'Z3'}      # до смены состояния — все три одобрены
+    c.execute("UPDATE zadachi SET sost=? WHERE z='Z1'", (sost,))
+    assert c.execute("SELECT sost FROM zadachi WHERE z='Z1'").fetchone()['sost'] == sost
+    assert {x['z'] for x in P.odobrennye(c)} == {'Z2', 'Z3'}
+    res = P.podbor(c, teper=T0 + 60 * MIN)
+    vse = [z for p in res['pachki'] for z in p['z']]
+    assert sorted(vse) == ['Z2', 'Z3'] and 'Z1' not in vse
+
+
+def test_vernut_posle_pass_zadacha_vypadaet_iz_podbora(c):
+    """Настоящий путь: ведущий вернул задачу после PASS (vernut → vozvrashchena) — в подбор она не попадает; вердикт остался в журнале, но одобрением уже не считается."""
+    for i in range(3):
+        odobrena(c, f'Z{i + 1}', odobr=T0 + i)
+    Q.vernut(c, 'Z2', 'dir', 'ведущий вернул после проверки', teper=T0 + 100)
+    assert c.execute("SELECT sost FROM zadachi WHERE z='Z2'").fetchone()['sost'] == 'vozvrashchena'
+    assert {x['z'] for x in P.odobrennye(c)} == {'Z1', 'Z3'}
+    res = P.podbor(c, teper=T0 + 60 * MIN)
+    assert 'Z2' not in [z for p in res['pachki'] for z in p['z']]
