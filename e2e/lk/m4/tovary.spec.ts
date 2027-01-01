@@ -182,11 +182,21 @@ for (const w of WIDTHS) {
     const pervaya = w >= 768 ? stroki(page).first() : kartochki(page).first();
     const oblast = w >= 768 ? page.locator('[aria-label="Товары магазина"]') : page.locator("div.md\\:hidden").filter({ has: page.locator("a[href*='/tovar/']") }).first();
     await oblast.evaluate((el) => el.scrollIntoView({ block: "start" }));
-    await page.evaluate(() => window.scrollBy(0, -72)); // чуть выше, чтобы над списком остался заголовок и не прятаться под липкой шапкой
+    // Липкая шапка (на телефоне — «RemLab Админ» и полоса разделов, ~130 px) не должна закрывать первую строку: прокручиваем на её высоту + запас выше начала списка.
+    const shapka = await page.evaluate(() => {
+      let niz = 0;
+      document.querySelectorAll("header, nav").forEach((e) => {
+        const cs = getComputedStyle(e);
+        const r = e.getBoundingClientRect();
+        if ((cs.position === "sticky" || cs.position === "fixed") && r.height > 0 && r.width >= window.innerWidth * 0.9 && r.top <= 1) niz = Math.max(niz, r.bottom);
+      });
+      return niz;
+    });
+    await page.evaluate((dy) => window.scrollBy(0, -dy), Math.max(72, shapka + 16));
     // По вертикали первая строка целиком в окне (по горизонтали на 768 таблица листается внутри своей области — подсказка «таблица листается», поэтому ширину не требуем).
     const okno = await page.evaluate(() => window.innerHeight);
     const kor = (await pervaya.boundingBox())!;
-    expect(kor.y, `ширина ${w}: первая строка списка выше верхнего края кадра (y=${Math.round(kor.y)})`).toBeGreaterThanOrEqual(0);
+    expect(kor.y, `ширина ${w}: первая строка списка выше верхнего края кадра или под липкой шапкой (y=${Math.round(kor.y)}, низ шапки ${Math.round(shapka)})`).toBeGreaterThanOrEqual(shapka);
     expect(kor.y + kor.height, `ширина ${w}: первая строка списка ниже нижнего края кадра (низ=${Math.round(kor.y + kor.height)}, окно ${okno})`).toBeLessThanOrEqual(okno);
     await expect(pervaya, `ширина ${w}: первая строка списка видна на кадре (хоть частью по ширине)`).toBeInViewport();
     const papka = join(OUT, "kadry");
