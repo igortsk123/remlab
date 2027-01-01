@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { ADMIN_PHONE_DIGITS, createOwnDb, dbExists, skipWithoutDb, startOwnServer, type OwnServer } from "./own-server";
@@ -15,9 +17,13 @@ test.beforeAll(async () => { srv = await startOwnServer({ tag: "example" }); });
 test.afterAll(async () => {
   if (!srv) return;
   const name = srv.db.name;
+  const adres = `${srv.baseURL}/admin/vhod`;
   await srv.stop();
   // главное обещание помощника — за собой убирает: после stop() своей базы в Postgres нет (иначе зелёная спека оставляла бы по базе own_* на каждый прогон)
   if (await dbExists(name)) throw new Error(`own-server: после stop() база ${name} осталась в Postgres — уборка не сработала`);
+  // и сервер погашен: сирота занимал бы порт и память и портил бы следующие спеки той же части CI
+  const ещёОтвечает = await fetch(adres, { redirect: "manual", signal: AbortSignal.timeout(3_000) }).then(() => true, () => false);
+  if (ещёОтвечает) throw new Error(`own-server: после stop() сервер всё ещё отвечает на ${adres} — остался сервер-сирота`);
 });
 
 test("вход Админа выдуманной парой: кука выдана, страница «Партнёры» с ней открывается (200), без неё — нет", async ({ request }) => {
@@ -49,8 +55,11 @@ test("база своя и со схемой: имя не совпадает с 
   expect(cur?.d).toBe(s.db.name);
   const [n] = await s.db.sql<{ n: number }[]>`select count(*)::int as n from information_schema.tables where table_schema = 'public' and table_name = 'trial_jobs'`;
   expect(n?.n, "схема db/init накатана").toBe(1);
-  expect(s.mode === "start" || s.mode === "dev").toBe(true);
-  console.log(`OWN-SERVER mode=${s.mode}`);
+  // Способ запуска проверяется, а не выводится в лог: при готовой сборке (`.next/BUILD_ID`) и в CI обязан быть `next start`.
+  // `next dev` пишет в общую `.next` и ломает боевую сборку — соседние спеки той же части CI упали бы с «Could not find a production build».
+  const готоваСборка = await fs.access(path.join(process.cwd(), ".next/BUILD_ID")).then(() => true, () => false);
+  if (готоваСборка || process.env.CI) expect(s.mode, "есть готовая сборка или CI — сервер обязан быть next start").toBe("start");
+  else expect(s.mode, "сборки нет — вне CI допустим next dev").toBe("dev");
   expect(ADMIN_PHONE_DIGITS).toMatch(/^79005550\d{3}$/);
 });
 
