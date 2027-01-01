@@ -186,3 +186,27 @@ def test_imena_shm_kopiya_proveryayutsya():
             CZ.shm_kopiya(plohoe, 'j')
         with pytest.raises(CZ.Oshibka):
             CZ.shm_kopiya('o', plohoe)
+
+
+# ---------- Z4237: само ЗНАЧЕНИЕ порога — 30 ГБ свободной ОЗУ (тесты выше берут его из той же константы KOPII_MIN_OZU_GB, что и код: мутант «30→0» выживал) ----------
+
+def test_porog_ozu_znachenie_30_gb_chislom(mir):
+    """порог закреплён числом: 30 ГБ (решение Z3947); правка константы без правки этого теста — красный"""
+    assert CZ.KOPII_MIN_OZU_GB == 30
+
+
+@pytest.mark.parametrize('gb, v_ozu_ozhidaetsya', [(29, False), (30, True), (31, True)])
+def test_porog_ozu_29_na_disk_30_i_31_v_ozu(mir, gb, v_ozu_ozhidaetsya):
+    rep, kor, shm, mi = mir
+    _meminfo(mi, gb)                                   # свободно gb ГБ — число в тесте, не константа кода
+    pl = CZ.podgotovit('w1', f'j{gb}', None, str(rep), Lokalno())
+    assert pl['v_ozu'] is v_ozu_ozhidaetsya
+    assert os.path.islink(svyaz(kor, 'w1', f'j{gb}')) is v_ozu_ozhidaetsya
+
+
+def test_porog_ozu_29_9_gb_tozhe_na_disk(mir):
+    """MemAvailable 29,9 ГБ (31 353 445 кБ) округляется вниз до 29 — ниже порога 30: копия на диске"""
+    rep, kor, shm, mi = mir
+    mi.write_text('MemTotal:       67108864 kB\nMemAvailable:   31353445 kB\n')
+    pl = CZ.podgotovit('w1', 'j299', None, str(rep), Lokalno())
+    assert pl['v_ozu'] is False and not os.path.islink(svyaz(kor, 'w1', 'j299'))
