@@ -45,6 +45,16 @@ async function loginAdmin(context: BrowserContext, base: string): Promise<void> 
   expect((await context.cookies()).some((c) => c.name === "lk_admin"), "после входа есть cookie lk_admin").toBe(true);
 }
 
+/** Заголовок Cookie с настоящей cookie входа. На боевой сборке она `Secure`, а тестовый сервер — http://127.0.0.1: запросник Playwright такую cookie сам не шлёт, поэтому шлём явно. */
+async function adminCookie(context: BrowserContext): Promise<{ cookie: string }> {
+  const c = (await context.cookies()).find((x) => x.name === "lk_admin");
+  expect(c, "есть cookie lk_admin").toBeTruthy();
+  return { cookie: `lk_admin=${c!.value}` };
+}
+
+/** Фильтр экрана по его `aria-label` (у NativeSelect имя задано так; подпись через getByLabel у него не находится — см. замечание директору). */
+const filtr = (page: Page, name: string) => page.locator(`select[aria-label="${name}"]`);
+
 async function openEmpty(page: Page, w: number, h: number): Promise<void> {
   await page.setViewportSize({ width: w, height: h });
   const r = await page.goto(PATH, { waitUntil: "networkidle" });
@@ -64,7 +74,7 @@ test.describe("M3 «Ссылки покупателей» · s-pusto (визит
     const anon = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     expect((await anon.request.get(`${base}${PATH}`)).status(), "страница без входа").toBe(404);
     expect((await anon.request.get(`${base}/api/usage/admin`)).status(), "отчёт без входа").toBe(404);
-    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.подделка.00", url: base }]);
+    await anon.addCookies([{ name: "lk_admin", value: "9999999999999.podelka.00", url: base }]);
     expect((await anon.request.get(`${base}${PATH}`)).status(), "страница с чужой cookie").toBe(404);
     expect((await anon.request.get(`${base}/api/usage/admin`)).status(), "отчёт с чужой cookie").toBe(404);
     const { phone } = adminPair();
@@ -77,13 +87,14 @@ test.describe("M3 «Ссылки покупателей» · s-pusto (визит
 
     const ok = await browser.newContext({ baseURL: base, storageState: { cookies: [], origins: [] } });
     await loginAdmin(ok, base);
-    expect((await ok.request.get(`${base}${PATH}`)).status(), "страница после входа").toBe(200);
+    expect((await ok.request.get(`${base}${PATH}`, { headers: await adminCookie(ok) })).status(), "страница после входа").toBe(200);
+    expect((await ok.request.get(`${base}/api/usage/admin`, { headers: await adminCookie(ok) })).status(), "отчёт после входа").toBe(200);
     await ok.close();
   });
 
   test("данные: на пустой базе в отчёте нет ни строк таблицы, ни ссылок", async ({ context, baseURL }) => {
     await loginAdmin(context, baseURL!);
-    const r = await context.request.get(`${baseURL}/api/usage/admin`);
+    const r = await context.request.get(`${baseURL}/api/usage/admin`, { headers: await adminCookie(context) });
     expect(r.status()).toBe(200);
     const body = (await r.json()) as { table: unknown[]; summary: { links: number } };
     expect(body.table).toEqual([]);
@@ -100,9 +111,9 @@ test.describe("M3 «Ссылки покупателей» · s-pusto (визит
       await expect(toUploads).toBeVisible();
       await expect(toUploads).toHaveAttribute("href", "/admin/uploads");
       // фильтры: по умолчанию «все компании», агент закрыт, период 30 дней, тестовые не считаются
-      await expect(page.getByLabel("Компания")).toHaveValue("");
-      await expect(page.getByLabel("Агент")).toBeDisabled();
-      await expect(page.getByLabel("Период")).toHaveValue("30");
+      await expect(filtr(page, "Компания")).toHaveValue("");
+      await expect(filtr(page, "Агент")).toBeDisabled();
+      await expect(filtr(page, "Период")).toHaveValue("30");
       await expect(page.getByRole("checkbox", { name: "Считать тестовые" })).not.toBeChecked();
       await expect(page.getByText("0 ссылок", { exact: true })).toBeVisible();
       await expect(page.getByRole("table", { name: HEADING }), "таблицы нет: ссылок нет").toHaveCount(0);
@@ -127,12 +138,12 @@ test.describe("M3 «Ссылки покупателей» · s-pusto (визит
   test("переход состояний: другой период → «Ничего не нашлось» (не «пусто впервые»); «Сбросить фильтры» возвращает «Здесь появятся визиты покупателей»", async ({ context, page, baseURL }) => {
     await loginAdmin(context, baseURL!);
     await openEmpty(page, 1600, 900);
-    await page.getByLabel("Период").selectOption("7");
+    await filtr(page, "Период").selectOption("7");
     await expect(page.getByRole("heading", { name: "Ничего не нашлось" })).toBeVisible();
     await expect(page.getByRole("heading", { name: EMPTY_TITLE })).toHaveCount(0);
     await page.getByRole("button", { name: "Сбросить фильтры" }).click();
     await expect(page.getByRole("heading", { name: EMPTY_TITLE })).toBeVisible();
-    await expect(page.getByLabel("Период")).toHaveValue("30");
+    await expect(filtr(page, "Период")).toHaveValue("30");
   });
 
   test("доступность: у каждой видимой кнопки и ссылки есть название; Tab ставит фокус внутрь страницы; кнопка-ссылка и меню на телефоне ≥ 44 px", async ({ context, page, baseURL }) => {
