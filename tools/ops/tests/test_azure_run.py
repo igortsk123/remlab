@@ -117,6 +117,7 @@ def mir(tmp_path, monkeypatch):
     monkeypatch.setattr(A, 'CPU1', [str(fake), '-i', 'k', 'h'])
     monkeypatch.setattr(A, 'KOREN', str(kor))
     monkeypatch.setattr(A, 'MIN_SVOBODNO_GB', 0)
+    monkeypatch.setattr(A.Z, 'MIN_SVOBODNO_GB', 0)          # порог диска проверяет cpu_zadanie (а не azure_run): «cpu1» в тесте — настоящая cpu1, на ней бывает 14 ГБ при пороге 15 → ложный 125 (Z3893)
     monkeypatch.setattr(A, 'LOGS_PAKARDEV', str(tmp_path / 'net-logs'))     # настоящий диск pakardev в тест не едет
     monkeypatch.setenv('CPU_ZADANIE_TMP', str(scratch))
     rep = tmp_path / 'rep'
