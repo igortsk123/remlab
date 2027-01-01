@@ -59,8 +59,11 @@ test.beforeAll(async () => {
 
 test.afterAll(() => { server?.kill("SIGTERM"); });
 
+// Окружение только с ключом владельца: у типа ProcessEnv есть обязательное NODE_ENV, поэтому прямое приведение даёт TS2352.
+const envKlyucha = (klyuch: string): NodeJS.ProcessEnv => ({ TRIAL_OWN_KEY: klyuch }) as unknown as NodeJS.ProcessEnv;
+
 const vhod = (): { name: string; value: string; url: string; httpOnly: boolean }[] => {
-  const v = signAdminToken(Date.now(), { TRIAL_OWN_KEY: KEY } as NodeJS.ProcessEnv, "+79000000067");
+  const v = signAdminToken(Date.now(), envKlyucha(KEY), "+79000000067");
   if (!v) throw new Error("не получилось подписать вход владельца");
   return [{ name: ADMIN_COOKIE, value: v, url: base, httpOnly: true }];
 };
@@ -76,13 +79,14 @@ async function otkryt(page: Page): Promise<void> {
 
 test.describe("M4 Магазины · pusto (снимка каталога ещё нет)", () => {
   test("права: без входа и с чужой подписью страница и ручка закрыты (404), список не виден", async ({ page, request }) => {
+    test.setTimeout(120_000); // первая страница в dev-режиме собирается около 30 с — запас поверх общих 30 с
     const r = await page.goto(base + URL_PAGE);
     expect(r?.status()).toBe(404);
     await expect(page.getByText("Снимка каталога ещё нет")).toHaveCount(0);
     expect((await request.get(base + URL_API)).status()).toBe(404);
-    const ch = signAdminToken(Date.now(), { TRIAL_OWN_KEY: "e2e-chuzhoj-klyuch-0123456789abcdefghij" } as NodeJS.ProcessEnv, "+79000000067")!;
+    const ch = signAdminToken(Date.now(), envKlyucha("e2e-chuzhoj-klyuch-0123456789abcdefghij"), "+79000000067")!;
     expect((await request.get(base + URL_API, { headers: { cookie: `${ADMIN_COOKIE}=${ch}` } })).status(), "cookie, подписанная чужим ключом").toBe(404);
-    const stara = signAdminToken(Date.now() - 3 * 60 * 60 * 1000, { TRIAL_OWN_KEY: KEY } as NodeJS.ProcessEnv, "+79000000067")!;
+    const stara = signAdminToken(Date.now() - 3 * 60 * 60 * 1000, envKlyucha(KEY), "+79000000067")!;
     expect((await request.get(base + URL_API, { headers: { cookie: `${ADMIN_COOKIE}=${stara}` } })).status(), "просроченный вход").toBe(404);
   });
 
