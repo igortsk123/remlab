@@ -78,6 +78,12 @@ test.describe("Вход в Админ · kod-oshibka · действия", () =>
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Введите код из Телеграма");
   });
 
+  test("шаг кода открывается с курсором в поле кода — до всякого ввода", async ({ page }) => {
+    await podmenitServer(page);
+    await dojtiDoKoda(page);
+    await expect(pole(page)).toBeFocused();
+  });
+
   test("правка поля убирает красную строку и подсветку, введённое остаётся", async ({ page }) => {
     await podmenitServer(page);
     await kodOshibka(page);
@@ -130,7 +136,10 @@ test.describe("Вход в Админ · kod-oshibka · действия", () =>
     await kodOshibka(page);
     await expect(page.getByRole("status")).toContainText("Отправить код ещё раз можно через");
     await expect(page.getByRole("button", { name: "Отправить код ещё раз" })).toHaveCount(0);
-    for (let i = 0; i < 62; i++) await page.clock.runFor(1000);
+    await page.clock.runFor(30_000);                 // середина минуты: отсчёт идёт, кнопки ещё нет (ловит отсчёт короче 60 секунд)
+    await expect(page.getByRole("status")).toContainText("Отправить код ещё раз можно через");
+    await expect(page.getByRole("button", { name: "Отправить код ещё раз" })).toHaveCount(0);
+    for (let i = 0; i < 32; i++) await page.clock.runFor(1000);
     const eshche = page.getByRole("button", { name: "Отправить код ещё раз" });
     await expect(eshche).toBeVisible();
     await eshche.click();
