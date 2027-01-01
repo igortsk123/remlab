@@ -2,7 +2,7 @@
 // `no_bot` (бот на сервере не настроен — только постоянный код). `need_bot` сервер больше не отдаёт: он выдавал настоящий телефон без бота (дыра 5, Z130).
 // Не телефон — 400. Чужой Origin — 403.
 // Частота: с одного адреса 10 запросов за 10 минут и 100 за сутки; с одного адреса на один телефон — 5 за 15 минут (чужой не может исчерпать запросы человека);
-// код в бота на одного сотрудника — не чаще раза в минуту (`requestTgCode`), поэтому чужие запросы с многих адресов Телеграм-чат тоже не заваливают.
+// код в бота на одного сотрудника — не чаще раза в 192 с и не больше трёх запросов за 10 минут на один вход (`requestTgCode`, Z3423), поэтому чужие запросы с многих адресов Телеграм-чат тоже не заваливают.
 
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -36,7 +36,14 @@ export async function POST(req: Request): Promise<Response> {
   });
   if (!lim.ok) return NextResponse.json({ error: "rate", retryAfterSec: lim.retryAfterSec }, { status: 429, headers: { ...H, "Retry-After": String(lim.retryAfterSec) } });
 
-  const state = await requestTgCode(phone, lkTgSender(), ip, codeFormat(false));
+  const out: { retryAfterSec?: number } = {};
+  const state = await requestTgCode(phone, lkTgSender(), ip, codeFormat(false), out);
+  // Больше трёх запросов кода за 10 минут на один вход (настоящий или выдуманный телефон — одинаково): 429, экран покажет «слишком много попыток» (`lib/lk/login-errors.ts`).
+  // Номер администратора тут тоже считается — иначе по 429 было бы видно, что номер особый; вход в «Админ» своей формой (`requestAdminCode`) это не меняет.
+  if (state === "rate_limit") {
+    const sec = Math.max(1, out.retryAfterSec ?? 600);
+    return NextResponse.json({ error: "rate", retryAfterSec: sec }, { status: 429, headers: { ...H, "Retry-After": String(sec) } });
+  }
   // Номер администратора: код в бот приходит и для входа в «Админ» (владелец TG 5995); ответ экрану тот же — «sent» или «no_bot» зависит только от бота на сервере.
   if (adminPhones().has(phone)) await requestAdminCode(phone, lkTgSender(), ip, process.env, codeFormat(true));
   return NextResponse.json({ state }, { headers: H });

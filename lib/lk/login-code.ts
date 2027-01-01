@@ -20,6 +20,14 @@ export const TG_CODE_MINUTES = 10;
 /** Код в бота: не чаще раза в `TG_RESEND_SEC` секунд на сотрудника; живых кодов одновременно не больше `TG_LIVE_CODES`. */
 export const TG_RESEND_SEC = 60;
 export const TG_LIVE_CODES = 3;
+/**
+ * Кнопка сайта «Получить код в Телеграме» (`requestTgCode`): не чаще раза в 192 с (3:12) — как в sup2; бот (человек сам нажал /start) держит свой промежуток (`TG_BOT_RESEND_SEC`),
+ * а `TG_RESEND_SEC` (60 с) остаётся прежним: его берут «Админ» (`lib/admin/login.ts`) и код по умолчанию — вход в «Админ» не меняется (слово директора 01.01, Z3423).
+ */
+export const LK_RESEND_SEC = 192;
+/** Запросы кода с сайта на один вход: не больше `LK_CODE_REQ_MAX` за `LK_CODE_REQ_WINDOW_SEC` секунд; дальше — исход `rate_limit` (сервер отвечает 429). */
+export const LK_CODE_REQ_MAX = 3;
+export const LK_CODE_REQ_WINDOW_SEC = 600;
 
 export { DAY_FAILS_MAX, DAY_LOCK_MINUTES, LOCK_MINUTES, MAX_FAILS, type LoginKind };
 
@@ -139,7 +147,7 @@ export type Markup = Record<string, unknown> | ((token: string | null, code: str
 /** Вид сообщения с кодом: текст, клавиатура и настройки выпуска. Один у бота и у кнопки сайта ( в ): код копируется, кнопка-ссылка ведёт на одноразовый вход (Z177-n76). */
 export type CodeFormat = { text: (code: string, token: string | null) => string; markup?: Markup; opts?: IssueOpts };
 export type IssueOpts = {
-  /** Свой промежуток между кодами, секунд (бот: человек сам нажал /start — ждать минуту незачем; сайт — `TG_RESEND_SEC`). */
+  /** Свой промежуток между кодами, секунд (бот: человек сам нажал /start — ждать минуту незачем; кнопка сайта — `LK_RESEND_SEC`; без значения — `TG_RESEND_SEC`). */
   resendSec?: number;
   /** Выпустить вместе с кодом одноразовую ссылку входа (токен отдаётся в `text` и `markup`). */
   link?: boolean;
@@ -160,16 +168,48 @@ export const cleanToken = (v: unknown): string | null => {
   return LINK_RE.test(t) ? t : null;
 };
 /** `need_bot` сервер больше не отдаёт (выдавал настоящий телефон без бота); тип оставлен, чтобы прежний экран не сломался. */
-export type CodeRequest = "sent" | "need_bot" | "no_bot";
+export type CodeRequest = "sent" | "need_bot" | "no_bot" | "rate_limit";
 
 /**
- * Запрос кода в Телеграм. «sent» — всегда, когда бот на сервере настроен: и код ушёл, и такого телефона нет, и бот у человека не открыт, и вход закрыт,
- * и код только что уже слали (по ответу не видно, кто подключён); «no_bot» — бота на сервере нет (нужен только постоянный код) — это про сервер, не про телефон.
- * Новый запрос не гасит прежние живые коды (держим до `TG_LIVE_CODES`) и чаще раза в `TG_RESEND_SEC` секунд на сотрудника код не шлёт.
+ * Считает запрос кода с сайта на один вход («кто» — `s:<id>` или `p:<хеш телефона>`, как в счётчиках неверных попыток): не больше `LK_CODE_REQ_MAX` за `LK_CODE_REQ_WINDOW_SEC` секунд.
+ * Считаются ВСЕ запросы, в том числе отклонённые промежутком `LK_RESEND_SEC`, и у несуществующего телефона тоже — иначе по ответу было бы видно, есть ли такой сотрудник.
+ * Отказанный запрос счётчик не растит (долбёжка не продлевает закрытие). Окно скользящее: по строке на секунду в `rate_limits` (ключ `lk-code:<кто>`), под замком на ключ.
+ * → `ok: true` (запрос засчитан) или `ok: false` + через сколько секунд освободится место.
  */
-export async function requestTgCode(phoneRaw: unknown, send: Sender | null, ip: string = "local", fmt?: CodeFormat): Promise<CodeRequest> {
+export async function takeCodeRequest(who: string): Promise<{ ok: true } | { ok: false; retryAfterSec: number }> {
+  const key = `lk-code:${who}`;
+  return db().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(2026122902, hashtext(${key}))`);
+    await tx.execute(sql`delete from rate_limits where key = ${key} and window_start <= now() - make_interval(secs => ${LK_CODE_REQ_WINDOW_SEC})`);
+    const [r] = (await tx.execute(sql`
+      select coalesce(sum(count), 0)::int as n,
+             ceil(extract(epoch from (min(window_start) + make_interval(secs => ${LK_CODE_REQ_WINDOW_SEC}) - now())))::int as left_sec
+      from rate_limits where key = ${key}`)) as unknown as Array<{ n: number; left_sec: number | null }>;
+    if ((r?.n ?? 0) >= LK_CODE_REQ_MAX) return { ok: false as const, retryAfterSec: Math.max(1, r?.left_sec ?? LK_CODE_REQ_WINDOW_SEC) };
+    await tx.execute(sql`
+      insert into rate_limits (key, window_start, count) values (${key}, date_trunc('second', now()), 1)
+      on conflict (key, window_start) do update set count = rate_limits.count + 1`);
+    return { ok: true as const };
+  });
+}
+
+/**
+ * Запрос кода в Телеграм с сайта. «sent» — всегда, когда бот на сервере настроен: и код ушёл, и такого телефона нет, и бот у человека не открыт, и вход закрыт,
+ * и код только что уже слали (по ответу не видно, кто подключён); «no_bot» — бота на сервере нет (нужен только постоянный код) — это про сервер, не про телефон.
+ * «rate_limit» — больше `LK_CODE_REQ_MAX` запросов за `LK_CODE_REQ_WINDOW_SEC` секунд на один вход (`takeCodeRequest`; один ответ и для настоящего, и для выдуманного телефона);
+ * через сколько секунд освободится место — в `out.retryAfterSec`. Новый запрос не гасит прежние живые коды (держим до `TG_LIVE_CODES`) и чаще раза в `LK_RESEND_SEC` секунд на сотрудника код не шлёт.
+ */
+export async function requestTgCode(phoneRaw: unknown, send: Sender | null, ip: string = "local", fmt?: CodeFormat, out?: { retryAfterSec?: number }): Promise<CodeRequest> {
   if (!send) return "no_bot";
-  await issueTgCode(phoneRaw, send, ip, fmt?.text ?? ((code) => `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`), fmt?.markup, fmt?.opts);
+  const phone = normalizePhone(phoneRaw);
+  if (phone) {
+    const lim = await takeCodeRequest(whoOf(await staffByPhone(phone), phone));
+    if (!lim.ok) {
+      if (out) out.retryAfterSec = lim.retryAfterSec;
+      return "rate_limit";
+    }
+  }
+  await issueTgCode(phoneRaw, send, ip, fmt?.text ?? ((code) => `Код для входа в кабинет RemLab: ${code}\nДействует ${TG_CODE_MINUTES} минут. Никому его не сообщайте.`), fmt?.markup, { ...fmt?.opts, resendSec: fmt?.opts?.resendSec ?? LK_RESEND_SEC });
   return "sent";
 }
 

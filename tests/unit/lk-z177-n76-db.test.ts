@@ -75,7 +75,7 @@ const lastLink = (chat: number): { token: string; url: string; label: string } =
 /** Страница ссылки — серверный компонент без обращений к базе; React в окружении теста не глобальный, поэтому подставляем createElement. */
 const openPage = (token: string) => (vi.stubGlobal("React", { createElement: () => null }), L.linkPage.default({ params: Promise.resolve({ token }) }));
 const pathOf = (r: Response): string => new URL(r.headers.get("location")!, "https://x.test").pathname;
-const age = (s = 61) => pg`update lk_login_codes set created_at = now() - make_interval(secs => ${s}) where staff_id in (select id from partner_staff where partner_id like ${P + "%"})`;
+const age = (s = 193) => pg`update lk_login_codes set created_at = now() - make_interval(secs => ${s}) where staff_id in (select id from partner_staff where partner_id like ${P + "%"})`;
 const ageAdmin = (s = 61) => pg`update admin_login_codes set created_at = now() - make_interval(secs => ${s}) where who like 'a:%'`;
 
 async function partner(id: string, phone: string) {
@@ -123,7 +123,7 @@ describe.skipIf(!DB_URL)("Z177-n76: вход через бота — код ко
   }, TRIAL_DB_LOCK_WAIT_MS);
 
   const clean = async () => {
-    await pg`delete from rate_limits where key like 'lk-login:%' or key like 'lk-verify:%' or key like 'admin-enter:%' or key like 'admin-verify:%' or key like 'lk-link:%'`;
+    await pg`delete from rate_limits where key like 'lk-login:%' or key like 'lk-verify:%' or key like 'admin-enter:%' or key like 'admin-verify:%' or key like 'lk-link:%' or key like 'lk-code:%'`;
     await pg`delete from lk_login_fails where who like 'p:%' or who like 'q:%' or who like 'a:%' or who like 't:%' or who in (select 's:' || id from partner_staff where partner_id like ${P + "%"})`;
     await pg`delete from lk_login_codes where staff_id in (select id from partner_staff where partner_id like ${P + "%"})`;
     await pg`delete from admin_login_codes where who like 'a:%'`;

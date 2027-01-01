@@ -226,10 +226,11 @@ test.describe("Z3155 · «Вход в Админ» · состояние «бо�
       expect(j, `конец функции ${имя}`).toBeGreaterThan(i);
       return src.slice(i, j + 3);
     };
-    for (const [файл, имя] of [["lib/admin/login.ts", "requestAdminCode"], ["lib/lk/login-code.ts", "requestTgCode"]] as const) {
+    // у кабинета ещё «rate_limit» (Z3423: не больше 3 запросов кода за 10 минут на вход, ответ 429); «Админ» — прежние два
+    for (const [файл, имя, ожидаем] of [["lib/admin/login.ts", "requestAdminCode", ["no_bot", "sent"]], ["lib/lk/login-code.ts", "requestTgCode", ["no_bot", "rate_limit", "sent"]]] as const) {
       const t = безКомментариев(тело(читать(файл), имя));
       const возвраты = [...t.matchAll(/return\s+"([a-z_]+)"/g)].map((m) => m[1]).sort();
-      expect([...new Set(возвраты)], `все return в ${имя}`).toEqual(["no_bot", "sent"]);
+      expect([...new Set(возвраты)], `все return в ${имя}`).toEqual([...ожидаем]);
       expect(t, `в ${имя} нет «need_bot»`).not.toContain("need_bot");
     }
     // и сами ручки: ответ экрану берётся только из запроса кода, своего состояния они не добавляют

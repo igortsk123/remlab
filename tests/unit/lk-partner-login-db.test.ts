@@ -52,6 +52,11 @@ const cookieOf = (r: Response): string | null => {
   return sc ? sc.split(";")[0]! : null;
 };
 /** Код из последнего сообщения бота в этот чат. */
+/** «Прошло больше 192 с и 10 минут»: коды старше промежутка сайта, счёт запросов за 10 минут обнулён (сами правила — `lk-login-code-resend.test.ts`). */
+const reopen = async () => {
+  await pg`update lk_login_codes set created_at = now() - interval '193 seconds'`;
+  await pg`delete from rate_limits where key like 'lk-code:%'`;
+};
 const codeSentTo = (chat: number): string => {
   const m = [...sent].reverse().find((x) => x.chat_id === chat && /од для входа/.test(x.text));
   const c = m && /<code>(\d{6})<\/code>/.exec(m.text)?.[1];
@@ -110,7 +115,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
 
   const clean = async () => {
     // счётчики ошибок входа: свои (по сотрудникам этого теста) и по несуществующим телефонам («p:…»); телефоны и адреса в тестах повторяются между прогонами
-    await pg`delete from rate_limits where key like 'lk-login:%' or key like 'lk-verify:%'`;   // телефоны тестов повторяются между быстрыми прогонами — старые счётчики частоты мешают
+    await pg`delete from rate_limits where key like 'lk-login:%' or key like 'lk-verify:%' or key like 'lk-code:%'`;   // телефоны тестов повторяются между быстрыми прогонами — старые счётчики частоты мешают
     await pg`delete from lk_login_fails where who like 'p:%' or who in (select 's:' || id from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg'))`;
     await pg`delete from lk_login_codes where staff_id in (select id from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg'))`;
     await pg`delete from partner_staff where partner_id like ${P + "%"} or partner_id in (select id from partners where name like '% lklg')`;
@@ -179,13 +184,13 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
       return ((await r.json()) as { next: string }).next;
     };
     expect(await goNext("/try")).toBe("/try");
-    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;   // код в бота — не чаще раза в минуту
+    await reopen();   // код с сайта — не чаще раза в 192 с (Z3423)
     expect(await goNext("/try/abc123/open")).toBe("/try/abc123/open");
-    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    await reopen();
     expect(await goNext("https://evil.example/try")).toBe("/lk/limit");
-    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    await reopen();
     expect(await goNext("//evil.example")).toBe("/lk/limit");
-    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    await reopen();
     expect(await goNext("/lk/vhod")).toBe("/lk/limit");
   });
 
@@ -198,7 +203,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     const first = codeSentTo(chat);
     await ask(phone);   // меньше минуты: новый код не шлём (чужой запрос не мешает человеку набрать первый)
     expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);
-    await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+    await reopen();
     await ask(phone);
     const second = codeSentTo(chat);
     expect(second).not.toBe(first);
@@ -214,7 +219,7 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     await share(phone, chat);
     const codes: string[] = [];
     for (let i = 0; i < 4; i++) {
-      await pg`update lk_login_codes set created_at = now() - interval '61 seconds'`;
+      await reopen();
       await ask(phone);
       codes.push(codeSentTo(chat));
     }
@@ -429,18 +434,18 @@ describe.skipIf(!URL)("кабинет партнёра: вход по телеф
     expect((await enter(newPhone(), "abcdef", "tg")).status).toBe(401);
   });
 
-  it("частота: с одного адреса на один телефон 5 запросов кода за 15 минут, шестой — 429 с Retry-After (с другого адреса — по-прежнему 200); с одного адреса — 10 за 10 минут", async () => {
+  it("частота: на один вход 3 запроса кода за 10 минут, четвёртый — 429 с Retry-After (Z3423; правило «5 с одного адреса на телефон» теперь шире и не достижимо); с одного адреса — 10 за 10 минут", async () => {
     const phone = newPhone();
     const chat = newChat();
     await partner(P + "i", "Частота", phone);
     await share(phone, chat);
     const same1 = ip();
-    for (let i = 0; i < 5; i++) expect((await ask(phone, {}, same1)).status).toBe(200);
-    const sixth = await ask(phone, {}, same1);
-    expect(sixth.status).toBe(429);
-    expect(Number(sixth.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect((await ask(phone, {}, ip())).status).toBe(200);   // чужой адрес исчерпанных запросов человека не отнимает
-    expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);   // и код в бота за эти минуты ушёл один раз
+    for (let i = 0; i < 3; i++) expect((await ask(phone, {}, same1)).status).toBe(200);
+    const fourth = await ask(phone, {}, same1);
+    expect(fourth.status).toBe(429);
+    expect(Number(fourth.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await ask(phone, {}, ip())).status).toBe(429);   // счёт — на вход (сотрудника), не на адрес: с другого адреса тоже 429 (так задано, Z3423 — в разборе это риск «чужой закрывает вход»)
+    expect(sent.filter((x) => /од для входа/.test(x.text))).toHaveLength(1);   // код в бота за эти минуты ушёл один раз
     const same = ip();
     for (let i = 0; i < 10; i++) expect((await ask(newPhone(), {}, same)).status).toBe(200);
     expect((await ask(newPhone(), {}, same)).status).toBe(429);
