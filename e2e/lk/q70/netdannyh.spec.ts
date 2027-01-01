@@ -36,7 +36,19 @@ async function otkryt(page: Page, shirina: number): Promise<void> {
   const r = await page.goto(`${BASE}${URL_PAGE}`, { waitUntil: "domcontentloaded" });
   expect(r?.status(), "страница проверки мешей открывается").toBe(200);
   try {
-    await expect(page.getByText(PUSTO)).toBeVisible({ timeout: 60_000 }); // dev-сборка первый раз компилирует страницу
+    // Вошедшего первый раз спрашивают «Кто проверяет?» (имя хранится в браузере, `MeshCheckReviewer`): называемся и идём дальше.
+    const imya = page.getByLabel("Имя");
+    const nachat = page.getByRole("button", { name: "Начать" });
+    await expect(imya.or(page.getByText(PUSTO))).toBeVisible({ timeout: 60_000 }); // dev-сборка первый раз компилирует страницу
+    if (await imya.isVisible()) {
+      await expect(nachat).toBeDisabled(); // пока имени нет, «Начать» выключена
+      await expect(async () => {
+        await imya.fill("Проверяющий e2e");
+        await expect(nachat).toBeEnabled({ timeout: 1_500 });
+      }).toPass({ timeout: 40_000 });
+      await nachat.click();
+    }
+    await expect(page.getByText(PUSTO)).toBeVisible({ timeout: 30_000 });
   } catch (e) {
     const tekst = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 400);
     throw new Error(`страница проверки мешей не показала «${PUSTO}». Что на экране: «${tekst}»; адрес ${page.url().replace(BASE, "")}`, { cause: e });
