@@ -70,6 +70,9 @@ async function vvesti(page: Page, imya: string, znachenie: string): Promise<void
   await p.pressSequentially(znachenie);
 }
 
+/** Есть сборка (.next/BUILD_ID, как в CI) — сервер проверки `next start`; нет — `next dev` (локально). */
+const BUILT = existsSync(path.join(process.cwd(), ".next/BUILD_ID"));
+
 test.describe("Вход в Админ · состояние «postoyannyj» (Z3159)", () => {
   test.skip(!process.env.TEST_DATABASE_URL, "нужна пустая тестовая база со схемой db/init в TEST_DATABASE_URL");
   test.describe.configure({ mode: "serial" });
@@ -80,9 +83,8 @@ test.describe("Вход в Админ · состояние «postoyannyj» (Z31
     base = `http://127.0.0.1:${port}`;
     const next = createRequire(path.join(process.cwd(), "package.json")).resolve("next/dist/bin/next");
     // Есть сборка (.next/BUILD_ID, как в CI) — `next start`: `next dev` в той же папке переписывает общую `.next`, и уже запущенные
-    // `next start` соседних проверок (/try на 3001–3003) перестают отвечать — так упали 2 e2e /try в части 3 после Z3826 (сборная 451). Правило — как у `e2e/lk/m4/pusto.spec.ts`.
-    const built = existsSync(path.join(process.cwd(), ".next/BUILD_ID"));
-    child = spawn(process.execPath, [next, built ? "start" : "dev", "-p", String(port), "-H", "127.0.0.1"], {
+    // `next start` соседних проверок (/try на 3001–3003) перестают отвечать — так упали 5 e2e /try в части 3 после Z3826 (сборная 451). Правило — как у `e2e/lk/m4/pusto.spec.ts`.
+    child = spawn(process.execPath, [next, BUILT ? "start" : "dev", "-p", String(port), "-H", "127.0.0.1"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
@@ -278,10 +280,12 @@ test.describe("Вход в Админ · состояние «postoyannyj» (Z31
       await vvesti(page, "Телефон", ADMIN_PHONE);
       await vvesti(page, "Постоянный код", CODE);
       await page.waitForURL(/\/admin\/partners/, { timeout: 60_000, waitUntil: "commit" });
-      const куки = (await context.cookies(base)).find((c) => c.name === ADMIN_COOKIE);
+      // без фильтра по адресу: под `next start` (боевой режим) cookie входа — `Secure`, а `context.cookies("http://…")` такие не отдаёт
+      const куки = (await context.cookies()).find((c) => c.name === ADMIN_COOKIE && c.domain === new URL(base).hostname);
       expect(куки, "cookie входа выдана").toBeTruthy();
       expect(куки!.httpOnly, "cookie недоступна странице (HttpOnly)").toBe(true);
       expect(куки!.sameSite).toBe("Lax");
+      expect(куки!.secure, "Secure — ровно у собранного (боевого) сервера").toBe(BUILT);
     });
 
     test("верный код кнопкой: код введён раньше телефона (автовхода нет) — потом телефон и «Войти» впускают", async ({ page }) => {
