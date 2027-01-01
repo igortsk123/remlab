@@ -40,7 +40,7 @@ command -v ionice >/dev/null 2>&1 && tishe='ionice -c3'
 command -v nice >/dev/null 2>&1 && tishe="$tishe nice -n19"
 
 if [ "$vid" = cpu1 ]; then
-  ZASHCHITA='^(z116n8|z167.*|a5w.*|c4-n59|a3-p67.*|n41|a3-n44|jobs.*|repo|venv.*|remlab-.*|arhiv.*|snyato.*|mnt|na-azure.*|\..*)$'
+  ZASHCHITA='^(z116n8|z167.*|a5w.*|c4-n59|a3-p67.*|n41|a3-n44|a2|a6-stend.*|d1-3f-run|d1-n91z|a6-demo|a16-priemka|z209|pr-zashchita.*|jobs.*|repo|venv.*|remlab-.*|arhiv.*|snyato.*|mnt|na-azure.*|\..*)$'
   IMYA='^([a-z][0-9]{1,2}(-.+)?|tp|tmp-.+|a8-.+)$'
 else                                                            # в ~/remlab-wt копии зовут и remlab-p21-z…: защита — только скрытые
   ZASHCHITA='^\..*$'

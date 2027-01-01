@@ -16,6 +16,10 @@ GIT_ENV = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT
            'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
 
 
+# Z3946 (возврат ведущего): граница директора — a2 (с n41k и blender), стенд a6-stend-*, папки блока Б (снимаются только со словом хозяев)
+ZASHCHITA_D = ('a2', 'a6-stend-pg', 'a6-stend-x', 'd1-3f-run', 'd1-n91z', 'a6-demo', 'a16-priemka', 'z209', 'pr-zashchita-1')
+
+
 def git(*a, cwd=None):
     return subprocess.run(['git', *a], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True).stdout
 
@@ -64,8 +68,10 @@ def cpu1(tmp_path, repo):
     papka(k, 'r7')                                     # старое окно, не git — снимается с архивом кода
     papka(k, 'tmp-abc')                                # tmp-* — снимается
     papka(k, 'a4-z183b')                               # окно с задачей — снимается
-    for imya in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'n41', 'a3-n44', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x', 'foo', 'mnt'):
+    for imya in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'n41', 'a3-n44', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x', 'foo', 'mnt') + ZASHCHITA_D:
         papka(k, imya)                                 # защищённые и чужие имена — не трогаются
+    (k / 'a2' / 'n41k').mkdir()                        # внутри a2 — n41k и blender: защищена вся папка a2
+    (k / 'a2' / 'blender').mkdir()
     vl = papka(k, 'r9')                                # есть вложенный .git — вручную
     (vl / 'sub').mkdir()
     git('init', '-q', str(vl / 'sub'))
@@ -89,6 +95,17 @@ def cpu1(tmp_path, repo):
     return k
 
 
+def test_zashchita_cpu1_shablon_derzhit_vse_imena_direktora():
+    """Шаблон ZASHCHITA сам (а не побочные проверки): каждое имя границы директора защищено, обычное окно — нет."""
+    import re
+    stroka = next(s for s in open(YADRO, encoding='utf-8') if s.strip().startswith("ZASHCHITA='^(z116n8"))
+    shablon = re.search(r"ZASHCHITA='(.+)'", stroka).group(1)
+    for n in ZASHCHITA_D + ('pr-zashchita-2', 'a6-stend-pg-2', 'a2', 'z116n8', '.skryto'):
+        assert re.match(shablon, n), n
+    for n in ('a20', 'a3', 'r7', 'a6-z1', 'd1-a', 'a4-z183b', 'tmp-abc', 'z2090'):
+        assert not re.match(shablon, n), n
+
+
 def test_cpu1_suho_nichego_ne_udalyaet(cpu1):
     do = sorted(os.listdir(cpu1))
     r = yadro('--vid', 'cpu1', '--koren', str(cpu1))
@@ -106,7 +123,7 @@ def test_cpu1_primenit(cpu1):
     for n in ('r7', 'tmp-abc', 'a4-z183b', 'a8-q1', 'a8-q3'):
         assert n not in est, n
     for n in ('z167-n1', 'z116n8', 'a5wx', 'c4-n59', 'a3-p67-q', 'n41', 'a3-n44', 'jobs', 'jobs-baza.git', 'repo', 'venvs', 'remlab-logs', 'arhiv-x',
-              'foo', 'mnt', 'r8', 'r9', 'a8-q2', 'r6', 'a16-n59'):
+              'foo', 'mnt', *ZASHCHITA_D, 'r8', 'r9', 'a8-q2', 'r6', 'a16-n59'):
         assert n in est, n
     assert 'ПРОПУСК a16-n59: 3D-данные' in r.stdout
     assert 'ПРОПУСК r8: файл новее 24 ч' in r.stdout
