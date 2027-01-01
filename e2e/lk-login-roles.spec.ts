@@ -73,6 +73,13 @@ async function kto(cookie: string | null, ip = newIp()): Promise<{ status: numbe
   const r = await fetch(`${B}/api/lk/session`, { headers: { ...(cookie ? { cookie: `${LK_COOKIE}=${cookie}` } : {}), "x-forwarded-for": ip } });
   return { status: r.status, body: (await r.json().catch(() => ({}))) as { partner?: { id: string; name: string }; role?: string } };
 }
+/** Кто вошёл — запросом ИЗНУТРИ страницы: так уходит cookie браузера как у человека (на боевой сборке она Secure, и `page.request` по http её не шлёт). */
+async function kogoVidit(page: Page): Promise<{ status: number; body: { partner?: { id: string; name: string }; role?: string } }> {
+  return page.evaluate(async () => {
+    const r = await fetch("/api/lk/session", { credentials: "same-origin" });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  });
+}
 async function vojtiCookie(r: SeededLkRole): Promise<string> {
   const o = await verify(phoneOf(r), permOf(r), "perm", newIp());
   expect(o.status, "вход по постоянному коду").toBe(200);
@@ -126,9 +133,9 @@ test.describe("Сквозной вход · постоянный код", () => 
     await expect(page.getByRole("heading", { level: 1, name: "Лимит" })).toBeVisible();
     const cookies = await context.cookies();
     expect(cookies.find((c) => c.name === LK_COOKIE)?.httpOnly, "cookie входа закрыта от скриптов страницы").toBe(true);
-    const whoami = await page.request.get(`${B}/api/lk/session`);
-    expect(whoami.status()).toBe(200);
-    expect(await whoami.json()).toMatchObject({ partner: { id: ALFA, name: LK_COMPANIES.alfa.name }, role: "admin" });
+    const whoami = await kogoVidit(page);
+    expect(whoami.status).toBe(200);
+    expect(whoami.body).toMatchObject({ partner: { id: ALFA, name: LK_COMPANIES.alfa.name }, role: "admin" });
     await context.close();
   });
 
@@ -326,8 +333,7 @@ test.describe("Сквозной вход · остановленный сотр�
     const context = await kontekst(browser);
     const page = await context.newPage();
     await vojtiVBrauzere(context, admin);
-    const who = await page.request.get(`${B}/api/lk/session`);
-    expect(who.status(), "остановленная компания читает").toBe(200);
+    expect((await kogoVidit(page)).status, "остановленная компания читает").toBe(200);
     await page.goto(`${B}/lk/limit`);
     await expect(page, "остановленную не выкидывает на вход").toHaveURL(`${B}/lk/limit`);
     await expect(page.getByRole("note")).toContainText("Работа с вами остановлена.");
@@ -359,7 +365,7 @@ test.describe("Сквозной вход · выход", () => {
     await page.keyboard.press("Enter");
     await page.waitForURL(`${B}/lk/vhod`);
     expect((await context.cookies()).find((c) => c.name === LK_COOKIE && c.value !== ""), "cookie входа погашена").toBeUndefined();
-    expect((await page.request.get(`${B}/api/lk/session`)).status(), "ручка «кто вошёл» после выхода").toBe(401);
+    expect((await kogoVidit(page)).status, "ручка «кто вошёл» после выхода").toBe(401);
     await page.goto(`${B}/lk/limit`);
     await expect(page, "закрытая страница после выхода").toHaveURL(`${B}/lk/vhod`);
     await context.close();
