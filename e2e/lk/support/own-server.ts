@@ -42,6 +42,14 @@ export function urlOfDb(baseUrl: string, dbName: string): string {
   return u.toString();
 }
 
+/** Есть ли в сервере Postgres (из TEST_DATABASE_URL) база с таким именем — для проверки уборки. */
+export async function dbExists(name: string): Promise<boolean> {
+  const adminUrl = process.env.TEST_DATABASE_URL;
+  if (!adminUrl) throw new Error("own-server: нет TEST_DATABASE_URL — вызовите skipWithoutDb() в начале файла");
+  const a = postgres(adminUrl, { max: 1, onnotice: () => undefined });
+  try { return (await a`select 1 from pg_database where datname = ${name}`).length === 1; } finally { await a.end(); }
+}
+
 export type OwnDb = { name: string; url: string; sql: ReturnType<typeof postgres>; drop: () => Promise<void> };
 
 /** Создаёт свою пустую базу со схемой `db/init`. `drop()` — удаляет её (со всеми строками) и закрывает соединения. */

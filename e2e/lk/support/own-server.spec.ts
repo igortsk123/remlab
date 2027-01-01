@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
-import { ADMIN_PHONE_DIGITS, createOwnDb, skipWithoutDb, startOwnServer, type OwnServer } from "./own-server";
+import { ADMIN_PHONE_DIGITS, createOwnDb, dbExists, skipWithoutDb, startOwnServer, type OwnServer } from "./own-server";
 
 // Z4330: пример и проверка общего помощника `own-server.ts` (образец для новых e2e-спек кабинета).
 // Без `TEST_DATABASE_URL` файл пропускается целиком (`skipWithoutDb`), с ней — поднимает свой сервер со своей пустой базой, входит выдуманной парой Админа,
@@ -12,7 +12,13 @@ test.describe.configure({ mode: "serial" });
 let srv: OwnServer | null = null;
 
 test.beforeAll(async () => { srv = await startOwnServer({ tag: "example" }); });
-test.afterAll(async () => { await srv?.stop(); });
+test.afterAll(async () => {
+  if (!srv) return;
+  const name = srv.db.name;
+  await srv.stop();
+  // главное обещание помощника — за собой убирает: после stop() своей базы в Postgres нет (иначе зелёная спека оставляла бы по базе own_* на каждый прогон)
+  if (await dbExists(name)) throw new Error(`own-server: после stop() база ${name} осталась в Postgres — уборка не сработала`);
+});
 
 test("вход Админа выдуманной парой: кука выдана, страница «Партнёры» с ней открывается (200), без неё — нет", async ({ request }) => {
   const s = srv!;
@@ -46,6 +52,24 @@ test("база своя и со схемой: имя не совпадает с 
   expect(s.mode === "start" || s.mode === "dev").toBe(true);
   console.log(`OWN-SERVER mode=${s.mode}`);
   expect(ADMIN_PHONE_DIGITS).toMatch(/^79005550\d{3}$/);
+});
+
+test("две базы подряд с одной меткой получают РАЗНЫЕ имена (случайная часть настоящая, не нули) — две спеки не столкнутся", async () => {
+  // одновременно — как две спеки в одном прогоне: имя из времени или счётчика столкнулось бы, случайное — нет
+  const res = await Promise.allSettled([createOwnDb("parallel"), createOwnDb("parallel")]);
+  const made = res.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  try {
+    expect(res.map((r) => r.status), "обе базы созданы (одно имя дало бы «уже есть»)").toEqual(["fulfilled", "fulfilled"]);
+    const [a, b] = made as [(typeof made)[number], (typeof made)[number]];
+    expect(a.name).not.toBe(b.name);
+    for (const n of [a.name, b.name]) {
+      expect(n).toMatch(/^own_parallel_[0-9a-f]{8}$/);
+      expect(n, "хвост не из одних нулей").not.toMatch(/_0{8}$/);
+    }
+  } finally {
+    for (const d of made) await d.drop();
+  }
+  for (const d of made) expect(await dbExists(d.name), `база ${d.name} убрана`).toBe(false);
 });
 
 test("уборка: своя база после drop() исчезает из сервера Postgres, рабочая остаётся", async () => {
