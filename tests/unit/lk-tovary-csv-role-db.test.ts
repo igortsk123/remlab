@@ -1,4 +1,6 @@
-import { describe, expect, it, beforeAll, afterAll } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
+import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
@@ -101,24 +103,27 @@ describe.skipIf(!URL)("Товары: выгрузка CSV — право на р
     await noCsv(await csv.GET(get(CSV_URL, `${admin.ADMIN_COOKIE}=${lk.signLkToken(1, Date.now())!}`), mid));
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();      // подмена запроса живёт только внутри своего теста
+  });
+
   it("сбой базы при проверке отозванных входов — доступ ЗАКРЫТ (404, ни байта CSV), а не открыт; когда база вернулась — тот же вход выгружает (Z4397)", async () => {
-    // Настоящий сбой, без подмены кода: таблицу отозванных входов на время убираем из виду — запрос к ней падает, как при недоступной базе. Вход владельца при этом настоящий и не отозван.
-    const pg = (await import("postgres")).default(URL!, { max: 1, onnotice: () => undefined });
+    // Таблицу общей базы НЕ трогаем (в общем CI соседние файлы читают и пишут её параллельно): падает только запрос к `admin_revoked_sessions`, остальные идут как были.
+    // Так выглядит недоступная база для проверки отозванных входов; вход владельца при этом настоящий и не отозван.
+    const sqlMod = await import("@/lib/trial/sql");
+    const real = sqlMod.rows;
     const cookie = ownerCookie(Date.now() + 2000);
-    try {
-      expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "до сбоя — 200").toBe(200);
-      await pg.unsafe("alter table admin_revoked_sessions rename to admin_revoked_sessions_z4397");
-      try {
-        await noCsv(await csv.GET(get(CSV_URL, cookie), mid));
-        expect((await tovary.GET(get("/api/admin/magaziny/900001/tovary", cookie), mid)).status, "список товаров при сбое — тоже закрыт").toBe(404);
-        expect(await admin.adminTokenLive(cookie.split("=")[1], Date.now() + 2000)).toBe(false);
-      } finally {
-        await pg.unsafe("alter table admin_revoked_sessions_z4397 rename to admin_revoked_sessions");
-      }
-      expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "база вернулась — тот же вход снова открывает").toBe(200);
-    } finally {
-      await pg.end();
-    }
+    expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "до сбоя — 200").toBe(200);
+    const spy = vi.spyOn(sqlMod, "rows").mockImplementation(async (q: SQL) => {
+      if (new PgDialect().sqlToQuery(q).sql.includes("admin_revoked_sessions")) throw new Error("база недоступна (подмена в тесте Z4397)");
+      return real(q);
+    });
+    await noCsv(await csv.GET(get(CSV_URL, cookie), mid));
+    expect((await tovary.GET(get("/api/admin/magaziny/900001/tovary", cookie), mid)).status, "список товаров при сбое — тоже закрыт").toBe(404);
+    expect(await admin.adminTokenLive(cookie.split("=")[1], Date.now() + 2000)).toBe(false);
+    expect(spy.mock.calls.length, "подмена сработала на запросе к таблице отозванных").toBeGreaterThan(0);
+    vi.restoreAllMocks();
+    expect((await csv.GET(get(CSV_URL, cookie), mid)).status, "база вернулась — тот же вход снова открывает").toBe(200);
   });
 
   it("владелец вышел (вход отозван) — та же cookie больше не выгружает; новый вход — выгружает", async () => {
