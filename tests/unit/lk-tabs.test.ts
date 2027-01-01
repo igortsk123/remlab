@@ -106,10 +106,12 @@ describe("К9 вкладки: разметка", () => {
     expect(m).toContain('role="tabpanel"');
   });
 
-  it("активна одна — первая доступная; только она в обходе Tab (tabindex 0), остальные -1 (до них стрелками)", () => {
-    const tags = tabTags(html());
+  it("активна одна — первая доступная; вкладки не лезут в обход Tab (tabindex только -1 или нет), а панель в обходе (tabindex 0): Tab уходит из списка в панель", () => {
+    const m = html();
+    const tags = tabTags(m);
     expect(tags.map((t) => attr(t, "aria-selected"))).toEqual(["true", "false", "false", "false"]);
-    expect(tags.map((t) => attr(t, "tabindex"))).toEqual(["0", "-1", "-1", "-1"]);
+    for (const t of tags) expect(["-1", null]).toContain(attr(t, "tabindex"));
+    expect(/<div[^>]*role="tabpanel"[^>]*>/.exec(m)?.[0]).toMatch(/tabindex="0"/);
   });
 
   it("управляемая вкладка: selectedId выбирает нужную, а неизвестная или недоступная — первую доступную", () => {
