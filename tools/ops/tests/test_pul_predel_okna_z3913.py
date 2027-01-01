@@ -61,7 +61,7 @@ def na_predele(c, okno, n=None):
     """Окно держит n (по умолчанию — предел) взятых «жду»: как a1/r4 утром 31.12."""
     for i in range(Q.VZYATO_PREDEL_OKNA if n is None else n):
         z = f'Z61{i}{okno}'
-        Q.dobavit(c, z, 3, kto='dir', prioritet=3, teper=_t(3, 0))
+        Q.dobavit(c, z, 5, kto='dir', prioritet=3, teper=_t(3, 0))      # чужое направление: взятые своего направления уменьшают его «нужно окон» (потребность), расчёт тогда ничего не назначает и предел не проверялся бы
         Q.vzyat_z(c, okno, z, teper=_t(3, 5))
         Q.zhdet(c, z, okno, 'нужен ответ коллеги', teper=_t(3, 6))
 
