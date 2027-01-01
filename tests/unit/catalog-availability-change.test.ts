@@ -128,6 +128,37 @@ describe("порядок событий одной пары «товар × ре
   it("разные регионы одного товара не сравниваются", () => {
     expect(() => isNewerChange(parse(changed()), parse(changed({ region: "spb" })))).toThrow();
   });
+
+  // Z4200 круг 2 (правки r14): «разные товары одного магазина».
+  it("разные товары ОДНОГО магазина и региона тоже не сравниваются (r14 п.1)", () => {
+    const a = parse(changed({ product: { shop_mid: 7, external_id: "A-100" } }));
+    const b = parse(changed({ product: { shop_mid: 7, external_id: "A-101" } }));
+    expect(() => isNewerChange(a, b)).toThrow();
+    expect(() => isNewerChange(b, a)).toThrow();
+  });
+});
+
+describe("границы описания (Z4200 круг 2, правки r14)", () => {
+  it("у сбоя источника лишнее поле в error не проходит (r14 п.2)", () => {
+    expect(ok(failed({ error: { code: "timeout", lost: true } }))).toBe(false);
+    expect(ok(failed({ error: { code: "timeout", message: "долго" } }))).toBe(true);
+  });
+
+  it("внешний номер — до 120 знаков: 120 проходит, 121 нет (r14 п.3)", () => {
+    expect(ok(changed({ product: { shop_mid: 7, external_id: "a".repeat(120) } }))).toBe(true);
+    expect(ok(changed({ product: { shop_mid: 7, external_id: "a".repeat(121) } }))).toBe(false);
+  });
+
+  it("ключ региона — от двух знаков: «m» не проходит, «mo» проходит (r14 п.4)", () => {
+    expect(ok(changed({ region: "m" }))).toBe(false);
+    expect(ok(changed({ region: "mo" }))).toBe(true);
+  });
+
+  it("версия — до 2 000 000 000: граница проходит, на единицу больше нет (r14 п.5)", () => {
+    expect(ok(changed({ version: 2_000_000_000 }))).toBe(true);
+    expect(ok(changed({ version: 2_000_000_001 }))).toBe(false);
+    expect(ok(failed({ version: 2_000_000_001 }))).toBe(false);
+  });
 });
 
 describe("согласованность с источниками правды", () => {
