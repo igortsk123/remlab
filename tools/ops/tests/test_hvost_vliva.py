@@ -161,6 +161,33 @@ def test_patch_id_sdacha_iz_dvuh_kommitov_prizemlyaetsya_po_poslednemu(repo):
     assert (d['priznak'], d['kommit']) == ('тот же patch-id', poslednij)
 
 
+def test_patch_id_odinakovyj_v_main_dvazhdy_beretsya_novejshij(repo):
+    kommit(repo, 'f.txt', 'a\n', 'база')
+    g(repo, 'checkout', '-q', '-b', 'vetka')
+    sha = kommit(repo, 'f.txt', 'b\n', 'правка в ветке')
+    g(repo, 'checkout', '-q', 'main')
+    kommit(repo, 'f.txt', 'b\n', 'то же изменение в main, раз')
+    kommit(repo, 'f.txt', 'a\n', 'откат')
+    novejshij = kommit(repo, 'f.txt', 'b\n', 'то же изменение в main, два')
+    opublikovat(repo)
+    d = razbor(repo, [zadacha('Z17', f'Z17 SHA {sha}')], [])['Z17']
+    assert (d['priznak'], d['kommit']) == ('тот же patch-id', novejshij)
+
+
+def test_predok_esli_rev_list_main_sboit_spasaet_merge_base(repo):
+    sha = kommit(repo, 'x.txt', 'x\n', 'в main')
+    opublikovat(repo)
+    chuzhoj = kommit(repo, 'y.txt', 'y\n', 'вне origin/main')
+    g(repo, 'update-ref', 'refs/remotes/origin/main', sha)          # origin/main = sha; chuzhoj после него
+
+    def run(cmd, **kw):
+        if 'rev-list' in cmd and cmd[-1] == 'origin/main':
+            return subprocess.CompletedProcess(cmd, 1, '', 'сбой')
+        return subprocess.run(cmd, **kw)
+    git = H.Git(str(repo), run=run)
+    assert git.predok(sha) is True and git.predok(chuzhoj) is False
+
+
 def test_bajty_ne_utf8_v_diffe_ne_valyat_otchet(repo):
     g(repo, 'checkout', '-q', '-b', 'vetka')
     (repo / 'bin.txt').write_bytes(b'\xd4\xff\xfe stroka\n')
