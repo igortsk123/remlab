@@ -392,7 +392,7 @@ def test_s24_dve_vzyatye_v_zhdet_okno_poluchaet_ODNU_zadachu(mir):      # две
     assert sost_z(c)['Z401'] == 'gotova'
 
 
-def test_s24_tri_vzyatye_v_zhdet_predel_s17_okno_ne_beret(mir):      # граница: три «жду» — предел s17, пул новую не даёт и называет причину предела (не «занято активной»)
+def test_s24_tri_vzyatye_v_zhdet_predel_s17_okno_ne_beret(mir):      # граница: три «жду» — предел s17, пул новую не даёт (Z3913: окно на пределе отсеяно уже в расчёте, в назначения не попадает — строки отказа нет)
     c = Q.otkryt()
     for i, z in enumerate(('Z300', 'Z301', 'Z302')):
         dobavit(c, z, 2)
@@ -402,7 +402,8 @@ def test_s24_tri_vzyatye_v_zhdet_predel_s17_okno_ne_beret(mir):      # гран�
     rows = krug(c, [okno_s(A(1), n='3')])
     assert not vydano(rows)
     assert sost_z(c)['Z400'] == 'gotova'
-    assert any('предел 3' in r['itog'] for r in rows)
+    assert not any(r.get('nazn') for r in rows if A(1) in r['okno'])      # Z3913: окно на пределе не получило назначение (раньше — назначение и отказ «предел 3»)
+    assert not any(r.get('okno_ne_gotovo') for r in rows)      # и отказа при выдаче не было: круг не «выдача, которая не дошла»
 
 
 def test_s24_aktivnaya_vzyata_okno_zanyato_s_nomerom_z(mir):
