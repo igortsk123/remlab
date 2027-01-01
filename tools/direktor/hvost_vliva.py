@@ -40,8 +40,6 @@ CI_WORKFLOW = 'CI gate'
 DNI = 2
 ZAPAS_DNEI = 7          # коммиты main ищутся не глубже «окно + запас»: задача не может влиться раньше, чем появилась
 MAX_KOMMITOV_SDACHI = 50
-MAX_FAJLOV = 40          # файлов коммита в фильтре поиска двойника
-MAX_KANDIDATOV = 300     # коммитов main, у которых считается patch-id, на один коммит сдачи
 MAX_TEKST = 6000
 
 
@@ -133,6 +131,8 @@ class Git:
         self.repo = os.path.expanduser(repo or os.environ.get('HVOST_REPO') or REPO)
         self.ref, self.run = ref, run
         self._pid = {}
+        self._pid_main = {}
+        self._predki = None
         self._log_main = None
 
     def g(self, *a, inp=None, timeout=120):
@@ -155,6 +155,12 @@ class Git:
         return out.strip() if rc == 0 and out.strip() else None
 
     def predok(self, sha):
+        """sha — предок (или сам) origin/main. Один `git rev-list` на отчёт вместо merge-base на каждую задачу; сбой → по одному."""
+        if self._predki is None:
+            rc, out = self.g('rev-list', self.ref, timeout=120)
+            self._predki = set(out.split()) if rc == 0 and out.strip() else set()
+        if self._predki:
+            return sha in self._predki
         return self.g('merge-base', '--is-ancestor', sha, self.ref)[0] == 0
 
     def svoi_kommity(self, sha):
@@ -175,20 +181,24 @@ class Git:
                 self._pid[kommit] = o2.split()[0] if rc == 0 and o2.split() else None
         return self._pid[kommit]
 
+    def patchi_main(self, since):
+        """{patch-id: коммит main} за окно: ОДИН `git log -p -U0 | git patch-id --stable` на весь отчёт (кэш по since); пусто при сбое.
+        Ограничение по файлам коммита сдачи (git log -- файлы на каждую задачу) было втрое дольше: сотни вызовов по 0,1 с."""
+        if since not in self._pid_main:
+            pm = self._pid_main[since] = {}
+            rc, out = self.g('log', '-p', '-U0', '--no-merges', '--no-color', '--since=' + iso(since), '--format=commit %H', self.ref, timeout=300)
+            if rc == 0 and out.strip():
+                rc2, o2 = self.g('patch-id', '--stable', inp=out, timeout=300)
+                for ln in (o2 if rc2 == 0 else '').splitlines():
+                    a = ln.split()
+                    if len(a) == 2:
+                        pm.setdefault(a[0], a[1])          # первый в выводе log = самый новый
+        return self._pid_main[since]
+
     def dvojnik_v_main(self, kommit, since):
-        """Коммит main (не старше since) с тем же patch-id. Ищется только среди коммитов main, трогавших те же файлы: `git log -p` по всему окну на живом main — минуты."""
+        """Коммит main (не старше since) с тем же patch-id, что у kommit; None — нет."""
         pid = self.patch_id(kommit)
-        if not pid:
-            return None
-        rc, out = self.g('diff-tree', '--no-commit-id', '--name-only', '-r', '-z', kommit)
-        faily = [f for f in out.split('\0') if f][:MAX_FAJLOV] if rc == 0 else []
-        if not faily:
-            return None
-        rc, out = self.g('log', '--no-merges', '--format=%H', '--since=' + iso(since), f'--max-count={MAX_KANDIDATOV}', self.ref, '--', *faily)
-        for h in (out.split() if rc == 0 else []):
-            if self.patch_id(h) == pid:
-                return h
-        return None
+        return self.patchi_main(since).get(pid) if pid else None
 
     def sushchestvuet_v_main(self, put):
         return self.g('cat-file', '-e', f'{self.ref}:{put}')[0] == 0
@@ -384,7 +394,8 @@ def otchet(rz, shapka='', vse=False):
     if vse:
         L += [f'  {d["z"]} напр {d["napr"]} · {d["sost"]} · SHA {d["sha"][:9] or "—"} · {_vd(d)} · ' + (f'в main: {d["priznak"]} · CI: {d["ci"]}' if d['kategoriya'] == 'vlito' else d['prichina']) for d in pp]
     bk = [d for d in rz if d['kategoriya'] == 'bez_koda']
-    L.append(f'сдачи без кода — не хвост ({len(bk)}): ' + (', '.join(d['z'] for d in bk) or 'нет'))
+    sp = bk if vse else bk[:12]
+    L.append(f'сдачи без кода — не хвост ({len(bk)}): ' + ((', '.join(d['z'] for d in sp) + (' … (все — с --vse)' if len(bk) > len(sp) else '')) if bk else 'нет'))
     kt = [d for d in rz if d['kategoriya'] == 'karta']
     L.append(f'карточки приёмки — не хвост ({len(kt)}): ' + (', '.join(d['z'] for d in kt[:12]) + (' …' if len(kt) > 12 else '') if kt else 'нет'))
     if vse:

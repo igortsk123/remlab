@@ -117,6 +117,14 @@ def test_priznak_2_tot_zhe_patch_id_posle_izmeneniya_kontekstа(repo):
     assert (d['kategoriya'], d['priznak'], d['kommit'], d['ci']) == ('vlito', 'тот же patch-id', landing, 'зелёный')
 
 
+def test_spisok_bez_koda_korotkij_bez_vse_i_polnyj_s_vse():
+    rz = [dict(z=f'Z{i}', napr=1, sost='prinyata', kategoriya='bez_koda', sha='', sha_polnyj='', prichina='', verdikt=None, ci='', priznak='', kommit='') for i in range(1, 31)]
+    kratko = [ln for ln in H.otchet(rz) if ln.startswith('сдачи без кода')][0]
+    polno = [ln for ln in H.otchet(rz, vse=True) if ln.startswith('сдачи без кода')][0]
+    assert '(30)' in kratko and kratko.count(', ') == 11 and kratko.endswith('… (все — с --vse)')
+    assert '(30)' in polno and polno.count(', ') == 29 and 'с --vse' not in polno
+
+
 def test_patch_id_dvojnik_starshe_okna_ne_schitaetsya(repo):
     g(repo, 'checkout', '-q', '-b', 'vetka')
     sha = kommit(repo, 'x.txt', 'x\n', 'правка')
