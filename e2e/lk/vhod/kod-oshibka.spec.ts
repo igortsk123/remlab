@@ -36,7 +36,8 @@ async function podmenitServer(page: Page, o: { zapros?: Otvet; proverka?: Otvet 
 }
 
 const pole = (page: Page) => page.getByLabel(/Код из Телеграма или постоянный код/);
-const oshibka = (page: Page) => page.getByRole("alert");
+// role=alert есть ещё у служебного объявителя маршрута Next.js (`__next-route-announcer__`), поэтому берём именно строку формы: <p role=alert>
+const oshibka = (page: Page) => page.locator("p[role=alert]");
 const vbok = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
 /** Форма → телефон → «Получить код в Телеграме» → шаг «Код из Телеграма». */
