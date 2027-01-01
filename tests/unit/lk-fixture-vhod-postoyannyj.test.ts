@@ -74,6 +74,26 @@ describe("вход в Админ: состояние postoyannyj", () => {
     expect(PHONE_PATTERN.test(POSTOYANNYJ_TEXTS.phonePlaceholder)).toBe(true);
   });
 
+  it("номер: лишние знаки вокруг номера отвергаются — шаблон привязан и к началу, и к концу", () => {
+    const lishnie = [
+      "+7 900 123-45-678", // лишняя цифра в конце
+      "+7 900 123-45-67x", // буква в конце
+      "1+7 900 123-45-67", // знак в начале
+      "++7 900 123-45-67", // второй плюс в начале
+      "8 +7 900 123-45-67", // номер внутри строки
+      "+7 900 123-45-67\nabc", // вторая строка после номера
+      "abc\n+7 900 123-45-67", // строка перед номером
+      "7 900 123-45-67", // нет плюса в начале
+    ];
+    for (const bad of lishnie) {
+      expect(PHONE_PATTERN.test(bad), JSON.stringify(bad)).toBe(false);
+      const v = postoyannyjView({ phone: bad, code: "123456", hintOpen: false });
+      expect(v.fields[0], JSON.stringify(bad)).toMatchObject({ empty: false, error: POSTOYANNYJ_TEXTS.phoneError });
+      expect(v.ready, JSON.stringify(bad)).toBe(false);
+    }
+    expect(PHONE_PATTERN.test("+7 900 123-45-67")).toBe(true);
+  });
+
   it("код: считаются только цифры; ровно 6 цифр и больше ничего — полный; 5, 7 и «12345a» — нет", () => {
     expect(POSTOYANNYJ_CODE_LENGTH).toBe(6);
     expect(codeDigits("")).toBe(0);
