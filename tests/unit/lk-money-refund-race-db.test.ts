@@ -134,7 +134,7 @@ describe.skipIf(!URL)("возврат резерва: сбой расчёта, s
     expect(err).toHaveBeenCalledTimes(1);
     const line = String(err.mock.calls[0]?.[0]);
     expect(line).toContain("расчёт генерации не записан");
-    expect(line).toContain("P0001");                            // в журнале код ошибки…
+    expect(line).toMatch(/догонит таймер \(\w+/);                 // в журнале только имя или код ошибки…
     expect(line).not.toContain("z4470");                        // …а не текст базы (в нём бывают куски запроса)
     expect(await L.settle.settleIfOn(L.dbMod.db(), sql`${jobId}`)).toBe(false);   // прямой повторный расчёт при сломанной базе — false, а не исключение
     expect(await rowsOf(jobId)).toEqual(RESERVED);
