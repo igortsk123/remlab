@@ -511,3 +511,122 @@ def test_profil_k2_nastoyashchij_pasport_k07(monkeypatch):
     assert 'ne_odno_foto' not in r['prichiny']                                     # путь «одно фото» мост у к2 узнаёт
     assert any(x.startswith('net_gotovogo_fajla') for x in r['prichiny'])          # итог паспорта — «не готово» (брак формы): мост отказывает по существу, не по роли профиля
     assert r['zapis'] is None and r['glb'] is None                                 # ничего к записи не готово
+
+
+# ───────────── Z4435: профиль к5 (конвейер 5, решения человека под ключом k5) — выключен по умолчанию, вес — по rt-weight.json ─────────────
+def _pravilo_vesa(tmp_path, monkeypatch, maks):
+    p = tmp_path / 'rt-weight.json'
+    p.write_text(json.dumps({'max_bytes': maks}), encoding='utf-8')
+    monkeypatch.setenv('RT_WEIGHT_RULES', str(p))
+
+
+def test_profil_k5_vyklyuchen_bez_rubilnika_i_chuzhie_ego_ne_otkryvayut(monkeypatch):
+    import pytest
+    monkeypatch.delenv('MOST_K5', raising=False)
+    monkeypatch.setenv('MOST_K51', '1')
+    monkeypatch.setenv('MOST_K2', '1')                                             # рубильники к5.1 и к2 к5 не открывают
+    with pytest.raises(ValueError) as e:
+        M.profil('k5')
+    assert 'MOST_K5=1' in str(e.value)
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN, M.IMYA) == ('k1', 'k1v1', 'konveyer-k1', 'k1')      # ничего не сдвинулось
+    assert M.main(['--konveyer', 'k5', '--nomer', NOMER]) == 2                     # CLI отказывает до чтения базы
+    monkeypatch.delenv('MOST_K51')
+    monkeypatch.delenv('MOST_K2')
+    monkeypatch.setenv('MOST_K5', '1')
+    for drugoj in ('k51', 'k2'):                                                    # и наоборот: MOST_K5 не открывает к5.1 и к2
+        with pytest.raises(ValueError):
+            M.profil(drugoj)
+
+
+def test_profil_k5_s_rubilnikom_svoj_klyuch_sklad_i_prinyat_legkij_fajl(tmp_path, monkeypatch):
+    monkeypatch.setenv('MOST_K5', '1')
+    try:
+        M.profil('k5')
+        videl = []
+        papka, pas, data, sha = _papka(tmp_path, foto_url=ADRES_ORIGINAL)
+        r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=lambda k, n, p: videl.append(k) or CHELOVEK_OK)
+        assert videl == ['k5'] and r['prinyato'] is True                           # решение человека спрошено под ключом k5
+        z = r['zapis']
+        assert z['pipeline_version'] == 'k5v1' and z['origin'] == 'konveyer-k5' and z['istochnik']['konveyer'] == 'k5'
+        man = M.manifest(z)
+        assert (man['registry_pipeline'], man['registry_origin'], man['registry_status']) == ('k5v1', 'konveyer-k5', 'accepted')
+        assert M.SKLAD.endswith('/prinyato/k5') and not M.SKLAD.endswith(('/prinyato/k1', '/prinyato/k51', '/prinyato/k2'))
+        assert M.ORIGIN.startswith('konveyer-')                                    # orient_k1, mesh_bind и ch10 берут `konveyer-%`
+    finally:
+        _k1_obratno()
+    assert (M.KLYUCH, M.PIPELINE, M.ORIGIN, M.IMYA) == ('k1', 'k1v1', 'konveyer-k1', 'k1') and M.SKLAD.endswith('/prinyato/k1')
+
+
+def test_profil_k5_tyazhelee_potolka_otkaz_s_prichinoj_a_potolok_iz_json(tmp_path, monkeypatch):
+    monkeypatch.setenv('MOST_K5', '1')
+    _pravilo_vesa(tmp_path, monkeypatch, 1000)                                     # потолок из правила, не из кода: 1000 байт
+    try:
+        M.profil('k5')
+        papka, pas, data, sha = _papka(tmp_path / 'tyazhelyj', foto_url=ADRES_ORIGINAL, glb=_glb(2000))
+        r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))
+        assert r['prinyato'] is False and r['zapis'] is None
+        assert any(x.startswith('model_tyazhelee_potolka') and 'P-040' in x for x in r['prichiny']), r['prichiny']
+        papka2, pas2, _, _ = _papka(tmp_path / 'legkij', foto_url=ADRES_ORIGINAL, glb=_glb(500))
+        assert M.reshit(papka2, pas2, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))['prinyato'] is True
+        rovno = 1000 - 12                                                          # размер файла = заголовок 12 + тело: rovno потолок — проходит
+        papka3, pas3, _, _ = _papka(tmp_path / 'rovno', foto_url=ADRES_ORIGINAL, glb=_glb(rovno))
+        assert os.path.getsize(os.path.join(papka3, 'glb.glb')) == 1000
+        assert M.reshit(papka3, pas3, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))['prinyato'] is True
+        papka4, pas4, _, _ = _papka(tmp_path / 'na-bajt', foto_url=ADRES_ORIGINAL, glb=_glb(rovno + 1))
+        assert M.reshit(papka4, pas4, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))['prinyato'] is False
+    finally:
+        _k1_obratno()
+
+
+def test_potolok_vesa_mosta_tot_zhe_chto_u_rt_weight_json():
+    staroe = os.environ.pop('RT_WEIGHT_RULES', None)
+    try:
+        real = json.load(open(M.RT_WEIGHT, encoding='utf-8'))['max_bytes']
+        assert M.maks_bajt() == real == 5 * 1024 * 1024                            # P-040: 5 МБ; число живёт в одном json
+    finally:
+        if staroe is not None:
+            os.environ['RT_WEIGHT_RULES'] = staroe
+    src = open(M.__file__, encoding='utf-8').read()
+    assert '5242880' not in src and '5 * 1024' not in src                          # второго числа в коде моста нет
+
+
+def test_potolok_vesa_bitoe_pravilo_ne_molchit(tmp_path, monkeypatch):
+    import pytest
+    for bad in ({}, {'max_bytes': 0}, {'max_bytes': '5'}, {'max_bytes': True}):
+        _pravilo_vesa(tmp_path, monkeypatch, None)
+        (tmp_path / 'rt-weight.json').write_text(json.dumps(bad), encoding='utf-8')
+        with pytest.raises(ValueError):
+            M.maks_bajt()
+
+
+def test_vesa_net_u_k1_k51_k2_oni_kak_byli(tmp_path, monkeypatch):
+    """Проверка веса — только у профиля к5: тяжёлый файл у к1, к5.1 и к2 принимается, как до Z4435."""
+    monkeypatch.setenv('MOST_K51', '1')
+    monkeypatch.setenv('MOST_K2', '1')
+    _pravilo_vesa(tmp_path, monkeypatch, 1000)
+    for imya in ('k1', 'k51', 'k2'):
+        try:
+            M.profil(imya)
+            papka, pas, data, sha = _papka(tmp_path / imya, foto_url=ADRES_ORIGINAL, glb=_glb(2000))
+            r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))
+            assert r['prinyato'] is True and not any('potolka' in x for x in r['prichiny']), (imya, r['prichiny'])
+        finally:
+            _k1_obratno()
+
+
+def test_profil_k5_main_suhoj_progon_nichego_ne_pishet(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('MOST_K5', '1')
+    _pravilo_vesa(tmp_path, monkeypatch, 1000)
+    papka, pas, data, sha = _papka(tmp_path / 'p', foto_url=ADRES_ORIGINAL, glb=_glb(2000))
+    monkeypatch.setattr(M, 'iz_bazy', lambda nomera: ({NOMER: KARTOCHKA}, {NOMER: FOTO}))
+    monkeypatch.setattr(M, 'RC', type('RC', (), {'naiti': staticmethod(lambda *a, **k: CHELOVEK_OK), '_nastrojka': staticmethod(lambda: {})}))
+    monkeypatch.setattr(M, 'pasporta', lambda nomer, n=None: [os.path.join(papka, 'pasport.json')])
+    monkeypatch.setitem(M.PROFILI, 'k5', ('k5', 'k5v1', 'konveyer-k5', str(tmp_path / 'sklad-k5')))      # настоящий склад в тесте не читаем
+    do = sorted(os.listdir(tmp_path))
+    try:
+        assert M.main(['--konveyer', 'k5', '--nomer', NOMER]) == 0
+    finally:
+        _k1_obratno()
+    t = capsys.readouterr().out
+    assert 'model_tyazhelee_potolka' in t and 'сухой прогон' in t
+    assert sorted(os.listdir(tmp_path)) == do and not (tmp_path / 'sklad-k5').exists()     # ничего не записано

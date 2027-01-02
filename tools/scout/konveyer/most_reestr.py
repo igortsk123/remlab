@@ -42,26 +42,31 @@ ORIGIN = 'konveyer-k1'
 STATUS = 'accepted'
 SKLAD = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k1')      # без тильды в константе: реестр и галерея читают склад по абсолютному пути (ч.5, Z208 №6)
 SKLAD_K51 = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k51')      # отдельный склад: к5.1 не смешивается со складом к1 и с боевой галереей
+SKLAD_K5 = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k5')      # Z4435: конвейер 5 (TRELLIS.2 + Pixal3D), решения человека лежат под ключом k5 — свой склад, с к1, к5.1, к2 и боевой галереей не смешивается
 SKLAD_K2 = os.path.expanduser('~/remlab-logs/konveyer-75/prinyato/k2')      # Z453: к2 («одно фото», K07) — тоже свой склад, с к1, к5.1 и боевой галереей не смешивается
 RUBILNIK_K51 = 'MOST_K51'     # Z337: профиль «к5.1» выключен по умолчанию; включает только слово директора (`MOST_K51=1`)
+RUBILNIK_K5 = 'MOST_K5'       # Z4435: профиль «к5» выключен по умолчанию; включает только слово директора (`MOST_K5=1`)
 RUBILNIK_K2 = 'MOST_K2'       # Z453: профиль «к2» выключен по умолчанию; включает только слово директора (`MOST_K2=1`)
-RUBILNIKI = {'k51': RUBILNIK_K51, 'k2': RUBILNIK_K2}     # у каждого профиля кроме k1 свой рубильник
+RUBILNIKI = {'k51': RUBILNIK_K51, 'k2': RUBILNIK_K2, 'k5': RUBILNIK_K5}     # у каждого профиля кроме k1 свой рубильник
 PROFILI = {'k1': ('k1', 'k1v1', 'konveyer-k1', SKLAD), 'k51': ('k51', 'k51v1', 'konveyer-k51', SKLAD_K51),
-           'k2': ('k2', 'k2v1', 'konveyer-k2', SKLAD_K2)}
+           'k2': ('k2', 'k2v1', 'konveyer-k2', SKLAD_K2), 'k5': ('k5', 'k5v1', 'konveyer-k5', SKLAD_K5)}
+PROFILI_S_VESOM = ('k5',)      # Z4435 (Z4428 п.7): вес модели проверяет мост профиля к5; к1, к5.1 и к2 — как было (их поведение не меняем)
+IMYA = 'k1'                    # выбранный профиль (ставит `profil`)
 NOMER = re.compile(r'^\d{3,7}:\d{6,25}$')
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\x1f']
 
 
 def profil(imya: str = 'k1') -> None:
-    """Выбрать конвейер моста: ключ решения человека, `pipeline`, происхождение, склад. По умолчанию `k1` (как было); `k51` — только с `MOST_K51=1`; `k2` (Z453, K07) — только с `MOST_K2=1`.
+    """Выбрать конвейер моста: ключ решения человека, `pipeline`, происхождение, склад. По умолчанию `k1` (как было); `k51` — только с `MOST_K51=1`; `k2` (Z453, K07) — только с `MOST_K2=1`. `k5` (Z4435, решения человека под ключом k5) — только с `MOST_K5=1`, и мост отказывает модель тяжелее потолка веса.
     Свой `pipeline` (`k51v1`, `k2v1`) и `origin` (`konveyer-k51`, `konveyer-k2`) — запись Hunyuan `v1` и ревизия к1 не затираются; дальше реестр, привязка и ориентация берут их из манифеста."""
-    global KLYUCH, PIPELINE, ORIGIN, SKLAD
+    global KLYUCH, PIPELINE, ORIGIN, SKLAD, IMYA
     if imya not in PROFILI:
         raise ValueError(f'нет профиля {imya!r}: {sorted(PROFILI)}')
     if imya != 'k1' and os.environ.get(RUBILNIKI[imya]) != '1':
         raise ValueError(f'профиль {imya} выключен: {RUBILNIKI[imya]}=1 — только по слову директора')
     KLYUCH, PIPELINE, ORIGIN, SKLAD = PROFILI[imya]
+    IMYA = imya
 
 
 # ───────────── чистые правила ─────────────
@@ -96,6 +101,20 @@ def _polozhitelnoe(v) -> bool:
         return False
 
 
+RT_WEIGHT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'rules', 'rt-weight.json')
+
+
+def maks_bajt() -> int:
+    """Потолок веса модели для сайта — ТО ЖЕ ЕДИНСТВЕННОЕ место, что у шага упаковки и проверки P-040: `rules/rt-weight.json:max_bytes` (путь можно подменить `RT_WEIGHT_RULES`, как у `runtime_mesh.weight_rule`).
+    Числа 5 МБ в этом файле нет. Нет правила или число не целое > 0 — ValueError (молча не пропускаем)."""
+    p = os.environ.get('RT_WEIGHT_RULES') or RT_WEIGHT
+    with open(p, encoding='utf-8') as f:
+        v = json.load(f).get('max_bytes')
+    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+        raise ValueError(f'{p}: max_bytes — целое > 0')
+    return v
+
+
 def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None, naiti=None, nomer_arg: str | None = None) -> dict:
     """→ {'nomer', 'prinyato', 'prichiny': [код], 'predupr': [код], 'zapis': {…} | None, 'glb': путь | None}. Ничего не пишет.
     `kartochka` — {'w_cm','d_cm','h_cm','cat_role','image_url_hd'}; `foto` — {'url','sha'} текущего фото магазина; `naiti` — как `reshenie_cheloveka.naiti`;
@@ -117,6 +136,8 @@ def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None,
         pr.append('fajl_ne_glb')
     else:
         r['glb'] = glb
+        if IMYA in PROFILI_S_VESOM and os.path.getsize(glb) > maks_bajt():
+            pr.append('model_tyazhelee_potolka: %.1f МБ при потолке %.1f МБ (P-040, rt-weight.json:max_bytes) — на склад не кладём' % (os.path.getsize(glb) / 1048576, maks_bajt() / 1048576))
         res = naiti(KLYUCH, nomer, [glb])
         if not res:
             pr.append('net_resheniya_cheloveka')
@@ -319,7 +340,7 @@ def main(argv: list | None = None) -> int:
     ap.add_argument('--nomer', action='append', default=[])
     ap.add_argument('--nomera', help='файл: номера товаров по строке')
     ap.add_argument('--sklad', nargs='?', const='', help='положить принятые файлы на склад (диск; по умолчанию ничего не пишем; без папки — склад профиля)')
-    ap.add_argument('--konveyer', default='k1', choices=sorted(PROFILI), help='k1 (по умолчанию), k51 (нужен MOST_K51=1) или k2 (нужен MOST_K2=1)')
+    ap.add_argument('--konveyer', default='k1', choices=sorted(PROFILI), help='k1 (по умолчанию), k51 (нужен MOST_K51=1), k2 (нужен MOST_K2=1) или k5 (нужен MOST_K5=1; потолок веса — rt-weight.json:max_bytes)')
     a = ap.parse_args(argv)
     try:
         profil(a.konveyer)
