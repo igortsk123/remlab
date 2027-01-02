@@ -175,12 +175,18 @@ describe.skipIf(!URL)("потолок автофото на тур: тур у п
   it("место освобождается только ФАКТОМ: оплаченная дешевле резерва возвращает разницу, сорвавшаяся без траты — весь резерв; в потолок идёт факт, пока он известен", async () => {
     const c = await company();
     await run(c.job, `rb-${++n}`, tour(c.job));
-    // living снят за 3 ₽ вместо резерва 10; bed-1 сорвалась без траты (номера фото нет, денег не держит): в туре занято 3 + 0 + 30 = 33 ₽
-    await sql`update trial_photo_tasks set status = 'done', photo_id = 'p1', spent_rub = 3 where job_id = ${c.job} and room_id = 'living'`;
+    // Расклад подобран так, чтобы счёт по ФАКТУ и счёт по РЕЗЕРВУ давали РАЗНЫЙ исход (Z4425; раньше 40 + 10 = 50 влезало при любом счёте и поломка «в потолок идёт резерв» не краснела):
+    //   living и bed-2 сняты за 3 ₽ вместо резерва 10 (факт 3 + 3); bed-1 сорвалась без траты (номера фото нет — денег не держит, 0); bed-3 и bed-4 ждут с резервом 10 + 10.
+    //   По факту в туре занято 3 + 0 + 3 + 10 + 10 = 26 ₽, по резерву (10 + 0 + 10 + 10 + 10) было бы 40 ₽.
+    await sql`update trial_photo_tasks set status = 'done', photo_id = 'p1', spent_rub = 3 where job_id = ${c.job} and room_id in ('living', 'bed-2')`;
     await sql`update trial_photo_tasks set status = 'failed', photo_id = null where job_id = ${c.job} and room_id = 'bed-1'`;
-    const r = await run(c.job, `rb-${++n}`, tour(c.job, ["bed-2", "bed-3", "bed-4"], 170));
-    // bed-1 встаёт заново на своё место (та же строка, 33 + 10 = 43 влезает); переставленные bed-2, bed-3, bed-4 — 53 ₽ уже не влезают
-    expect(r).toMatchObject({ tasks: 1, reservedRub: RESERVE });
-    expect(r!.refused.filter((x) => x.code === "tour_cap").map((x) => x.room).sort()).toEqual(["bed-2", "bed-3", "bed-4"]);
+    const r = await run(c.job, `rb-${++n}`, tour(c.job, ["bed-3", "bed-4"], 170));
+    // bed-1 встаёт заново на своё место (та же строка): по факту 26 + 10 = 36 влезает (по резерву 40 + 10 = 50 — тоже). Переставленная bed-3: по факту 36 + 10 = 46 влезает,
+    // по резерву 50 + 10 = 60 — нет. Переставленная bed-4: по факту 46 + 10 = 56 — уже не влезает. Итог по факту: две новые задачи, одна отказ; по резерву — одна задача и два отказа.
+    expect(r).toMatchObject({ tasks: 2, reservedRub: RESERVE * 2 });
+    expect(r!.refused.filter((x) => x.code === "tour_cap").map((x) => x.room)).toEqual(["bed-4"]);
+    const rows = await tasks(c.job);
+    expect(rows.filter((t) => t.room_id === "bed-3")).toHaveLength(2);      // старая строка bed-3 и новая (переставленная): место в туре нашлось только по факту
+    expect(await sumRub(c.job)).toBe(CAP + RESERVE);      // резерв по строкам: 5 старых + 1 новая bed-3 (bed-1 переставлена на месте) = 60; фактом оплачено дешевле
   });
 });
