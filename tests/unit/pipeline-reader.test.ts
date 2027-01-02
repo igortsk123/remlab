@@ -113,7 +113,7 @@ describe("товары магазина: свои пороги и свои пр�
     const r = await readPipelineTovary(HOFF, { dir: await dirWith(), now: T0 + 30 * HOUR });
     expect(r.status).toBe("stale");
     if (r.status === "stale") {
-      expect(r.data.tovary.length).toBe(8);
+      expect(r.data.tovary.length).toBe(7);   // в файле 8 строк, одна не по схеме — читатель её пропускает (как и экран «Магазины»)
       expect(r.data.poId.has(HOFF_ID)).toBe(true);
     }
   });
