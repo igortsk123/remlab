@@ -23,6 +23,7 @@ CLI: python -m tools.scout.konveyer.vhod_mcp --spisok S --dop D.json --mcp-razme
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import io
 import json
@@ -442,6 +443,29 @@ def dopisat_istochnik(dop: dict, nomera: list, db=None) -> int:
     return n_dop
 
 
+def dopisat_nalichie(dop: dict, nomera: list, db=None, segodnya: str | None = None) -> int:
+    """Z4587 (доделка Z4569, ❓50): `products.in_stock` (только чтение) → `dop['nalichie'][номер] = {v_nalichii: bool, na_datu: 'ГГГГ-ММ-ДД'}` — запись, которую читает шаг `put`
+    (`shag_put.nalichie_zapis`; рубильник `rules/put-nalichie.json`). Дата — день запроса (`segodnya` для тестов). Единственное место, где наличие читается из базы при сборке пачки.
+    Нет строки товара или `in_stock` пусто — записи нет (put это «нет данных», не отказ); уже записанное вручную не затираем. Сбой базы — исключением, как у `vtoraya_tablica`:
+    «не прочитали» не равно «есть в наличии». → сколько записей добавлено."""
+    spisok = [n for n in nomera if re.fullmatch(r'\d+:\d+', n)]
+    if not spisok:
+        return 0
+    if db is None:
+        import dimless as DL
+        db = DL.db
+    data = segodnya or datetime.date.today().isoformat()
+    sql = ("select shop_mid::text||':'||external_id::text, case when in_stock then 't' else 'f' end from products where shop_mid::text||':'||external_id::text in ("
+           + ','.join(f"'{n}'" for n in spisok) + ') and in_stock is not null')
+    zap = dop.setdefault('nalichie', {})
+    dobavleno = 0
+    for r in db(sql):
+        if len(r) == 2 and r[1] in ('t', 'f') and r[0] not in zap:                  # psql отдаёт t/f; другое значение — записи нет, не угадываем
+            zap[r[0]] = {'v_nalichii': r[1] == 't', 'na_datu': data}
+            dobavleno += 1
+    return dobavleno
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--spisok', required=True)
@@ -467,6 +491,7 @@ def main(argv=None) -> int:
     if SCOUT not in sys.path:
         sys.path.insert(0, SCOUT)
     dopisat_istochnik(dop, nomera)                                      # Z269: только при включённой формуле размеров; иначе вход прежний
+    dopisat_nalichie(dop, nomera)                                       # Z4587: наличие на день сборки — put читает его за рубильником put-nalichie.json (выкл — на шаг не влияет)
     if a.razmery_stranicy:
         dop['razmery_stranicy'] = json.load(open(a.razmery_stranicy, encoding='utf-8'))
     if not a.bez_stranic:                                              # З5: страницу магазина код читает сам тем, кому не хватило мер после второй таблицы и MCP
