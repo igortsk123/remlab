@@ -21,6 +21,8 @@ export const STAGE_ZNACHOK: Record<StadiyaStatus, ZnachokKey> = { ok: "ok", net:
 /** Значок и цвет строки — производные от словаря и соответствия выше, отдельных «второй копии» нет. */
 export const STAGE_GLYPH: Record<StadiyaStatus, string> = Object.fromEntries((Object.keys(STAGE_ZNACHOK) as StadiyaStatus[]).map((s) => [s, ZNACHOK[STAGE_ZNACHOK[s]].glyph])) as Record<StadiyaStatus, string>;
 export const STAGE_TONE: Record<StadiyaStatus, ZnachokTone> = Object.fromEntries((Object.keys(STAGE_ZNACHOK) as StadiyaStatus[]).map((s) => [s, ZNACHOK[STAGE_ZNACHOK[s]].tone])) as Record<StadiyaStatus, ZnachokTone>;
+/** Цвет плашки «на каком этапе остановился» в карточке конвейера (PipelineCard) — прежний, пятицветный: это не значок ряда, а плашка с названием состояния, значок «ещё нет» её не касается. */
+export const STAGE_PILL_TONE: Record<StadiyaStatus, "success" | "error" | "warning" | "gray"> = { ok: "success", net: "error", zhdet: "warning", ne_doshel: "gray", ne_nuzhno: "gray" };
 /** Точное слово состояния — в подсказке значка (наведение, чтение с экрана) и по нажатию на телефоне; значок у трёх состояний один. */
 export const STAGE_WORD: Record<StadiyaStatus, string> = { ok: "прошёл", net: "не прошёл", zhdet: "в работе", ne_doshel: "не дошёл", ne_nuzhno: "не нужна" };
 /** Порядок легенды над списком: три значка. */

@@ -10,6 +10,8 @@ const html = (el: React.ReactElement): string => renderToStaticMarkup(el);
 
 const M = await import("@/components/admin/magaziny/model");
 const { PathLegend, StageMark, StageRow } = await import("@/components/admin/magaziny/bits");
+const { PipelineCard, pipelineCardView } = await import("@/components/admin/magaziny/PipelineCard");
+const { Pill } = await import("@/components/lk/upload-bits");
 
 type Status = keyof typeof M.STAGE_WORD;
 const STATUSES = Object.keys(M.STAGE_WORD) as Status[];
@@ -63,11 +65,30 @@ describe("Z4606: легенда пути — три значка", () => {
     expect(M.STAGE_WORD).toEqual(words);
   });
 
-  it("у значка «ещё нет» цвет серый, у «замечание» красный, у «пройдено» зелёный; жёлтого больше нет", () => {
+  it("у значка «ещё нет» цвет серый, у «замечание» красный, у «пройдено» зелёный — и в легенде, и в строках (по готовым классам, а не по словарю); жёлтого больше нет", () => {
     expect(M.ZNACHOK.ok.tone).toBe("success");
     expect(M.ZNACHOK.zamechanie.tone).toBe("error");
     expect(M.ZNACHOK.eshche_net.tone).toBe("gray");
-    expect(html(createElement(StageRow, { stages: ROW }))).not.toContain("utility-yellow");
+    const legend = html(createElement(PathLegend, {}));
+    const rows = html(createElement(StageRow, { stages: ROW }));
+    const want: Record<string, string> = { ok: "utility-green", zamechanie: "utility-red", eshche_net: "utility-neutral" };
+    for (const [key, color] of Object.entries(want)) {
+      for (const h of [legend, rows]) {
+        const cl = h.match(new RegExp(`class="([^"]*)" data-znachok="${key}"`))?.[1] ?? "";
+        expect(cl, `значок ${key}`).toContain(color);
+      }
+    }
+    expect(rows + legend).not.toContain("utility-yellow");
+  });
+
+  it("плашка этапа в карточке конвейера (PipelineCard) сохраняет прежние пять цветов: «в работе» — жёлтая, не серая (значок ряда на неё не влияет)", () => {
+    expect(M.STAGE_PILL_TONE).toEqual({ ok: "success", net: "error", zhdet: "warning", ne_doshel: "gray", ne_nuzhno: "gray" });
+    const st = ["vybor", "zagruzka", "gabarity", "stili", "model"] as const;
+    const d = { id: "1_a", name: "Тумба", freshness: "fresh", asOf: "2027-01-01T09:00:00Z", stil: "skandi", gabarity: { w: 1, d: 1, h: 1 }, fotografii: 1, sposob: "foto", prichiny: [],
+      etapy: st.map((stadiya, i) => ({ stadiya, status: i === 2 ? "zhdet" : i < 2 ? "ok" : "ne_doshel" })) } as unknown as Parameters<typeof PipelineCard>[0]["data"];
+    const card = html(createElement(PipelineCard, { data: d }));
+    const headline = pipelineCardView(d).headline;
+    expect(card).toContain(html(Pill({ color: "warning", children: headline })));
   });
 
   it("на телефоне наведения нет: нажатие на значок показывает точное слово (обработчик нажатия и место под слово есть)", () => {
@@ -75,5 +96,7 @@ describe("Z4606: легенда пути — три значка", () => {
     expect(src).toContain('data-testid="stage-word"');
     expect(src).toContain("onClick");
     expect(src).toContain("stopPropagation");
+    expect(src).toContain("onPointerDown={stop}");
+    expect(src).toContain('addEventListener("pointerdown", away, true)');
   });
 });

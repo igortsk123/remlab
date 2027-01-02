@@ -67,23 +67,37 @@ function ZnachokBox({ znachok, size = "md" }: { znachok: ZnachokKey; size?: "md"
 /** Один значок стадии: ✓ ! ·; точное состояние — в подсказке (наведение), для чтения с экрана («Загрузка: в работе») и по нажатию (на телефоне наведения нет). */
 export function StageMark({ status, label, size = "md" }: { status: StadiyaStatus; label?: string; size?: "md" | "lg" }) {
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
   const text = label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status];
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
+    // нажатие мимо этого значка (в том числе на другой значок) закрывает слово; слушатель в фазе перехвата — до того, как другой значок остановит событие
+    const away = (e: Event) => { if (!root.current?.contains(e.target as Node)) close(); };
     const t = window.setTimeout(close, 3000);
-    document.addEventListener("click", close);
+    document.addEventListener("pointerdown", away, true);
     return () => {
       window.clearTimeout(t);
-      document.removeEventListener("click", close);
+      document.removeEventListener("pointerdown", away, true);
     };
   }, [open]);
+  // Значок стоит внутри строки-перехода (десктоп) и карточки-ссылки (телефон): нажатие на значок только показывает слово, в товар не ведёт.
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
-    <span className="relative inline-flex" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}>
+    <span
+      ref={root}
+      className="relative inline-flex"
+      onPointerDown={stop}
+      onPointerUp={stop}
+      onMouseDown={stop}
+      onMouseUp={stop}
+      onKeyDown={stop}
+      onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
+    >
       <span role="img" aria-label={text} title={text} className="inline-flex">
         <ZnachokBox znachok={STAGE_ZNACHOK[status]} size={size} />
       </span>
-      {open && <span role="status" data-testid="stage-word" className="absolute left-1/2 top-full z-10 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-lg ring-1 ring-secondary">{text}</span>}
+      {open && <span aria-hidden data-testid="stage-word" className="absolute left-0 top-full z-10 mt-1 whitespace-nowrap rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-lg ring-1 ring-secondary">{text}</span>}
     </span>
   );
 }

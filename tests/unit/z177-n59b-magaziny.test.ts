@@ -104,7 +104,7 @@ describe("правила показа", () => {
     expect(Object.keys(M.STAGE_GLYPH).sort()).toEqual(["ne_doshel", "ne_nuzhno", "net", "ok", "zhdet"]);
     // Z4606: в легенде три значка (✓ пройдено · ! замечание · · ещё нет); точные состояния — в подсказке (STAGE_WORD)
     expect(M.STAGE_LEGEND.map((k) => M.ZNACHOK[k].glyph).join("")).toBe("✓!·");
-    expect(Object.values(M.STAGE_GLYPH).join("")).toBe("✓!···");
+    expect((["ok", "net", "zhdet", "ne_doshel", "ne_nuzhno"] as const).map((s) => M.STAGE_GLYPH[s]).join("")).toBe("✓!···");
   });
   it("четыре состояния товара — подписи макета", () => {
     expect(M.SOST_ORDER.map((k) => M.SOST_LABEL[k])).toEqual(["Модель есть", "Годен", "Не годен", "Не нужна"]);
@@ -585,7 +585,7 @@ describe("карточка товара", () => {
 });
 
 describe("мелочи", () => {
-  it("значок стадии читается и без цвета: подпись «Загрузка: прошёл»", () => {
+  it("значок стадии читается и без цвета: подпись «Габариты: в работе»", () => {
     expect(html(createElement(StageRow, { stages: [{ status: "ok" }, { status: "net" }, { status: "zhdet" }, { status: "ne_doshel" }, { status: "ne_nuzhno" }] }))).toContain('aria-label="Габариты: в работе"');
   });
   it("плитка с числами: красное — только с alert", () => {

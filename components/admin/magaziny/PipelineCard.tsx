@@ -6,7 +6,7 @@
 
 import { cx } from "@/utils/cx";
 import { Pill, StageRow } from "@/components/admin/magaziny/bits";
-import { STAGES, STAGE_WORD, STAGE_TONE, STIL_LABEL, dash, num } from "@/components/admin/magaziny/model";
+import { STAGES, STAGE_WORD, STAGE_PILL_TONE, STIL_LABEL, dash, num } from "@/components/admin/magaziny/model";
 import { STADII, type Stadiya, type StadiyaStatus, type Stil } from "@/contracts/magaziny";
 
 /** Способ создания модели: с фотографии товара или из библиотеки (решает №2, кабинет только показывает). */
@@ -114,7 +114,7 @@ function rowsOf(d: PipelineCardData | null): PipelineCardView["rows"] {
 /** Карточка конвейера одного товара. */
 export function PipelineCard({ data, className }: { data: PipelineCardData; className?: string }) {
   const v = pipelineCardView(data);
-  const tone = v.etap ? STAGE_TONE[v.etap.status] : "gray";
+  const tone = v.etap ? STAGE_PILL_TONE[v.etap.status] : "gray";
   return (
     <section className={cx("overflow-hidden rounded-2xl border border-secondary bg-primary shadow-xs", className)} data-testid="pipeline-card" aria-label="Конвейер товара">
       <div className="flex items-center justify-between gap-3 border-b border-secondary px-5 py-4">
