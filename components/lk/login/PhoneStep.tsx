@@ -125,7 +125,7 @@ export function PhoneStep({ admin = false, state, now, phoneText, onPhoneChange,
         onChange={onPhoneChange}
         onBlur={onPhoneBlur}
         isReadOnly={m.waiting}
-        error={m.error === null ? undefined : <span role="alert">{m.error}</span>}
+        error={m.error === null ? undefined : <p role="alert">{m.error}</p>}   // именно <p role="alert">: так было в прежней форме и так её ищет e2e (одна строка ошибки под полем)
         autoFocus
       />
       {m.plate && (

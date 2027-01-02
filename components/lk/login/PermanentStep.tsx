@@ -128,6 +128,7 @@ export function PermanentStep(p: PermStepProps): ReactNode {
         inputMode="tel"
         placeholder={PERM_STEP_TEXT.phonePlaceholder}
         value={p.phoneText}
+        invalid={m.phoneError !== null || m.codeError !== null}   // как в прежней форме: при ошибке красными оба поля, сообщение одно
         error={m.phoneError === null ? undefined : <span role="alert">{m.phoneError}</span>}
         onChange={(v) => p.onPhoneChange(v)}
         onBlur={() => {
@@ -144,6 +145,7 @@ export function PermanentStep(p: PermStepProps): ReactNode {
         maxLength={PERM_CODE_LENGTH}
         placeholder={PERM_STEP_TEXT.codePlaceholder}
         value={p.code}
+        invalid={m.phoneError !== null || m.codeError !== null}
         error={m.codeError === null ? undefined : <span role="alert">{m.codeError}</span>}
         onChange={(v) => {
           const r = permCodeInput(v, p.phoneText, m);

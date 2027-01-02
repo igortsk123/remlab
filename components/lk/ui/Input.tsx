@@ -41,14 +41,17 @@ export interface FieldInputProps extends Omit<BaseInputProps, "label" | "hint" |
   label: string;
   /** Текст ошибки: есть — поле красное и в ошибке, подсказка на его месте не показывается. */
   error?: ReactNode;
+  /** Поле помечено ошибочным (красная рамка, aria-invalid), а текста ошибки под ним нет: текст показан у соседнего поля (Z4044 — вход: ошибка одна на два поля, как в прежней форме). Сам текст и значок — только через `error`. */
+  invalid?: boolean;
   /** Подсказка под полем (когда ошибки нет). */
   hint?: ReactNode;
 }
 
-export function Input({ label, error, hint, className, wrapperClassName, inputClassName, isReadOnly, value, defaultValue, ...rest }: FieldInputProps) {
-  const bad = hasText(error);
-  const state = fieldState({ value, defaultValue, error, isReadOnly });
-  const shown: ReactNode = bad ? (
+export function Input({ label, error, invalid = false, hint, className, wrapperClassName, inputClassName, isReadOnly, value, defaultValue, ...rest }: FieldInputProps) {
+  const hasError = hasText(error);
+  const bad = hasError || invalid;
+  const state = bad ? "error" : fieldState({ value, defaultValue, error, isReadOnly });
+  const shown: ReactNode = hasError ? (
     <span className="flex items-start gap-1.5">
       <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <span className="min-w-0">{error}</span>
