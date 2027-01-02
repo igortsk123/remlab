@@ -1,9 +1,10 @@
 // Партия поступивших товаров в кабинете (план Астры №1043, «Связь с конвейером», задача Z4131; читает №1003 `pipeline-reader.ts`, группы и этапы — №1004 `pipeline-counts.ts`).
 // Зачем: владелец открывает конкретную партию (то, что поступило разом) и видит, что с каждым товаром: готов, ждёт, остановлен, не нужна модель — и почему остановлен.
-// Главное обещание: КАЖДЫЙ товар партии учтён ровно один раз. Поэтому отчёт считает не «сколько строк нашлось», а по каждому номеру из списка партии одно из шести состояний;
+// Главное обещание: КАЖДЫЙ товар партии учтён ровно один раз. Поэтому отчёт считает не «сколько строк нашлось», а по каждому номеру из списка партии одно из семи состояний (четыре группы №1004 и три «учесть нечем»);
 // сумма состояний всегда равна числу разных номеров в списке (`accounted === unique`). Повтор номера в списке не считается второй раз, а выносится в `duplicates`.
 // В снимке c3 поля «партия» у товара пока нет (его даст направление №7: «номер партии и время поступления»), поэтому партию задаёт СПИСОК номеров товаров (`BatchSpec`);
 // откуда он взят — решает вызывающий. Второго правила подбора или оценки тут нет: состояние товара берётся из снимка (`sostoyanie`), этапы — из №1001.
+// Номер ищется по точному совпадению (`1_A` и `1_a` — разные товары, пробелы в номере — не номер: `bad_id`); регистр и пробелы не «чинятся» молча. Этап и слово остановки — как у №1004 (первый не пройденный этап).
 // Чистые функции без часов, базы и записи (`summarizeBatch`); чтение — только через `readPipelineTovary`. Кабинет только показывает.
 
 import { PIPELINE_STAGES, parseProductId, type PipelineStage } from "@/contracts/catalog-pipeline";
@@ -29,7 +30,7 @@ export type BatchStage = PipelineStage | "none";
 export type BatchLine = {
   productId: string;
   state: BatchState;
-  /** Первый не пройденный этап (у остановленных и ждущих; у готового с открытым этапом тоже); `null` — этапов нет или состояние без снимка. */
+  /** Первый не пройденный этап (как в №1004; у остановленных и ждущих, у готового с открытым этапом тоже); `"none"` — остановлен или ждёт, а открытого этапа нет; `null` — у готового всё пройдено, у «не нужна» и у состояний без снимка. */
   stage: BatchStage | null;
   /** Почему остановлен (только у `stopped`): причина этапа → причина товара → итог ведомости; `null` — причина не записана. */
   reason: string | null;
@@ -115,8 +116,9 @@ export function summarizeBatch(spec: BatchSpec, rowsByMid: ReadonlyMap<number, r
     const m = new Map<string, SnimokTovar>();
     for (const r of rows) {
       const k = rowKey(r);
+      // Как у карточки товара (`poId` в `snimok.ts`: `Map.set` — побеждает ПОСЛЕДНЯЯ строка): партия и карточка не должны дать разное состояние одному номеру.
       if (m.has(k)) ambiguous.add(k);
-      else m.set(k, r);
+      m.set(k, r);
     }
     index.set(mid, m);
   }
@@ -189,11 +191,30 @@ function lineOf(id: string, index: ReadonlyMap<number, ReadonlyMap<string, Snimo
   };
 }
 
-/** Итоги сходятся: каждый разный номер учтён один раз; в группах остановок ровно столько товаров, сколько остановлено; длина строк = число разных номеров. */
+/**
+ * Итоги сходятся — проверка НЕЗАВИСИМА от того, как отчёт собран: всё пересчитывается заново из `lines`.
+ * Номера в `lines` разные, их число = `unique`; счётчики = пересчёт по состояниям строк; группы остановок = пересчёт по остановленным строкам (номера, этап, причина);
+ * список = разные + лишние копии. Годится и для отчёта, собранного или поправленного не `summarizeBatch`.
+ */
 export function batchAgrees(r: BatchReport): boolean {
-  const inGroups = r.stops.reduce((s, g) => s + g.count, 0);
-  const ids = r.stops.reduce((s, g) => s + g.productIds.length, 0);
-  return r.accounted === r.unique && r.lines.length === r.unique && inGroups === r.counts.stopped && ids === r.counts.stopped && r.listed === r.unique + r.extraCopies;
+  const idSet = new Set(r.lines.map((l) => l.productId));
+  if (idSet.size !== r.lines.length || r.lines.length !== r.unique || r.listed !== r.unique + r.extraCopies) return false;
+  const again = zeroCounts();
+  for (const l of r.lines) again[COUNT_KEY[l.state]]++;
+  if ((Object.keys(again) as (keyof BatchCounts)[]).some((k) => again[k] !== r.counts[k])) return false;
+  if (r.accounted !== Object.values(r.counts).reduce((s, n) => s + n, 0) || r.accounted !== r.unique) return false;
+  const stopped = r.lines.filter((l) => l.state === "stopped");
+  const byId = new Map(r.lines.map((l) => [l.productId, l] as const));
+  const inGroups = new Set<string>();
+  for (const g of r.stops) {
+    if (g.count !== g.productIds.length) return false;
+    for (const id of g.productIds) {
+      const l = byId.get(id);
+      if (!l || l.state !== "stopped" || (l.stage ?? "none") !== g.stage || l.reason !== g.reason || inGroups.has(id)) return false;
+      inGroups.add(id);
+    }
+  }
+  return inGroups.size === stopped.length;
 }
 
 /** Открыть группу остановок: номера товаров на этапе `stage` с причиной `reason` (`null` — причина не записана). Нет такой группы — пустой список. */
@@ -204,7 +225,7 @@ export function openStopGroup(r: BatchReport, stage: BatchStage, reason: string 
 export type BatchRead = {
   report: BatchReport;
   /** Свежесть и состояние файла каждого магазина партии; магазина нет в списке — номеров у него не было. */
-  stores: { mid: number; status: PipelineRead<unknown>["status"]; ageMin: number | null }[];
+  stores: { mid: number; status: PipelineRead<unknown>["status"]; ageMin: number | null; /** Строк файла, не прошедших схему (в снимок они не попали; их номера в партии — `not_in_snapshot`). */ badRows: number }[];
   /** Самый плохой из ответов по магазинам партии; пустая партия — `ok`. */
   worst: PipelineRead<unknown>["status"];
 };
@@ -223,9 +244,9 @@ export async function readPipelineBatch(spec: BatchSpec, opts: PipelineReadOpts 
     if (!r) return;
     if (r.status === "ok" || r.status === "stale") {
       rowsByMid.set(mid, r.data.tovary);
-      stores.push({ mid, status: r.status, ageMin: r.ageMin });
+      stores.push({ mid, status: r.status, ageMin: r.ageMin, badRows: r.data.bad });
     } else {
-      stores.push({ mid, status: r.status, ageMin: null });
+      stores.push({ mid, status: r.status, ageMin: null, badRows: 0 });
     }
   });
   return { report: summarizeBatch(spec, rowsByMid), stores, worst: worstStatus(reads) };

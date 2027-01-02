@@ -70,10 +70,10 @@ describe("summarizeBatch: каждый товар — один раз", () => {
     expect(r).toMatchObject({ listed: 0, unique: 0, accounted: 0, extraCopies: 0, stops: [], lines: [] });
     expect(batchAgrees(r)).toBe(true);
   });
-  it("строка снимка с тем же номером дважды: товар один, берётся первая строка, неоднозначность названа", () => {
+  it("строка снимка с тем же номером дважды: товар один, побеждает последняя строка (как в карточке товара), неоднозначность названа", () => {
     const twice = [row(1, "a", "model_est", OK5), row(1, "a", "ne_goden", ["fail", "wait", "wait", "wait", "wait"]), row(1, "b", "model_est", OK5)];
     const r = summarizeBatch(spec(ids(1, "a", "b")), byMid(1, twice));
-    expect(r.counts).toMatchObject({ ready: 2, stopped: 0 });
+    expect(r.counts).toMatchObject({ ready: 1, stopped: 1 });
     expect(r.ambiguousInSnapshot).toEqual(["1_a"]);
     expect(r.accounted).toBe(2);
   });
@@ -85,6 +85,32 @@ describe("summarizeBatch: каждый товар — один раз", () => {
     expect(batchAgrees({ ...base, lines: base.lines.slice(1) })).toBe(false);
     expect(batchAgrees({ ...base, stops: [] })).toBe(false);
     expect(batchAgrees({ ...base, extraCopies: 0 })).toBe(false);
+  });
+  it("batchAgrees пересчитывает из строк: подмена состояний с той же суммой, дубль строки, товар переставлен в другую группу — не проходят", () => {
+    const base = summarizeBatch(spec(ids(1, "a", "b", "c", "d")), byMid(1, rows));
+    expect(batchAgrees(base)).toBe(true);
+    // счётчики ready и waiting поменяли местами: сумма та же, а строки говорят другое
+    expect(batchAgrees({ ...base, counts: { ...base.counts, ready: 0, waiting: 2 } })).toBe(false);
+    // вторая строка заменена копией первой: длина та же, номера повторяются
+    expect(batchAgrees({ ...base, lines: [base.lines[0]!, base.lines[0]!, ...base.lines.slice(2)] })).toBe(false);
+    // остановленный «c» переписан в готовые в строках, а группа остановок осталась
+    expect(batchAgrees({ ...base, lines: base.lines.map((l) => (l.productId === "1_c" ? { ...l, state: "ready" as const } : l)) })).toBe(false);
+    // группа остановок с другой причиной, чем в строке товара
+    expect(batchAgrees({ ...base, stops: base.stops.map((g) => ({ ...g, reason: "выдумана" })) })).toBe(false);
+    // один номер в двух группах остановок
+    expect(batchAgrees({ ...base, stops: [...base.stops, ...base.stops] })).toBe(false);
+  });
+  it("номер сравнивается точно: другой регистр — другой товар, пробелы — не номер; молча не чинится", () => {
+    const r = summarizeBatch(spec(["1_A", "1_a", " 1_a", "1_a "]), byMid(1, rows));
+    expect(r.lines.map((l) => [l.productId, l.state])).toEqual([["1_A", "not_in_snapshot"], ["1_a", "ready"], [" 1_a", "bad_id"], ["1_a ", "bad_id"]]);
+    expect(r.unique).toBe(4);
+    expect(batchAgrees(r)).toBe(true);
+  });
+  it("остановлен, но ни один этап не «не прошёл»: группа none, сортируется последней, причина берётся из товара", () => {
+    const all = [row(1, "x", "ne_goden", OK5, { prichina: "причина товара" }), row(1, "y", "ne_goden", ["fail", "wait", "wait", "wait", "wait"], { stage: { vybor: "нет в наличии" } })];
+    const r = summarizeBatch(spec(ids(1, "x", "y")), byMid(1, all));
+    expect(r.stops.map((g) => [g.stage, g.reason])).toEqual([["vybor", "нет в наличии"], ["none", "причина товара"]]);
+    expect(batchAgrees(r)).toBe(true);
   });
 });
 
@@ -228,8 +254,38 @@ describe("readPipelineBatch: контрольная партия 1000 товар
     const open = openStopGroup(r, "model", "ждёт поворота +2");
     expect(open).toHaveLength(80);
     expect(open.every((id) => Number(id.slice(id.indexOf("_c") + 2)) % 10 === 8)).toBe(true);
-    expect(stores).toEqual([{ mid: HOFF, status: "ok", ageMin: 60 }]);
+    expect(stores).toEqual([{ mid: HOFF, status: "ok", ageMin: 60, badRows: 0 }]);
     expect(worst).toBe("ok");
+  });
+  it("точный состав: каждый товар — в своём состоянии и группе; повторы в списке партии не добавляют товаров", async () => {
+    const dir = await dirWith({ [HOFF]: { tovary: Array.from({ length: CONTROL }, (_, i) => controlRow(i)) } });
+    const withRepeats = [...all, ...all.slice(0, 20), ...all.slice(995)];
+    const { report: r } = await readPipelineBatch(spec(withRepeats), { dir, now: T0 + HOUR });
+    expect(r).toMatchObject({ listed: 1025, unique: 1000, extraCopies: 25, accounted: 1000 });
+    expect(r.duplicates).toHaveLength(25);
+    expect(batchAgrees(r)).toBe(true);
+    const want = (i: number) => {
+      const k = i % 10;
+      if (k <= 3) return "ready";
+      if (k <= 5) return "waiting";
+      if (k <= 8) return "stopped";
+      return "not_needed";
+    };
+    expect(r.lines.every((l, i) => l.productId === `${HOFF}_c${i}` && l.state === want(i))).toBe(true);
+    const vybor = all.filter((_, i) => i % 10 === 6 || (i % 10 === 8 && Math.floor(i / 10) % 5 === 0));
+    expect(openStopGroup(r, "vybor", "нет в наличии")).toEqual(vybor);
+    expect(openStopGroup(r, "gabarity", "размеры не указаны")).toEqual(all.filter((_, i) => i % 10 === 7));
+    expect(openStopGroup(r, "model", "ждёт поворота +2")).toEqual(all.filter((_, i) => i % 10 === 8 && Math.floor(i / 10) % 5 !== 0));
+    expect(r.lines[6]).toMatchObject({ state: "stopped", stage: "vybor", reason: "нет в наличии", code: "stock_out" });
+    expect(r.lines[7]).toMatchObject({ stage: "gabarity", reason: "размеры не указаны", code: "dims_missing" });
+    expect(r.lines[4]).toMatchObject({ state: "waiting", stage: "model", reason: null });
+  });
+  it("строка файла не прошла схему: в снимок не попала — её номер not_in_snapshot, а в stores видно число битых строк", async () => {
+    const broken = { ...controlRow(0), eid: 5 };
+    const dir = await dirWith({ [HOFF]: { tovary: [controlRow(1), broken] } });
+    const { report: r, stores } = await readPipelineBatch(spec([`${HOFF}_c1`, `${HOFF}_c0`]), { dir, now: T0 });
+    expect(r.lines.map((l) => [l.productId, l.state])).toEqual([[`${HOFF}_c1`, "ready"], [`${HOFF}_c0`, "not_in_snapshot"]]);
+    expect(stores[0]).toMatchObject({ mid: HOFF, status: "ok", badRows: 1 });
   });
   it("партия из части файла: берутся только её товары, остальные строки файла в неё не попадают", async () => {
     const dir = await dirWith({ [HOFF]: { tovary: Array.from({ length: CONTROL }, (_, i) => controlRow(i)) } });
@@ -244,14 +300,14 @@ describe("readPipelineBatch: контрольная партия 1000 товар
     const { report: r, stores, worst } = await readPipelineBatch(spec([`${HOFF}_c0`, `${HOFF}_c6`, "900002_q1", "900002_q2"]), { dir, now: T0 + HOUR });
     expect(r.counts).toMatchObject({ ready: 1, stopped: 1, noData: 2 });
     expect(r.accounted).toBe(4);
-    expect(stores).toEqual([{ mid: HOFF, status: "ok", ageMin: 60 }, { mid: 900002, status: "missing", ageMin: null }]);
+    expect(stores).toEqual([{ mid: HOFF, status: "ok", ageMin: 60, badRows: 0 }, { mid: 900002, status: "missing", ageMin: null, badRows: 0 }]);
     expect(worst).toBe("missing");
   });
   it("повреждённый файл — broken, товары no_data; старый файл — stale, данные отданы", async () => {
     const bad = await dirWith({ [HOFF]: "broken" });
     const b = await readPipelineBatch(spec([`${HOFF}_c0`]), { dir: bad, now: T0 });
     expect(b.report.counts.noData).toBe(1);
-    expect(b.stores).toEqual([{ mid: HOFF, status: "broken", ageMin: null }]);
+    expect(b.stores).toEqual([{ mid: HOFF, status: "broken", ageMin: null, badRows: 0 }]);
     expect(b.worst).toBe("broken");
     const old = await dirWith({ [HOFF]: { tovary: [controlRow(0)] } });
     const s = await readPipelineBatch(spec([`${HOFF}_c0`]), { dir: old, now: T0 + 30 * HOUR });
