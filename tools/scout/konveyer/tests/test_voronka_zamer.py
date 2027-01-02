@@ -32,7 +32,7 @@ def kol(o: list, imya: str):
 
 
 def test_vse_shest_etapov_prohodit():
-    d = baza(job='done', mesh_uri='file:///m/1/model.glb')
+    d = baza(generation_key='g1', mesh_uri='file:///m/1/model.glb')
     o = strok(d, faily=[KESH + '/' + SHA_A + '.png', '/m/1/model.glb'])
     assert [kol(o, k) for k in V.ETAPY] == [1, 1, 1, 1, 1, 1]
     assert kol(o, 'pervyj_obryv') == 'прошёл 1–6'
@@ -47,8 +47,10 @@ def test_vse_shest_etapov_prohodit():
     ({'w_cm': ''}, [KESH + '/' + SHA_A + '.png'], 'E4', 'часть мер'),
     ({'w_cm': '', 'd_cm': '', 'h_cm': ''}, [KESH + '/' + SHA_A + '.png'], 'E4', 'размеров нет'),
     ({'dims_source': 'card unresolved:2'}, [KESH + '/' + SHA_A + '.png'], 'E4', 'единица не определена'),
-    ({}, [KESH + '/' + SHA_A + '.png'], 'E5', 'не в очереди'),
-    ({'job': 'queued'}, [KESH + '/' + SHA_A + '.png'], 'E6', 'нет файла модели'),
+    ({}, [KESH + '/' + SHA_A + '.png'], 'E5', 'не запускался'),
+    ({'job': 'queued'}, [KESH + '/' + SHA_A + '.png'], 'E5', 'не запускался (спрос есть)'),
+    ({'demand_status': 'wanted'}, [KESH + '/' + SHA_A + '.png'], 'E5', 'не запускался (спрос есть)'),
+    ({'generation_key': 'g1'}, [KESH + '/' + SHA_A + '.png'], 'E6', 'нет файла модели'),
 ])
 def test_pervyj_obryv_po_pravilam(izm, faily, etap, prichina):
     ob = kol(strok(baza(**izm), faily=faily), 'pervyj_obryv')
@@ -88,10 +90,35 @@ def test_gotovo_po_pasportu_bez_fajla():
     assert kol(o2, 'gotovo_po_pasportu_bez_fajla') == 0 and kol(o2, 'E6_fajl_modeli') == 1
 
 
-def test_ochered_po_lyubomu_iz_priznakov():
-    for izm in ({'job': 'queued'}, {'generation_key': 'g1'}, {'mesh_status': 'stale'}, {'demand_status': 'wanted'}):
-        assert kol(strok(baza(**izm)), 'E5_ocheredi_ili_obrabotan') == 1, izm
-    assert kol(strok(baza(demand_status='not_required')), 'E5_ocheredi_ili_obrabotan') == 0
+def test_e5_tolko_sled_generacii():
+    """Z4421: E5 — поколение или статус модели; задание mesh_jobs и wanted без поколения — не запуск"""
+    e5 = lambda **izm: kol(strok(baza(**izm)), 'E5_ocheredi_ili_obrabotan')  # noqa: E731
+    assert e5(job='queued') == 0 and e5(job='done') == 0 and e5(job='running') == 0       # задание без поколения
+    assert e5(demand_status='wanted') == 0 and e5(job='queued', demand_status='wanted') == 0   # спрос без поколения
+    assert e5(demand_status='not_required') == 0 and e5() == 0
+    assert e5(generation_key='g1') == 1                                                   # поколение
+    for st in V.STATUSY_MESHA:                                                            # статус модели: ready, stale, rejected, quarantine
+        assert e5(mesh_status=st) == 1, st
+    assert e5(mesh_status='pending') == 0
+    assert e5(job='superseded', mesh_status='ready') == 1                                 # готовая модель — обработан
+
+
+def test_pometka_sprosa_otdelnoj_kolonkoj():
+    pm = lambda **izm: kol(strok(baza(**izm)), 'E5_pometka_sprosa')  # noqa: E731
+    assert pm() == '—' and pm(job='superseded') == '—' and pm(demand_status='not_required') == '—'
+    assert pm(job='queued') == 'старая очередь' and pm(demand_status='wanted') == 'спрос'
+    assert pm(job='queued', demand_status='wanted') == 'старая очередь+спрос'
+    assert pm(generation_key='g1', demand_status='wanted') == 'спрос'                     # пометка не зависит от E5
+    assert V.SHAPKA[-1] == 'E5_pometka_sprosa'                                            # в конце: прежние колонки на своих местах
+
+
+def test_schet_ne_zapuskalis_so_sprosom_i_pravilo_v_zamere():
+    png = KESH + '/' + SHA_A + '.png'
+    rows = [strok(baza(id='1:1', job='queued'), faily=[png]), strok(baza(id='1:2', demand_status='wanted'), faily=[png]),
+            strok(baza(id='1:3'), faily=[png]), strok(baza(id='1:4', generation_key='g', demand_status='wanted'), faily=[png])]
+    v = V.voronka(rows)
+    assert v['otdelno'][4] == 1 and v['e5_ne_zapuskalsya_so_sprosom'] == 2 and v['pervyj_obryv']['E5: не запускался'] == 1
+    assert V.PRAVILO_E5 == 'sled-generacii'
 
 
 def test_plohie_verdikty_tochno_kak_u_vorot_pula():
@@ -105,7 +132,7 @@ def malenkaya_vyborka():
     """4 товара: прошёл всё; оборвался на 2; оборвался на 3; оборвался на 4 (единица угадана у первого и четвёртого)."""
     png = KESH + '/' + SHA_A + '.png'
     return [
-        ({'id': '1:1', 'magazin': 'a.ru', 'tip': 'диван'}, baza(id='1:1', job='x', mesh_uri='file:///m/1/model.glb', dims_source='plaus:3'), [png, '/m/1/model.glb']),
+        ({'id': '1:1', 'magazin': 'a.ru', 'tip': 'диван'}, baza(id='1:1', generation_key='x', mesh_uri='file:///m/1/model.glb', dims_source='plaus:3'), [png, '/m/1/model.glb']),
         ({'id': '1:2', 'magazin': 'a.ru', 'tip': 'стул'}, baza(id='1:2', source_sha=''), []),
         ({'id': '1:3', 'magazin': 'b.ru', 'tip': 'диван'}, baza(id='1:3', source_sha=SHA_B), []),
         ({'id': '1:4', 'magazin': 'b.ru', 'tip': 'лампа'}, baza(id='1:4', w_cm='', dims_source='prior:2'), [png]),
@@ -169,7 +196,7 @@ def test_progon_pishet_fajly_i_sravnivaet_s_proshlym(tmp_path, capsys):
     assert json.loads((out / 'zamer.json').read_text(encoding='utf-8'))['versiya'] == V.VERSIYA
     # второй прогон: у товара 1:3 появилась вырезка в кэше и очередь, остальное то же → было→стало
     png_b = KESH + '/' + SHA_B + '.png'
-    vyb[2] = (vyb[2][0], baza(id='1:3', source_sha=SHA_B, job='q', mesh_uri='file:///m/3/model.glb'), [png_b, '/m/3/model.glb'])
+    vyb[2] = (vyb[2][0], baza(id='1:3', source_sha=SHA_B, generation_key='q', mesh_uri='file:///m/3/model.glb'), [png_b, '/m/3/model.glb'])
     t2 = t1 + datetime.timedelta(days=1)
     assert prognat(tmp_path, vyb, t2) == 0
     vtoroj = capsys.readouterr().out.strip().split('\n')
@@ -222,3 +249,20 @@ def test_razbor_vyvoda_psql_propuskaet_chuzhie_stroki():
     ok = V.SEP.join(['1:1'] + [''] * (len(V.POLYA) - 1))
     db = V.razobrat_vyvod(ok + '\nWARNING: что-то\n' + V.SEP.join(['x', 'y']) + '\n')
     assert list(db) == ['1:1']
+
+
+def test_pravilo_e5_drugoe_pomechaetsya_v_sravnenii(tmp_path, capsys):
+    """Z4421: прошлый замер без pravilo_e5 (очередь и спрос считались запуском) — сравнение с пометкой; замер с тем же правилом — без неё"""
+    vyb = malenkaya_vyborka()
+    zapisat_vyborku(tmp_path / 'v.tsv', vyb)
+    t1 = datetime.datetime(2026, 12, 30, tzinfo=datetime.timezone.utc)
+    assert prognat(tmp_path, vyb, t1) == 0
+    assert 'ПРАВИЛО ЭТАПА 5 ДРУГОЕ' not in capsys.readouterr().out                                  # прошлого нет
+    zam = json.loads((tmp_path / 'out' / 'zamer.json').read_text(encoding='utf-8'))
+    assert zam['pravilo_e5'] == V.PRAVILO_E5
+    assert prognat(tmp_path, vyb, t1 + datetime.timedelta(days=1)) == 0
+    assert 'ПРАВИЛО ЭТАПА 5 ДРУГОЕ' not in capsys.readouterr().out                                  # то же правило
+    del zam['pravilo_e5']
+    (tmp_path / 'out' / 'zamer.json').write_text(json.dumps(zam, ensure_ascii=False), encoding='utf-8')
+    assert prognat(tmp_path, vyb, t1 + datetime.timedelta(days=2)) == 0
+    assert 'ПРАВИЛО ЭТАПА 5 ДРУГОЕ' in capsys.readouterr().out.strip().split('\n')[0]

@@ -9,7 +9,9 @@
   2 фото опознано — есть запись в `product_photo_current` (хеш фото посчитан)
   3 вырезка       — (а) в кэше `<кэш>/<хеш>.png` есть файл, оценка `photo_assessment` есть и вердикт не из `PLOHIE`; ИЛИ (б) в папке готовой модели лежит cutout.png/input.png
   4 размеры       — полные Ш×Г×В или диаметр+высота в `products`, и в `dims_source` нет `unresolved`; «единица угадана» (plaus/prior) — отдельный счёт, не отказ
-  5 очередь       — есть строка в `mesh_jobs`, или поколение в `mesh_generations`, или mesh_status ∈ {ready, stale, rejected, quarantine}, или demand_status='wanted'
+  5 запускался    — настоящий след генерации (Z4421): есть поколение (`generation_key`) ИЛИ mesh_status ∈ {ready, stale, rejected, quarantine}. Строка в `mesh_jobs` (очередь Hunyuan
+                    с 19.11 никто не читает) и demand_status='wanted' (только спрос) — НЕ запуск: они в отдельной колонке-пометке `E5_pometka_sprosa` («старая очередь» / «спрос»).
+                    Общего реестра запусков конвейера нет (`svodka.json` лежит в папке каждого прогона, адреса разные) — надёжный источник только поколение/статус
   6 файл модели   — файл по `mesh_uri` или пути поколения существует на диске (целостность GLB не проверяется)
 «Первый обрыв» — первый этап, где товар не прошёл. Этапы 7–11 не мерены.
 
@@ -31,7 +33,8 @@ import sys
 
 VERSIYA = 'voronka-v1'
 ETAPY = ('E1_foto_url', 'E2_foto_opoznano', 'E3_vyrezka', 'E4_razmery', 'E5_ocheredi_ili_obrabotan', 'E6_fajl_modeli')
-PODPISI = ('1 фото-URL', '2 фото опознано', '3 вырезка', '4 размеры', '5 очередь/обработан', '6 файл модели')
+PODPISI = ('1 фото-URL', '2 фото опознано', '3 вырезка', '4 размеры', '5 запускался/обработан', '6 файл модели')
+PRAVILO_E5 = 'sled-generacii'      # Z4421: правило этапа 5 пишется в zamer.json; у прогона без него очередь и спрос считались запуском — сравнение с ним несравнимо
 PLOHIE = frozenset({'photo_too_small', 'collage', 'tiny_object', 'bad_cutout'})     # те же, что `pool_gate.PHOTO_BAD_VERDICTS` (держит тест)
 STATUSY_MESHA = ('ready', 'stale', 'rejected', 'quarantine')
 SEP = '\x1f'
@@ -41,7 +44,7 @@ POLYA = ('id', 'mesh_required', 'dims_source', 'mesh_status', 'mesh_uri', 'image
          'source_sha', 'verdict', 'est_ocenka', 'job', 'demand_status', 'generation_key', 'machine_verdict', 'path')
 # порядок колонок = zamer-1000.tsv из Z466 (таблицы сравнимы)
 SHAPKA = ['id', 'magazin', 'tip', 'mesh_required', 'E1_foto_url', 'E2_foto_opoznano', 'E3_vyrezka', 'E3_prichina', 'E4_razmery', 'E4_prichina', 'ed_ugadana',
-          'E5_ocheredi_ili_obrabotan', 'E6_fajl_modeli', 'mesh_status', 'demand_status', 'job', 'gen_verdict', 'gotovo_po_pasportu_bez_fajla', 'pervyj_obryv', 'dims_source']
+          'E5_ocheredi_ili_obrabotan', 'E6_fajl_modeli', 'mesh_status', 'demand_status', 'job', 'gen_verdict', 'gotovo_po_pasportu_bez_fajla', 'pervyj_obryv', 'dims_source', 'E5_pometka_sprosa']
 ID_RE = re.compile(r'^[\w.:\-]+$')
 
 
@@ -142,17 +145,21 @@ def razobrat_tovar(v: dict, d: dict, kesh: str, est=os.path.exists) -> list:
         e4, c4 = False, 'часть мер'
     else:
         e4, c4 = False, 'размеров нет'
-    e5 = d['job'] not in ('', 'superseded') or bool(d['generation_key']) or d['mesh_status'] in STATUSY_MESHA or d['demand_status'] == 'wanted'
+    e5 = bool(d['generation_key']) or d['mesh_status'] in STATUSY_MESHA           # Z4421: только след генерации; очередь mesh_jobs и wanted — не запуск
+    staraya_ochered = d['job'] not in ('', 'superseded')
+    spros = d['demand_status'] == 'wanted'
+    pometka = '+'.join(x for x, ok in (('старая очередь', staraya_ochered), ('спрос', spros)) if ok) or '—'
+    c5 = 'не запускался (спрос есть)' if (staraya_ochered or spros) else 'не запускался'
     fajl = (bool(muri) and est(_put(muri))) or (bool(gp) and est(gp))
     e6 = bool(fajl)
     gotovo_bez = (d['mesh_status'] == 'ready' or d['machine_verdict'] in ('web_ready', 'scene_ready')) and not fajl
     ob = ''
-    for k, ok, c in (('E1', e1, 'нет URL фото'), ('E2', e2, 'нет хеша фото'), ('E3', e3, c3), ('E4', e4, c4), ('E5', e5, 'не в очереди и не обработан'), ('E6', e6, 'нет файла модели')):
+    for k, ok, c in (('E1', e1, 'нет URL фото'), ('E2', e2, 'нет хеша фото'), ('E3', e3, c3), ('E4', e4, c4), ('E5', e5, c5), ('E6', e6, 'нет файла модели')):
         if not ok:
             ob = k + ': ' + c
             break
     return [v['id'], v['magazin'], v['tip'], d['mesh_required'], int(e1), int(e2), int(e3), c3, int(e4), c4, int(ugadana), int(e5), int(e6),
-            d['mesh_status'] or '—', d['demand_status'] or '—', d['job'] or '—', d['machine_verdict'] or '—', int(gotovo_bez), ob or 'прошёл 1–6', d['dims_source'] or '—']
+            d['mesh_status'] or '—', d['demand_status'] or '—', d['job'] or '—', d['machine_verdict'] or '—', int(gotovo_bez), ob or 'прошёл 1–6', d['dims_source'] or '—', pometka]
 
 
 def _voronka_podborki(sub: list[list]) -> dict:
@@ -171,6 +178,7 @@ def voronka(rows: list[list]) -> dict:
     itog = _voronka_podborki(rows)
     itog['pervyj_obryv'] = dict(collections.Counter(o[ix['pervyj_obryv']] for o in rows).most_common())
     itog['gotovo_bez_fajla'] = sum(o[ix['gotovo_po_pasportu_bez_fajla']] for o in rows)
+    itog['e5_ne_zapuskalsya_so_sprosom'] = sum(1 for o in rows if o[ix['E5_ocheredi_ili_obrabotan']] == 0 and o[ix['E5_pometka_sprosa']] != '—')
     itog['ed_ugadana'] = sum(o[ix['ed_ugadana']] for o in rows)
     itog['ed_ugadana_sredi_E4'] = sum(1 for o in rows if o[ix['E4_razmery']] == 1 and o[ix['ed_ugadana']] == 1)
     itog['ozhidayut_zapuska'] = sum(1 for o in rows if all(o[ix[k]] == 1 for k in ETAPY[:4]) and o[ix['E6_fajl_modeli']] == 0)
@@ -201,17 +209,18 @@ def _bs(par: tuple[int, int]) -> str:
     return f'{a}→{b}' + ('' if a == b else f' ({b - a:+d})')
 
 
-def stroki_itoga(v: dict, sr: dict | None, vyborka_ta_zhe: bool = True) -> list[str]:
+def stroki_itoga(v: dict, sr: dict | None, vyborka_ta_zhe: bool = True, pravilo_to_zhe: bool = True) -> list[str]:
     n = v['n']
     pr = v['proshli_1_6']
     L = []
-    L.append(f'1. Прошли ВСЕ этапы 1–6: {pr} из {n} ({100 * pr / max(n, 1):.1f} %)' + (f'; было→стало {_bs(sr["proshli_1_6"])}' if sr else '; прошлого прогона нет') + ('' if vyborka_ta_zhe else ' · ВЫБОРКА ДРУГАЯ — сравнение неточное'))
+    L.append(f'1. Прошли ВСЕ этапы 1–6: {pr} из {n} ({100 * pr / max(n, 1):.1f} %)' + (f'; было→стало {_bs(sr["proshli_1_6"])}' if sr else '; прошлого прогона нет') + ('' if vyborka_ta_zhe else ' · ВЫБОРКА ДРУГАЯ — сравнение неточное')
+             + ('' if pravilo_to_zhe else ' · ПРАВИЛО ЭТАПА 5 ДРУГОЕ (раньше очередь и спрос считались запуском) — этап 5 и «прошли» несравнимы'))
     L.append('2. По этапам, отдельно: ' + ' · '.join(f'{PODPISI[k][0]}={_bs(sr["otdelno"][k]) if sr else v["otdelno"][k]}' for k in range(6)))
     L.append('3. Накопительно: ' + ' → '.join(str(x) for x in v['nakopitelno']))
     top = [(k, c) for k, c in v['pervyj_obryv'].items() if k != 'прошёл 1–6'][:3]
     L.append('4. Главные обрывы: ' + '; '.join(f'{k} — {_bs(sr["pervyj_obryv"][k]) if sr else c}' for k, c in top))
     L.append(f'5. Единица угадана у {v["ed_ugadana"]} (среди прошедших этап 4: {_bs(sr["ed_ugadana_sredi_E4"]) if sr else v["ed_ugadana_sredi_E4"]}) · '
-             f'ждут запуска (прошли 1–4, модели нет): {_bs(sr["ozhidayut_zapuska"]) if sr else v["ozhidayut_zapuska"]} · готово без файла: {v["gotovo_bez_fajla"]}')
+             f'ждут запуска (прошли 1–4, модели нет): {_bs(sr["ozhidayut_zapuska"]) if sr else v["ozhidayut_zapuska"]} · готово без файла: {v["gotovo_bez_fajla"]} · не запускались, но со спросом или старой очередью: {v.get("e5_ne_zapuskalsya_so_sprosom", 0)}')
     return L
 
 
@@ -251,7 +260,7 @@ def zapisat(out: str, rows: list[list], v: dict, stamp: str, vyb_sha: str, itog:
         f.write('\t'.join(SHAPKA) + '\n')
         for o in rows:
             f.write('\t'.join(str(x) for x in o) + '\n')
-    doc = {'versiya': VERSIYA, 'vremya': stamp, 'vyborka_sha256': vyb_sha, 'itog': v}
+    doc = {'versiya': VERSIYA, 'pravilo_e5': PRAVILO_E5, 'vremya': stamp, 'vyborka_sha256': vyb_sha, 'itog': v}
     for imya in ('zamer.json', f'zamer-{stamp}.json'):
         with open(os.path.join(out, imya), 'w', encoding='utf-8') as f:
             json.dump(doc, f, ensure_ascii=False, indent=1, sort_keys=True)
@@ -284,7 +293,8 @@ def main(argv: list[str] | None = None, vzyat=None, seychas: datetime.datetime |
     vyb_sha = sha_fajla(a.vyborka)
     ta_zhe = bool(proshloe) and proshloe.get('vyborka_sha256') == vyb_sha
     sr = sravnit(proshloe['itog'], v) if proshloe else None
-    itog = stroki_itoga(v, sr, ta_zhe or not proshloe) + podrobno(v, sr)
+    pravilo_to_zhe = not proshloe or proshloe.get('pravilo_e5') == PRAVILO_E5
+    itog = stroki_itoga(v, sr, ta_zhe or not proshloe, pravilo_to_zhe) + podrobno(v, sr)
     stamp = (seychas or datetime.datetime.now(datetime.timezone.utc)).strftime('%Y%m%d-%H%M%S')
     zapisat(a.out, rows, v, stamp, vyb_sha, itog)
     print('\n'.join(itog[:5]))

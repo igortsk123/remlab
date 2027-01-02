@@ -154,9 +154,9 @@ def test_voronka_e5_ignores_superseded_job():
     v = {'id': '1:1', 'magazin': 'm', 'tip': 't'}
     est = lambda p: True  # noqa: E731
     e5 = lambda d: VZ.razobrat_tovar(v, d, '/k', est)[11]  # noqa: E731
-    assert e5(_d(job='queued', demand_status='not_required')) == 1
+    assert e5(_d(job='queued', demand_status='not_required')) == 0      # Z4421: задание без поколения — не запуск (оно только пометка)
     assert e5(_d(job='superseded', demand_status='not_required')) == 0      # снятое «в очереди» не считаем
-    assert e5(_d(job='superseded', demand_status='wanted')) == 1            # вернулся в спрос — снова в очереди
+    assert e5(_d(job='superseded', demand_status='wanted')) == 0            # Z4421: спрос без поколения — не запуск
     assert e5(_d(job='superseded', mesh_status='ready')) == 1               # готовая модель — обработан
     assert e5(_d()) == 0
 

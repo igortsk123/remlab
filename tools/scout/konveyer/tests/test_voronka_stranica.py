@@ -224,3 +224,13 @@ def test_в_коде_нет_базы_сети_и_боевых_путей():
     src = open(S.__file__, encoding='utf-8').read()
     for bad in ('subprocess', 'urllib', 'socket', 'psql', 'docker', 'requests', 'remlab-logs', '/home/'):
         assert bad not in src, bad
+
+
+def test_prichiny_e5_na_stranice_prostymi_slovami(tmp_path):
+    """Z4421: новые причины этапа 5 — не сырой ключ; шаг 5 назван «запускался», старая очередь и спрос — не запуск"""
+    it = zagruzhennyj(tmp_path)['itog']
+    it['pervyj_obryv']['E5: не запускался (спрос есть)'] = 7
+    it['pervyj_obryv']['E5: не запускался'] = 3
+    s5 = dict((t, c) for c, t in S.prichiny_shaga(it, 5))
+    assert s5['модель не запускали, хотя спрос есть (старая очередь не в счёт)'] == 7 and s5['модель не запускали, спроса нет'] == 3
+    assert S.ETAPY[4][1] == 'Запускался или уже обработан' and 'не считаются' in S.ETAPY[4][2]
