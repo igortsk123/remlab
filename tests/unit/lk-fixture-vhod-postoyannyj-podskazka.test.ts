@@ -143,7 +143,7 @@ describe("сверка с настоящим экраном (components/lk/Login
     expect(perm).toContain('codePlaceholder: "6 цифр"');
     expect(perm).toContain("showGetTg: !botOff");
     expect(perm).toContain("{m.showGetTg && (");
-    expect(perm).toContain("error={m.codeError ?? undefined}");
+    expect(perm).toContain("error={m.codeError === null ? undefined : <span role=\"alert\">{m.codeError}</span>}");
   });
 });
 

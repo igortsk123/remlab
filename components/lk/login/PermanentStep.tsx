@@ -128,7 +128,7 @@ export function PermanentStep(p: PermStepProps): ReactNode {
         inputMode="tel"
         placeholder={PERM_STEP_TEXT.phonePlaceholder}
         value={p.phoneText}
-        error={m.phoneError ?? undefined}
+        error={m.phoneError === null ? undefined : <span role="alert">{m.phoneError}</span>}
         onChange={(v) => p.onPhoneChange(v)}
         onBlur={() => {
           const n = normalizePhone(p.phoneText);
@@ -144,7 +144,7 @@ export function PermanentStep(p: PermStepProps): ReactNode {
         maxLength={PERM_CODE_LENGTH}
         placeholder={PERM_STEP_TEXT.codePlaceholder}
         value={p.code}
-        error={m.codeError ?? undefined}
+        error={m.codeError === null ? undefined : <span role="alert">{m.codeError}</span>}
         onChange={(v) => {
           const r = permCodeInput(v, p.phoneText, m);
           p.onCodeChange(r.digits);

@@ -124,6 +124,33 @@ describe("обработчик «проверить код»: тело запр�
   });
 });
 
+describe("ошибка поля на каждом шаге — с role=alert, как в прежней форме (читалка экрана и спеки ищут её так)", () => {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\—]/g, "\\$&");
+  const html = async () => {
+    const code = await import("@/components/lk/login/CodeStep");
+    const perm = await import("@/components/lk/login/PermanentStep");
+    const noop = () => undefined;
+    const atCode = run([{ type: "code-sent" }]);
+    const wrongTg = run([{ type: "submit-code", code: "12", now: T0 }], atCode);
+    const atPerm = run([{ type: "bot-off" }]);
+    const badPhone = run([{ type: "submit-phone", phoneText: "1", now: T0 }], atPerm);
+    const badCode = run([{ type: "submit-code", code: "12", now: T0 }], atPerm);
+    return {
+      code: renderToStaticMarkup(createElement(code.CodeStep, { state: wrongTg, now: T0, phoneText: PHONE, botLabel: "@b", botLink: null, blockedAt: "", code: "12", onCodeChange: noop, onSubmit: noop, onResend: noop, onChangePhone: noop, onPerm: noop })),
+      permPhone: renderToStaticMarkup(createElement(perm.PermanentStep, { state: badPhone, now: T0, botOff: false, phoneText: "1", onPhoneChange: noop, code: "", onCodeChange: noop, onSubmit: noop, onInvalid: noop, onGetTg: noop, contact: null, blockedAt: "" })),
+      permCode: renderToStaticMarkup(createElement(perm.PermanentStep, { state: badCode, now: T0, botOff: false, phoneText: PHONE, onPhoneChange: noop, code: "12", onCodeChange: noop, onSubmit: noop, onInvalid: noop, onGetTg: noop, contact: null, blockedAt: "" })),
+    };
+  };
+  it("шаг кода: ошибка «не 6 цифр» стоит в role=alert", async () => {
+    expect((await html()).code).toMatch(new RegExp(`<[a-z]+ role="alert"[^>]*>${esc(LOGIN_ERRORS.badCode)}<`));
+  });
+  it("постоянный код: ошибка телефона и ошибка кода — каждая в role=alert", async () => {
+    const h = await html();
+    expect(h.permPhone).toMatch(new RegExp(`role="alert"[^>]*>${esc(LOGIN_ERRORS.badPhone)}<`));
+    expect(h.permCode).toMatch(new RegExp(`role="alert"[^>]*>${esc(LOGIN_ERRORS.badCode)}<`));
+  });
+});
+
 describe("форма: общие шаги, разные обработчики", () => {
   const html = (admin: boolean) => renderToStaticMarkup(createElement(LoginForm, { contact: null, botLink: null, admin }));
   const src = readFileSync("components/lk/LoginForm.tsx", "utf8");

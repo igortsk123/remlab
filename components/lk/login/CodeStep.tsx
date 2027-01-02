@@ -112,7 +112,7 @@ export function CodeStep(p: CodeStepProps): ReactNode {
         maxLength={CODE_LENGTH}
         placeholder={CODE_STEP_TEXT.placeholder}
         value={p.code}
-        error={m.error ?? undefined}
+        error={m.error === null ? undefined : <span role="alert">{m.error}</span>}
         onChange={(v) => {
           const r = codeInput(v, m);
           p.onCodeChange(r.digits);
