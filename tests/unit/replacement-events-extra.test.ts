@@ -59,6 +59,13 @@ describe("N10: признак точного повтора связи (номе
     expect(gdeIspolzuetsya(other, { magazin_mid: 7, tovar_id: 102 })).toHaveLength(1);
   });
 
+  it("то же задание, но ДРУГАЯ версия модели в том же месте — не повтор (версия модели входит в признак): обе связи остаются, место помечено конфликтом", () => {
+    const ind = sobratIndeks([svyaz({ model_versiya: 1 }), svyaz({ model_versiya: 2 })]);
+    expect(gdeIspolzuetsya(ind, A).map((s) => s.model_versiya)).toEqual([1, 2]);
+    expect(gdeIspolzuetsya(ind, A, 2)).toHaveLength(1);
+    expect(ind.konflikty).toEqual([{ klyuch_tovara: "m7:t101", kvartira_id: 31, kvartira_versiya: 1, komnata_id: 21, versii_modeli: [1, 2] }]);
+  });
+
   it("другое задание с ДРУГОЙ версией модели в том же месте — это конфликт, а не повтор", () => {
     const ind = sobratIndeks([svyaz({ zadanie_id: 11, model_versiya: 1 }), svyaz({ zadanie_id: 12, model_versiya: 2 })]);
     expect(ind.konflikty).toEqual([{ klyuch_tovara: "m7:t101", kvartira_id: 31, kvartira_versiya: 1, komnata_id: 21, versii_modeli: [1, 2] }]);
@@ -160,6 +167,15 @@ describe("(2) равное время: порядок по номеру собы
     const s = sostoyanieZameny(A, [bc, ab]);
     expect(s.tekushij).toEqual(C);
     expect(shagi(s)).toEqual([["z", true], ["a", true]]);
+  });
+
+  it("время — это время, а не строка: «10:00+05:00» (05:00 UTC) раньше «08:00Z»; «…:00Z» раньше «…:00.500Z», хотя как строки они идут наоборот", () => {
+    const zona = sostoyanieZameny(A, [zamena("z2", B, C, "2027-01-01T08:00:00Z"), zamena("z1", A, B, "2027-01-01T10:00:00+05:00")]);
+    expect(zona.tekushij).toEqual(C);
+    expect(shagi(zona)).toEqual([["z1", true], ["z2", true]]);
+    const dolya = sostoyanieZameny(A, [zamena("d2", B, C, "2027-01-01T10:00:00.500Z"), zamena("d1", A, B, "2027-01-01T10:00:00Z")]);
+    expect(dolya.tekushij).toEqual(C);
+    expect(shagi(dolya)).toEqual([["d1", true], ["d2", true]]);
   });
 
   it("одно время в разной записи (+05:00 и Z) — это равное время, решает номер", () => {
