@@ -44,4 +44,4 @@ def test_reestr_chitaetsya_kodom_s_dvoetochiem(monkeypatch, tmp_path):
     monkeypatch.setenv('NAPR_STATE_DIR', str(tmp_path / 'st'))
     r = {x['n']: x for x in napr.reestr_chitat()}
     assert sorted(r) == ['1', '2', '3', '4', '5', '6', '7']
-    assert r['4']['okno'] == 'common:remlab-c1' and r['1']['okno'] == 'рабочие:r13' and r['2']['mashina'] == 'pakardev'
+    assert r['4']['okno'] == 'common:remlab-c1' and r['1']['okno'] == 'рабочие:r13' and r['2']['mashina'] == 'router'
