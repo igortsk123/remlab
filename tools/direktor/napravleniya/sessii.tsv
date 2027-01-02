@@ -6,9 +6,10 @@
 # Ведущий сменился — меняется только эта строка (кто — в ~/.local/state/remlab/kto-napravleniya.tsv).
 # 31.12 11:50 (владелец TG 1469): ведущие №2 и №7 перенесены с algor на pakardev — сессия rabochie, окна v2 и v7.
 1	router	рабочие:r13
-2	pakardev	rabochie:v2
+2	router	рабочие:v2r
 3	common	common:remlab-c2
 4	common	common:remlab-c1
 5	router	рабочие:r12
 6	common	common:remlab-c3
-7	pakardev	rabochie:v7
+7	router	рабочие:v7r
+# 02.01 10:45 (владелец TG 2432–2438): pakardev выбрал неделю — ведущие №2 и №7 перенесены на router, сессия «рабочие», окна v2r и v7r.
