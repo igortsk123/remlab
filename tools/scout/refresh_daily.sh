@@ -171,6 +171,10 @@ FAIL шагов:${fl:- нет}
   else
     bash alert.sh "$digest_text"
   fi
+  # Z4677 (Z493/Z511): сторож «обогащение за ночь» — не шло / обогатило 0 / меньше порога доли порции. Читает журнал ЭТОГО прогона
+  # (строка «готово» уже записана выше). Рубильник rules/enrich-nochi-storozh.json (ВЫКЛ → ничего не печатает и не шлёт, код 0;
+  # env ENRICH_NOCHI_STOROZH=1/0 перекрывает файл). Включает директор по слову владельца. Сбой сторожа прогон не трогает.
+  python3 -B enrich_nochi_storozh.py --log "$LOG" --alert >> "$LOG" 2>&1 || true
   rm -f "$STEP_TMP" "$res" "$err"
 }
 products_count() {

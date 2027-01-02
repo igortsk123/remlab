@@ -96,6 +96,66 @@ def test_rubilnik_vykl_i_cli():
         assert run({'ENRICH_NOCHI_STOROZH': '1', 'PATH': os.environ['PATH']}).returncode == 0
 
 
+REFRESH = os.path.join(os.path.dirname(HERE), 'refresh_daily.sh')
+SCRIPT = os.path.join(os.path.dirname(HERE), 'enrich_nochi_storozh.py')
+CALL = 'python3 -B enrich_nochi_storozh.py --log "$LOG" --alert >> "$LOG" 2>&1 || true'
+
+
+def _finish_body():
+    src = open(REFRESH, encoding='utf-8').read()
+    i = src.index('\nfinish() {')
+    return src[i:src.index('\n}\n', i)]
+
+
+def test_vyzov_v_refresh_daily():
+    """Z4677: страж вызывается ровно один раз — из finish(), ПОСЛЕ строки «готово» (иначе прогон «не завершён» и страж молчит) и дайджеста,
+    до rm; на журнал этого прогона, с --alert, сбой не роняет прогон (|| true)."""
+    src = open(REFRESH, encoding='utf-8').read()
+    assert src.count('enrich_nochi_storozh.py') == 1                               # нигде больше
+    body = _finish_body()
+    assert body.count(CALL) == 1
+    assert body.index("готово (фиды ok=") < body.index('bash alert.sh "$digest_text"') < body.index(CALL) < body.index('rm -f "$STEP_TMP"')
+
+
+def test_po_umolchaniyu_molchit_i_nichego_ne_pishet():
+    """Рубильник в ветке ВЫКЛ, env не задан: даже на журнале «обогащено 0/177» и с --alert — тишина, код 0."""
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 'refresh.log')
+        open(p, 'w', encoding='utf-8').write('\n'.join(_log('обогащено 0/177 за 257 с', ENR % 257)) + '\n')
+        env = {k: v for k, v in os.environ.items() if k != 'ENRICH_NOCHI_STOROZH'}
+        r = subprocess.run([sys.executable, '-B', SCRIPT, '--log', p, '--alert'], capture_output=True, text=True, env=env)
+        assert r.returncode == 0 and r.stdout == '' and r.stderr == ''
+
+
+def test_alert_raz_v_sutki_direktoru():
+    """Включённый сторож с --alert шлёт в DIR (ALERT_TO=director) один раз за «день» журнала; повтор в тот же день не шлёт; другой день — шлёт.
+    Копия скрипта + свой alert.sh в одноразовой папке — настоящий alert.sh и Telegram не трогаются."""
+    import shutil
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'rules'))
+        shutil.copy(SCRIPT, d)
+        open(os.path.join(d, 'rules', 'enrich-nochi-storozh.json'), 'w', encoding='utf-8').write('{"enabled": true, "porog_doli": 0.5}')
+        out = os.path.join(d, 'sent.txt')
+        open(os.path.join(d, 'alert.sh'), 'w', encoding='utf-8').write('printf "%s|%s\\n" "$ALERT_TO" "$1" >> ' + out + '\n')
+        p = os.path.join(d, 'refresh.log')
+        env = {k: v for k, v in os.environ.items() if k != 'ENRICH_NOCHI_STOROZH'}
+
+        def go(day):
+            lines = _log('обогащено 0/177 за 257 с', ENR % 257)
+            lines[0] = lines[0].replace('2026-12-30', day)
+            open(p, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+            return subprocess.run([sys.executable, '-B', os.path.join(d, 'enrich_nochi_storozh.py'), '--log', p, '--alert'],
+                                  capture_output=True, text=True, env=env)
+        r1 = go('2026-12-30')
+        assert r1.returncode == 1 and '0 из 177' in r1.stdout
+        sent = open(out, encoding='utf-8').read().splitlines()
+        assert len(sent) == 1 and sent[0].startswith('director|remlab: ') and '0 из 177' in sent[0]
+        go('2026-12-30')
+        assert len(open(out, encoding='utf-8').read().splitlines()) == 1           # в тот же день — не повторяет
+        go('2026-12-31')
+        assert len(open(out, encoding='utf-8').read().splitlines()) == 2           # новый день — шлёт
+
+
 def test_selftest():
     assert S.selftest() == 0
 
