@@ -618,6 +618,83 @@ def test_put_pole_paspota_dlya_povtora_i_popytka_v_hesh():
     assert S.vneshnij_vhod(tovar(A, kt), kt) != S.vneshnij_vhod(tovar(A, kr), kr), 'смена размеров пересчитывает put (P3 приёмки 92)'
 
 
+# ---------------------------------------------------------------- put: foto_vsego видит foto_dop (Z4492, №7 цель 1; ❓41 Z4484)
+def vyrezki_s_dop(key, dop):
+    """Своя папка вырезок: вырезка товара + inputs.json со строкой, где foto_dop = dop ({номер: метка или None}); вырезки f<N> кладём для каждого номера с меткой."""
+    papka = tempfile.mkdtemp(prefix='vyr-dop-', dir=TMP)
+    shutil.copyfile(os.path.join(VYR, key + '.rgba.png'), os.path.join(papka, key + '.rgba.png'))
+    foto_dop = {}
+    for n, est in dop.items():
+        if est is None:
+            continue
+        f = os.path.join(papka, f'{key}.f{n}.rgba.png')
+        png(f, 'wide', colour=(30, 160, 60 + 10 * int(n), 255))
+        foto_dop[str(n)] = {'input_png_sha256': K.sha_fayla(f)} if est else {}
+    row = {'role': 'диван', 'name': 'тест dop', 'image_url': 'https://x/dop.jpg', 'input_png_sha256': K.sha_fayla(os.path.join(papka, key + '.rgba.png'))}
+    if foto_dop or dop == {}:
+        row['foto_dop'] = foto_dop
+    json.dump({SK[key]: row}, open(os.path.join(papka, 'inputs.json'), 'w'), ensure_ascii=False)
+    return papka
+
+
+def put_dop(key, dop):
+    kt = kont(vyrezki=vyrezki_s_dop(key, dop))
+    r = S.run(tovar(key, kt), kt).proverit()
+    assert r.status == 'proshla', r
+    return r.pasport['put']
+
+
+def test_put_foto_vsego_schitaet_foto_dop_kartochki():
+    """У товара одно годное фото по воротам (tvoydom/hoff), а в inputs.json ещё 3 других фото карточки → foto_vsego 4; ракурсы для mv от них не растут."""
+    p = put_dop(B, {1: True, 2: True, 3: True})
+    assert p['foto_vsego'] == 4 and p['rakursov_raznyh'] == 1 and p['put'] == 'odno' and p['rakursy']['est'] == 1, p
+    assert put_dop(B, {1: True})['foto_vsego'] == 2
+
+
+def test_put_foto_vsego_bez_foto_dop_kak_ranshe():
+    assert put_dop(B, {})['foto_vsego'] == 1, 'пустой foto_dop'
+    kt = kont()
+    r = S.run(tovar(G_, kt), kt).proverit()
+    assert r.pasport['put']['foto_vsego'] == 2 == r.pasport['put']['rakursov_raznyh'], 'два ракурса ворот, foto_dop нет — как раньше'
+    r = S.run(tovar(A, kt), kt).proverit()
+    assert r.pasport['put']['foto_vsego'] == 2 and r.pasport['put']['put'] == 'mv', 'путь mv и счёт ракурсов не тронуты'
+    papka = vyrezki_s_dop(B, {})
+    row = json.load(open(os.path.join(papka, 'inputs.json'), encoding='utf-8'))
+    del row[SK[B]]['foto_dop']                                                      # поля foto_dop в строке нет вовсе
+    json.dump(row, open(os.path.join(papka, 'inputs.json'), 'w'), ensure_ascii=False)
+    k2 = kont(vyrezki=papka)
+    assert S.run(tovar(B, k2), k2).proverit().pasport['put']['foto_vsego'] == 1
+
+
+def test_put_foto_vsego_ne_obeshchaet_nedostizhimoe():
+    """Считаем только подряд идущие №1, №2… с меткой: дыра в нумерации и запись без метки обрывают счёт (рычаг ходит по порядку и другие номера не возьмёт)."""
+    assert put_dop(B, {1: True, 3: True})['foto_vsego'] == 2, 'нет №2 — №3 недостижим'
+    assert put_dop(B, {1: True, 2: False, 3: True})['foto_vsego'] == 2, 'у №2 нет метки input_png_sha256'
+    assert put_dop(B, {2: True, 3: True})['foto_vsego'] == 1, 'нет №1 — нечего брать'
+
+
+def test_put_foto_vsego_ne_skladyvaet_foto_dop_s_rakursami_vorot():
+    """Два годных кадра по воротам (G_) и 1 foto_dop: другое фото одно — foto_vsego 2, а не 3; 3 других → 4 (не 5)."""
+    assert put_dop(G_, {1: True})['foto_vsego'] == 2
+    p = put_dop(G_, {1: True, 2: True, 3: True})
+    assert p['foto_vsego'] == 4 and p['rakursov_raznyh'] == 2, p
+
+
+def test_put_foto_dop_vkluchaet_rychag_sleduyushchee_foto():
+    """Сквозь повтор: отказ формы при одном годном ракурсе — с foto_dop из 3 рычаг «другое главное фото №1» включается, а без foto_dop — нет (зерно)."""
+    from tools.scout.konveyer import kontrakt as KK
+    from tools.scout.konveyer import povtor as PV
+    otvety = {}
+    for imya, dop in (('s_dop', {1: True, 2: True, 3: True}), ('bez_dop', {})):
+        d = P.novyj(SK[B], 'test')
+        d['put'] = put_dop(B, dop)
+        d['shagi'] = [{'imya': 'forma', 'status': 'ne_proshla', 'prichina': 'дыра в боковине', 'chisla': {'n': 1}}]
+        d['dollary_vsego'] = 0.12
+        otvety[imya] = PV.reshit(d, KK.Kontekst(papka_progona='/nonexistent'))
+    assert (otvety['s_dop'].reshenie, otvety['s_dop'].rychag) == ('popytka', 'drugoe_foto') and otvety['s_dop'].parametry['foto_glavnoe'] == 1, otvety['s_dop']
+    assert otvety['bez_dop'].rychag == 'zerno_plus1', otvety['bez_dop']
+
+
 # ---------------------------------------------------------------- gen: пачка
 def put_vse(keys, popytki=None, **dop):
     kt = kont(gen_stop_pauza_s=0, **dop)

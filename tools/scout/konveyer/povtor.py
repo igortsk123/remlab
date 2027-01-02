@@ -15,7 +15,7 @@
 
 ПОЛЯ ПАСПОРТА, КОТОРЫЕ ЧИТАЕТ `reshit` (их пишут шаги, этот модуль только читает; нет поля — считаем «нельзя»):
   `put.put` ('odno'|'mv'), `put.rakursov_raznyh` (int, число РАЗНЫХ ракурсов; для mv нужно ≥ 2), `put.vrashchayushcheesya` (bool; вращающееся кресло — только одно фото),
-  `put.foto_vsego` (int, пригодных фото в карточке по воротам ракурсов), `dollary_vsego`, `popytki`, `shagi`.
+  `put.foto_vsego` (int, фото карточки, которые можно взять главным: пригодные по воротам ракурсов или 1 + подряд идущие `foto_dop` входа — что больше), `dollary_vsego`, `popytki`, `shagi`.
 
 Формат строки попытки (`popytki[i].prichina`, её же и читаем обратно): `shag=forma; kod=trapeciya; rychag=mv; gen=1; otkaz=ab12cd34; usd=0.12 — трапеция → mv`.
 """

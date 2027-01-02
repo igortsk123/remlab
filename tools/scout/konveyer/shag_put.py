@@ -18,6 +18,7 @@
 меньше трёх габаритов и нет `dop['kartochki'][номер]` (razmery_sm или params), из которых форма их достроит → `ne_proshla` «нет размеров в карточке» до генерации.
 Попытка переделки — `tovar.popytka` (плоский словарь `povtor.py`; читаем foto_glavnoe, seed_formy_plus, seed_tekstury_plus, put): `foto_glavnoe` > 0 берёт `<вырезки>/<товар>.f<N>.rgba.png` (метка — `inputs.json[товар].foto_dop[N].input_png_sha256`),
 `put: "mv"` без второго ракурса — `ne_proshla`; попытка в хеш входа идёт через `shagi.json` (`popytka`), в `vneshnij_vhod` — только размеры. В паспорт `put` для `povtor.py`: `rakursov_raznyh`, `foto_vsego`, `vrashchayushcheesya` (из строки входа).
+`foto_vsego` = сколько фото карточки можно взять главным: не меньше пригодных по воротам ракурсов и не меньше 1 + число подряд идущих `foto_dop` (у tvoydom/hoff ворота видят одно фото, а другие лежат в `foto_dop`; Z4492); `rakursov_raznyh` от `foto_dop` не зависит — ворота ракурсов и путь mv не меняются.
 
 `kontekst.dop`: `vyrezki` (папка вырезок + inputs.json, обязательно), `mv_vhody` (папка входов mv), `views_rules` (файл правил ворот; по умолчанию как у ворот),
 `obhod` ({артикул: причина}), `razmery` ({номер: {sh, g, v, istochnik}}).
@@ -68,6 +69,18 @@ def stroka_popytki(tovar, row, rgba):
     except (OSError, ValueError):
         return row
     return svoya if svoya.get('input_png_sha256') == sha else row
+
+
+def _foto_dop_chislo(row: dict) -> int:
+    """Сколько ДРУГИХ фото карточки можно взять главным: подряд идущие №1, №2, … в `inputs.json[товар].foto_dop`, у каждого есть метка `input_png_sha256`. Дыра в нумерации (№2 нет, №3 есть) обрывает счёт:
+    `foto_glavnoe` ходит по порядку, недостижимые номера рычагу обещать нельзя. Это кандидаты на ГЛАВНОЕ фото, а не ракурсы для mv — ворота ракурсов их не считают."""
+    dop = row.get('foto_dop')
+    if not isinstance(dop, dict):
+        return 0
+    k = 0
+    while isinstance(dop.get(str(k + 1)), dict) and dop[str(k + 1)].get('input_png_sha256'):
+        k += 1
+    return k
 
 
 def _narezat(tovar, row: dict, role: str, pv: dict, r: dict, n: int, dst: str, pravila_vorot) -> tuple:
@@ -449,7 +462,7 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     foto = _foto_shas(dst)
     vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
     pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
-                   'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': n_av,
+                   'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': max(n_av, 1 + _foto_dop_chislo(row)),
                    'vrashchayushcheesya': kruzhitsya, 'popytka': pop}
     if zerkalo:
         pasport_put['zerkalo'] = zerkalo
