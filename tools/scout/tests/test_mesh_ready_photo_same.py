@@ -218,7 +218,7 @@ src = open(os.path.join(SCOUT, 'photo_same_judge.py'), encoding='utf-8').read()
 ok('модуль в базу и в сеть не ходит (ни subprocess, ни docker, ни requests/urllib)', 'subprocess' not in src and 'docker' not in src and 'import requests' not in src and 'urllib' not in src)
 
 print('[8] таблица в каноне db/init')
-init = open(os.path.join(SCOUT, '..', '..', 'db', 'init', '107-photo-same-verdict.sql'), encoding='utf-8').read()
+init = open(os.path.join(SCOUT, '..', '..', 'db', 'init', '109-photo-same-verdict.sql'), encoding='utf-8').read()
 ok('таблица с тем же именем, что читает mesh_ready, и ключом пары хешей', f'create table if not exists {MR.SAME_TABLE}' in init and 'primary key (sku, old_sha16, new_sha)' in init)
 ok('три вердикта и автор в ограничениях', "verdict in ('same', 'colour', 'other')" in init and "judged_by in ('code', 'human')" in init)
 ok('идемпотентно (if not exists); drop только в комментарии об откате', 'if not exists' in init and all(ln.startswith('--') for ln in init.splitlines() if 'drop ' in ln))
