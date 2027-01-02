@@ -12,6 +12,8 @@
 Новая модель встаёт под прежним именем m/<товар>.glb, то, что было на странице, — в m/prev-<товар>.glb; в --out только изменённые файлы (index.html + два glb + paket-stalo.json).
 Ничего не публикует и не пишет вне --out. Запуск:
   python3 na_stranicu_67.py --tekushchaya <папка страницы> --tovar n42 --stalo <файл.glb> --stage <stage.json> --out <новая папка> [--rezhim odna]
+Режим `otmetki` (Z4508) — отметки «исправлено конвейером» (stage.json OK и sha модели на карточке = output_sha256) и «принято вами» (реестр принятых, sha совпадает), счётчики и фильтры страницы:
+  python3 na_stranicu_67.py --rezhim otmetki --tekushchaya <папка страницы> --stage-papka <папка с stage.json> [--prinyato prinyato.json] --out <новая папка>
 Платного 0, сеть не нужна, модель не разбирает (размер и хеш). Номеров товаров в коде нет."""
 import argparse
 import hashlib
@@ -470,18 +472,240 @@ def proverit_stranicu(out, tovar, sv):
     return pr
 
 
+# ───────────── Z4508: отметки «исправлено конвейером» и «принято вами», счётчики и фильтры страницы 67 (копия, не прод) ─────────────
+# Старый флаг data-izm считал и подмены 29–31.12 (до конвейера). Теперь у каждой карточки два отдельных флага:
+#   data-konv="1" — «исправлено конвейером»: есть stage.json со статусом OK, product_id = товар, и output_sha256 = sha256 той модели, что на карточке СЕЙЧАС (файл на странице есть);
+#   data-prin="1" — «принято вами»: товар есть в реестре принятых, и sha256 принятой модели = sha256 модели на карточке СЕЙЧАС (после новой подмены отметка снимается сама).
+# data-izm не трогаем (история): «Старые подмены» = data-izm=1 и не «исправлено конвейером».
+ETAP_OK = 'OK'
+BD_RE = re.compile(r'\s*<span class="bd bd-(?:konv|prin)"[^>]*>.*?</span>', re.S)
+SUM_RE = re.compile(r'<div class="sum">.*?</div>', re.S)
+CSS_OTMETOK = ('  .bd.bd-konv { background: #dff3e3; border-color: #7cb88a; color: #1d5a2b; } '
+               '.bd.bd-prin { background: #dbeafe; border-color: #7aa2d8; color: #1c3f77; }\n')
+ZAMENY_STRANICY = (        # (что на странице сейчас, что ставим) — каждый фрагмент обязан встретиться ровно один раз, иначе отказ: страница устроена иначе
+    ('"izm": "Только изменённые"', '"konv": "Исправлено конвейером", "prin": "Принято вами", "star": "Старые подмены (до конвейера)"'),
+    ('const nIzm = secs.filter(x => x.dataset.izm === "1").length;',
+     'const nKonv = secs.filter(x => x.dataset.konv === "1").length; const nPrin = secs.filter(x => x.dataset.prin === "1").length; '
+     'const nStar = secs.filter(x => x.dataset.izm === "1" && x.dataset.konv !== "1").length;'),
+    ("""'<div class="crow izc"><b>Изменено ' + nIzm + ' из ' + nVse + '</b></div>'""",
+     """'<div class="crow izc"><b>Исправлено конвейером ' + nKonv + ' из ' + nVse + '</b> · <b>Принято вами ' + nPrin + '</b></div>'"""),
+    ('btn("izm", "mode", nIzm)', 'btn("konv", "mode", nKonv) + btn("prin", "mode", nPrin) + btn("star", "mode", nStar)'),
+    ('(st.mode === "izm" && x.dataset.izm === "1")',
+     '(st.mode === "konv" && x.dataset.konv === "1") || (st.mode === "prin" && x.dataset.prin === "1") || (st.mode === "star" && x.dataset.izm === "1" && x.dataset.konv !== "1")'),
+)
+
+
+def sha_modeli_kartochki(tek, sek):
+    """-> (путь модели на карточке сейчас или None, sha256 или None, причина). Живой формат — data-nw, Было/Стало/Проба — new из data-pe."""
+    mv = re.search(r'<model-viewer\b[^>]*>', sek)
+    if not mv:
+        return None, None, 'в карточке нет модели'
+    nw = NW_RE.search(mv.group(0))
+    if nw:
+        put = bez_zaprosa(nw.group(1))
+    else:
+        pe, _ = chitat_pe(sek)
+        if not pe or not isinstance(pe.get('new'), list) or not pe['new']:
+            return None, None, 'у карточки нет ни data-nw, ни data-pe'
+        put = bez_zaprosa(pe['new'][0])
+    if not bezopasen(put):
+        return put, None, 'небезопасный путь модели'
+    f = os.path.join(tek, put)
+    if not os.path.isfile(f):
+        return put, None, 'файла модели нет на странице'
+    return put, sha256_file(f), ''
+
+
+def etapy_ok(papka):
+    """-> {товар: [{'etap', 'output_sha256', 'put'}]} по всем stage.json со статусом OK под папкой (обход вглубь); битые и чужие — в список пропусков"""
+    est, propushcheno = {}, []
+    for koren, _d, fajly in sorted(os.walk(papka)):
+        if 'stage.json' not in fajly:
+            continue
+        put = os.path.join(koren, 'stage.json')
+        try:
+            with open(put, encoding='utf-8') as f:
+                st = json.load(f)
+        except (OSError, ValueError) as e:
+            propushcheno.append('%s: не читается (%s)' % (put, e))
+            continue
+        if not isinstance(st, dict) or st.get('status') != ETAP_OK or not st.get('product_id') or not st.get('output_sha256'):
+            continue
+        est.setdefault(str(st['product_id']), []).append({'etap': str(st.get('stage') or ''), 'output_sha256': str(st['output_sha256']), 'put': put})
+    return est, propushcheno
+
+
+def chitat_prinyato(put):
+    """реестр принятых: {"n6": {"sha256": "<модель, которую принял владелец>", "kto": "...", "kogda": "...", "istochnik": "..."}}; нет файла = реестр пуст"""
+    if not put:
+        return {}
+    with open(put, encoding='utf-8') as f:
+        d = json.load(f)
+    if not isinstance(d, dict) or any(not isinstance(v, dict) or not v.get('sha256') for v in d.values()):
+        raise ValueError('реестр принятых %s: нужен объект {"nNN": {"sha256": …}}' % put)
+    return d
+
+
+def _flag(sek, imya, znachenie):
+    m = re.match(r'<section\b[^>]*>', sek)
+    tag = m.group(0)
+    if re.search(r'\sdata-%s="[^"]*"' % imya, tag):
+        novyj = re.sub(r'(\sdata-%s=")[^"]*(")' % imya, r'\g<1>%s\g<2>' % znachenie, tag, count=1)
+    else:
+        novyj = tag[:-1] + ' data-%s="%s">' % (imya, znachenie)
+    return novyj + sek[m.end():]
+
+
+def otmetit_kartochku(sek, konv, prin):
+    """флаги и значки карточки; прежние значки (этой же работы) снимаются — повторный запуск даёт то же самое"""
+    sek = _flag(_flag(sek, 'konv', '1' if konv else '0'), 'prin', '1' if prin else '0')
+    sek = BD_RE.sub('', sek)
+    znachki = ''
+    if konv:
+        znachki += ' <span class="bd bd-konv" title="%s">исправлено конвейером</span>' % HTML.escape('этап: ' + ', '.join(e['etap'] or '?' for e in konv), quote=True)
+    if prin:
+        znachki += ' <span class="bd bd-prin" title="%s">принято вами</span>' % HTML.escape(
+            ' · '.join(str(prin.get(k)) for k in ('kto', 'kogda', 'istochnik') if prin.get(k)) or 'реестр принятых', quote=True)
+    i = sek.find('</h2>')
+    return sek[:i] + znachki + sek[i:] if znachki and i >= 0 else sek
+
+
+def stroka_sum(vsego, konv, prin, star):
+    return '<div class="sum">%d моделей: исправлено конвейером %d, принято вами %d, остальные — прежние (старых подмен до конвейера: %d)</div>' % (vsego, konv, prin, star)
+
+
+def otmetit_stranicu(tek, stage_papka, prinyato_put, out):
+    """-> paket (dict). В out — только index.html (страница старого или нового формата) и paket-otmetok.json; ничего не публикует. ValueError — отказ до записи."""
+    o, t = os.path.realpath(out), os.path.realpath(tek)
+    if o == t or o.startswith(t + os.sep) or t.startswith(o + os.sep):
+        raise ValueError('папка результата совпадает с текущей страницей или вложена в неё / содержит её')
+    if os.path.exists(out) and (not os.path.isdir(out) or os.listdir(out)):
+        raise ValueError('папка результата %s уже существует и не пуста' % out)
+    with open(os.path.join(tek, 'index.html'), encoding='utf-8') as f:
+        html = f.read()
+    est, propushcheno = etapy_ok(stage_papka)
+    reestr = chitat_prinyato(prinyato_put)
+    sekcii = list(re.finditer(r'<section class="pair"[^>]*\bid="[pb](\d+)"[^>]*>.*?</section>', html, re.S))
+    if not sekcii:
+        raise ValueError('на странице нет карточек')
+    novyj, kon, karty, net_fajla, prinyato_ne_to = [], 0, {}, [], []
+    for m in sekcii:
+        tovar = 'n%d' % int(m.group(1))
+        put, sha, pr = sha_modeli_kartochki(tek, m.group(0))
+        if sha is None:
+            net_fajla.append('%s: %s' % (tovar, pr))
+        konv = [e for e in est.get(tovar, []) if sha and e['output_sha256'] == sha]
+        r = reestr.get(tovar)
+        prin = r if (r and sha and str(r['sha256']) == sha) else None
+        if r and not prin:
+            prinyato_ne_to.append('%s: в реестре принята другая модель (%s…), на карточке %s' % (tovar, str(r['sha256'])[:12], (sha or 'нет файла')[:12] + ('…' if sha else '')))
+        novyj.append(otmetit_kartochku(m.group(0), konv, prin))
+        karty[tovar] = {'konv': bool(konv), 'prin': bool(prin), 'etapy': [e['etap'] for e in konv], 'model': put, 'sha256': sha}
+    chast, poz = [], 0
+    for m, n in zip(sekcii, novyj):
+        chast.append(html[poz:m.start()])
+        chast.append(n)
+        poz = m.end()
+    chast.append(html[poz:])
+    novaya = ''.join(chast)
+    if 'const nKonv' not in novaya:                       # страница ещё со старым счётчиком — переписываем её скрипт (ровно по одному вхождению)
+        for staroe, novoe in ZAMENY_STRANICY:
+            if novaya.count(staroe) != 1:
+                raise ValueError('на странице нет ожидаемого места скрипта (%d вхождений, нужно 1): %s' % (novaya.count(staroe), staroe[:70]))
+            novaya = novaya.replace(staroe, novoe, 1)
+    if '.bd-konv' not in novaya:
+        if novaya.count('</style>') < 1:
+            raise ValueError('на странице нет <style>')
+        novaya = novaya.replace('</style>', CSS_OTMETOK + '</style>', 1)
+    n_konv, n_prin = sum(1 for v in karty.values() if v['konv']), sum(1 for v in karty.values() if v['prin'])
+    n_star = sum(1 for m, v in zip(sekcii, karty.values()) if 'data-izm="1"' in re.match(r'<section\b[^>]*>', m.group(0)).group(0) and not v['konv'])
+    if len(SUM_RE.findall(novaya)) != 1:
+        raise ValueError('на странице нет одной строки «N моделей: …» (class="sum")')
+    novaya = SUM_RE.sub(lambda _m: stroka_sum(len(karty), n_konv, n_prin, n_star), novaya, count=1)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'index.html'), 'w', encoding='utf-8', newline='') as f:
+        f.write(novaya)
+    paket = {'rezhim': 'otmetki', 'vsego': len(karty), 'ispravleno_konvejerom': n_konv, 'prinyato_vami': n_prin, 'starye_podmeny': n_star, 'kartochki': karty,
+             'net_fajla_modeli': net_fajla, 'prinyato_drugoe': prinyato_ne_to, 'stage_propushcheno': propushcheno, 'tek_index_sha256': sha256_file(os.path.join(tek, 'index.html'))}
+    paket['problemy'] = proverit_otmetki(tek, out, paket)
+    paket['status'] = 'PROBLEMY' if paket['problemy'] else 'OK'
+    with open(os.path.join(out, 'paket-otmetok.json'), 'w', encoding='utf-8', newline='') as f:
+        json.dump(paket, f, ensure_ascii=False, indent=1, sort_keys=True)
+    return paket
+
+
+def _bez_otmetok(sek):
+    sek = BD_RE.sub('', sek)
+    return re.sub(r'\sdata-(?:konv|prin)="[^"]*"', '', sek)
+
+
+def proverit_otmetki(tek, out, paket):
+    """проверка собранного по его index.html: флаги и счётчики = paket; карточки без отметок и вся страница вне скрипта/стиля/строки «sum» не изменились; в скрипте нет старого «Изменено N»"""
+    pr = []
+    try:
+        h_tek = open(os.path.join(tek, 'index.html'), encoding='utf-8').read()
+        h_new = open(os.path.join(out, 'index.html'), encoding='utf-8').read()
+    except OSError as e:
+        return ['не читается собранное: %s' % e]
+    ks = r'<section class="pair"[^>]*\bid="[pb](\d+)"[^>]*>.*?</section>'
+    a, b = list(re.finditer(ks, h_tek, re.S)), list(re.finditer(ks, h_new, re.S))
+    if len(a) != len(b) or len(b) != paket['vsego']:
+        return ['число карточек изменилось: было %d, стало %d' % (len(a), len(b))]
+    for x, y in zip(a, b):
+        tovar = 'n%d' % int(y.group(1))
+        tag = re.match(r'<section\b[^>]*>', y.group(0)).group(0)
+        for imya, klyuch in (('konv', 'konv'), ('prin', 'prin')):
+            ozhid = '1' if paket['kartochki'][tovar][klyuch] else '0'
+            if 'data-%s="%s"' % (imya, ozhid) not in tag:
+                pr.append('%s: флаг data-%s не %s' % (tovar, imya, ozhid))
+        if ('bd-konv' in y.group(0)) != paket['kartochki'][tovar]['konv'] or ('bd-prin' in y.group(0)) != paket['kartochki'][tovar]['prin']:
+            pr.append('%s: значок не по флагу' % tovar)
+        if _bez_otmetok(x.group(0)) != _bez_otmetok(y.group(0)):
+            pr.append('%s: карточка изменилась не только отметками' % tovar)
+    if sum(1 for y in b if 'data-konv="1"' in y.group(0)[:y.group(0).find('>') + 1]) != paket['ispravleno_konvejerom']:
+        pr.append('число карточек с data-konv=1 не равно счётчику')
+    if sum(1 for y in b if 'data-prin="1"' in y.group(0)[:y.group(0).find('>') + 1]) != paket['prinyato_vami']:
+        pr.append('число карточек с data-prin=1 не равно счётчику')
+    if 'nIzm' in h_new:
+        pr.append('в скрипте страницы остался старый счётчик nIzm')
+    if h_new.count(stroka_sum(paket['vsego'], paket['ispravleno_konvejerom'], paket['prinyato_vami'], paket['starye_podmeny'])) != 1:
+        pr.append('строка «N моделей: …» страницы не по счётчикам')
+    ostatok = lambda h, ss: ''.join(h[p:q] for p, q in zip([0] + [m.end() for m in ss], [m.start() for m in ss] + [len(h)]))      # noqa: E731
+    sr_tek, sr_new = ostatok(h_tek, a), ostatok(h_new, b)
+    sr_tek, sr_new = SUM_RE.sub('', sr_tek), SUM_RE.sub('', sr_new)
+    for staroe, novoe in ZAMENY_STRANICY:
+        sr_tek = sr_tek.replace(staroe, novoe, 1)
+    sr_tek = sr_tek.replace('</style>', CSS_OTMETOK + '</style>', 1) if '.bd-konv' not in sr_tek else sr_tek
+    if sr_tek != sr_new:
+        pr.append('страница вне карточек изменилась не только скриптом счётчиков, стилем значков и строкой «sum»')
+    return pr
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Z4458: «Стало» одного товара на страницу z167-n60-vse67 (копия для проверки, не прод)')
     ap.add_argument('--tekushchaya', required=True)
-    ap.add_argument('--tovar', required=True)
-    ap.add_argument('--stalo', required=True)
-    ap.add_argument('--stage', required=True)
+    ap.add_argument('--tovar')
+    ap.add_argument('--stalo')
+    ap.add_argument('--stage')
+    ap.add_argument('--stage-papka', help='otmetki (Z4508): папка с stage.json этапов (обход вглубь)')
+    ap.add_argument('--prinyato', help='otmetki (Z4508): реестр принятых — json {"nNN": {"sha256": …, "kto", "kogda", "istochnik"}}; нет — пуст')
     ap.add_argument('--out', required=True)
-    ap.add_argument('--rezhim', default='polnaya', choices=('polnaya', 'odna', 'zhivaya'),
+    ap.add_argument('--rezhim', default='polnaya', choices=('polnaya', 'odna', 'zhivaya', 'otmetki'),
                     help='zhivaya — живая страница старого формата (data-nw/data-prev): в --out только изменённые файлы для заливки (Z4490)')
     ap.add_argument('--versiya', default=None, help='для zhivaya: число после ?v= (по умолчанию — время)')
     a = ap.parse_args(argv)
+    if a.rezhim == 'otmetki':
+        if not a.stage_papka:
+            ap.error('otmetki: нужна --stage-papka')
+    elif not (a.tovar and a.stalo and a.stage):
+        ap.error('нужны --tovar, --stalo и --stage')
     try:
+        if a.rezhim == 'otmetki':
+            p = otmetit_stranicu(a.tekushchaya, a.stage_papka, a.prinyato, a.out)
+            print('страница %d · исправлено конвейером %d · принято вами %d · старых подмен %d · статус %s' % (p['vsego'], p['ispravleno_konvejerom'], p['prinyato_vami'], p['starye_podmeny'], p['status']))
+            for s_ in p['problemy'] + ['нет файла модели: ' + x for x in p['net_fajla_modeli']] + ['принято другое: ' + x for x in p['prinyato_drugoe']]:
+                print('ПРОБЛЕМА/пометка:', s_)
+            return 1 if p['problemy'] else 0
         if a.rezhim == 'zhivaya':
             p = sobrat_zhivuyu(a.tekushchaya, a.tovar, a.stalo, a.stage, a.out, a.versiya)
         else:

@@ -465,3 +465,206 @@ def test_zhivaya_main_i_preduprezhdenie_vhod_ne_ravnyj(zh, capsys):
 def test_porogi_iz_edinogo_istochnika():
     assert N.V.MAKS_BAYT == 5 * 1024 * 1024 and N.V.MAKS_PRIROST_PROC == 5
     assert 'n4' not in open(os.path.join(os.path.dirname(N.__file__), 'na_stranicu_67.py'), encoding='utf-8').read().split('"""')[2]
+
+
+# ───────────── Z4508: отметки «исправлено конвейером» / «принято вами», счётчики и фильтры ─────────────
+STARYJ_SKRIPT = (
+    '<script>const TEGI = {"all": "Все", "izm": "Только изменённые", "pere": "Переделываем", "brak": "Брак был", "korpus": "Корпус"};</script>\n'
+    '<style>\n  .bd { display: inline-block; }\n</style>\n'
+    '<script>\n  const ch = document.getElementById("chips");\n'
+    '    const nIzm = secs.filter(x => x.dataset.izm === "1").length;      // владелец TG 1452\n'
+    "    ch.innerHTML =\n"
+    """      '<div class="crow izc"><b>Изменено ' + nIzm + ' из ' + nVse + '</b></div>' +\n"""
+    """      '<div class="crow">' + btn("all", "mode", secs.length) + btn("izm", "mode", nIzm) + (nPere ? btn("pere", "mode", nPere) : '') + '</div>';\n"""
+    '    const modeOk = x => st.mode === "all" || (st.mode === "izm" && x.dataset.izm === "1") || (st.mode === "pere" && x.dataset.pere === "1");\n</script>\n')
+
+
+def _stranica_otm(tek, kartochki, skript=STARYJ_SKRIPT):
+    sap = '<html><head>%s</head><body><header>шапка</header><main><div class="sum">67 моделей: 42 с изменениями, остальные без изменений</div>%s</main><footer>конец</footer></body></html>'
+    tek.mkdir(parents=True, exist_ok=True)
+    (tek / 'index.html').write_text(sap % (skript, ''.join(kartochki)), encoding='utf-8')
+
+
+def _model(tek, num, baity, prefiks=''):
+    (tek / 'm').mkdir(parents=True, exist_ok=True)
+    (tek / 'm' / ('%sn%d.glb' % (prefiks, num))).write_bytes(baity)
+    return _sha(baity)
+
+
+def _stage_otm(papka, tovar, sha, status='OK', etap='cvet', imya=None):
+    d = papka / (imya or tovar)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'stage.json').write_text(json.dumps({'stage': etap, 'product_id': tovar, 'status': status, 'output_sha256': sha}), encoding='utf-8')
+
+
+@pytest.fixture
+def otm(tmp_path):
+    """страница старого формата на 6 карточек: n1 — исправлено конвейером (stage OK, sha = модель на карточке), n2 — stage OK, но на карточке уже другая модель, n3 — старая подмена (data-izm=1),
+    n4 — принято по реестру (sha совпал), n5 — в реестре принята другая модель, n6 — stage KEEP. Скрипт страницы старый (nIzm)."""
+    tek, st = tmp_path / 'tek', tmp_path / 'stages'
+    sha = {n: _model(tek, n, (b'M%d' % n) * 100) for n in range(1, 7)}
+    _stage_otm(st, 'n1', sha[1], etap='cvet')
+    _stage_otm(st, 'n2', _sha(b'staraya-modeli'), etap='tkan')
+    _stage_otm(st, 'n6', sha[6], status='KEEP')
+    reestr = tmp_path / 'prinyato.json'
+    reestr.write_text(json.dumps({'n4': {'sha256': sha[4], 'kto': 'владелец', 'kogda': '02.01', 'istochnik': 'TG 1'}, 'n5': {'sha256': _sha(b'drugaya'), 'kto': 'владелец'}}), encoding='utf-8')
+    _stranica_otm(tek, [_karta_zhivaya(n, '1' if n in (1, 3) else '0') for n in range(1, 7)])
+    return dict(tek=str(tek), st=str(st), reestr=str(reestr), out=str(tmp_path / 'out'), sha=sha, tmp=tmp_path)
+
+
+def _otm(o, **kw):
+    return N.otmetit_stranicu(o['tek'], kw.get('st', o['st']), kw.get('reestr', o['reestr']), kw.get('out', o['out']))
+
+
+def _flagi(html, num):
+    tag = N.re.search(r'<section class="pair"[^>]*\bid="p%d"[^>]*>' % num, html).group(0)
+    return tuple(N.re.search(r'data-%s="(\d)"' % k, tag).group(1) for k in ('konv', 'prin'))
+
+
+def test_otmetki_konvejer_i_prinyato_po_sha_modeli_na_kartochke(otm):
+    p = _otm(otm)
+    assert p['status'] == 'OK' and p['problemy'] == [] and p['vsego'] == 6
+    assert (p['ispravleno_konvejerom'], p['prinyato_vami'], p['starye_podmeny']) == (1, 1, 1)      # n1; n4; n3 (data-izm=1 без конвейера); n1 в «старые» не входит
+    h = open(os.path.join(otm['out'], 'index.html'), encoding='utf-8').read()
+    assert [_flagi(h, n) for n in range(1, 7)] == [('1', '0'), ('0', '0'), ('0', '0'), ('0', '1'), ('0', '0'), ('0', '0')]
+    assert h.count('class="bd bd-konv"') == 1 and h.count('class="bd bd-prin"') == 1
+    assert 'исправлено конвейером</span>' in N.naiti_kartochku(h, 'n1')[2] and 'принято вами</span>' in N.naiti_kartochku(h, 'n4')[2]
+    assert 'title="этап: cvet"' in h and 'владелец · 02.01 · TG 1' in h
+    assert '6 моделей: исправлено конвейером 1, принято вами 1, остальные — прежние (старых подмен до конвейера: 1)' in h
+    assert p['kartochki']['n1']['etapy'] == ['cvet'] and p['kartochki']['n2']['konv'] is False          # stage OK, а на карточке уже другая модель — не «исправлено»
+    assert any(s.startswith('n5:') and 'другая модель' in s for s in p['prinyato_drugoe'])              # принята была другая модель — отметка не ставится, но причина видна
+
+
+def test_otmetki_stage_ne_ok_i_chuzhoj_tovar_ne_schitayutsya(otm):
+    _stage_otm(otm['tmp'] / 'st2', 'n3', otm['sha'][3], status='UNKNOWN')
+    _stage_otm(otm['tmp'] / 'st2', 'n4', otm['sha'][3], status='OK', imya='chuzhoj')         # sha есть у n3, но product_id n4 — на n3 не переносится
+    p = _otm(otm, st=str(otm['tmp'] / 'st2'), reestr=None)
+    assert p['ispravleno_konvejerom'] == 0 and p['prinyato_vami'] == 0 and p['starye_podmeny'] == 2
+
+
+def test_otmetki_net_fajla_modeli_otmetka_ne_stavitsya_i_prichina_v_pakete(otm):
+    os.unlink(os.path.join(otm['tek'], 'm', 'n1.glb'))
+    p = _otm(otm)
+    assert p['kartochki']['n1']['konv'] is False and p['ispravleno_konvejerom'] == 0
+    assert any(s.startswith('n1:') and 'файла модели нет' in s for s in p['net_fajla_modeli'])
+
+
+def test_otmetki_poslednij_etap_tsepochki_a_rannij_ne_schitaetsya(otm):
+    _stage_otm(otm['tmp'] / 'st3', 'n2', _sha(b'M2' * 100), etap='pyatna', imya='a')            # выход этого этапа = модель на карточке
+    _stage_otm(otm['tmp'] / 'st3', 'n2', _sha(b'staraya'), etap='cvet', imya='b')
+    p = _otm(otm, st=str(otm['tmp'] / 'st3'))
+    assert p['kartochki']['n2']['konv'] and p['kartochki']['n2']['etapy'] == ['pyatna']
+
+
+def test_otmetki_povtor_daet_tu_zhe_stranicu_i_znachki_ne_dublyatsya(otm, tmp_path):
+    import shutil
+    _otm(otm)
+    tek2 = tmp_path / 'tek2'
+    shutil.copytree(os.path.join(otm['tek'], 'm'), str(tek2 / 'm'))
+    shutil.copyfile(os.path.join(otm['out'], 'index.html'), str(tek2 / 'index.html'))                    # вход — уже размеченная страница
+    p2 = N.otmetit_stranicu(str(tek2), otm['st'], otm['reestr'], str(tmp_path / 'out2'))
+    assert p2['status'] == 'OK'
+    assert open(str(tmp_path / 'out2' / 'index.html'), encoding='utf-8').read() == open(os.path.join(otm['out'], 'index.html'), encoding='utf-8').read()
+
+
+def test_otmetki_skript_stranicy_pereraspisan_a_staryj_schetchik_ushel(otm):
+    _otm(otm)
+    h = open(os.path.join(otm['out'], 'index.html'), encoding='utf-8').read()
+    assert 'nIzm' not in h and '"izm": "Только изменённые"' not in h and 'btn("izm"' not in h
+    assert 'Исправлено конвейером \' + nKonv + \' из \' + nVse' in h and 'Принято вами \' + nPrin' in h
+    assert 'btn("konv", "mode", nKonv)' in h and 'btn("prin", "mode", nPrin)' in h and 'btn("star", "mode", nStar)' in h
+    assert 'st.mode === "konv" && x.dataset.konv === "1"' in h and 'st.mode === "prin" && x.dataset.prin === "1"' in h
+    assert 'x.dataset.izm === "1" && x.dataset.konv !== "1"' in h                                     # «старые подмены» — те, что не конвейер
+    assert h.count('.bd.bd-konv') == 1
+
+
+def test_otmetki_nelzya_esli_stranitsa_ustroena_inache(otm, tmp_path):
+    bez = STARYJ_SKRIPT.replace('btn("izm", "mode", nIzm)', 'btn("izm2", "mode", nIzm)')
+    _stranica_otm(tmp_path / 'tek-b', [_karta_zhivaya(1, '0')], bez)
+    (tmp_path / 'tek-b' / 'm').mkdir()
+    (tmp_path / 'tek-b' / 'm' / 'n1.glb').write_bytes(b'x')
+    with pytest.raises(ValueError, match='0 вхождений'):
+        N.otmetit_stranicu(str(tmp_path / 'tek-b'), otm['st'], None, str(tmp_path / 'out-b'))
+    assert not os.path.exists(str(tmp_path / 'out-b'))                                              # отказ до записи
+    dvazhdy = STARYJ_SKRIPT + STARYJ_SKRIPT.split('<style>')[0]
+    _stranica_otm(tmp_path / 'tek-c', [_karta_zhivaya(1, '0')], dvazhdy)
+    with pytest.raises(ValueError, match='2 вхождений'):
+        N.otmetit_stranicu(str(tmp_path / 'tek-c'), otm['st'], None, str(tmp_path / 'out-c'))
+
+
+def test_otmetki_otkazy_papka_zanyata_vnutri_stranicy_plohoj_reestr_net_kartochek(otm, tmp_path):
+    with pytest.raises(ValueError, match='совпадает'):
+        N.otmetit_stranicu(otm['tek'], otm['st'], None, os.path.join(otm['tek'], 'vnutri'))
+    os.makedirs(otm['out'])
+    open(os.path.join(otm['out'], 'x'), 'w').write('1')
+    with pytest.raises(ValueError, match='не пуста'):
+        _otm(otm)
+    plohoj = tmp_path / 'plohoj.json'
+    plohoj.write_text('{"n4": {"kto": "я"}}', encoding='utf-8')
+    with pytest.raises(ValueError, match='реестр принятых'):
+        _otm(otm, reestr=str(plohoj), out=str(tmp_path / 'o2'))
+    (tmp_path / 'pusto').mkdir()
+    (tmp_path / 'pusto' / 'index.html').write_text('<html></html>', encoding='utf-8')
+    with pytest.raises(ValueError, match='нет карточек'):
+        N.otmetit_stranicu(str(tmp_path / 'pusto'), otm['st'], None, str(tmp_path / 'o3'))
+
+
+def test_otmetki_proverka_stranicy_lovit_porchu(otm):
+    p = _otm(otm)
+    put = os.path.join(otm['out'], 'index.html')
+    chistaya = open(put, encoding='utf-8').read()
+    assert N.proverit_otmetki(otm['tek'], otm['out'], p) == []
+
+    def _s(a, b):
+        assert a in chistaya, a
+        open(put, 'w', encoding='utf-8').write(chistaya.replace(a, b, 1))
+        return N.proverit_otmetki(otm['tek'], otm['out'], p)
+    assert any('data-konv' in s for s in _s('id="p1" data-tags="zerkalo" data-pere="0" data-izm="1" data-konv="1"', 'id="p1" data-tags="zerkalo" data-pere="0" data-izm="1" data-konv="0"'))
+    assert any('значок' in s for s in _s('<span class="bd bd-prin"', '<span class="bd bd-xxx"'))
+    assert any('изменилась не только отметками' in s for s in _s('<h2>товар 2</h2>', '<h2>товар 2 (правка)</h2>'))
+    assert any('вне карточек' in s for s in _s('<footer>конец</footer>', '<footer>другое</footer>'))
+    assert any('nIzm' in s for s in _s('const nKonv', 'const nIzm = 0; const nKonv'))
+    assert any('строка' in s and 'счётчикам' in s for s in _s('принято вами 1, остальные', 'принято вами 2, остальные'))
+    open(put, 'w', encoding='utf-8').write(chistaya)
+    assert N.proverit_otmetki(otm['tek'], otm['out'], p) == []
+
+
+def test_otmetki_format_bylo_stalo_proba_beryot_model_new(tmp_path):
+    tek, st = tmp_path / 'tek', tmp_path / 'st'
+    (tek / 'm').mkdir(parents=True)
+    sha = {}
+    for pref in ('o-', 'p-', ''):
+        sha[pref] = _model(tek, 42, (b'X' + pref.encode()) * 50, pref)
+    _stage_otm(st, T, sha[''], etap='tkan')
+    _stranica_otm(tek, [_karta(42, 0, 0, 0)])
+    p = N.otmetit_stranicu(str(tek), str(st), None, str(tmp_path / 'out'))
+    assert p['kartochki'][T]['konv'] and p['kartochki'][T]['model'] == 'm/n42.glb' and p['status'] == 'OK'
+
+
+def test_otmetki_title_znachka_ekraniruetsya(otm):
+    open(otm['reestr'], 'w', encoding='utf-8').write(json.dumps({'n4': {'sha256': otm['sha'][4], 'kto': 'в "кавычках" <b>', 'istochnik': 'x'}}))
+    _otm(otm)
+    h = open(os.path.join(otm['out'], 'index.html'), encoding='utf-8').read()
+    assert '&quot;кавычках&quot; &lt;b&gt;' in h and '<b>' not in N.re.search(r'class="bd bd-prin"[^>]*>', h).group(0)
+
+
+def test_otmetki_main_kod_vozvrata_i_vyvod(otm, capsys):
+    a = ['--rezhim', 'otmetki', '--tekushchaya', otm['tek'], '--stage-papka', otm['st'], '--prinyato', otm['reestr'], '--out', otm['out']]
+    assert N.main(a) == 0
+    v = capsys.readouterr().out
+    assert 'страница 6 · исправлено конвейером 1 · принято вами 1 · старых подмен 1 · статус OK' in v and 'принято другое' in v
+    assert N.main(a) == 2 and 'ОТКАЗ' in capsys.readouterr().out                                    # папка занята
+    with pytest.raises(SystemExit):
+        N.main(['--rezhim', 'otmetki', '--tekushchaya', otm['tek'], '--out', otm['out'] + '2'])    # нет --stage-papka
+    with pytest.raises(SystemExit):
+        N.main(['--tekushchaya', otm['tek'], '--out', otm['out'] + '3'])                            # прежние режимы по-прежнему требуют товар, модель и протокол
+
+
+def test_otmetki_title_etapa_ekraniruetsya_i_schetchiki_paketa_sverayutsya_s_stranitsej(otm):
+    _stage_otm(otm['tmp'] / 'st4', 'n1', otm['sha'][1], etap='tk"an<i>')
+    p = _otm(otm, st=str(otm['tmp'] / 'st4'))
+    h = open(os.path.join(otm['out'], 'index.html'), encoding='utf-8').read()
+    assert 'title="этап: tk&quot;an&lt;i&gt;"' in h and '<i>' not in N.re.search(r'class="bd bd-konv"[^>]*>', h).group(0)
+    assert N.proverit_otmetki(otm['tek'], otm['out'], p) == []
+    assert any('data-prin=1' in s and 'счётчику' in s for s in N.proverit_otmetki(otm['tek'], otm['out'], dict(p, prinyato_vami=p['prinyato_vami'] + 1)))
+    assert any('data-konv=1' in s and 'счётчику' in s for s in N.proverit_otmetki(otm['tek'], otm['out'], dict(p, ispravleno_konvejerom=p['ispravleno_konvejerom'] + 1)))
