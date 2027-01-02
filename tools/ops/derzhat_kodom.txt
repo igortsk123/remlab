@@ -238,3 +238,4 @@ T-20261228-material-foto	tools/assets/pasporta_67.py читает PACK (a7-n60/o
 -na-azure-byudzhet	папка состояния бюджета CPU cpu1 (Z3949, tools/ops/na_azure_byudzhet.py): замки и билеты очереди, создаёт и чистит сам код, не вход
 T-20270101-doroga-trellis	tools/scout/konveyer/konvejery.json
 konveyer-75/k5-sotnya	tools/scout/konveyer/konvejery.json
+-T-20270102-tysyacha-dalshe	rule-registry.json (Z4591): путь отчёта Z4574 в тексте правила, код папку не читает, не вход
