@@ -38,6 +38,9 @@ for _m in (K, ST, Z, S, FC):   # какие файлы реально подхв
     print('модуль %s ← %s' % (_m.__name__, _m.__file__), file=sys.stderr)
     if os.path.dirname(os.path.abspath(_m.__file__)) != os.path.dirname(os.path.abspath(__file__)):
         raise SystemExit('модуль %s взят не из пакета: %s' % (_m.__name__, _m.__file__))
+MALAYA_PR = Z.pravila_maloj()   # Z4625: малая деталь не гасит группу — правила в gruppa_malaya_pravila.json
+FC_PR = FC.pravila()   # Z4567: правила «фасад целиком»
+ROLI_NE_VYVODIT = set(Z.FURNITURA_ROLI) | set(FC_PR['pokrytie']['roli']) | set(MALAYA_PR['roli_ne_vyvodit'])   # фасад (проверка покрытия идёт по записанным деталям) и фурнитура — никогда
 
 SPEED = 4
 SHAPKA_CH = ['id', 'chast', 'klass', 'rol', 'vid', 'tekselov', 'svoi_dolya', 'smezh_ostatok', 'cel_rgb', 'cel_gruppy_rgb', 'reshenie', 'dE00_do', 'dE00_posle', 'razbros_p90', 'dE00_foto', 'fasad_celikom', 'prichina']
@@ -277,18 +280,27 @@ def odna(nid):
                     rows[i]['prichina'] = 'деталь %s той же роли (%s/%s) не прошла: %s' % (rows[plohie[0]]['chast'], key[0], key[1], rows[plohie[0]]['prichina'][:70])
             continue
         chleny = [i for i in idx if i in vid_ok]
-        cg = K.cel_gruppy([rows[i]['_cel'] for i in chleny], [rows[i]['_px'] for i in chleny])
-        if os.environ.get('Z_CEL') == 'mediana':   # Z2640: цель — основной тон самой детали (медиана её текселей в базе), а не цвет с фото: цвет страницы не меняем, убираем только швы
-            cg = np.mean([rows[i]['_med'] for i in chleny], axis=0)
-            res = [(i, 'ok', 0.0) for i in chleny]
-        else:
-            res = [(i,) + K.proverka_celi(rows[i]['_med'], cg, DE00) for i in chleny]
-        bad = [x for x in res if x[1] not in ('ok', 'v_norme')]
-        for i in chleny:   # Z3866 (3): итог сверяем с фото — цель группы не дальше DE_MAX от цвета детали на фото (медиана детали допустима только в этих пределах)
+        # Z3866 (3): итог сверяем с фото — цель группы не дальше DE_MAX от цвета детали на фото (медиана детали допустима только в этих пределах); Z4625: малая деталь, далёкая от остальных, выводится из группы
+        rg = Z.reshit_gruppu([rows[i]['tekselov'] for i in chleny], [rows[i]['_px'] for i in chleny], [rows[i]['_med'] for i in chleny], [rows[i]['_cel'] for i in chleny], DE00, MALAYA_PR,
+                             mediana=os.environ.get('Z_CEL') == 'mediana',   # Z2640: цель — основной тон самой детали (медиана её текселей в базе), а не цвет с фото: цвет страницы не меняем, убираем только швы
+                             mozhno_vyvodit=not ({rows[i]['rol'] for i in chleny} & ROLI_NE_VYVODIT))
+        cg = rg['cg']
+        if rg['bad_do']:   # Z4625: отказ группы по цвету — доли членов в протокол (видно, почему малая деталь выведена или осталась)
+            print('группа %s/%s — цветовой отказ: тексели %s, пиксели фото %s, выведено %d' % (key[0], key[1], [rows[i]['tekselov'] for i in chleny], [round(float(rows[i]['_px']), 1) for i in chleny], len(rg['vyvedeny'])), file=sys.stderr)
+        for i in chleny:
             okf, def_ = Z.sverka_s_foto(cg, rows[i]['_cel'], DE00)
             rows[i]['dE00_foto'] = '' if def_ is None else '%.2f' % def_
-            if okf is False and not bad:
-                bad = [(i, 'цвет итога далеко от фото: ΔE00 %.1f > %.0f' % (def_, Z.FOTO_DE_MAX), def_)]
+        res = [(chleny[k], rs, de) for k, rs, de in rg['res']]
+        bad = [(chleny[k], rs, de) for k, rs, de in rg['bad']]
+        for k, v in rg['vyvedeny'].items():   # Z4625: малая деталь — со своей причиной в протоколе, не «группа_не_трогается»; её тексели не пишет никто (вне плана)
+            r = rows[chleny[k]]
+            r['reshenie'] = 'не_трогаем'
+            r['prichina'] = 'малая деталь выведена из группы %s/%s: %.1f %% текселей и %.1f %% пикселей фото группы (порог < %.0f %%), ΔE00 до цели остальных %.1f (предел %.0f)%s; группа правится по остальным' % (
+                key[0], key[1], 100 * v['dolya'], 100 * v['dolya_px'], 100 * MALAYA_PR['dolya_tekselov_max'], v['de_med'], K.DE_MAX,
+                '' if v['de_foto'] is None else ', цель с фото дальше от цели остальных на %.1f' % v['de_foto'])
+            r['dE00_do'] = '%.2f' % v['de_med']
+            r['cel_gruppy_rgb'] = ','.join('%d' % x for x in np.rint(S.lin_to_srgb255(np.clip(S.lab_to_lin(cg[None, :]), 0, 1)))[0])
+            print('малая деталь выведена из группы %s/%s: %s (%s)' % (key[0], key[1], r['chast'], r['prichina'][:160]), file=sys.stderr)
         for i, rs, de in res:
             rows[i]['dE00_do'] = '%.2f' % de
             rows[i]['cel_gruppy_rgb'] = ','.join('%d' % x for x in np.rint(S.lin_to_srgb255(np.clip(S.lab_to_lin(cg[None, :]), 0, 1)))[0])
@@ -376,7 +388,7 @@ def odna(nid):
             otbrosheny.append(i)
             del plan[i]
     # --- Z4567: «фасад целиком или FAIL»: на фасаде кусок из «Было» не остаётся — своя поверхность детали записана целиком (острова атласа), иначе модель не сдаётся
-    fc_pr = FC.pravila()
+    fc_pr = FC_PR
     fc_plohoe = []
     for i in plan:
         if rows[i]['rol'] not in fc_pr['pokrytie']['roli']:

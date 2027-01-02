@@ -12,6 +12,9 @@
    (оно выключено); изменённых текселей крышки 0 (`izmeneno_tekselov`). Цель — медиана самой детали допустима для местного выравнивания, но итог сверяется с фото
    (`sverka_s_foto`). Дерево ровно не заливаем: только сдвиг тона с сохранением рисунка (`rezhim_po_klassu`), волокно проверяется (`volokno_vidno`).
 Пороги названы здесь и заданы до прогона на 22; настроены на части «45» (Z3402) и не менялись после просмотра 22."""
+import json
+import os
+
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -131,6 +134,86 @@ def sverka_s_foto(med_posle_lab, cel_foto_lab, de00):
         return None, None
     de = float(de00(np.asarray(med_posle_lab, float)[None, :], np.asarray(cel_foto_lab, float)[None, :])[0])
     return de <= FOTO_DE_MAX, de
+
+
+# ---------------------------------------------------------------- 4. малая деталь не гасит группу (Z4625)
+MALAYA_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gruppa_malaya_pravila.json')
+
+
+def pravila_maloj(path=None):
+    with open(path or MALAYA_JSON, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def malye_vne_gruppy(tekselov, px, meds, celi, de00, pr, de_max=None, foto_max=None):
+    """Z4625: какие детали группы вывести из неё, когда группа получила цветовой отказ (вызывать только после него).
+    tekselov, px — числа (тексели детали в атласе; пиксели фото), meds — медианы Lab деталей, celi — их цели с фото (Lab), de00 — функция ΔE00, pr — gruppa_malaya_pravila.json.
+    → {номер в списке: dict(dolya, dolya_px, de_med, de_foto)} — выводимые; пусто — группа как раньше.
+    Деталь выводится, если (а) малая по текселям И по пикселям фото (строго меньше порогов), (б) все выводимые вместе не больше summa_dolej_max,
+    (в) остаток группы не меньше ostatok_min_tekselej, (г) деталь далека от цели ОСТАЛЬНЫХ (цель считается без всех кандидатов сразу — результат не зависит от порядка):
+    ΔE00 её медианы > de_max или цели с фото от цели остальных > foto_max. Веса пикселей недостоверны (≤ 1 — заглушка чтения) — не выводим никого."""
+    de_max = K.DE_MAX if de_max is None else de_max
+    foto_max = FOTO_DE_MAX if foto_max is None else foto_max
+    n = len(tekselov)
+    if not pr.get('vklyucheno', True) or n < 2 or len(px) != n:
+        return {}
+    tek = np.asarray(tekselov, float)
+    pik = np.asarray(px, float)
+    if (pik <= 1.0).any() or tek.sum() <= 0:
+        return {}
+    dt = tek / tek.sum()
+    dp = pik / pik.sum()
+    kand = [k for k in range(n) if dt[k] < pr['dolya_tekselov_max'] and dp[k] < pr['dolya_pikselej_max']]
+    if not kand or float(dt[kand].sum()) > pr['summa_dolej_max']:
+        return {}
+    ost = [k for k in range(n) if k not in kand]
+    if not ost or float(tek[ost].sum()) < pr['ostatok_min_tekselej']:
+        return {}
+    cg = K.cel_gruppy([celi[k] for k in ost], [px[k] for k in ost])
+    out = {}
+    for k in kand:
+        de_m = float(de00(np.asarray(meds[k], float)[None, :], np.asarray(cg, float)[None, :])[0])
+        de_f = None if celi[k] is None else float(de00(np.asarray(cg, float)[None, :], np.asarray(celi[k], float)[None, :])[0])      # цель с фото от цели остальных (как sverka_s_foto, но с переданным пределом)
+        if de_m > de_max or (de_f is not None and de_f > foto_max):
+            out[k] = dict(dolya=float(dt[k]), dolya_px=float(dp[k]), de_med=de_m, de_foto=de_f)
+    return out
+
+
+def ocenit_gruppu(px, meds, celi, de00, mediana=False):
+    """цель группы по её членам и проверки: → (цель cg (Lab), res [(k, 'ok'|'v_norme'|причина, ΔE00 медианы до цели)], bad — те из res, что не ok и не v_norme, а если их нет — первая деталь, чей итог (цель группы)
+    дальше FOTO_DE_MAX от цвета с фото: [(k, причина, ΔE00)]). k — номер члена в переданных списках. mediana=True — цель = среднее медиан деталей (Z2640, цвет страницы не меняем)."""
+    if mediana:
+        cg = np.mean([np.asarray(m, float) for m in meds], axis=0)
+        res = [(k, 'ok', 0.0) for k in range(len(meds))]
+    else:
+        cg = K.cel_gruppy(celi, px)
+        res = [(k,) + K.proverka_celi(meds[k], cg, de00) for k in range(len(meds))]
+    bad = [x for x in res if x[1] not in ('ok', 'v_norme')]
+    if not bad:
+        for k in range(len(meds)):
+            okf, de_f = sverka_s_foto(cg, celi[k], de00)
+            if okf is False:
+                bad = [(k, 'цвет итога далеко от фото: ΔE00 %.1f > %.0f' % (de_f, FOTO_DE_MAX), de_f)]
+                break
+    return cg, res, bad
+
+
+def reshit_gruppu(tekselov, px, meds, celi, de00, pr, mediana=False, mozhno_vyvodit=True):
+    """Z4625: решение по группе — цель, проверки и, при цветовом отказе, вывод малых деталей, далёких от остальных (`malye_vne_gruppy`); после вывода цель и ВСЕ проверки считаются заново по остальным.
+    → dict(cg, res, bad, ostayutsya [k], vyvedeny {k: dict(...)}, bad_do — отказ до вывода). Группа, которая и раньше проходила, не меняется; вывод не помог (остаток тоже не прошёл) — как раньше (vyvedeny пуст)."""
+    cg, res, bad = ocenit_gruppu(px, meds, celi, de00, mediana)
+    n = len(meds)
+    out = dict(cg=cg, res=res, bad=bad, ostayutsya=list(range(n)), vyvedeny={}, bad_do=bad)
+    if not bad or mediana or not mozhno_vyvodit:
+        return out
+    vyv = malye_vne_gruppy(tekselov, px, meds, celi, de00, pr)
+    if not vyv:
+        return out
+    ost = [k for k in range(n) if k not in vyv]
+    cg2, res2, bad2 = ocenit_gruppu([px[k] for k in ost], [meds[k] for k in ost], [celi[k] for k in ost], de00)
+    if bad2:
+        return out
+    return dict(cg=cg2, res=[(ost[j], rs, de) for j, rs, de in res2], bad=[], ostayutsya=ost, vyvedeny=vyv, bad_do=bad)
 
 
 def rezhim_po_klassu(klass):
