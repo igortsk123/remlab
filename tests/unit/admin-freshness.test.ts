@@ -74,7 +74,7 @@ describe("несколько источников пульта", () => {
     [
       { id: "magaziny", label: "Магазины", last: "2026-12-29T09:30:00.000Z", staleAfterH: 3 },
       { id: "zagruzki", label: "Загрузки", last: "2026-12-27T10:00:00.000Z", staleAfterH: 24 },
-      { id: "konveyer", label: "Конвейер", last: null, staleAfterH: undefined },
+      { id: "pipeline", label: "Конвейер", last: null, staleAfterH: undefined },
     ],
     NOW,
   );
@@ -82,7 +82,7 @@ describe("несколько источников пульта", () => {
     expect(rows.map((r) => [r.id, r.label, r.state, r.staleAfterH])).toEqual([
       ["magaziny", "Магазины", "svezho", 3],
       ["zagruzki", "Загрузки", "ustarelo", 24],
-      ["konveyer", "Конвейер", "net_dannyh", null],
+      ["pipeline", "Конвейер", "net_dannyh", null],
     ]);
     expect(rows[0]!.ageMs).toBe(1_800_000);
     expect(rows[2]!.ageMs).toBeNull();
