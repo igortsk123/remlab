@@ -1,13 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { LK_BOT_LABEL } from "@/lib/lk/bot-name";
+import { loginFormSource, loginScreenSource, loginStepSource } from "./_lk-login-source";
 import { BOT_TEXT, MAKET_BOT, RASKHOZHDENIYA, VHOD_BOT_CASES, vhodBotView, type VhodBotInput } from "./fixtures/lk/vhod/bot";
 
 // Z3154 (план Астры №856, тип А): данные состояния «bot» входа в Админ — чистая функция «входные → ожидаемый вид» + сверка с настоящим экраном и макетом.
 // Без базы, сети и времени. Тест должен отличать правильное от неправильного: поломка текста, порядка кнопок, счётчиков или расхождение с экраном — красный.
 
 const LINK = "https://t.me/Remlabenter_bot?start=lk";
-const screenSource = readFileSync("components/lk/LoginForm.tsx", "utf8");
+// Z4044 (№37): форма входа собрана из общих шагов — «файл экрана» = форма + шаги + модель слов (см. `_lk-login-source.ts`).
+const screenSource = loginScreenSource();
+const botStepSource = loginStepSource("bot");
 const labels = (v: ReturnType<typeof vhodBotView>) => v.buttons.map((b) => b.label);
 
 describe("vhodBotView: ожидаемый вид по входным", () => {
@@ -92,32 +95,38 @@ describe("сверка с настоящим экраном (components/lk/Login
     expect(screenSource, `нет в LoginForm.tsx: ${text}`).toContain(text);
   });
 
+  // Z4044 (№37): шаг «bot» теперь в общем файле `components/lk/login/BotStep.tsx`; порядок проверяем по его разметке.
   it("шаг «bot» на экране: три шага и порядок кнопок — ссылка на бота, «Готово», «Изменить номер», «Войти постоянным кодом»", () => {
-    const at = screenSource.indexOf('if (step === "bot")');
-    const block = screenSource.slice(at, screenSource.indexOf('if (step === "perm")'));
-    expect(at).toBeGreaterThan(0);
-    expect(block.match(/<StepNo n=\{\d\} \/>/g)).toHaveLength(3);
-    const pos = [block.indexOf('openBot("'), block.indexOf('submit("'), block.indexOf("Изменить номер"), block.indexOf("Войти постоянным кодом")];
+    const block = botStepSource;
+    expect(block.indexOf("<form")).toBeGreaterThan(0);
+    expect(block.match(/BOT_STEP_TEXT\.steps\(p\.botLabel\)\.map/g)).toHaveLength(1);
+    expect(block.match(/<StepNo n=\{i \+ 1\} \/>/g)).toHaveLength(1);
+    expect(block).toMatch(/steps: \(botLabel: string\): readonly string\[\] => \[[^\]]*\]/);
+    expect((block.match(/steps: \(botLabel: string\)[^\n]*/)![0].match(/`[^`]*`|"[^"]*"/g) ?? []).length).toBe(3);
+    const pos = [block.indexOf("{BOT_STEP_TEXT.openBot}"), block.indexOf("{BOT_STEP_TEXT.submit}"), block.indexOf("{BOT_STEP_TEXT.changePhone}"), block.indexOf("{BOT_STEP_TEXT.perm}")];
     expect(pos.every((p) => p > 0)).toBe(true);
     expect([...pos].sort((x, y) => x - y)).toEqual(pos);
-    expect(block.indexOf("errorLine")).toBeLessThan(block.indexOf("blockedPlate"));
+    expect(block.indexOf("{m.error &&")).toBeLessThan(block.indexOf("{m.blocked &&"));
   });
 
   // Z3907 (доделка Z3154, выжившая поломка s4): «Готово» при закрытом входе должна гаснуть ИМЕННО на экране, а не только в данных фикстуры.
   it("«Готово» гаснет при закрытом входе: кнопка-отправка на экране — одна, с isDisabled={blocked}, а «blocked» — «сейчас раньше времени открытия»", () => {
-    const at = screenSource.indexOf("const submit = (label: string) =>");
-    expect(at, "в LoginForm.tsx нет помощника submit()").toBeGreaterThan(0);
-    const def = screenSource.slice(at, screenSource.indexOf("</Button>", at));
+    const at = botStepSource.indexOf('<Button type="submit"');
+    expect(at, "в BotStep.tsx нет кнопки-отправки").toBeGreaterThan(0);
+    const def = botStepSource.slice(at, botStepSource.indexOf("</Button>", at));
     expect(def).toContain('type="submit"');
-    expect(def).toContain("isDisabled={blocked}");
-    expect(screenSource.match(/type="submit"/g), "других кнопок-отправок на экране нет: все идут через submit()").toHaveLength(1);
-    expect(screenSource).toContain("const blocked = until !== null && now < until;");
+    expect(def).toContain("isDisabled={m.submitDisabled}");
+    expect(def).toContain("{BOT_STEP_TEXT.submit}");
+    expect(botStepSource.match(/type="submit"/g), "других кнопок-отправок в шаге нет").toHaveLength(1);
+    expect(botStepSource).toContain('const blocked = v.view === "blocked";');
+    expect(botStepSource).toContain("submitDisabled: blocked");
+    expect(readFileSync("lib/lk/login-state.ts", "utf8")).toContain("s.blockedUntil !== null && now < s.blockedUntil");
   });
 
-  it("шаг «bot» рисует «Готово — получить код» именно помощником submit(), и он один раз; данные фикстуры согласны с экраном: гаснет только при закрытом входе", () => {
-    const at = screenSource.indexOf('if (step === "bot")');
-    const block = screenSource.slice(at, screenSource.indexOf('if (step === "perm")'));
-    expect(block.match(/submit\("Готово — получить код"\)/g)).toHaveLength(1);
+  it("шаг «bot» рисует «Готово — получить код» одной кнопкой-отправкой; данные фикстуры согласны с экраном: гаснет только при закрытом входе", () => {
+    expect(BOT_TEXT.submit).toBe("Готово — получить код");
+    expect(botStepSource.match(/\{BOT_STEP_TEXT\.submit\}/g)).toHaveLength(1);
+    expect(loginFormSource()).toContain("<BotStep");
     const gotovo = (i: VhodBotInput) => vhodBotView(i).buttons.find((b) => b.kind === "submit")!;
     expect(gotovo(VHOD_BOT_CASES.obychnoe).disabled).toBe(false);
     expect(gotovo(VHOD_BOT_CASES.zakryt).disabled).toBe(true);

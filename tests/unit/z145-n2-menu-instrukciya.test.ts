@@ -63,8 +63,8 @@ describe("инструкция «Как завести партнёра»: на�
     ["Телефон для входа", "components/lk/AccessDialog.tsx"],
     ["Выдать код", "components/lk/AccessDialog.tsx"],
     ["Копировать", "components/lk/AccessDialog.tsx"],
-    ["Получить код в Телеграме", "components/lk/LoginForm.tsx"],
-    ["Войти постоянным кодом", "components/lk/LoginForm.tsx"],
+    ["Получить код в Телеграме", "components/lk/login/PermanentStep.tsx"],   // Z4044: форма входа собрана из общих шагов
+    ["Войти постоянным кодом", "components/lk/login/PhoneStep.tsx"],
     ["Создать ключ", "components/lk/KeysView.tsx"],
     ["Ключ создан", "components/lk/KeyDialogs.tsx"],
     ["Копировать ключ", "components/lk/KeyDialogs.tsx"],

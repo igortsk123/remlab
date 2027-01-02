@@ -34,18 +34,33 @@ function find(node: ReactNode, pred: (e: ReactElement<Record<string, unknown>>) 
 }
 const tree = (over: Partial<PhoneStepProps> = {}) => PhoneStep(props(over)) as ReactElement<Record<string, unknown>>;
 
-describe("шаг «Телефон»: слова — как в действующей форме входа", () => {
-  const src = readFileSync("components/lk/LoginForm.tsx", "utf8");
-  it("каждая фраза шага есть в LoginForm.tsx (форма пока не подключена к шагу — 037, слова не должны разойтись)", () => {
-    const words = [
-      PHONE_STEP_TEXT.partner.title, PHONE_STEP_TEXT.partner.lead, PHONE_STEP_TEXT.admin.title, PHONE_STEP_TEXT.admin.lead,
-      PHONE_STEP_TEXT.submit, PHONE_STEP_TEXT.permanent, PHONE_STEP_TEXT.otherPartner, PHONE_STEP_TEXT.otherAdmin, PHONE_STEP_TEXT.noAccess,
-      PHONE_STEP_TEXT.noAccessAsk, PHONE_STEP_TEXT.noAccessWrite, PHONE_STEP_TEXT.label, PHONE_STEP_TEXT.placeholder, "Слишком много попыток. Вход откроется в ",
-    ];
-    for (const w of words) expect(src.includes(w), `нет в LoginForm.tsx: «${w}»`).toBe(true);
+const { LoginForm } = await import("@/components/lk/LoginForm");
+describe("шаг «Телефон»: слова — как на экране входа", () => {
+  // Z4044 (№37): форма подключена к шагу — слова сверяем по разметке настоящей формы (первый шаг «Телефон»), а не по тексту её исходника.
+  const formHtml = (admin: boolean) => renderToStaticMarkup(createElement(LoginForm, { contact: "help@example.test", botLink: null, admin }));
+  const plain = (s: string) => s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+  it("каждая фраза шага стоит на экране входа: кабинет и «Админ» (форма подключена к шагу)", () => {
+    const partner = plain(formHtml(false));
+    const admin = plain(formHtml(true));
+    for (const w of [PHONE_STEP_TEXT.partner.title, PHONE_STEP_TEXT.partner.lead, PHONE_STEP_TEXT.submit, PHONE_STEP_TEXT.permanent, PHONE_STEP_TEXT.otherAdmin, PHONE_STEP_TEXT.label]) {
+      expect(partner.includes(w), `нет на экране кабинета: «${w}»`).toBe(true);
+    }
+    for (const w of [PHONE_STEP_TEXT.admin.title, PHONE_STEP_TEXT.admin.lead, PHONE_STEP_TEXT.submit, PHONE_STEP_TEXT.permanent, PHONE_STEP_TEXT.otherPartner, PHONE_STEP_TEXT.label]) {
+      expect(admin.includes(w), `нет на экране «Админ»: «${w}»`).toBe(true);
+    }
+    expect(partner).toContain('data-step="phone"');
+    expect(admin).toContain('data-step="phone"');
   });
-  it("слова ошибок поля — из login-state, и они тоже те же, что в форме", () => {
-    for (const k of ["emptyPhone", "badPhone", "server"] as const) expect(src.includes(LOGIN_ERRORS[k]), LOGIN_ERRORS[k]).toBe(true);
+  it("форма берёт шаг «Телефон» из общего файла, а не рисует свой", () => {
+    const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
+    expect(form).toContain('from "@/components/lk/login/PhoneStep"');
+    expect(form).toContain("<PhoneStep");
+    for (const w of [PHONE_STEP_TEXT.submit, PHONE_STEP_TEXT.permanent, PHONE_STEP_TEXT.otherAdmin]) expect(form.includes(`"${w}"`), `в форме своя копия «${w}»`).toBe(false);
+  });
+  it("слова ошибок поля — из login-state (шаг читает их оттуда, своих не держит)", () => {
+    const step = readFileSync("components/lk/login/PhoneStep.tsx", "utf8");
+    for (const k of ["emptyPhone", "badPhone", "server"] as const) expect(step.includes(JSON.stringify(LOGIN_ERRORS[k])), LOGIN_ERRORS[k]).toBe(false);
+    expect(step).toContain("loginView(");
   });
   it("«Отправляем…» — слово из макета «Вход» (кадр forma-zagruzka), в старой форме его не было (там только значок на кнопке)", () => {
     expect(PHONE_STEP_TEXT.sending).toBe("Отправляем…");

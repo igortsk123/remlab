@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { loginScreenSource, loginStepSource } from "./_lk-login-source";
 import {
   KOD_BLOK_VKHOD,
   ZAPAS_POVTOR_SEK,
@@ -129,20 +130,24 @@ describe("Z3152 · фикстура kod-blok: сколько закрыто по
 });
 
 describe("Z3152 · фикстура kod-blok: совпадает с кодом формы и не содержит лишнего", () => {
-  const forma = readFileSync("components/lk/LoginForm.tsx", "utf8");
+  // Z4044 (№37): форма собрана из общих шагов — правило закрытия живёт в модели `lib/lk/login-state.ts`, плашка — в шаге кода, время — в шаге «Телефон».
+  const forma = loginScreenSource();
+  const model = readFileSync("lib/lk/login-state.ts", "utf8");
 
   it("плашка, запасное время и условие закрытия в форме те же, что в фикстуре", () => {
-    expect(forma).toContain("`Слишком много попыток. Вход откроется в ${at}.`");
-    expect(forma).toContain("const LOCK_FALLBACK_SEC = 15 * 60;");
-    expect(forma).toContain('Math.max(1, Number(j.retryAfterSec) || (j.error === "locked" ? LOCK_FALLBACK_SEC : 60)) * 1000');
-    expect(forma).toContain("const blocked = until !== null && now < until;");
-    expect(forma).toContain('toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })');
+    expect(loginStepSource("code")).toContain("`Слишком много попыток. Вход откроется в ${at}.`");
+    expect(model).toContain("export const LOCK_FALLBACK_SEC = 15 * 60;");
+    expect(model).toContain("export const TOO_MANY_FALLBACK_SEC = 60;");
+    expect(model).toContain("Math.max(1, Number(e.retryAfterSec) || (e.locked ? LOCK_FALLBACK_SEC : TOO_MANY_FALLBACK_SEC))");
+    expect(model).toContain("s.blockedUntil !== null && now < s.blockedUntil");
+    expect(model).toContain("blockedUntil: e.now + sec * 1000");
+    expect(loginStepSource("phone")).toContain('toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })');
   });
 
   it("подписи ссылок и кнопки, которые есть и в макете, и в форме, совпадают дословно", () => {
     for (const t of OZHIDAEMYJ.ssylki) expect(forma, t).toContain(t);
-    expect(forma).toContain(`submit("${OZHIDAEMYJ.vojti.podpis}")`);
-    expect(forma).toContain(`label="Телефон"`);
+    expect(loginStepSource("code")).toContain(`submit: "${OZHIDAEMYJ.vojti.podpis}"`);
+    expect(loginStepSource("phone")).toContain(`label: "Телефон"`);
     expect(forma).toContain(OZHIDAEMYJ.pole.podskazkaVvoda);
   });
 

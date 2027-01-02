@@ -60,8 +60,8 @@ describe("проводка next: страница входа → форма → 
     expect(src("app/admin/vhod/page.tsx")).not.toContain("safeNext");
   });
   it("форма шлёт next только на вход партнёра, не на «Админ»", () => {
-    const form = src("components/lk/LoginForm.tsx");
-    expect(form).toMatch(/\/api\/lk\/login\/verify", \{[^}]*\.\.\.\(next \? \{ next \} : \{\}\)/);
+    const form = src("components/lk/LoginForm.tsx");   // Z4044: запрос проверки кода — `verifyCodeFlow` в форме
+    expect(form).toMatch(/\/api\/lk\/login\/verify", \{[^}]*\.\.\.\(o\.next \? \{ next: o\.next \} : \{\}\)/);
     expect(form).not.toMatch(/\/admin\/enter", \{[^}]*next/);
   });
   it("ручка отвечает safeNext(тело.next) или «домой», и «Админ» всегда на /admin/partners", () => {

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { loginStepSource } from "./_lk-login-source";
 import {
   LOCK_FALLBACK_SEC,
   LOGIN_ERRORS,
@@ -236,12 +237,19 @@ describe("вход: код ровно из шести цифр, срок бло�
 
 describe("вход: слова и числа совпадают с формой", () => {
   const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
-  it("каждое слово ошибки есть в `LoginForm.tsx` (правка слов в одном месте не расходится с экраном)", () => {
-    for (const text of Object.values(LOGIN_ERRORS)) expect(form).toContain(JSON.stringify(text));
+  // Z4044: форма собрана из общих шагов и этой модели — своих копий слов и чисел в ней быть не должно (раньше тест требовал слова ошибок В форме).
+  it("слова ошибок живут только в модели: форма и шаги их не копируют, шаги читают через `loginView`", () => {
+    for (const text of Object.values(LOGIN_ERRORS)) {
+      expect(form, `в LoginForm.tsx своя копия «${text}»`).not.toContain(JSON.stringify(text));
+      for (const step of ["phone", "code", "bot", "perm"] as const) expect(loginStepSource(step), `в шаге ${step} своя копия «${text}»`).not.toContain(JSON.stringify(text));
+    }
+    for (const step of ["phone", "code", "bot", "perm"] as const) expect(loginStepSource(step)).toContain("loginView(");
+    expect(form).toContain("reduceLogin");
   });
-  it("минута повтора и «15 минут» закрытого входа — те же числа, что в форме и в общем движке", () => {
-    expect(form).toContain(`const RESEND_SEC = ${RESEND_SEC};`);
-    expect(form).toContain(`const LOCK_FALLBACK_SEC = ${LOCK_FALLBACK_SEC / 60} * 60;`);
+  it("минута повтора и «15 минут» закрытого входа — одни числа в модели и в общем движке; форма своих не держит", () => {
+    expect(form).not.toMatch(/const RESEND_SEC\b|const LOCK_FALLBACK_SEC\b/);
+    expect(RESEND_SEC).toBe(60);
+    expect(LOCK_FALLBACK_SEC).toBe(15 * 60);
     const engine = readFileSync("lib/login/engine.ts", "utf8");
     expect(engine).toContain(`export const LOCK_MINUTES = ${LOCK_FALLBACK_SEC / 60};`);
   });

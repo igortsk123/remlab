@@ -67,14 +67,22 @@ const submitForm = (els: El[]): boolean => {
 };
 
 describe("шаг бота: слова те же, что в форме входа", () => {
-  it("заголовок, пояснение, три действия и подписи кнопок есть в LoginForm дословно", () => {
-    for (const w of [BOT_STEP_TEXT.title, BOT_STEP_TEXT.lead, BOT_STEP_TEXT.openBot, BOT_STEP_TEXT.submit, BOT_STEP_TEXT.changePhone, BOT_STEP_TEXT.perm]) {
-      expect(FORM, `в LoginForm нет «${w}»`).toContain(w);   // подписи кнопок в форме — где строкой в кавычках, где текстом между тегами
-    }
-    expect(FORM).toContain("Откройте в Телеграме бота");
-    expect(FORM).toContain("Нажмите «Start» (или «Запустить»).");
-    expect(FORM).toContain("Нажмите «Поделиться номером».");
-    expect(FORM).toContain("Слишком много попыток. Вход откроется в ${at}.");
+  it("заголовок, пояснение, три действия и подписи кнопок записаны дословно; форма берёт шаг из этого файла, а не рисует свой", () => {
+    // Z4044 (№37): слова прежней формы записаны здесь руками — шаг обязан с ними совпасть; форма подключает шаг.
+    expect(BOT_STEP_TEXT.title).toBe("Подключите Телеграм-бота");
+    expect(BOT_STEP_TEXT.lead).toBe("Один раз — чтобы бот знал, куда присылать коды. Номер в боте должен совпадать с тем, который вы дали нам.");
+    expect(BOT_STEP_TEXT.openBot).toBe("Открыть бота в Телеграме");
+    expect(BOT_STEP_TEXT.submit).toBe("Готово — получить код");
+    expect(BOT_STEP_TEXT.changePhone).toBe("Изменить номер");
+    expect(BOT_STEP_TEXT.perm).toBe("Войти постоянным кодом");
+    expect(FORM).toContain('from "@/components/lk/login/BotStep"');
+    expect(FORM).toContain("<BotStep");
+    for (const w of [BOT_STEP_TEXT.title, BOT_STEP_TEXT.lead, BOT_STEP_TEXT.submit]) expect(FORM.includes(w), `в форме своя копия «${w}»`).toBe(false);
+    const step = readFileSync(new URL("../../components/lk/login/BotStep.tsx", import.meta.url), "utf8");
+    expect(step).toContain("Откройте в Телеграме бота");
+    expect(step).toContain("Нажмите «Start» (или «Запустить»).");
+    expect(step).toContain("Нажмите «Поделиться номером».");
+    expect(step).toContain("Слишком много попыток. Вход откроется в ${at}.");
     expect(BOT_STEP_TEXT.blocked("14:35")).toBe("Слишком много попыток. Вход откроется в 14:35.");
   });
 

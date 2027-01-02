@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { loginScreenSource, loginStepSource } from "./_lk-login-source";
 import {
   MAKET_POSTOYANNYJ_PODSKAZKA, PODSKAZKA_CASES, PODSKAZKA_TEXT, RASKHOZHDENIYA, ZAGOLOVOK_MAKETA, podskazkaView, type PodskazkaInput,
 } from "./fixtures/lk/vhod/postoyannyj-podskazka";
@@ -7,10 +7,11 @@ import {
 // Z3160 (план Астры №865, тип А): данные состояния «Вход постоянным кодом, подсказка» входа в Админ — чистая функция «входные → ожидаемый вид» + сверка с настоящим экраном и макетом.
 // Без базы, сети и времени. Тест должен отличать правильное от неправильного: поломка текста, порядка, счётчиков, признака ошибки поля или расхождение с экраном — красный.
 
-const screenSource = readFileSync("components/lk/LoginForm.tsx", "utf8");
+// Z4044 (№37): форма входа собрана из общих шагов — «файл экрана» = форма + шаги + модель слов (см. `_lk-login-source.ts`); шаг «perm» — `PermanentStep.tsx`.
+const screenSource = loginScreenSource();
 const permBlock = (): string => {
-  const at = screenSource.indexOf('if (step === "perm")');
-  return screenSource.slice(at, screenSource.indexOf("      {head(admin ?", at));
+  const src = loginStepSource("perm");
+  return src.slice(src.indexOf("<form"));
 };
 
 describe("podskazkaView: ожидаемый вид по входным", () => {
@@ -127,17 +128,22 @@ describe("сверка с настоящим экраном (components/lk/Login
   it("порядок на экране: заголовок, плашка, телефон, код, ошибка, закрытый вход, «Войти», «Получить код в Телеграме», нижняя строка", () => {
     const block = permBlock();
     expect(block.length).toBeGreaterThan(200);
-    const marks = ['head("Вход постоянным кодом"', "{notice &&", "{phoneField}", 'codeField("Постоянный код", "perm")', "{errorLine}", "{blockedPlate}", 'submit("Войти")', "Получить код в Телеграме", "{noAccess}"];
+    // ошибка поля стоит у самого поля (`error={…}` в Input), отдельной строки ошибки в шаге нет
+    const marks = ["{PERM_STEP_TEXT.title}", "{p.botOff &&", "label={PERM_STEP_TEXT.phone}", "label={PERM_STEP_TEXT.code}", "{m.blocked &&", "{PERM_STEP_TEXT.submit}</Button>", "{m.showGetTg &&", "{PERM_STEP_TEXT.noAccess}"];
     const pos = marks.map((m) => block.indexOf(m));
     expect(pos.every((p) => p >= 0), `не нашла на экране: ${marks.filter((_m, i) => pos[i]! < 0).join(" | ")}`).toBe(true);
     expect([...pos].sort((x, y) => x - y)).toEqual(pos);
   });
 
   it("поле кода — скрытый ввод на 6 знаков, «6 цифр» в подсказке поля; ссылка на Телеграм прячется при отключённом боте", () => {
-    expect(screenSource).toContain('type={kind === "perm" ? "password" : "text"}');
-    expect(screenSource).toContain("maxLength={6}");
-    expect(screenSource).toContain("{!botOff && (");
-    expect(screenSource).toContain("isInvalid={error !== null}");
+    const perm = loginStepSource("perm");
+    expect(perm).toContain('type="password"');
+    expect(perm).toContain("export const PERM_CODE_LENGTH = 6;");
+    expect(perm).toContain("maxLength={PERM_CODE_LENGTH}");
+    expect(perm).toContain('codePlaceholder: "6 цифр"');
+    expect(perm).toContain("showGetTg: !botOff");
+    expect(perm).toContain("{m.showGetTg && (");
+    expect(perm).toContain("error={m.codeError ?? undefined}");
   });
 });
 

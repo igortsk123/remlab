@@ -92,9 +92,11 @@ describe("страница входа в «Админ»: телефон, без 
   });
 
   it("с входа партнёра есть ход на вход администратора и обратно (Z148: владельцу — один путь от кнопки на /try)", () => {
-    const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
-    expect(form).toMatch(/href=\{admin \? "\/lk\/vhod" : "\/admin\/vhod"\}/);
-    expect(form).toMatch(/admin \? "Вход для партнёров" : "Вход для администратора"/);
+    const form = readFileSync("components/lk/login/PhoneStep.tsx", "utf8");   // Z4044: ссылка — в общем шаге «Телефон»
+    expect(form).toMatch(/otherHref: admin \? "\/lk\/vhod" : "\/admin\/vhod"/);
+    expect(form).toMatch(/otherLabel: admin \? PHONE_STEP_TEXT\.otherPartner : PHONE_STEP_TEXT\.otherAdmin/);
+    expect(form).toContain('otherPartner: "Вход для партнёров"');
+    expect(form).toContain('otherAdmin: "Вход для администратора"');
     expect(readFileSync("components/trial/TryShell.tsx", "utf8")).toMatch(/href="\/lk\/vhod" data-testid="trial-cabinet"/);
   });
 });
