@@ -1666,6 +1666,8 @@ jobs:
       - if: matrix.part == 1
         run: python -m pytest tools/assets/p67_a14 -q -p no:cacheprovider   # Z3875 (Z3852/Z2303, c4): сборщик страницы z167 (подмена только при PASS, этапе проверок, sha и цепочке хешей, пересчитанном весе) и ворота веса ≤ +5 % / ≤ 5 МБ; без сети; один тест читает z2222/stranica_modeli67_v2_r3.py, в git его нет → skip
       - if: matrix.part == 1
+        run: python -m pytest tools/assets/p67_pokaz -q -p no:cacheprovider   # Z4458: «Стало» одного товара на страницу z167 (копия, не прод): sha256 = протоколу, вес ≤5 МБ, рост >5 % — пометка, Было/Проба/соседи не тронуты
+      - if: matrix.part == 1
         run: python tools/scout/stablegen/tests_shard_measure.py   # мерка осколков: доля граней, резко отклонённых от соседей (щепки, вывернутые грани), на самой форме; гряда плоскости их не видит (T-20261121-175/3д)
       - if: matrix.part == 1
         run: python tools/scout/stablegen/tests_edge_sharpen.py   # выпрямление плоскостей/кромок корпусных до и после упрощения, откл. по умолчанию (T-20261121-175)
