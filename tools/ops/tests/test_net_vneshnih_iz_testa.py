@@ -30,6 +30,8 @@ OPISANY = {
     'infra/test-env/stend-snimok.sh': RUCHNOJ,
     # сторож стенда Z177-r19: ставит директор вручную (proba/vypolnit/otkat) с pakardev на router или common; прод не трогает, только таймер стенда
     'infra/test-env/storozh-stenda/ustanovit.sh': RUCHNOJ,
+    # лист бота входа на ПРОД Z177-q69: запускает ДИРЕКТОР вручную с pakardev (proba по умолчанию ничего не меняет; vypolnit/otkat правят .env прода и вебхук бота)
+    'tools/ops/bot-vhoda-na-prod.sh': RUCHNOJ,
     'infra/server/scripts/catalog-watchdog.sh': SLUZHBA, 'tools/direktor/ad2/ad2-obhod.sh': SLUZHBA, 'tools/direktor/ad2/srez.sh': SLUZHBA,
     'tools/ops/backup-pull.sh': SLUZHBA, 'tools/ops/dev-checks.sh': SLUZHBA, 'tools/assets/demo_rt.sh': SLUZHBA, 'tools/assets/publish_rt.sh': SLUZHBA,
     'tools/scout/refresh_daily.sh': SLUZHBA, 'tools/scout/nightly_exam.sh': SLUZHBA, 'tools/scout/tunnel_watch.sh': SLUZHBA,
