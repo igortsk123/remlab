@@ -36,7 +36,7 @@ describe("Z177 Г: /try для вошедшего", () => {
   it("не вошёл: вместо формы — «Войдите в кабинет» и кнопка на вход с возвратом на /try; формы загрузки нет", () => {
     const html = renderToStaticMarkup(createElement(AgentGate, { lang: "ru", kind: "login" }));
     expect(html).toContain("Войдите в кабинет");
-    expect(html).toContain('href="/lk/vhod?next=%2Ftry"');
+    expect(html).toContain('href="/lk/vhod?next=%2Ftry%3Flang%3Dru"');   // Z2629: язык не теряется на пути через вход
     expect(html).not.toContain('type="file"');
     expect(renderToStaticMarkup(createElement(AgentGate, { lang: "en", kind: "login" }))).toContain("Sign in");
   });

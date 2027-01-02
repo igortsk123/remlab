@@ -93,6 +93,7 @@
 | `infra/server/ads-watchdog/deploy-watchdog.sh` | 22 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/direktor/ad2/otmetka.py` | 22222 | known_hosts pakardev (`ask` + `BatchMode`) |
 | `tools/publish-test.sh` | 22 | known_hosts pakardev (`ask` + `BatchMode`) |
+| `tools/ops/bot-vhoda-na-prod.sh` | 22 | known_hosts pakardev (`BatchMode`, без `ask`); лист директора proba/vypolnit/otkat: правит `.env` прода и вебхук бота входа (Z177-q69), по умолчанию proba ничего не меняет |
 | `tools/ops/prod_disk_storozh.py` | 22 | known_hosts pakardev (`ask` + `BatchMode`); только чтение: `df` по ssh, сторож диска сайта 85/90/95 % (Z172-n16) |
 
 ### Е. Меши и рендер: приёмник мешей, пул Salad, рендер-GPU (pakardev → прод, порт 22222, root)

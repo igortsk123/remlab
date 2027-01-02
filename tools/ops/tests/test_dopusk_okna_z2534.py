@@ -106,7 +106,9 @@ def test_soispolnitel_ne_poslednij_sdavshij_odin_otvet(c):
     assert sdacha_s5(c, 'Z900')['ne_okno'] == {'a3', 'a8'}      # планировщик теперь видит ВСЕХ исполнителей, как vzyat_priemku
 
 
-def test_limit_proveryayushchih_odin_otvet(c):
+def test_limit_proveryayushchih_odin_otvet(c, monkeypatch):
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MIN', 3)      # Z4324: по умолчанию предел max(10, хвост); сценарий про исчерпанный предел — прежние 3
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MAX', 3)
     for i, z in enumerate(['Z900', 'Z901', 'Z902', 'Z903']):
         sdana(c, z, kto=f'a{i + 1}', t=_t(7, i))
     for k in ('b1', 'b2', 'b3'):
@@ -160,7 +162,9 @@ def test_pul_ne_daet_soispolnitelyu_i_ne_teryaet_krug(c):
     assert not vydano(rows) and not any('не доступна для проверки' in r['itog'] for r in rows)
 
 
-def test_pul_limit_ischerpan_sleduyushchaya_obychnaya(c):
+def test_pul_limit_ischerpan_sleduyushchaya_obychnaya(c, monkeypatch):
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MIN', 3)      # Z4324: по умолчанию предел max(10, хвост); сценарий про исчерпанный предел — ставим малый
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MAX', 3)
     for i, z in enumerate(['Z900', 'Z901', 'Z902', 'Z903']):
         sdana(c, z, kto=f'a{i + 1}', t=_t(7, i), prioritet=1)
     for k in ('b1', 'b2', 'b3'):
@@ -171,7 +175,9 @@ def test_pul_limit_ischerpan_sleduyushchaya_obychnaya(c):
     assert not any('не доступна для проверки' in r['itog'] for r in rows)
 
 
-def test_pul_naznachennye_v_kruge_sdachi_zanimayut_limit(c):
+def test_pul_naznachennye_v_kruge_sdachi_zanimayut_limit(c, monkeypatch):
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MIN', 3)      # Z4324: см. выше
+    monkeypatch.setattr(Q, 'PRIEMKA_ZA_RAZ_MAX', 3)
     for i, z in enumerate(['Z900', 'Z901', 'Z902', 'Z903', 'Z904']):
         sdana(c, z, kto=f'a{i + 1}', t=_t(7, i), prioritet=1)
     for k in ('b1', 'b2'):

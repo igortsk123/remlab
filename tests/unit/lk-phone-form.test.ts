@@ -87,8 +87,8 @@ describe("подсказка поля: checkPhoneInput", () => {
     expect(checkPhoneInput(sample)).toEqual({ ok: true, phone: N });
     expect(formatPhone(N)).toBe(sample);
   });
-  it("слова подсказок — те же, что показывает экран входа: LoginForm.tsx не разошёлся с lib/lk/phone.ts", () => {
-    const src = readFileSync(path.join(process.cwd(), "components/lk/LoginForm.tsx"), "utf8");
+  it("слова подсказок — те же, что показывает экран входа: lib/lk/login-state.ts (тексты экрана входа) не разошёлся с lib/lk/phone.ts", () => {
+    const src = readFileSync(path.join(process.cwd(), "lib/lk/login-state.ts"), "utf8");
     expect(src).toContain(`emptyPhone: ${JSON.stringify(PHONE_HINT.empty)}`);
     expect(src).toContain(`badPhone: ${JSON.stringify(PHONE_HINT.bad)}`);
   });

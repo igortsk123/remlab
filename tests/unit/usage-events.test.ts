@@ -337,6 +337,9 @@ const DICT: Record<UsageEventName, { group: string; why: string; by: Writer }> =
   "render.ready": { group: "фото", why: "фото готово", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
   "render.invalidated": { group: "фото", why: "готовое фото устарело после правки тура", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
   "render.failed": { group: "фото", why: "фото не получилось, причина в detail", by: { how: "usageEvent", file: "lib/trial/foto-actual.ts" } },
+  "rebuild.started": { group: "агент", why: "пересборка тура взята в работу, вид и номер попытки", by: { how: "нет" } },
+  "rebuild.done": { group: "агент", why: "пересборка тура закончена, новая версия и причина", by: { how: "нет" } },
+  "rebuild.failed": { group: "агент", why: "пересборка тура не удалась, причина — короткий код", by: { how: "нет" } },
 };
 const GROUPS = new Set(["агент", "покупатель", "доступ", "приём", "фото"]);
 const sourceFiles = (dir: string): string[] =>
