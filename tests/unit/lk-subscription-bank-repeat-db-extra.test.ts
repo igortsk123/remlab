@@ -121,7 +121,7 @@ describe.skipIf(!URL)("подписка: два разных частичных 
     const c: Doc = { no: "1c", date: "18.02.2027", sum: "6000.00", inn, purpose: `счёт ${no}` };
 
     expect(await load([a])).toMatchObject({ total: 1, waiting: 1, matched: 0, duplicates: 0, mailed: 1 });
-    expect((await invoices(pid))[0]).toMatchObject({ status: "open", paid: 400000, credited_qty: null });
+    expect((await invoices(pid))[0]).toMatchObject({ status: "open", paid: 400000, credited_qty: 0 });
     expect(await load([b])).toMatchObject({ total: 1, waiting: 1, matched: 0, duplicates: 0, mailed: 1 });
     expect((await invoices(pid))[0]).toMatchObject({ status: "open", paid: 700000 });    // 4 000 + 3 000: платежи копятся, а не затирают друг друга
     expect(mails).toHaveLength(2);                                                       // по письму «ждём доплату» на каждый частичный платёж
@@ -229,7 +229,7 @@ describe.skipIf(!URL)("подписка: два разных частичных 
     expect((await invoices(pid)).map((x) => [x.status, x.paid])).toEqual([["open", 600000], ["open", 200000]]);
     const close: Doc = { no: "6c", date: "20.02.2027", sum: "7000.00", inn, purpose: `счёт ${feb!.invoice_no}` };
     expect(await load([close])).toMatchObject({ matched: 1 });
-    expect((await invoices(pid)).map((x) => [x.status, x.paid, x.credited_qty])).toEqual([["paid", 1300000, 100], ["open", 200000, null]]);
+    expect((await invoices(pid)).map((x) => [x.status, x.paid, x.credited_qty])).toEqual([["paid", 1300000, 100], ["open", 200000, 0]]);
     expect(await paidQty(pid)).toBe(100);                                                // только за февраль
     expect(await load([a, b, close])).toMatchObject({ duplicates: 3, matched: 0, waiting: 0 });
     expect((await invoices(pid)).map((x) => [x.status, x.paid])).toEqual([["paid", 1300000], ["open", 200000]]);
