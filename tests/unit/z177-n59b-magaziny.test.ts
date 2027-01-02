@@ -102,7 +102,9 @@ describe("правила показа", () => {
   it("пять стадий по порядку, у каждого статуса значок и слово", () => {
     expect(M.STAGES).toEqual(["Выбор", "Загрузка", "Габариты", "Стили", "Модель"]);
     expect(Object.keys(M.STAGE_GLYPH).sort()).toEqual(["ne_doshel", "ne_nuzhno", "net", "ok", "zhdet"]);
-    expect(M.STAGE_LEGEND.map((k) => M.STAGE_GLYPH[k]).join("")).toBe("✓✕⏳○—");
+    // Z4606: в легенде три значка (✓ пройдено · ! замечание · · ещё нет); точные состояния — в подсказке (STAGE_WORD)
+    expect(M.STAGE_LEGEND.map((k) => M.ZNACHOK[k].glyph).join("")).toBe("✓!·");
+    expect(Object.values(M.STAGE_GLYPH).join("")).toBe("✓!···");
   });
   it("четыре состояния товара — подписи макета", () => {
     expect(M.SOST_ORDER.map((k) => M.SOST_LABEL[k])).toEqual(["Модель есть", "Годен", "Не годен", "Не нужна"]);
@@ -247,7 +249,10 @@ describe("магазин → Товары: список", () => {
   it("легенда: номера стадий и значки", () => {
     const h = html(createElement(PathLegend, {}));
     expect(h).toContain("1 Выбор · 2 Загрузка · 3 Габариты · 4 Стили · 5 Модель");
-    expect(h).toContain("✓ прошёл · ✕ не прошёл · ⏳ в работе · ○ не дошёл · — не нужна");
+    // Z4606: три значка вместо пяти
+    for (const word of ["пройдено", "замечание", "ещё нет"]) expect(h).toContain(word);
+    expect(h.match(/data-znachok-legend=/g)).toHaveLength(3);
+    for (const old of ["не прошёл", "в работе", "не дошёл", "не нужна"]) expect(h).not.toContain(old);
   });
   it("загрузка и ошибка с «Повторить»", () => {
     expect(body({ data: null })).toContain("Загружаем товары");

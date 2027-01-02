@@ -9,7 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { LoadingIndicator } from "@/components/application/loading-indicator/loading-indicator";
 import { Pill } from "@/components/lk/upload-bits";
 import { cx } from "@/utils/cx";
-import { FRESH_DOT, STAGES, STAGE_GLYPH, STAGE_LEGEND, STAGE_TONE, STAGE_WORD, STATUS_COLOR, snapshotState, snapshotTime, type Stamp } from "@/components/admin/magaziny/model";
+import { FRESH_DOT, STAGES, STAGE_LEGEND, STAGE_WORD, STAGE_ZNACHOK, STATUS_COLOR, ZNACHOK, snapshotState, snapshotTime, type Stamp, type ZnachokKey, type ZnachokTone } from "@/components/admin/magaziny/model";
 import { ITOG_COLOR, ITOG_LABEL, itogOfStatus, type Itog, type StatusProverki } from "@/components/admin/magaziny/proverka";
 import type { Magazin, StadiyaStatus } from "@/contracts/magaziny";
 
@@ -48,23 +48,42 @@ export function StatusPlashka({ status, itog, className }: { status: StatusProve
   return <span className={className} data-testid="status-proverki"><Pill color={ITOG_COLOR[v]}>{ITOG_LABEL[v]}</Pill></span>;
 }
 
-const TONE: Record<"success" | "error" | "warning" | "gray", string> = {
+const TONE: Record<ZnachokTone, string> = {
   success: "bg-utility-green-50 text-utility-green-700 ring-utility-green-200",
   error: "bg-utility-red-50 text-utility-red-700 ring-utility-red-200",
-  warning: "bg-utility-yellow-50 text-utility-yellow-700 ring-utility-yellow-200",
   gray: "bg-utility-neutral-50 text-utility-neutral-500 ring-utility-neutral-200",
 };
 
-/** Один значок стадии: ✓ ✕ ⏳ ○ —; смысл — в подсказке и для чтения с экрана («Загрузка: прошёл»). */
-export function StageMark({ status, label, size = "md" }: { status: StadiyaStatus; label?: string; size?: "md" | "lg" }) {
+/** Рамка значка — одна и для легенды, и для строк списка: тот же словарь `ZNACHOK`, те же цвета. */
+function ZnachokBox({ znachok, size = "md" }: { znachok: ZnachokKey; size?: "md" | "lg" }) {
+  const z = ZNACHOK[znachok];
   return (
-    <span
-      role="img"
-      aria-label={label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status]}
-      title={label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status]}
-      className={cx("inline-flex shrink-0 items-center justify-center rounded-md text-xs font-semibold ring-1 ring-inset", size === "lg" ? "size-6" : "size-5.5", TONE[STAGE_TONE[status]])}
-    >
-      <span aria-hidden>{STAGE_GLYPH[status]}</span>
+    <span className={cx("inline-flex shrink-0 items-center justify-center rounded-md text-xs font-semibold ring-1 ring-inset", size === "lg" ? "size-6" : "size-5.5", TONE[z.tone])} data-znachok={znachok}>
+      <span aria-hidden>{z.glyph}</span>
+    </span>
+  );
+}
+
+/** Один значок стадии: ✓ ! ·; точное состояние — в подсказке (наведение), для чтения с экрана («Загрузка: в работе») и по нажатию (на телефоне наведения нет). */
+export function StageMark({ status, label, size = "md" }: { status: StadiyaStatus; label?: string; size?: "md" | "lg" }) {
+  const [open, setOpen] = useState(false);
+  const text = label ? `${label}: ${STAGE_WORD[status]}` : STAGE_WORD[status];
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const t = window.setTimeout(close, 3000);
+    document.addEventListener("click", close);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("click", close);
+    };
+  }, [open]);
+  return (
+    <span className="relative inline-flex" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}>
+      <span role="img" aria-label={text} title={text} className="inline-flex">
+        <ZnachokBox znachok={STAGE_ZNACHOK[status]} size={size} />
+      </span>
+      {open && <span role="status" data-testid="stage-word" className="absolute left-1/2 top-full z-10 mt-1 -translate-x-1/2 whitespace-nowrap rounded-md bg-primary px-2 py-1 text-xs text-secondary shadow-lg ring-1 ring-secondary">{text}</span>}
     </span>
   );
 }
@@ -85,7 +104,14 @@ export function PathLegend({ className }: { className?: string }) {
   return (
     <div className={cx("flex flex-col gap-1 text-xs text-tertiary md:flex-row md:flex-wrap md:items-center md:gap-x-4", className)}>
       <p><b className="font-semibold text-primary">Путь в 3D:</b> {STAGES.map((s, i) => `${i + 1} ${s}`).join(" · ")}</p>
-      <p>{STAGE_LEGEND.map((k) => `${STAGE_GLYPH[k]} ${STAGE_WORD[k]}`).join(" · ")}</p>
+      <ul className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="path-legend-znachki">
+        {STAGE_LEGEND.map((k) => (
+          <li key={k} className="inline-flex items-center gap-1.5" data-znachok-legend={k}>
+            <ZnachokBox znachok={k} />
+            {ZNACHOK[k].word}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -8,12 +8,23 @@ import type { StatusProverki } from "@/components/admin/magaziny/proverka";
 /** Пять стадий пути товара в 3D — по порядку конвейера (владелец 29.12): выбор → загрузка → габариты → стили → модель. Порядок ключей — `STADII` контракта. */
 export const STAGES = ["Выбор", "Загрузка", "Габариты", "Стили", "Модель"] as const;
 
-/** ✓ прошёл · ✕ не прошёл · ⏳ в работе · ○ не дошёл · — не нужна. */
-export const STAGE_GLYPH: Record<StadiyaStatus, string> = { ok: "✓", net: "✕", zhdet: "⏳", ne_doshel: "○", ne_nuzhno: "—" };
+/** Три значка пути в 3D (макет Z4600 п. 2, без жаргона для менеджера): ✓ пройдено · ! замечание · · ещё нет. ОДИН словарь: из него берут и легенда над списком, и значки в строках. */
+export type ZnachokKey = "ok" | "zamechanie" | "eshche_net";
+export type ZnachokTone = "success" | "error" | "gray";
+export const ZNACHOK: Record<ZnachokKey, { glyph: string; word: string; tone: ZnachokTone }> = {
+  ok: { glyph: "✓", word: "пройдено", tone: "success" },
+  zamechanie: { glyph: "!", word: "замечание", tone: "error" },
+  eshche_net: { glyph: "·", word: "ещё нет", tone: "gray" },
+};
+/** Какой из трёх значков у какого из пяти состояний: «не прошёл» — замечание; «в работе», «не дошёл», «не нужна» — один значок «ещё нет». */
+export const STAGE_ZNACHOK: Record<StadiyaStatus, ZnachokKey> = { ok: "ok", net: "zamechanie", zhdet: "eshche_net", ne_doshel: "eshche_net", ne_nuzhno: "eshche_net" };
+/** Значок и цвет строки — производные от словаря и соответствия выше, отдельных «второй копии» нет. */
+export const STAGE_GLYPH: Record<StadiyaStatus, string> = Object.fromEntries((Object.keys(STAGE_ZNACHOK) as StadiyaStatus[]).map((s) => [s, ZNACHOK[STAGE_ZNACHOK[s]].glyph])) as Record<StadiyaStatus, string>;
+export const STAGE_TONE: Record<StadiyaStatus, ZnachokTone> = Object.fromEntries((Object.keys(STAGE_ZNACHOK) as StadiyaStatus[]).map((s) => [s, ZNACHOK[STAGE_ZNACHOK[s]].tone])) as Record<StadiyaStatus, ZnachokTone>;
+/** Точное слово состояния — в подсказке значка (наведение, чтение с экрана) и по нажатию на телефоне; значок у трёх состояний один. */
 export const STAGE_WORD: Record<StadiyaStatus, string> = { ok: "прошёл", net: "не прошёл", zhdet: "в работе", ne_doshel: "не дошёл", ne_nuzhno: "не нужна" };
-export const STAGE_TONE: Record<StadiyaStatus, "success" | "error" | "warning" | "gray"> = { ok: "success", net: "error", zhdet: "warning", ne_doshel: "gray", ne_nuzhno: "gray" };
-/** Порядок легенды над списком. */
-export const STAGE_LEGEND: readonly StadiyaStatus[] = ["ok", "net", "zhdet", "ne_doshel", "ne_nuzhno"];
+/** Порядок легенды над списком: три значка. */
+export const STAGE_LEGEND: readonly ZnachokKey[] = ["ok", "zamechanie", "eshche_net"];
 
 /** Четыре состояния товара (фильтр «Все · Модель есть · Годен · Не годен · Не нужна»). */
 export const SOST_LABEL: Record<Sostoyanie, string> = { model_est: "Модель есть", goden: "Годен", ne_goden: "Не годен", ne_nuzhna: "Не нужна" };
