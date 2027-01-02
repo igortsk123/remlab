@@ -115,7 +115,7 @@ test("ход: в очереди → читается → проверяется 
   await expect(steps.locator("li[data-state]", { hasText: "Планировка сверяется с фото" })).toHaveAttribute("data-state", "run", { timeout: 15_000 });
   await expect(steps.locator("li[data-state]", { hasText: "Планировка сверяется с фото" })).not.toContainText("Проверяем план…");
   await finish(request, lease, block("ready", { lista: { razmerDo: [1184, 1417], razmerPosle: [2152, 2576], k: 1.818, pochemu: "prokhody", maska: "ok", p10Do: 6, p10Posle: 11, kontrast: true }, ispravleno: [{ chto: "dver_balkona", storona: "right", komnata: "Лоджия" }], celostnost: [{ kod: "dver_v_pustotu", n: 2, komnaty: ["Коридор", "Кухня"] }, { kod: "kontur_ne_zamknut", n: 1, steny: ["w_top"] }] }), { status: "area", areaM2: 54.3, areaSrc: "both" });
-  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}(&lang=(ru|en))?$`), { timeout: 20_000 });
   // страница итога Э4 (С1): строка итога бытовыми словами, лист крупно; плана ещё нет — кнопки 3D нет
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   await expect(page.getByTestId("check-reader")).toContainText("снимок 20261128-0400 от 28.11.2026 04:00 · контрольная сумма cc572784…");
@@ -190,7 +190,7 @@ test("служебная строка «качество листа → разм
   const lease = await claim(request, id);
   await stage(request, lease, "walls");
   await finish(request, lease, block("ready", { effort: { kachestvo: "плохой", prichina: "фото", effort: "xhigh", istochnik: "pravilo" } }), { status: "area", areaM2: 54.3, areaSrc: "both" });
-  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}(&lang=(ru|en))?$`), { timeout: 20_000 });
   await expect(page.getByTestId("check-effort")).toHaveText("Качество листа: плохой (фото) → размышление: xhigh (предмаксимальный)");
   await snap(page, "effort-kachestvo-ru");
   await page.goto(`${BASE}/try/${id}/check?o=${OWN}&k=${k}&lang=en`);
@@ -217,7 +217,7 @@ test("служебный режим: на итоге без ключа — кн�
   expect(box.height).toBeGreaterThanOrEqual(44);                     // палец
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await btn.click();
-  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}(&lang=(ru|en))?$`), { timeout: 20_000 });
   await expect(page.getByTestId("check-verdict")).toContainText("Прочитано, проверка прошла");
   // −контроль: ручка без ключа правки тоже ведёт на проверку; у задания, которого нет, — 404
   const r = await request.get(`${BASE}/api/trial/${id}/sluzhebny`, { maxRedirects: 0 });
@@ -497,7 +497,7 @@ test("служебные кнопки Э4: у Gemini и Opus — «Задани�
   const { id, k } = await upload(page);
   const lease = await claim(request, id);
   await finish(request, lease, block("ready", { zadaniya: [ZAD("labels"), ZAD("reader")] }), { status: "area", areaM2: 41.5, areaSrc: "both" });
-  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}$`), { timeout: 20_000 });
+  await page.waitForURL(new RegExp(`/try/${id}/check\\?o=${OWN}&k=${k}(&lang=(ru|en))?$`), { timeout: 20_000 });
   for (const shag of ["labels", "reader"]) await expect(page.getByTestId(`step-${shag}`)).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId("step-labels-task-text")).toHaveCount(0);
   await page.getByTestId("step-labels-task").click();
