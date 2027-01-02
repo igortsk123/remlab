@@ -226,6 +226,68 @@ def _kak_est(path: str, row: dict, r: dict) -> str:
         return f'вырезка не читается ({type(e).__name__})'
 
 
+def priznaki_ne_tovar(path: str, size: int = 480) -> dict | None:
+    """Признаки формы вырезки для слоя «не товар» (Z4561, замер на 217 вырезках): `fill` — доля силуэта в прямоугольнике его рамки, `black` — доля почти чёрного (макс. канал < 40) внутри силуэта.
+    Только PIL (без numpy, шаг идёт и там, где numpy нет); мерка на миниатюре ≤ `size` px, маска — альфа > 127. Пустая маска или не читается → None."""
+    from PIL import Image, ImageChops
+    try:
+        with Image.open(path) as im0:
+            im = im0.convert('RGBA')
+    except OSError:
+        return None
+    im.thumbnail((size, size))
+    r, g, b, a = im.split()
+    maska = a.point(lambda v: 255 if v > 127 else 0)
+    bbox = maska.getbbox()
+    if not bbox:
+        return None
+    ploshchad = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+    v_maske = maska.histogram()[255]
+    temnoe = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v < 40 else 0)
+    chernoe = ImageChops.darker(temnoe, maska).histogram()[255]
+    return {'fill': round(v_maske / ploshchad, 3), 'black': round(chernoe / v_maske, 3)}
+
+
+def ne_tovar_kod(role, pr: dict, cfg: dict) -> tuple:
+    """Код-слой «главное фото — не товар» (бесплатно): → (подозрение, причина). Пороги — по типам, из правила `views-gate.json → ne_tovar.kod` (список слоёв: `roli`, `fill_min`/`fill_max`, `black_min`);
+    тип без слоя не трогаем. Это только «подозрение» (замер Z4561: ложные тревоги 3 из 15 прямоугольных) — кадр не бракуем, решает следующее фото или глаз."""
+    rol = str(role or '').lower()
+    for sloj in (cfg.get('kod') or []):
+        if rol not in [str(x).lower() for x in sloj.get('roli') or []] or not pr:
+            continue
+        ok = []
+        if 'fill_min' in sloj:
+            ok.append(pr['fill'] >= float(sloj['fill_min']))
+        if 'fill_max' in sloj:
+            ok.append(pr['fill'] < float(sloj['fill_max']))
+        if 'black_min' in sloj:
+            ok.append(pr['black'] >= float(sloj['black_min']))
+        if ok and all(ok):
+            return True, f'{sloj.get("imya") or "код-слой"}: заполнение рамки {pr["fill"]}, чёрного {pr["black"]}'
+    return False, ''
+
+
+def ne_tovar_glaz(cut: str, role, cfg: dict) -> tuple:
+    """Глаз-слой «не товар» — ЗАГОТОВКА (выкл): один вопрос «на кадре предмет целиком, а не упаковка, этикетка, набор с вещами, отражение комнаты?» к `views_glaz` — не подключён
+    (не измерен на кадрах директора, Z4561 § 5). Всегда «нет подозрения»; включить его можно только отдельной задачей, когда подключён ответ глаза."""
+    return False, ''
+
+
+def ne_tovar(cut: str, role, cfg: dict) -> tuple:
+    """«Главное фото — не товар» (упаковка, набор с вещами, отражение вместо предмета, не тот тип; Z4561, цель 1 №7): → (подозрение, сработавшие слои, причина, признаки).
+    Рубильник `cfg.on` (по умолчанию выкл — тогда не зовётся). Вырезка не читается или пуста → нет подозрения (пустую ловит `_vyrezka_pusta`)."""
+    pr = priznaki_ne_tovar(cut, int(cfg.get('razmer_px') or 480))
+    sloi, prichiny = [], []
+    if pr:
+        da, pch = ne_tovar_kod(role, pr, cfg)
+        if da:
+            sloi.append('kod'), prichiny.append(pch)
+    da, pch = ne_tovar_glaz(cut, role, cfg)
+    if da:
+        sloi.append('glaz'), prichiny.append(pch)
+    return bool(sloi), sloi, '; '.join(prichiny), pr or {}
+
+
 def _vyrezka_pusta(path: str) -> bool:
     """Вырезка без единого непрозрачного пикселя — генерировать нечего (рычаг `следующее фото`, 0 долл.)."""
     try:
@@ -350,8 +412,33 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     kak_est = _kak_est(cut, row, r)                                                  # классы кадра (TG 5608–5611): родная альфа «как есть» — только класс «готово» и чистая на деле
     if kak_est:
         return K.ne_provereno(f'вход «как есть» не принят: {kak_est} — при сомнении нужна вырезка сетью (шаг входа пересобрать)')
+    cfg_nt, ne_t, pop_isxod = r.get('ne_tovar') or {}, {}, pop
+    if cfg_nt.get('on') and pop['foto'] == 0:                                        # «главное фото — не товар» (Z4577): подозрение → следующее фото карточки, иначе «нужен глаз»; рубильник выкл — этого кода нет
+        role_nt = role0 or row.get('role')
+        podozr, sloi, pch_nt, pr_nt = ne_tovar(cut, role_nt, cfg_nt)
+        ne_t = {'podozrenie': podozr, 'priznaki': pr_nt}
+        if podozr:
+            ne_t.update(sloi=sloi, prichina=pch_nt, otkloneno=[])
+            vybrano = 0
+            for n in range(1, _foto_dop_chislo(row) + 1) if pop['put'] != 'mv' else ():
+                alt_nt = os.path.join(vyrezki, f'{k}.f{n}.rgba.png')
+                meta_nt = (row.get('foto_dop') or {}).get(str(n)) or {}
+                if not os.path.isfile(alt_nt) or meta_nt.get('input_png_sha256') != K.sha_fayla(alt_nt):
+                    ne_t['otkloneno'].append(f'№{n}: нет вырезки или метка не совпала')
+                    continue
+                podozr_n, _, pch_n, _ = ne_tovar(alt_nt, role_nt, cfg_nt)
+                if podozr_n:
+                    ne_t['otkloneno'].append(f'№{n}: тоже подозрение ({pch_n})')
+                    continue
+                vybrano = n
+                break
+            if not vybrano:
+                return K.ne_provereno(f'главное фото — не товар: нужен глаз директора ({pch_nt}); другого годного фото нет '
+                                      f'(foto_dop: {_foto_dop_chislo(row)}) — не брак, бракует только человек', chisla={'ne_tovar': ne_t})
+            ne_t['foto_vzyato'] = vybrano
+            pop_isxod, pop = pop, {**pop, 'foto': vybrano}                         # дальше — обычная «попытка: другое главное фото №N» (вырезка и метка уже проверены)
     pv = VG.product_views(nomer, row, r)
-    r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)           # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
+    r, pv, glaz = VGL.primenit(nomer, row, r, pv, kontekst)          # «глаз» нейросетью (только если dop['glaz'] и нет ручной записи); сбой → как раньше, ne_provereno ниже
     pv, foto_ok_info = _foto_ok_iz_vhoda(row, pv)                     # З4: список ✓ кадров, записанный входом 1а, главнее живого пересчёта (кадры не менялись — хеши совпали)
     n_av = len(pv['usable'])
     zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note'], **foto_ok_info}
@@ -391,6 +478,11 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
             meta = ((row.get('foto_dop') or {}).get(str(pop['foto'])) or {})
             if meta.get('input_png_sha256') != K.sha_fayla(alt):
                 return K.ne_provereno(f'у фото №{pop["foto"]} нет метки происхождения или она не совпала (inputs.json: foto_dop): не берём')
+            if cfg_nt.get('on') and not ne_t.get('foto_vzyato'):                   # переделка сама просит другое фото (рычаг povtor) — его тоже проверяем на «не товар»
+                podozr_a, sloi_a, pch_a, pr_a = ne_tovar(alt, role0 or row.get('role'), cfg_nt)
+                ne_t = {'podozrenie': podozr_a, 'priznaki': pr_a, 'foto_popytki': pop['foto']}
+                if podozr_a:
+                    return K.ne_provereno(f'фото №{pop["foto"]} — тоже не товар: нужен глаз директора ({pch_a}) — не брак, бракует только человек', chisla={'ne_tovar': {**ne_t, 'sloi': sloi_a, 'prichina': pch_a}})
             os.makedirs(stage, exist_ok=True)
             shutil.copyfile(alt, ist)
             stroka = {**row, **meta}
@@ -465,7 +557,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     vhod = {'foto': foto, 'maska': K.sha_fayla(dst), 'istochnik': os.path.basename(os.path.dirname(os.path.abspath(ist))), 'razmery': rz}
     pasport_put = {'put': put, 'prichina': prichina_puti, 'rakursy': zhurnal, 'obhod': obhod,
                    'rakursov_raznyh': len(foto) if put == 'mv' else n_av, 'foto_vsego': max(n_av, 1 + _foto_dop_chislo(row)),
-                   'vrashchayushcheesya': kruzhitsya, 'popytka': pop}
+                   'vrashchayushcheesya': kruzhitsya, 'popytka': pop_isxod}
+    if ne_t:
+        pasport_put['ne_tovar'] = ne_t                                              # только при включённом рубильнике: есть ли подозрение, какой слой, какое фото взято вместо главного
     if zerkalo:
         pasport_put['zerkalo'] = zerkalo
     if ne_mv:
