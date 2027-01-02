@@ -676,7 +676,7 @@ jobs:
       - if: matrix.part == 1
         run: python -m pytest tools/scout/tests/test_zhivoe.py -q -p no:cacheprovider   # Z4591 «только живое»: ОДНО условие alive_sql() (мёртвое фото/нет в наличии/снят из фида/нет адреса — не попадают), очередь меша берёт его сразу, витрина (compose2/demo_fill/lk_thumbs) — за рубильником rules/zhivoe.json (ВЫКЛ → SQL как был); без сети и баз
       - if: matrix.part == 1
-        run: python tools/scout/tests/test_photo_alive_shown.py  # «фото живо» — по показываемому адресу (HD, иначе image_url), одним выражением; без сети и баз
+        run: python tools/scout/tests/test_photo_alive_shown.py   # «фото живо» — по показываемому адресу (HD, иначе image_url), одним выражением; без сети и баз
       - if: matrix.part == 1
         run: python tools/scout/room_photo_heal.py --selftest   # Z60: мёртвый адрес фида в room_catalog → живой из products; живые, хеши, меши не трогает; без сети и баз
       - if: matrix.part == 1
