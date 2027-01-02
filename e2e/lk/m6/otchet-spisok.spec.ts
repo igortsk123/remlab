@@ -296,9 +296,8 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
       // Название офиса и подпись ключа читаются целиком: слово не рвётся по буквам («Сев/ер», «без/оф/иса»), строк не больше двух.
       // Только прокрутка вбок это не ловит: у названий `break-words`, и в узкой колонке они переносятся посреди слова, не раздвигая страницу.
       test("строки офисов: название и ключ не рвутся по буквам и занимают не больше двух строк", async ({ page, context }) => {
-        // Известный дефект экрана (components/lk/OtchetView.tsx, строка списка): с ширины 640 строка идёт в ряд, правая колонка sm:w-72 (288 px),
-        // а при боковом меню на 768 на название остаётся около 30 px. Пока не починено — тест обязан падать; починят — он покраснеет и напомнит снять эту строку.
-        test.fail(w === 768, "на ширине 768 название офиса и ключ рвутся по буквам в колонку около 30 px: sm:flex-row + sm:w-72 при боковом меню");
+        // Дефект на 768 закрыт (Z4605 по макету Z4600, пункт 1): до 1024 px строка в два яруса (`lg:flex-row`, колонка цифр `lg:w-72`), поэтому название занимает всю ширину;
+        // раньше с 640 px строка шла в ряд, а при боковом меню на 768 на название оставалось около 30 px. Снятый здесь `test.fail` больше не нужен.
         await otkryt(page, context);
         const строки = await page.getByRole("region", { name: "Итоги" }).getByRole("listitem").all();
         expect(строки, "строк офисов").toHaveLength(3);
@@ -324,6 +323,48 @@ test.describe("M6 «Отчёт для акта» · состояние «otchet-
           плохие.push(...р);
         }
         expect(плохие, "названия и ключи рвутся или длиннее двух строк").toEqual([]);
+      });
+
+      // Макет Z4600, пункт 1: до 1024 px строка офиса в два яруса — название сверху, цифры под ним слева; в одну строку с цифрами справа — только от 1024 px.
+      test("раскладка строки офиса: до 1024 px цифры под названием слева, от 1024 px — справа в своей колонке", async ({ page, context }) => {
+        await otkryt(page, context);
+        const строки = await page.getByRole("region", { name: "Итоги" }).getByRole("listitem").all();
+        expect(строки, "строк офисов").toHaveLength(3);
+        const плохие: string[] = [];
+        for (const li of строки) {
+          const названиеБлок = li.locator("div").first();
+          const цифры = li.locator("p").last();
+          const a = (await названиеБлок.boundingBox())!;
+          const c = (await цифры.boundingBox())!;
+          const имя = ((await li.locator("p").first().textContent()) ?? "").trim().slice(0, 20);
+          if (w < 1024) {
+            if (c.y < a.y + a.height - 1) плохие.push(`«${имя}»: цифры не под названием (y ${Math.round(c.y)} < низ названия ${Math.round(a.y + a.height)})`);
+            if (Math.abs(c.x - a.x) > 2) плохие.push(`«${имя}»: цифры не слева под названием (x ${Math.round(c.x)} против ${Math.round(a.x)})`);
+            const выравн = await цифры.evaluate((el) => getComputedStyle(el).textAlign);
+            if (!["start", "left"].includes(выравн)) плохие.push(`«${имя}»: цифры выровнены «${выравн}», в макете слева`);
+            if (Math.abs(c.width - a.width) > 1) плохие.push(`«${имя}»: полоса цифр ${Math.round(c.width)} px, должна занимать ширину названия ${Math.round(a.width)} px (узкая колонка 288 px — только от 1024)`);
+            const строка = (await li.boundingBox())!;   // на 768 слева боковое меню, поэтому ширину строки берём у самой строки, а не у окна
+            if (a.width < строка.width - 33) плохие.push(`«${имя}»: название уже строки (${Math.round(a.width)} px при строке ${Math.round(строка.width)}, поля 2×16)`);
+          } else {
+            if (c.x < a.x + a.width - 1) плохие.push(`«${имя}»: цифры не правее названия (x ${Math.round(c.x)} < край названия ${Math.round(a.x + a.width)})`);
+            // на экранах от 1920 px страница увеличена через CSS zoom (app/globals.css, --screen-zoom), поэтому 288 px макета меряем пробной полоской внутри страницы
+            const колонка = await page.evaluate(() => {
+              const z = document.createElement("div");
+              z.style.cssText = "position:absolute;visibility:hidden;width:288px;height:1px";
+              document.body.appendChild(z);
+              const w288 = z.getBoundingClientRect().width;
+              z.remove();
+              return w288;
+            });
+            if (Math.abs(c.width - колонка) > 1) плохие.push(`«${имя}»: колонка цифр ${Math.round(c.width)} px, в макете 288 px (на этом экране это ${Math.round(колонка)} px)`);
+            // центр названия — по двум его строкам текста (у блока снизу есть внешний отступ, он сдвигает середину блока)
+            const p1 = (await li.locator("p").first().boundingBox())!;
+            const p2 = (await li.locator("p").nth(1).boundingBox())!;
+            const серединаТекста = (p1.y + p2.y + p2.height) / 2;
+            if (Math.abs(c.y + c.height / 2 - серединаТекста) > 4) плохие.push(`«${имя}»: цифры не по центру строки по высоте (центр цифр ${Math.round(c.y + c.height / 2)}, центр текста названия ${Math.round(серединаТекста)})`);
+          }
+        }
+        expect(плохие, "раскладка строк офисов").toEqual([]);
       });
 
       test("ничто не лежит поверх кнопок и полей; у каждой кнопки и ссылки есть имя", async ({ page, context }) => {

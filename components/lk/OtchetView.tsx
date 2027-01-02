@@ -84,12 +84,12 @@ export function OtchetView() {
           ) : (
             <ul className="flex flex-col divide-y divide-secondary rounded-lg border border-secondary">
               {rep.rows.map((r, i) => (
-                <li key={`${r.office}|${r.key}|${i}`} className="flex flex-col gap-1 p-4 sm:flex-row sm:items-center sm:gap-4">
+                <li key={`${r.office}|${r.key}|${i}`} className="flex flex-col gap-1 p-4 lg:flex-row lg:items-center lg:gap-4">
                   <div className="min-w-0 flex-1">
                     <p className="break-words text-sm font-semibold text-primary">{r.office || NO_OFFICE}</p>
                     <p className="break-words text-sm text-tertiary">{keyTitle(r)}</p>
                   </div>
-                  <p className="text-sm text-primary sm:w-72 sm:text-right">
+                  <p className="text-sm text-primary lg:w-72 lg:text-right">
                     Планировок <b className="font-semibold">{r.plans}</b>{r.extends > 0 && <> · продлений <b className="font-semibold">{r.extends}</b></>}
                   </p>
                 </li>
