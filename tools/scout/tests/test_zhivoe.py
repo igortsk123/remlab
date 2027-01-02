@@ -125,6 +125,36 @@ def test_vitrina_vkl_berut_zhivoe(monkeypatch, tmp_path):
     assert CR.zhivoe_ili_kak_bylo('старое условие') == CR.alive_sql()
 
 
+def test_demo_fill_kovry_idut_cherez_rug_sql(monkeypatch, tmp_path):
+    """Ковры дозаполнения: load_pool() отправляет в базу rug_sql() (а не прежний RUG_SQL): рубильник вкл → в запросе alive_sql(), выкл → как был."""
+    import demo_swap_pool as DSP
+    monkeypatch.setattr(DSP, 'pool_top', lambda: [])
+    monkeypatch.setattr(DSP, 'universal_rugs', lambda have: [])
+    db = FakeDb()
+    monkeypatch.setattr(MQ, 'db', db)
+    _pravilo(tmp_path, monkeypatch, json.dumps({'vitrina': False}))
+    DF.load_pool()
+    assert db.sql == [DF.RUG_SQL]
+    db.sql.clear()
+    _pravilo(tmp_path, monkeypatch, json.dumps({'vitrina': True}))
+    DF.load_pool()
+    assert db.sql == [DF.rug_sql()] and CR.alive_sql() in db.sql[0]
+
+
+def test_lk_thumbs_plan_rows_idyot_cherez_plan_sql(monkeypatch, tmp_path):
+    """Превью ЛК: plan_rows() подаёт в psql plan_sql(): рубильник выкл → PLAN_SQL как был, вкл → с alive_sql()."""
+    class R:
+        returncode, stdout, stderr = 0, '', ''
+    seen = []
+    monkeypatch.setattr(LK.subprocess, 'run', lambda cmd, **kw: (seen.append(kw.get('input')), R())[1])
+    _pravilo(tmp_path, monkeypatch, json.dumps({'vitrina': False}))
+    LK.plan_rows()
+    _pravilo(tmp_path, monkeypatch, json.dumps({'vitrina': True}))
+    LK.plan_rows()
+    assert seen[0] == LK.PLAN_SQL
+    assert seen[1] == LK.plan_sql() and CR.alive_sql() in seen[1]
+
+
 def test_compose2_bogatye_stupeni_cherez_rubilnik():
     """compose2 (подсчёт «богатых ступеней» подбора): оба запроса берут условие через рубильник, своего живого условия не пишут (текст — как в catalog_items)."""
     src = open(os.path.join(SCOUT, 'compose2.py'), encoding='utf-8').read()
