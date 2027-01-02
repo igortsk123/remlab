@@ -190,6 +190,32 @@ class Zaschity(unittest.TestCase):
         self.assertEqual(r['vyvedeny'], {})
         self.assertEqual(r['ostayutsya'], [0, 1])
 
+    def test_gruppa_bez_cvetovogo_otkaza_malaya_dalekaya_ne_vyvoditsya(self):
+        """Z4625 круг 1 (v2r, мутант m12): группа, прошедшая все проверки, НЕ меняется, даже если малая деталь заметно отличается (ΔE00 ≈ 18 < DE_MAX).
+        Вывод малых вообще не вызывается, пока нет цветового отказа: подмена malye_vne_gruppy «выводи всех» результата не меняет."""
+        ser = srgb255_to_lab(np.array([120, 100, 80]))
+        svetlo_seryj = srgb255_to_lab(np.array([90, 100, 110]))
+        self.assertTrue(K.DE_MIN < float(de00(ser[None, :], svetlo_seryj[None, :])[0]) < K.DE_MAX)
+        r = resh([0.92, 0.08], [ser, svetlo_seryj])
+        self.assertEqual(r['bad'], [])
+        self.assertEqual(r['bad_do'], [])
+        self.assertEqual(r['vyvedeny'], {})
+        self.assertEqual(r['ostayutsya'], [0, 1])
+        vyzvano = []
+
+        def lovushka(*a, **kw):
+            vyzvano.append(1)
+            return {1: dict(dolya=0.08, dolya_px=0.08, de_med=99.0, de_foto=None)}
+        staroe = Z.malye_vne_gruppy
+        Z.malye_vne_gruppy = lovushka
+        try:
+            r2 = resh([0.92, 0.08], [ser, svetlo_seryj])
+        finally:
+            Z.malye_vne_gruppy = staroe
+        self.assertEqual(vyzvano, [])                  # без отказа к выводу даже не обращаемся
+        self.assertEqual(r2['vyvedeny'], {})
+        self.assertEqual(r2['ostayutsya'], [0, 1])
+
     def test_bolshaya_sama_ne_prohodit_malaya_ne_pomozhet(self):
         """у большой детали медиана далеко от цели (другой материал) — вывод малой не лечит, группа как раньше"""
         r = resh([0.92, 0.08], [SERYJ_KAR, DALEKIJ], meds=[DALEKIJ, DALEKIJ])
