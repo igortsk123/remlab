@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { SnimokTovar } from "@/contracts/magaziny";
 import { countProducts, countsAgree, firstOpenStage, groupOf, readPipelineCounts, reconcile } from "@/lib/admin/pipeline-counts";
 import { MAGAZINY_FILE, resetSnapshotCache, tovaryFile } from "@/lib/admin/magaziny/snimok";
+import { readPipelineMagaziny } from "@/lib/admin/pipeline-reader";
 
 // Счётчики по магазину (план Астры №1004, Z4161): поступившие = готовые + ждущие + остановленные + «не нужна», сверка со строкой магазина в списке.
 // Чистые функции — на своих строках; чтение — на примерах снимка c3 (tests/fixtures/magaziny, снимок 2026-12-29T16:07:14Z; магазин hoff — 7 годных строк).
@@ -174,5 +175,43 @@ describe("readPipelineCounts: из файлов снимка", () => {
     await fs.writeFile(path.join(d, tovaryFile(HOFF)), "мусор");
     expect(await readPipelineCounts(HOFF, { dir: d, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
     expect(await readPipelineCounts(-3, { dir: d, now: T0 })).toEqual({ status: "missing", reason: "bad_mid" });
+  });
+});
+
+describe("readPipelineCounts: возраст и порог свежести в ответе (Z4433; экран №1006 показывает возраст данных)", () => {
+  const MIN = 60_000;
+  it("ageMin — минуты от снимка до now, вниз: 30 минут → 30; 90 минут 30 секунд → 90", async () => {
+    const dir = await dirWith();
+    const a = await readPipelineCounts(HOFF, { dir, now: T0 + 30 * MIN });
+    expect(a.status === "ok" && a.ageMin).toBe(30);
+    const b = await readPipelineCounts(HOFF, { dir, now: T0 + 90 * MIN + 30_000 });
+    expect(b.status === "ok" && b.ageMin).toBe(90);
+  });
+  it("staleAfterH: у счётчиков по товарам 26 ч, у списка магазинов 3 ч — и это же число решает, устарело ли", async () => {
+    const dir = await dirWith();
+    const c = await readPipelineCounts(HOFF, { dir, now: T0 + HOUR });
+    expect(c.status === "ok" && c.staleAfterH).toBe(26);
+    const l = await readPipelineMagaziny({ dir, now: T0 + HOUR });
+    expect(l.status === "ok" && l.staleAfterH).toBe(3);
+    expect((await readPipelineCounts(HOFF, { dir, now: T0 + 26 * HOUR })).status).toBe("ok");   // ровно на пороге — ещё свежие
+    const old = await readPipelineCounts(HOFF, { dir, now: T0 + 26 * HOUR + 60_000 });
+    expect(old.status).toBe("stale");
+    expect(old.status === "stale" && [old.ageMin, old.staleAfterH]).toEqual([26 * 60 + 1, 26]);
+  });
+});
+
+describe("readPipelineCounts: битая строка товара — РЕШЕНИЕ ДЛЯ №1006 (закреплено как есть, код не менялся)", () => {
+  it("в файле 8 строк, одна негодная: читатель её пропускает, в ответ число битых НЕ отдаётся, а цифры при этом сходятся со списком", async () => {
+    const raw = JSON.parse(await fs.readFile(path.join(FIX, tovaryFile(HOFF)), "utf8")) as { tovary: unknown[] };
+    expect(raw.tovary).toHaveLength(8);
+    const r = await readPipelineCounts(HOFF, { dir: await dirWith(), now: T0 + HOUR });
+    expect(r.status).toBe("ok");
+    if (r.status !== "ok") return;
+    expect(r.data.counts.arrived).toBe(7);   // восьмая строка потеряна молча
+    expect(r.data.check).toEqual({ kind: "match" });
+    expect(Object.keys(r.data).sort()).toEqual(["check", "counts", "magazin"]);
+    expect(Object.keys(r.data.counts).some((k) => /bad|broken|skipped/i.test(k))).toBe(false);
+    expect(Object.keys(r).some((k) => /bad|broken|skipped/i.test(k))).toBe(false);
+    // Если №1006 решит показывать число битых строк — этот тест надо менять ВМЕСТЕ с кодом (вопрос директору: отдавать ли bad экрану).
   });
 });
