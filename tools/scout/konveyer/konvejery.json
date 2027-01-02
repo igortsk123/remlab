@@ -79,7 +79,7 @@
       "dorogi": ["odno", "kod"],
       "nazvanie": "Конвейер 5: Trellis + Pixal3D",
       "pro": "Форма Trellis2, покраска Pixal3D (прежняя покраска, без проекции фото). Собирается: появятся здесь сами.",
-      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*", "~/remlab-logs/konveyer-75/kodom"],
+      "progony": ["~/remlab-logs/konveyer-75/k5", "~/remlab-logs/konveyer-75/k5-proba*", "~/remlab-logs/konveyer-75/k5-[0-9]*", "~/remlab-logs/konveyer-75/k5-s[0-9]*", "~/remlab-logs/konveyer-75/k5-sotnya*", "~/remlab-logs/T-20270101-doroga-trellis/proba10", "~/remlab-logs/T-20270101-doroga-trellis/proba100", "~/remlab-logs/konveyer-75/kodom"],
       "modeli": [],
       "itogi": ["~/remlab-logs/konveyer-75/k5/itogi.jsonl"]
     },

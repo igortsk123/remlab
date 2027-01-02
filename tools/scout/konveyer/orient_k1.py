@@ -37,6 +37,7 @@ RUBILNIK = 'K1_KORPUS_GUARD'
 RUBILNIK_GLAZ = 'K1_KORPUS_FOTO_PROVEREN'
 RUBILNIK_ZAPIS = 'K1_KORPUS_ZAPIS'
 ORIGIN = 'konveyer-'
+PREFIKSY_ZADANIJ = ('k1-', 'k5-')     # Z4479: папки склада по префиксу job_id записи моста (most_reestr.PREFIKS_ZADANIYA): k1 и к5.1 — «k1-», к5 — «k5-»
 SCOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 
 
@@ -129,9 +130,9 @@ def zapisat(stroka: dict, *, store=None, meta=None) -> bool:
 
 
 def sklad_modeli(sklad: str, nomera=None) -> list:
-    """[(manifest, model.glb)] склада k1: <склад>/<магазин_товар>/k1-<sha12>/{manifest.json, model.glb}."""
+    """[(manifest, model.glb)] склада k1 (и k5): <склад>/<магазин_товар>/<k1|k5>-<sha12>/{manifest.json, model.glb}."""
     out = []
-    for mp in sorted(glob.glob(os.path.join(sklad, '*', 'k1-*', 'manifest.json'))):
+    for mp in sorted(m for pf in PREFIKSY_ZADANIJ for m in glob.glob(os.path.join(sklad, '*', pf + '*', 'manifest.json'))):
         try:
             man = json.load(open(mp, encoding='utf-8'))
         except (OSError, ValueError):

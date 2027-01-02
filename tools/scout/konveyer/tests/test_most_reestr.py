@@ -630,3 +630,49 @@ def test_profil_k5_main_suhoj_progon_nichego_ne_pishet(tmp_path, monkeypatch, ca
     t = capsys.readouterr().out
     assert 'model_tyazhelee_potolka' in t and 'сухой прогон' in t
     assert sorted(os.listdir(tmp_path)) == do and not (tmp_path / 'sklad-k5').exists()     # ничего не записано
+
+
+# ───────────── Z4479: мост k5 видит папки прогонов конвейера 5; job_id записи — по конвейеру ─────────────
+def _pasport_v(koren, *chasti, nomer=NOMER):
+    d = koren.joinpath(*chasti, nomer.replace(':', '_'))
+    d.mkdir(parents=True)
+    (d / 'pasport.json').write_text('{}', encoding='utf-8')
+    return str(d / 'pasport.json')
+
+
+def test_pasporta_k5_vidyat_proby_sotni_i_pachku_a_suhie_i_chuzhie_net(tmp_path, monkeypatch):
+    """Папки прогонов конвейера 5 (проба 10, пачка 110, сотни k5-sotnya*) входят в `progony` ключа k5 в konvejery.json; сухие прогоны и чужие конвейеры — нет."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('MOST_K5', '1')
+    dor = ('remlab-logs', 'T-20270101-doroga-trellis')
+    est = [_pasport_v(tmp_path, *dor, 'proba10'), _pasport_v(tmp_path, *dor, 'proba100'),
+           _pasport_v(tmp_path, 'remlab-logs', 'konveyer-75', 'k5-sotnya-c'), _pasport_v(tmp_path, 'remlab-logs', 'konveyer-75', 'k5-sotnya-dobor-n19-c1')]
+    net = [_pasport_v(tmp_path, *dor, 'proba10-suho'), _pasport_v(tmp_path, *dor, 'proba100-suho'), _pasport_v(tmp_path, 'remlab-logs', 'konveyer-75', 'k3')]
+    try:
+        M.profil('k5')
+        nashla = M.pasporta(NOMER)
+        assert sorted(nashla) == sorted(est), sorted(set(est) ^ set(nashla))
+        assert not set(net) & set(nashla)
+        M.profil('k1')
+        assert not set(M.pasporta(NOMER)) & set(est)                               # к1 этих папок не видит
+    finally:
+        _k1_obratno()
+
+
+def test_job_id_po_konveyeru_k5_svoj_prefiks_ostalnye_kak_byli(tmp_path, monkeypatch):
+    monkeypatch.setenv('MOST_K51', '1')
+    monkeypatch.setenv('MOST_K2', '1')
+    monkeypatch.setenv('MOST_K5', '1')
+    prefiks = {'k1': 'k1-', 'k51': 'k1-', 'k2': 'k1-', 'k5': 'k5-'}
+    for imya, pf in prefiks.items():
+        try:
+            M.profil(imya)
+            papka, pas, data, sha = _papka(tmp_path / imya, foto_url=ADRES_ORIGINAL)
+            r = M.reshit(papka, pas, KARTOCHKA, FOTO, naiti=_naiti(CHELOVEK_OK))
+            assert r['prinyato'] is True
+            assert r['zapis']['job_id'] == pf + sha[:12], (imya, r['zapis']['job_id'])
+            assert M.manifest(r['zapis'])['job_id'] == pf + sha[:12]
+            kuda = M.na_sklad(str(tmp_path / 'sklad' / imya), r['zapis'], papka + '/glb.glb')
+            assert os.path.basename(kuda) == pf + sha[:12]                         # папка на складе названа по префиксу конвейера
+        finally:
+            _k1_obratno()

@@ -50,6 +50,7 @@ RUBILNIK_K2 = 'MOST_K2'       # Z453: профиль «к2» выключен п
 RUBILNIKI = {'k51': RUBILNIK_K51, 'k2': RUBILNIK_K2, 'k5': RUBILNIK_K5}     # у каждого профиля кроме k1 свой рубильник
 PROFILI = {'k1': ('k1', 'k1v1', 'konveyer-k1', SKLAD), 'k51': ('k51', 'k51v1', 'konveyer-k51', SKLAD_K51),
            'k2': ('k2', 'k2v1', 'konveyer-k2', SKLAD_K2), 'k5': ('k5', 'k5v1', 'konveyer-k5', SKLAD_K5)}
+PREFIKS_ZADANIYA = {'k5': 'k5'}      # Z4479: префикс job_id записи склада. У k5 — свой («k5-<sha12>»); у k1, к5.1 и к2 — как было («k1-»): их склады и записи не меняем. Читатели папок склада по префиксу: orient_k1.PREFIKSY_ZADANIJ
 PROFILI_S_VESOM = ('k5',)      # Z4435 (Z4428 п.7): вес модели проверяет мост профиля к5; к1, к5.1 и к2 — как было (их поведение не меняем)
 IMYA = 'k1'                    # выбранный профиль (ставит `profil`)
 NOMER = re.compile(r'^\d{3,7}:\d{6,25}$')
@@ -173,7 +174,7 @@ def reshit(papka: str, pasport: dict, kartochka: dict | None, foto: dict | None,
     sha = K.sha_fayla(glb)
     r['prinyato'] = True
     r['zapis'] = {
-        'sku': nomer, 'job_id': 'k1-' + sha[:12], 'seed': int((pasport.get('gen') or {}).get('seed') or 0), 'role': kartochka.get('cat_role'),
+        'sku': nomer, 'job_id': PREFIKS_ZADANIYA.get(IMYA, 'k1') + '-' + sha[:12], 'seed': int((pasport.get('gen') or {}).get('seed') or 0), 'role': kartochka.get('cat_role'),
         'pipeline_version': PIPELINE, 'origin': ORIGIN, 'status': STATUS, 'glb_sha256': sha,
         'input': {'input_hash': str(foto['sha'])[:16], 'image_url': foto.get('url'),
                   'dims_cm': {'w': float(kartochka['w_cm']), 'd': float(kartochka['d_cm']), 'h': float(kartochka['h_cm'])},

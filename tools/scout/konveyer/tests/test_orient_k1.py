@@ -199,5 +199,16 @@ def test_main_без_apply_в_бд_не_пишет(monkeypatch, capsys):
     assert O.main(['--sklad', os.path.join(TMP, 'sklad')]) == 0 and 'выключен' in capsys.readouterr().out
 
 
+def test_sklad_modeli_berut_papki_k1_i_k5_a_chuzhie_net(tmp_path):
+    """Z4479: склад к5 кладёт записи под `k5-<sha12>`, к1 и к5.1 — под `k1-<sha12>`; ориентация читает оба префикса и не трогает прочие папки."""
+    import json
+    for pf, sku in (('k1-aaaaaaaaaaaa', '1:1'), ('k5-bbbbbbbbbbbb', '2:2'), ('zzz-cccccccccccc', '3:3'), ('abc', '4:4')):
+        d = tmp_path / sku.replace(':', '_') / pf
+        d.mkdir(parents=True)
+        (d / 'manifest.json').write_text(json.dumps({'sku': sku}), encoding='utf-8')
+    assert [m['sku'] for m, _ in O.sklad_modeli(str(tmp_path))] == ['1:1', '2:2']
+    assert [m['sku'] for m, _ in O.sklad_modeli(str(tmp_path), {'2:2'})] == ['2:2']
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
