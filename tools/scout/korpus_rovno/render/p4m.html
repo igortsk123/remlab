@@ -1,0 +1,107 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:transparent}model-viewer{background:transparent;--poster-color:transparent}</style>
+<script type="module">
+  // Z4439 (p15): из страницы r18 (Z4337) — метки граней красятся цветами палитры. Z167-n31: страница для «листа со всех ракурсов». Настройки света — как у a7 (страница z167-67-avif): нейтральный / со светом / чистый.
+  // window.__vid({az, el, k, ty}) — поставить камеру: az/el в градусах, k — множитель радиуса, ty — высота цели (0..1 от низа габарита) или null = центр.
+  import { ModelViewerElement } from 'https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js';
+  ModelViewerElement.meshoptDecoderLocation = 'https://cdn.jsdelivr.net/npm/meshoptimizer@0.20.0/meshopt_decoder.js';
+  const q = new URLSearchParams(location.search);
+  const MODE = q.get('mode') || 'nejtralnyj';
+  function patchUnlit(buf) {   // «чистый»: копия GLB в памяти с KHR_materials_unlit (как у a7); файл не меняется
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x46546C67) return buf;
+    const jl = dv.getUint32(12, true);
+    const js = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jl)));
+    (js.materials || []).forEach((m) => { m.extensions = m.extensions || {}; m.extensions.KHR_materials_unlit = {}; });
+    js.extensionsUsed = js.extensionsUsed || [];
+    if (js.extensionsUsed.indexOf('KHR_materials_unlit') < 0) js.extensionsUsed.push('KHR_materials_unlit');
+    const j = new TextEncoder().encode(JSON.stringify(js)), pad = (4 - j.length % 4) % 4;
+    const jn = new Uint8Array(j.length + pad); jn.set(j); for (let i = 0; i < pad; i++) jn[j.length + i] = 32;
+    const rest = new Uint8Array(buf, 20 + jl), out = new Uint8Array(20 + jn.length + rest.length);
+    out.set(new Uint8Array(buf, 0, 20)); out.set(jn, 20); out.set(rest, 20 + jn.length);
+    const o = new DataView(out.buffer); o.setUint32(8, out.length, true); o.setUint32(12, jn.length, true);
+    return out.buffer;
+  }
+  const frames = (n) => new Promise((r) => { let i = 0; const f = () => { if (++i >= n) r(); else requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  let c0 = null, dm = null, R = 1;
+  const m = document.createElement('model-viewer');
+  m.style.width = (parseInt(q.get('w'), 10) || 640) + 'px'; m.style.height = (parseInt(q.get('h'), 10) || 640) + 'px';   // Z4439: размер окна — как у кадров этапа (ПК 640×640, телефон 375×667)
+  // protiv = «со светом» (как svet), но свет с противоположной стороны: модель повёрнута на 180° в мире, камера в kadry.py развёрнута так же
+  m.setAttribute('shadow-intensity', (MODE === 'svet' || MODE === 'protiv') ? '0.8' : MODE === "nejtralnyj" ? "0.3" : '0');
+  if (MODE === "nejtralnyj") m.setAttribute("tone-mapping", "neutral"); if (MODE === "protiv") m.setAttribute("orientation", "0deg 0deg 180deg");
+  m.setAttribute('exposure', MODE === "nejtralnyj" ? "0.82" : (MODE === "svet" || MODE === "protiv") ? "0.88" : "1");
+  if (MODE !== 'chistyj') m.setAttribute('environment-image', 'neutral');
+  m.setAttribute('field-of-view', '30deg'); m.setAttribute('tone-mapping', 'neutral');
+  m.setAttribute('interaction-prompt', 'none');
+  m.setAttribute('camera-orbit', '0deg 78deg auto');
+  window.__renderer = () => {   // фактический WebGL-рендерер браузера (UNMASKED_RENDERER): тот же драйвер, что у model-viewer
+    try {
+      const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+    } catch (e) { return 'не определён: ' + e; }
+  };
+  window.__vid = async (v) => {
+    const ty = (v.ty === null || v.ty === undefined) ? c0.y : (c0.y - dm.y / 2 + v.ty * dm.y);
+    m.cameraTarget = c0.x + 'm ' + ty + 'm ' + c0.z + 'm';
+    m.cameraOrbit = v.az + 'deg ' + (90 - v.el) + 'deg ' + (R * v.k) + 'm';
+    m.jumpCameraToGoal();
+    await m.updateComplete; await frames(4); await new Promise((r) => setTimeout(r, 120));
+    return true;
+  };
+
+  async function razmetit() {
+    const sym = Object.getOwnPropertySymbols(m).find((s) => s.description === 'scene');
+    const scene = m[sym];
+    const lab = new Uint8Array(await (await fetch('/' + q.get('met'))).arrayBuffer());
+    const pal = (await (await fetch('/' + q.get('pal'))).json()).lin;   // Z4439: цвет метки — из palitra.json (maski_granej.palitra): те же числа, что у декодера кадра
+    let f0 = 0, meshes = 0;
+    const list = [];
+    scene.traverse((o) => { if (o.isMesh && o.geometry) list.push(o); });
+    for (const o of list) {
+      const g = o.geometry, pos = g.attributes.position, idx = g.index;
+      if (!idx) throw new Error('нет индекса у меша');
+      const nf = idx.count / 3;
+      const P = new Float32Array(nf * 9), C = new Float32Array(nf * 9);
+      for (let f = 0; f < nf; f++) {
+        const L = lab[f0 + f] | 0;
+        if (L >= pal.length) throw new Error('метка ' + L + ' вне палитры');
+        const c = pal[L];
+        for (let k = 0; k < 3; k++) {
+          const vi = idx.getX(f * 3 + k), b = f * 9 + k * 3;
+          P[b] = pos.getX(vi); P[b + 1] = pos.getY(vi); P[b + 2] = pos.getZ(vi);
+          C[b] = c[0]; C[b + 1] = c[1]; C[b + 2] = c[2];
+        }
+      }
+      const ng = new g.constructor();
+      ng.setAttribute('position', new idx.constructor(P, 3));
+      ng.setAttribute('color', new idx.constructor(C, 3));
+      o.geometry = ng;
+      const mt = o.material;
+      mt.vertexColors = true; mt.map = null; if (mt.color) mt.color.setRGB(1, 1, 1); mt.needsUpdate = true;
+      f0 += nf; meshes++;
+    }
+    window.__granej = f0; window.__mesh = meshes;
+  }
+  m.addEventListener('load', () => {
+    try {
+      c0 = m.getBoundingBoxCenter(); dm = m.getDimensions();
+      const diag = Math.sqrt(dm.x * dm.x + dm.y * dm.y + dm.z * dm.z);
+      R = (diag / 2) / Math.sin(15 * Math.PI / 180) * 1.1;
+      m.minCameraOrbit = 'auto auto ' + (R * 0.1) + 'm'; m.maxCameraOrbit = 'auto auto ' + (R * 4) + 'm';
+      window.__razmery = [dm.x, dm.y, dm.z];
+    } catch (er) { window.__oshibka = String(er); return; }
+    razmetit().then(() => setTimeout(() => { window.__gotovo = true; }, 1500), (e) => { window.__oshibka = String(e); });
+  });
+  m.addEventListener('error', (e) => { window.__oshibka = String((e.detail && e.detail.sourceError) || e); });
+  document.body.appendChild(m);
+  (async () => {
+    let src = q.get('src');
+    if (MODE === 'chistyj') {
+      try { const b = await (await fetch(src)).arrayBuffer(); src = URL.createObjectURL(new Blob([patchUnlit(b)], { type: 'model/gltf-binary' })); } catch (e) {}
+    }
+    m.src = src;
+  })();
+</script>
+</head><body></body></html>

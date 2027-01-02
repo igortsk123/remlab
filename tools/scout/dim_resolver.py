@@ -595,6 +595,65 @@ def role_max(role: str | None, dim: str) -> float:
     return ROLE_MAX_CM.get(role or '', 400.0)
 
 
+# ВТОРОЕ ПОДТВЕРЖДЕНИЕ ЕДИНИЦЫ «plaus → мм» (Z4542; сверка Z4514: из 18 осей, принятых за мм по одному правдоподобию, 4 оказались
+# сантиметрами — высота подвеса 157–225 см читалась как 15,7–22,5 см, верных подтверждено 0). «Значение больше потолка роли и /10
+# попадает в границы» — не доказательство мм: у подвеса в высоту входят цепь/штанга. Мм по правдоподобию принимается, только если
+# (а) явная единица в названии/описании, или (б) см невозможны с запасом, или (в) остальные оси карточки тоже читаются только как мм
+# (и ни одна не читается только как см). Иначе ось остаётся пустой: `unresolved`, причина `unit-ne-podtverzhdena`.
+CM_IMPOSSIBLE_X = 2.0            # (б) см невозможны: значение > CM_IMPOSSIBLE_X × потолок роли (люстра, h — потолок подвеса PENDANT_MAX_CM)
+PENDANT_CM_KEYS = ('Высота максимальная', DROP_ADJ_KEY, DROP_CHAIN_KEY)   # признаки подвеса: высота у него в см (цепь/штанга)
+DESC_AXIS_WORD = {'h': 'высот', 'w': 'ширин', 'd': 'глубин', 'len': 'длин', 'dia': 'диаметр'}
+
+
+def desc_unit(dim: str, raw: float, *texts: str | None) -> str | None:
+    """Явная единица оси в названии/описании («высота – 225 см», «высота – 1570 мм» при сыром 157): 'cm' | 'mm' | None.
+    Число рядом со словом оси должно совпасть с сырым значением (прямо или ×10) — иначе это другая величина."""
+    word = DESC_AXIS_WORD.get(dim)
+    if not word:
+        return None
+    rx = re.compile(word + r'[а-яё]*(?:\s+максимальн[а-яё]*)?[^\d\n]{0,12}(\d+(?:[.,]\d+)?)\s*(см|мм|cm|mm)\b', re.I)
+    for t in texts:
+        for m in rx.finditer(t or ''):
+            n, u = float(m.group(1).replace(',', '.')), m.group(2).lower()
+            cm_ = u in ('см', 'cm')
+            if abs(n - raw) < 0.05:
+                return 'cm' if cm_ else 'mm'
+            if not cm_ and abs(n - raw * 10) < 0.5:
+                return 'cm'            # «1570 мм» при сыром 157: это и есть 157 см
+            if cm_ and abs(n * 10 - raw) < 0.5:
+                return 'mm'
+    return None
+
+
+def pendant_cm_signal(role: str | None, dim: str, raw: float, params: dict) -> bool:
+    """Люстра, ось h, значение в (потолок; PENDANT_MAX_CM]: есть признак подвеса — «Высота максимальная», «Регулируемая высота»,
+    «Длина цепи». Тогда значение — высота подвеса в см, а не мм."""
+    if role != 'люстра' or dim != 'h' or not (role_max(role, dim) < raw <= PENDANT_MAX_CM):
+        return False
+    return any(str(v or '').strip() and str(k).strip().lower().startswith(pk.lower())
+               for k, v in params.items() for pk in PENDANT_CM_KEYS)
+
+
+def mm_second_confirmation(role: str | None, dim: str, raw: float, others: dict) -> str | None:
+    """Второе подтверждение «plaus → мм»: 'cm-impossible' | 'axes' | None. `others` — {ось: (сырое, строка значения)} ДРУГИХ осей карточки."""
+    cap = PENDANT_MAX_CM if (role == 'люстра' and dim == 'h') else CM_IMPOSSIBLE_X * role_max(role, dim)
+    if raw > cap:
+        return 'cm-impossible'
+    mm_only = cm_only = 0
+    for ax, (r2, s2) in others.items():
+        lo2, hi2 = role_min(role, ax), role_max(role, ax)
+        low = (s2 or '').lower()
+        if 'см' in low or 'cm' in low:
+            cm_only += 1
+        elif 'мм' in low or 'mm' in low:
+            mm_only += 1
+        elif r2 > hi2 and lo2 <= r2 / 10 <= hi2:
+            mm_only += 1
+        elif lo2 <= r2 <= hi2 and r2 / 10 < lo2:
+            cm_only += 1
+    return 'axes' if mm_only and not cm_only else None
+
+
 _SPLIT_TABLE = re.compile(r'(?<![\d.,])(\d{2,3}(?:[.,]\d)?)\s*\+\s*(\d{2,3}(?:[.,]\d)?)\s*[xхXХ×*]\s*(\d{2,3}(?:[.,]\d)?)\s*[xхXХ×*]\s*(\d{2,3}(?:[.,]\d)?)')
 
 
@@ -663,6 +722,13 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
     # непоследовательно (у tvoydom «Длина» — то фасад, то глубина), а порядок чисел в названии RU-карточек
     # стабилен. Значения из названия — см (title_numbers); единица параметров при этом не трогается.
     ttriple = title_dims(role, name) if not skip_t and _title_triple.search(name or '') and len([g for g in _title_triple.search(name or '').groups() if g]) == 3 else {}
+    raw_by_dim: dict[str, tuple[float, str]] = {}      # сырые значения осей карточки — для второго подтверждения единицы (Z4542)
+    for dim0, keys0 in keys_by_dim.items():
+        for k0 in keys0:
+            v0 = params.get(k0)
+            if v0 and _numval(v0) is not None:
+                raw_by_dim[dim0] = (_numval(v0), str(v0))
+                break
     for dim, keys in keys_by_dim.items():
         raw, key_used, val_str = None, None, ''
         if dim in ttriple and dim in ('w', 'd', 'h'):
@@ -695,7 +761,7 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
             dims[dim] = None
             continue
 
-        unit, source = None, None
+        unit, source, unconfirmed = None, None, False
         # 1. Явная единица в ЗНАЧЕНИИ («47см», «470 мм») или в ИМЕНИ параметра («Ширина, мм»)
         low = val_str.lower()
         if 'мм' in low or 'mm' in low:
@@ -732,7 +798,17 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
             if mn <= raw <= mx:
                 unit, source = 'cm', 'plaus'
             elif raw > mx and mn <= raw / 10 <= mx:
-                unit, source = 'mm', 'plaus'
+                # мм по одному правдоподобию — только со вторым подтверждением (Z4542): явная единица в названии/описании,
+                # признак подвеса (высота в см), см невозможны с запасом или остальные оси карточки тоже только в мм
+                du = desc_unit(dim, raw, desc, name)
+                if du:
+                    unit, source = du, 'desc'
+                elif pendant_cm_signal(role, dim, raw, params):
+                    unit, source = 'cm', 'pendant'
+                elif mm_second_confirmation(role, dim, raw, {ax: v for ax, v in raw_by_dim.items() if ax != dim}):
+                    unit, source = 'mm', 'plaus'
+                else:
+                    unconfirmed = True
 
         # ПРОИСХОЖДЕНИЕ ЗНАЧЕНИЯ (T-20261107-25/7, Codex): `source` — как определена ЕДИНИЦА (param/title/prior/plaus),
         # а не откуда число; число — из ключа фида `param_key` (`value_source` param | composite). Числа и `source` прежние,
@@ -740,10 +816,18 @@ def resolve(mid: int, name: str, params: dict, role: str | None, desc: str | Non
         prov = {'param_key': key_used, 'value_source': value_source}
         if unit is None:
             dims[dim] = None
-            evidence[dim] = {'raw': raw, 'unit': None, 'source': 'unresolved', **prov}
+            evidence[dim] = {'raw': raw, 'unit': None, 'source': 'unresolved', **prov,
+                             **({'prichina': 'unit-ne-podtverzhdena', 'kandidat_mm_cm': round(raw / 10, 1)} if unconfirmed else {})}
             counts['unresolved'] = counts.get('unresolved', 0) + 1
             continue
         val = round(raw / 10, 1) if unit == 'mm' else raw
+        if source == 'pendant' or (source == 'desc' and unit == 'cm' and role == 'люстра' and dim == 'h'
+                                   and role_max(role, dim) < val <= PENDANT_MAX_CM):
+            # признак подвеса / явные см в описании: высота подвеса в см, в размер предмета не пишем — ветка «вылет» (Н2в)
+            dims[dim] = None
+            evidence[dim] = {'raw': raw, 'unit': 'cm', 'source': f'{source}-suspension', 'cm': val, **prov}
+            counts['suspension'] = counts.get('suspension', 0) + 1
+            continue
         # Ролевой sanity-clamp итога: даже правильно разрешённая единица не спасает от
         # мусорного сырья (объём/артикул в размерном поле) — ваза «190 см» невозможна
         if not (role_min(role, dim) <= val <= role_max(role, dim) * 1.15):

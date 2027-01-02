@@ -1061,9 +1061,15 @@ jobs:
       - if: matrix.part == 3
         run: python -m pytest tools/assets/p67_tkan -q -p no:cacheprovider   # Z4292: таблица «Ткань» — материал из карточки, плитка GODEN, масштаб по см, UNKNOWN с причиной
       - if: matrix.part == 3
+        run: python -m pytest tools/assets/p67_sudya -q -p no:cacheprovider   # Z4408: зрячий судья — строгий json, потолок расхода, решение о подмене, меры доверия, реестр жалоб, склейка кадров (без сети и ключей)
+      - if: matrix.part == 3
         run: python -m pytest tools/assets/p67_metall -q -p no:cacheprovider   # Z4311: этап 6 без рендера — числа материалов GLB у хрома/металла/зеркала/стекла по паспорту, правка только чисел своего материала, вес не растёт
       - if: matrix.part == 3
         run: python -m pytest tools/assets/p67_hrom -q -p no:cacheprovider   # Z4475: этап 6 — разрез общего материала по деталям (металл/хром/зеркало/стекло в свой примитив со своим материалом), кодек индексов meshopt в тестах заглушка, node не нужен
+
+      # ровный цвет корпусной (Z3866, p20; Астра №7 §1): защита фурнитуры и крышки (записей 0), шов ящика — вариант (б), ворота по 6 видам; numpy/scipy/cv2/pil, без GLB и сети
+      - if: matrix.part == 3
+        run: python -m pytest tools/scout/korpus_rovno/tests -q -p no:cacheprovider
       # Z117 п. А: первый красный job гасит запуск — остальные доли красному запуску не нужны (красные запуски тратили 17 % минут; первым падает чаще всего тяжёлый job).
       # Итог запуска остаётся красным для людей и стражей (ci_status.py читает job'ы «отменённого» запуска). Выключатель — переменная репозитория CI_STOP=off (без правки файла).
       - name: Остановить запуск — этот job красный
@@ -1684,6 +1690,8 @@ jobs:
           done
       - if: matrix.part == 1
         run: python tools/scout/tests/test_dim_resolver_priors_guard.py   # dim_resolver --selftest без файла приоров: одна строка и rc=2, а не 13 ложных FAIL; с фикстурой приоров rc=0 (Z377)
+      - if: matrix.part == 1
+        run: python tools/scout/tests/test_dim_edinica_plaus.py   # Z4542: единица «plaus → мм» только со вторым подтверждением; высота подвеса в см (признак подвеса, «1570 мм»), иначе «единица не подтверждена»; без сети и баз
       - if: matrix.part == 1
         run: python tools/scout/tests/test_page_alive_redirect.py   # проба страницы: редирект с карточки на каталог/главную = gone, Offer'ы страницы-списка — не наличие, OutOfStock = oos; 10 снятых 18.12 страниц divan.ru (Z60-NALICHIE, TG 7571/7657); чистый python, без сети и баз
       - if: matrix.part == 1
