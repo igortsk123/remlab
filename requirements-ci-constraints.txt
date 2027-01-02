@@ -1,0 +1,60 @@
+# Ограничения версий для ВСЕХ requirements-ci-*.txt (подключаются строкой `-c requirements-ci-constraints.txt`).
+# Зачем: файлы requirements-ci-*.txt держат «плавающие» пакеты (numpy, pillow, scipy …) — CI каждый раз ставил последнее, и 02.01.2027
+# Pillow 13.0.0 → 13.1.0 дважды уронил main (tests_cutout_one: crop не принимает numpy.int64; tests_d3d: «возврат в свои оси — вершины на месте»).
+# Версии — ровно те, что поставил ЗЕЛЁНЫЙ запуск «CI gate» на 8d067629d (run 53279378745, 02.01.2027 09:37 UTC): объединение «Successfully installed» всех jobs
+# (floorplan, gate, ops, scout-orient, scout-render, scout-selftest, solver); ограничение действует и на зависимости зависимостей, ставится только то, что нужно файлу.
+# Менять версию — НАМЕРЕННО, одной строкой здесь и прогоном всех jobs (не «pip install -U»). Ошибку «нет такой версии» чинит тот, кто её сдвигает.
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiosignal==1.4.0
+annotated-types==0.9.0
+appdirs==1.4.4
+async-timeout==5.0.1
+attrs==26.2.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+dataclasses-json==0.6.7
+deprecated==3.0.1
+easydict==1.15
+execnet==2.1.2
+fast-simplification==0.2.0
+frozenlist==1.8.0
+idna==3.22
+iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+lxml==6.2.1
+mapbox-earcut==2.1.0
+marshmallow==3.26.2
+multidict==7.3.0
+mypy-extensions==1.2.0
+networkx==3.7
+numpy==2.6.0
+opencv-python-headless==5.1.0.95
+packaging==26.4
+pillow==13.0.0
+pluggy==1.7.0
+propcache==0.5.4
+pydantic==2.14.4
+pydantic-core==2.50.5
+pygltflib==1.16.5
+pygments==2.21.1
+pygmtools==0.6.0
+pytest==9.2.0
+pytest-xdist==3.9.0
+pyyaml==6.0.5
+referencing==0.37.0
+requests==2.34.2
+rfc8785==0.1.4
+rpds-py==2026.12.2
+scipy==1.18.1
+shapely==2.2.0
+sqlean.py==3.55.0
+tqdm==4.70.2
+trimesh==5.2.6
+typing-extensions==4.16.0
+typing-inspect==0.9.0
+typing-inspection==0.4.5
+urllib3==2.8.1
+wrapt==2.5.2
+yarl==1.25.1

@@ -1,3 +1,4 @@
 # Зависимости job `solver` в .github/workflows/ci.yml (бывший planner, T-20261130-r1-ci-bystree).
 # Тесты солвера шли в planner ДО установки numpy/opencv — им хватает базового набора солвера.
+-c requirements-ci-constraints.txt   # версии — по зелёному запуску 8d067629d (см. шапку файла): не плавают
 -r services/planner-solver/requirements.txt

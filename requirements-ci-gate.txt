@@ -1,6 +1,7 @@
 # Зависимости python-шагов job `gate` в .github/workflows/ci.yml (после переноса тяжёлых шагов в scout-orient остались opening_golden — numpy; test_sides_sheet и test_frames_stage — pillow).
 # lxml — tools/ops/upd_xsd_check.py (схема УПД ФНС, Z139).
 # Один набор вместо отдельных `pip install` по шагам (T-20261212-testy-vse).
+-c requirements-ci-constraints.txt   # версии — по зелёному запуску 8d067629d (см. шапку файла): не плавают
 numpy
 pillow
 lxml

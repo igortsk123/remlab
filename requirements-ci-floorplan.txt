@@ -1,5 +1,6 @@
 # Зависимости job `floorplan` в .github/workflows/ci.yml (бывший planner, T-20261130-r1-ci-bystree).
 # Версии не закреплены — как было в planner (`pip install numpy pillow opencv-python-headless trimesh scipy`); урок «chk: job planner целиком»: cv2 5.0 и 5.1 различаются.
+-c requirements-ci-constraints.txt   # версии — по зелёному запуску 8d067629d (см. шапку файла): не плавают
 -r services/planner-solver/requirements.txt
 numpy
 pillow
