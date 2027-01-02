@@ -356,6 +356,8 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
     n_av = len(pv['usable'])
     zhurnal = {'est': n_av, 'prigodnye': [u['view'] for u in pv['usable']], 'otvergnuty': pv['rejected'], 'glazom': pv['eye'], 'primechanie': pv['note'], **foto_ok_info}
     chisla = {'rakursov_est': n_av, 'razmerov_iz_3': _razmerov(rz), **VGL.chisla(glaz)}
+    if isinstance(rz, dict) and rz.get('rashozhdeniya'):
+        chisla['razmery_rashozhdeniya'] = rz['rashozhdeniya']                        # источник добора спорит с заданной мерой карточки: оставлена карточка (Z4494) — виден глазу в паспорте
     if glaz:
         zhurnal['glaz'] = glaz
     if pv.get('kto'):

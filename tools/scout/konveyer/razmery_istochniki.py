@@ -4,8 +4,8 @@
   2. MCP divan.ru — по новому адресу товара, если старый пуст (`mcp_adres.py`);
   3. страница товара магазина (чертёж или строка «Габариты»), с адресом в источнике;
   4. две меры из НАЗВАНИЯ — только divan.ru и только для типов, где порядок подтверждён (Z167-n30, `dve_mery_iz_nazvaniya`).
-Заполняются только недостающие меры; уже известную меру не перебивают. Исключение — карточка неполная И спорит с источником, где есть все три меры
-(в каталоге ширина лежит в поле глубины): тогда тройка берётся из этого источника целиком.
+Заполняются только недостающие меры; уже известную меру не перебивают — расхождение по заданной оси у неполной карточки пишется в `rashozhdeniya` («оставлена карточка», Z4494).
+Исключение — оси СПУТАНЫ: источник даёт все три меры, а число карточки лежит у него в другой оси (в каталоге ширина лежит в поле глубины): тогда тройка берётся из источника целиком.
 И одно число не считается дважды: источник дал ширину, равную «глубине» неполной карточки, а глубины не знает — это та же ширина, глубина неизвестна. Выдуманных и «типичных» значений здесь нет: не нашлось — мера остаётся пустой,
 и напольный товар ждёт размера (`dimless.mozhno_bez_razmerov`). Страницу магазина читает `razmery_stranica.py` (вход `vhod_mcp`, З5): найденное кладётся в `dop["razmery_stranicy"]`; 404 и «цифр нет» — товар ждёт размера.
 Без numpy и PIL: зовут шаги конвейера и тесты.
@@ -186,15 +186,30 @@ def storony_krovati(rz: dict | None, verno: tuple) -> dict | None:
     return out
 
 
+def _perestanovka(rz: dict, z: dict) -> bool:
+    """Число заданной оси карточки лежит у источника в ДРУГОЙ оси, которой в карточке нет (ширина записана в поле глубины — стенка, ТВ-тумба): ось спутана, а не «другое значение»."""
+    return any(_mera(rz.get(x)) and any(not _mera(rz.get(y)) and _mera(z.get(y)) == _mera(rz[x]) for y in OSI if y != x) for x in OSI)
+
+
 def dobrat(rz: dict | None, nomer: str, dop: dict) -> dict:
-    """→ копия `rz` с дозаполненными мерами; `istochnik` дозаполненных — по каждой мере. Нечего добавить — `rz` как есть."""
+    """→ копия `rz` с дозаполненными мерами; `istochnik` дозаполненных — по каждой мере. Нечего добавить — `rz` как есть.
+    ЗАДАННУЮ ось карточки источник не заменяет, даже если даёт другое число (Z4494, замечание приёмки Z4485); у неполной карточки такое расхождение пишется в `rz['rashozhdeniya']`
+    {ось: {karta, istochnik, kto, reshenie}} — для глаза. Единственное исключение — спутанные оси (`_perestanovka`): источник даёт все три меры, а число карточки лежит у него в другой оси —
+    тогда тройка берётся из источника целиком (иначе карточка 0/143/45 стала бы 143/143/45); это тоже записано в `rashozhdeniya` с решением «взято из источника»."""
     rz = dict(rz or {})
     dobavleno = {}
+    rashozhd = {}
+    nepolnaya0 = not all(_mera(rz.get(x)) for x in OSI)
     for klyuch, nazvanie in PORYADOK:
         z = (dop.get(klyuch) or {}).get(nomer) or (_iz_nazvaniya(nomer, dop) if klyuch == 'razmery_nazvanie' else None) or {}
         nepolnaya = not all(_mera(rz.get(x)) for x in OSI)
         dubl = not _mera(rz.get('sh')) and not _mera(z.get('g')) and _mera(z.get('sh')) and _mera(rz.get('g')) == _mera(z.get('sh'))
-        spor = nepolnaya and all(_mera(z.get(x)) for x in OSI) and any(_mera(rz.get(x)) and _mera(rz[x]) != _mera(z[x]) for x in OSI)
+        raznye = [x for x in OSI if _mera(rz.get(x)) and _mera(z.get(x)) and _mera(rz[x]) != _mera(z[x])]
+        spor = nepolnaya and all(_mera(z.get(x)) for x in OSI) and bool(raznye) and _perestanovka(rz, z)
+        if nepolnaya0:
+            for x in raznye:
+                rashozhd.setdefault(x, {'karta': _mera(rz[x]), 'istochnik': _mera(z[x]), 'kto': nazvanie,
+                                        'reshenie': 'оси карточки спутаны — взято из источника' if spor else f'источник «{nazvanie}» даёт {_mera(z[x]):g}, оставлена карточка'})
         for x in OSI:
             if (spor or not _mera(rz.get(x))) and _mera(z.get(x)):
                 rz[x] = _mera(z[x])
@@ -207,6 +222,8 @@ def dobrat(rz: dict | None, nomer: str, dop: dict) -> dict:
     if dobavleno:
         bylo = rz.get('istochnik')
         rz['istochnik'] = {**(bylo if isinstance(bylo, dict) else {x: bylo for x in OSI if bylo and _mera(rz.get(x))}), **dobavleno}
+    if rashozhd:
+        rz['rashozhdeniya'] = rashozhd
     return rz
 
 

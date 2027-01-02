@@ -527,6 +527,16 @@ def test_put_tip_ne_3d_i_net_razmerov_i_pustaya_maska_ne_proshla():
     assert r.status == 'ne_provereno' and 'размеры не переданы' in r.prichina, 'нет данных — это не «нет размеров»'
 
 
+def test_put_razmer_raskhozhdenie_s_istochnikom_v_pasporte_kartochka_ostaetsya():
+    """Z4494: карточка 50/30/— спорит со страницей магазина 60/30/40 → добрана только высота, Ш остаётся 50, расхождение — в числах паспорта."""
+    kt = kont(razmery={SK[B]: {"sh": 50, "g": 30, "v": 0}}, razmery_stranicy={SK[B]: {"sh": 60, "g": 30, "v": 40, "istochnik": "чертёж"}})
+    r = S.run(tovar(B, kt), kt).proverit()
+    assert r.status == "proshla" and r.chisla["razmerov_iz_3"] == 3, r
+    rs = r.chisla["razmery_rashozhdeniya"]
+    assert set(rs) == {"sh"} and (rs["sh"]["karta"], rs["sh"]["istochnik"]) == (50.0, 60.0) and "оставлена карточка" in rs["sh"]["reshenie"], rs
+    assert "razmery_rashozhdeniya" not in S.run(tovar(B, kont()), kont()).chisla
+
+
 def _vhod_s_rolyu(role):
     """Копия вырезки B с другой ролью в inputs.json (подушка, картина) — вход без правки общих фикстур."""
     d = tempfile.mkdtemp(prefix='vy-', dir=TMP)
