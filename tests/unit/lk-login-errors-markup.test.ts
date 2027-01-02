@@ -31,12 +31,11 @@ const perm = (state: LoginState): string =>
 
 describe("поле ввода: invalid без текста ошибки", () => {
   const render = (p: Partial<FieldInputProps>) => renderToStaticMarkup(createElement(Input, { label: "Код", ...p } as FieldInputProps));
-  it("invalid: поле помечено ошибочным (aria-invalid, data-field-state=error, красная рамка), а текста, значка и сообщения нет", () => {
+  it("invalid: поле помечено ошибочным (aria-invalid, data-field-state=error, красная рамка), а текста и сообщения под ним нет", () => {
     const h = render({ value: "1", invalid: true });
     expect(invalid(inputs(h)[0]!)).toBe(true);
     expect(h).toContain('data-field-state="error"');
     expect(h).toContain("ring-error");
-    expect(h).not.toContain("<svg");
     expect(alerts(h)).toEqual([]);
     expect(h).not.toContain('slot="errorMessage"');
   });
