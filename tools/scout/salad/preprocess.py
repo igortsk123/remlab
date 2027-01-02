@@ -226,8 +226,9 @@ def trim_alpha(img: Image.Image, pad: int = 8) -> Image.Image:
     ys, xs = np.where(a > 8)
     if not len(ys):
         return img
-    y0, y1 = max(0, ys.min() - pad), min(img.height, ys.max() + pad + 1)
-    x0, x1 = max(0, xs.min() - pad), min(img.width, xs.max() + pad + 1)
+    # границы рамки — обычные int: Pillow 13.1 не принимает numpy.int64 в crop (decimal.Decimal(v) падает)
+    y0, y1 = max(0, int(ys.min()) - pad), min(img.height, int(ys.max()) + pad + 1)
+    x0, x1 = max(0, int(xs.min()) - pad), min(img.width, int(xs.max()) + pad + 1)
     return img.crop((x0, y0, x1, y1))
 
 

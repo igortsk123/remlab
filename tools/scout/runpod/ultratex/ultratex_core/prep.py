@@ -179,7 +179,7 @@ def align_reference(rgba: np.ndarray, front_alpha: np.ndarray, size: int, mode: 
     ys, xs = np.nonzero(alpha > 8)
     if len(xs) == 0:
         raise ValueError("UltraTex prep: the reference mask is empty")
-    ref = Image.fromarray(rgba).crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+    ref = Image.fromarray(rgba).crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
     if mode == "fit_front_silhouette":
         fy, fx = np.nonzero(front_alpha)
         k = size / front_alpha.shape[0]

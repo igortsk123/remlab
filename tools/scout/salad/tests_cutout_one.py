@@ -376,6 +376,27 @@ def test_night_report_field():
     ok(not hd_first(src.replace("m.get('img_hd') or m.get('img')", "m.get('img') or m.get('img_hd')")), '−контроль: порядок img → img_hd проверка ловит')
 
 
+def test_trim_alpha_plain_int():
+    print('7. trim_alpha отдаёт в crop обычные int (Pillow 13.1 не принимает numpy.int64), результат прежний')
+    got = []
+
+    img =Image.new('RGBA', (60, 50), (0, 0, 0, 0))
+    img.paste((10, 20, 30, 255), (20, 15, 40, 35))
+    real_crop = Image.Image.crop
+
+    def spy(self, box=None):
+        got.append(box)
+        return real_crop(self, box)
+    Image.Image.crop = spy
+    try:
+        out = PRE.trim_alpha(img, pad=2)
+    finally:
+        Image.Image.crop = real_crop
+    ok(len(got) == 1 and all(type(v) is int for v in got[0]), 'границы рамки — int, не numpy: %r' % (got,))
+    ok(got and tuple(got[0]) == (18, 13, 42, 37) and out.size == (24, 24), 'рамка прежняя: (18, 13, 42, 37), размер 24x24')
+    ok(type(np.int64(3)) is not int, '−контроль: np.int64 — не int, проверка типа их различает')
+
+
 if __name__ == '__main__':
     test_frozen()
     test_wrapper_is_thin()
@@ -384,5 +405,6 @@ if __name__ == '__main__':
     test_make_input_uses_one_module()
     test_make_inputs_script()
     test_night_report_field()
+    test_trim_alpha_plain_int()
     print(f'tests_cutout_one: ошибок {len(bad)}')
     sys.exit(1 if bad else 0)
