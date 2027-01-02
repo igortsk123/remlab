@@ -22,7 +22,9 @@
 
 `kontekst.dop`: `vyrezki` (папка вырезок + inputs.json, обязательно), `mv_vhody` (папка входов mv), `views_rules` (файл правил ворот; по умолчанию как у ворот),
 `obhod` ({артикул: причина}), `razmery` ({номер: {sh, g, v, istochnik}}).
+`nalichie` ({номер: {v_nalichii: bool, na_datu: "ГГГГ-ММ-ДД"}}) — наличие из products.in_stock; читается ТОЛЬКО при `rules/put-nalichie.json → on` (по умолчанию выкл): свежая запись «нет в наличии» → `ne_provereno` без вырезки и трат (Z4569).
 """
+import datetime
 import glob
 import hashlib
 import json
@@ -46,6 +48,53 @@ import asset_strategy as AS  # noqa: E402  канон `no_3d_roles` — един
 import dimless as DL  # noqa: E402  текстиль без высоты по природе — единый источник правила «2 из 3»
 from tools.scout.konveyer import zerkalo_zalivka as ZZ  # noqa: E402  зеркало на фасаде — ровным тоном до генерации
 import views_glaz as VGL  # noqa: E402  «глаз» нейросетью вместо ручных записей verdicts (T-20261212-06): одна точка вызова ниже
+
+
+NALICHIE_PRAVILA = os.path.join(SCOUT, 'rules', 'put-nalichie.json')
+NALICHIE_UMOLCH = {'on': False, 'srok_dnej': 3}
+
+
+def nalichie_pravila(put: str | None = None) -> dict:
+    """Рубильник «товар не в наличии — модель не делаем» (Z4569): одно место — rules/put-nalichie.json (on, srok_dnej). Файла нет/не читается → выкл."""
+    p = put or os.environ.get('PUT_NALICHIE_RULES') or NALICHIE_PRAVILA
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    out = dict(NALICHIE_UMOLCH)
+    out.update({k: v for k, v in (d if isinstance(d, dict) else {}).items() if not k.startswith('_')})
+    return out
+
+
+def nalichie_zapis(dop: dict, nomer: str, pr: dict) -> tuple:
+    """→ (v_nalichii: bool | None, aktualno: bool, na_datu). None — данных нет (нет записи, не bool, нет/кривая дата при сроке > 0, запись старше срока): шаг работает как раньше, это не отказ.
+    Сегодня — dop['segodnya'] (для тестов) или дата машины."""
+    zap = ((dop or {}).get('nalichie') or {}).get(nomer)
+    if not isinstance(zap, dict) or not isinstance(zap.get('v_nalichii'), bool):
+        return None, False, None
+    na_datu = zap.get('na_datu')
+    srok = pr.get('srok_dnej')
+    if isinstance(srok, (int, float)) and not isinstance(srok, bool) and srok > 0:
+        try:
+            seg = datetime.date.fromisoformat(str((dop or {}).get('segodnya') or datetime.date.today().isoformat()))
+            dn = (seg - datetime.date.fromisoformat(str(na_datu))).days
+        except ValueError:
+            return None, False, na_datu
+        if dn < 0 or dn > srok:
+            return None, False, na_datu
+    return zap['v_nalichii'], True, na_datu
+
+
+def _net_v_nalichii(dop: dict, nomer: str):
+    """Результат ne_provereno, если рубильник включён и свежая запись говорит «нет в наличии»; иначе None (шаг идёт как раньше)."""
+    pr = nalichie_pravila((dop or {}).get('nalichie_pravila'))
+    if pr.get('on') is not True:
+        return None
+    v, aktualno, na_datu = nalichie_zapis(dop, nomer, pr)
+    if v is False and aktualno:
+        return K.ne_provereno(f'нет в наличии (на {na_datu}) — модель не делаем', chisla={'v_nalichii': 0})
+    return None
 
 
 def _key(nomer: str) -> str:
@@ -340,6 +389,10 @@ def vneshnij_vhod(tovar: K.Tovar, kontekst: K.Kontekst) -> dict:
     if ZZ.aktiven(dop, ZZ.config(dop.get('zerkalo_pravila'))):                  # то же для заливки зеркала
         sha['zerkalo'] = K.sha_dannyh(ZZ.config(dop.get('zerkalo_pravila')))
     sha['razmery'] = (dop.get('razmery') or {}).get(tovar.nomer) if isinstance(dop.get('razmery'), dict) else None
+    pr_n = nalichie_pravila(dop.get('nalichie_pravila'))
+    if pr_n.get('on') is True:                                                 # рубильник выкл — хеш прежний байт в байт; включён — запись наличия и её свежесть пересчитывают шаг
+        v_n, akt_n, _ = nalichie_zapis(dop, tovar.nomer, pr_n)
+        sha['nalichie'] = [v_n, akt_n]
     return sha
 
 
@@ -376,6 +429,9 @@ def run(tovar: K.Tovar, kontekst: K.Kontekst) -> K.Rezultat:
         keep0, itog0 = NG.gate([nomer], rows={nomer: {'role': role0}}, say=lambda *a: None, roles_db=lambda s: {}, who='konveyer.put')
         if not keep0 and not itog0.get('no_3d_role_unknown'):
             return _ne_proshla(f'тип не 3D: роль «{role0}» — в 3D не делаем (ковёр; слово владельца TG 4964/4611)')
+    r_net = _net_v_nalichii(dop, nomer)                                          # Z4569: нет в наличии (рубильник, свежая запись) — модель не платим; выкл/нет данных — как раньше
+    if r_net is not None:
+        return r_net
     if not vyrezki:
         return K.ne_provereno('не задана папка вырезок (kontekst.dop["vyrezki"])')
     cut = os.path.join(vyrezki, k + '.rgba.png')
