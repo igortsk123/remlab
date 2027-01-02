@@ -668,3 +668,121 @@ def test_otmetki_title_etapa_ekraniruetsya_i_schetchiki_paketa_sverayutsya_s_str
     assert N.proverit_otmetki(otm['tek'], otm['out'], p) == []
     assert any('data-prin=1' in s and 'счётчику' in s for s in N.proverit_otmetki(otm['tek'], otm['out'], dict(p, prinyato_vami=p['prinyato_vami'] + 1)))
     assert any('data-konv=1' in s and 'счётчику' in s for s in N.proverit_otmetki(otm['tek'], otm['out'], dict(p, ispravleno_konvejerom=p['ispravleno_konvejerom'] + 1)))
+
+
+# ───────────── Z4553: добивка тестов режима otmetki (приёмка c8 Z4508: выжили 7 поломок m05, m13, m15, m18, m21, m26, m27) ─────────────
+def _stage_syroj(papka, imya, soderzhimoe):
+    d = papka / imya
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'stage.json').write_bytes(soderzhimoe if isinstance(soderzhimoe, bytes) else soderzhimoe.encode('utf-8'))
+
+
+def _schitat(out):
+    return open(os.path.join(out, 'index.html'), encoding='utf-8').read(), json.load(open(os.path.join(out, 'paket-otmetok.json'), encoding='utf-8'))
+
+
+def test_otmetki_m05_prinyato_bez_fajla_modeli_ne_stanovitsya_prinyatym(otm):
+    """реестр знает sha принятой модели, но файла модели на странице нет: сравнить не с чем — «принято вами» не ставится ни флагом, ни значком, ни счётчиком, причина видна"""
+    os.unlink(os.path.join(otm['tek'], 'm', 'n4.glb'))
+    p = _otm(otm)
+    assert p['kartochki']['n4']['prin'] is False and p['kartochki']['n4']['sha256'] is None and p['prinyato_vami'] == 0
+    h, paket = _schitat(otm['out'])
+    assert _flagi(h, 4) == ('0', '0') and 'bd-prin' not in N.naiti_kartochku(h, 'n4')[2] and h.count('class="bd bd-prin"') == 0
+    assert 'принято вами 0,' in h and paket['prinyato_vami'] == 0
+    assert any(s.startswith('n4:') and 'файла модели нет' in s for s in p['net_fajla_modeli'])
+    assert any(s.startswith('n4:') and 'другая модель' in s for s in p['prinyato_drugoe'])          # в реестре она есть, но на карточке «нет файла» — это видно, а не молча пропадает
+    assert p['status'] == 'OK'                                                                        # нет файла у одной карточки — пометка, не отказ всей страницы
+
+
+def _stranica_1_2_3(tmp_path):
+    """8 карточек с разными числами: исправлено конвейером 1 (n1), принято вами 2 (n2, n3), старых подмен 3 (n4, n5, n6; у n1 тоже data-izm=1, но он — конвейер и в «старые» не входит), остальные n7, n8"""
+    tek, st = tmp_path / 'tek', tmp_path / 'stages'
+    sha = {n: _model(tek, n, (b'Q%d' % n) * 60) for n in range(1, 9)}
+    _stage_otm(st, 'n1', sha[1])
+    reestr = tmp_path / 'prinyato.json'
+    reestr.write_text(json.dumps({'n2': {'sha256': sha[2], 'kto': 'в'}, 'n3': {'sha256': sha[3], 'kto': 'в'}}), encoding='utf-8')
+    _stranica_otm(tek, [_karta_zhivaya(n, '1' if n in (1, 4, 5, 6) else '0') for n in range(1, 9)])
+    return dict(tek=str(tek), st=str(st), reestr=str(reestr), out=str(tmp_path / 'out'), sha=sha, tmp=tmp_path)
+
+
+def test_otmetki_m13_m15_schetchiki_prinyato_i_starye_ne_pereputany_chisla_1_2_3(tmp_path):
+    o = _stranica_1_2_3(tmp_path)
+    p = _otm(o)
+    assert (p['vsego'], p['ispravleno_konvejerom'], p['prinyato_vami'], p['starye_podmeny']) == (8, 1, 2, 3)
+    h, paket = _schitat(o['out'])
+    assert (paket['ispravleno_konvejerom'], paket['prinyato_vami'], paket['starye_podmeny']) == (1, 2, 3)        # то, что ушло в paket-otmetok.json
+    assert '8 моделей: исправлено конвейером 1, принято вами 2, остальные — прежние (старых подмен до конвейера: 3)' in h    # то, что видит владелец
+    assert h.count(' data-konv="1"') == 1 and h.count(' data-prin="1"') == 2
+    assert sorted(n for n in range(1, 9) if _flagi(h, n)[1] == '1') == [2, 3]
+    assert sorted(n for n in range(1, 9) if 'data-izm="1"' in N.re.search(r'<section class="pair"[^>]*\bid="p%d"[^>]*>' % n, h).group(0) and _flagi(h, n)[0] != '1') == [4, 5, 6]
+    assert N.proverit_otmetki(o['tek'], o['out'], p) == []
+    assert N.proverit_otmetki(o['tek'], o['out'], dict(p, starye_podmeny=2, prinyato_vami=3))          # числа местами — проверка страницы это ловит (строка «sum» по счётчикам)
+
+
+def test_otmetki_m18_nebezopasnyj_put_modeli_otkaz_model_ne_chitaetsya(otm, tmp_path):
+    """data-nw ведёт за пределы страницы (../), в абсолютный путь и по схеме: файл читать нельзя, даже если он есть и stage/реестр на него согласны"""
+    (tmp_path / 'chuzhoj').mkdir()
+    sh = _sha(b'CH' * 30)
+    (tmp_path / 'chuzhoj' / 'n1.glb').write_bytes(b'CH' * 30)
+    for plohoj in ('../chuzhoj/n1.glb', str(tmp_path / 'chuzhoj' / 'n1.glb'), 'file:///etc/passwd', 'm/../../chuzhoj/n1.glb'):
+        tek = tmp_path / ('tek-%d' % abs(hash(plohoj)))
+        (tek / 'm').mkdir(parents=True)
+        karta = _karta_zhivaya(1, '0').replace('data-nw="m/n1.glb?v=100"', 'data-nw="%s?v=100"' % plohoj)
+        _stranica_otm(tek, [karta])
+        st = tmp_path / ('st-%d' % abs(hash(plohoj)))
+        _stage_otm(st, 'n1', sh)
+        reestr = tmp_path / ('r-%d.json' % abs(hash(plohoj)))
+        reestr.write_text(json.dumps({'n1': {'sha256': sh}}), encoding='utf-8')
+        p = N.otmetit_stranicu(str(tek), str(st), str(reestr), str(tmp_path / ('out-%d' % abs(hash(plohoj)))))
+        assert p['kartochki']['n1']['konv'] is False and p['kartochki']['n1']['prin'] is False and p['kartochki']['n1']['sha256'] is None, plohoj
+        assert any(s.startswith('n1:') and 'небезопасный путь' in s for s in p['net_fajla_modeli']), plohoj
+    assert N.sha_modeli_kartochki(str(tmp_path), _karta_zhivaya(1, '0').replace('m/n1.glb?v=100', '../chuzhoj/n1.glb?v=100'))[1:] == (None, 'небезопасный путь модели')
+    put, sha, pr = N.sha_modeli_kartochki(otm['tek'], _karta_zhivaya(1, '0'))                         # обычный путь по-прежнему читается
+    assert (put, pr) == ('m/n1.glb', '') and sha == otm['sha'][1]
+
+
+def test_otmetki_m21_main_kod_vozvrata_1_pri_problemakh_stranicy(otm, capsys, monkeypatch):
+    """собранная страница не прошла собственную проверку: код возврата 1 (не 0), статус PROBLEMY, причина напечатана и лежит в paket-otmetok.json"""
+    monkeypatch.setattr(N, 'proverit_otmetki', lambda tek, out, paket: ['карточка n1: искусственная поломка'])
+    a = ['--rezhim', 'otmetki', '--tekushchaya', otm['tek'], '--stage-papka', otm['st'], '--prinyato', otm['reestr'], '--out', otm['out']]
+    assert N.main(a) == 1
+    v = capsys.readouterr().out
+    assert 'статус PROBLEMY' in v and 'ПРОБЛЕМА/пометка: карточка n1: искусственная поломка' in v
+    assert json.load(open(os.path.join(otm['out'], 'paket-otmetok.json'), encoding='utf-8'))['status'] == 'PROBLEMY'
+    monkeypatch.undo()                                                                                # без поломки — 0 (на чистой странице, не на той, где только что писали)
+    a2 = a[:-1] + [otm['out'] + '-2']
+    assert N.main(a2) == 0 and 'статус OK' in capsys.readouterr().out
+
+
+def test_otmetki_m26_bityj_stage_json_tovar_propuskaetsya_s_prichinoj_obkhod_ne_padaet(otm):
+    """рядом с хорошим stage.json n1 лежат: мусор, обрезанный json, не UTF-8, список вместо объекта, пустой файл — ни один не роняет обход и не даёт отметку, хороший работает, причина видна"""
+    st = otm['tmp'] / 'st-bityj'
+    _stage_otm(st, 'n1', otm['sha'][1], etap='cvet', imya='a-khoroshij')
+    _stage_syroj(st, 'b-musor', 'это не json {')
+    _stage_syroj(st, 'c-obrezan', '{"stage": "cvet", "product_id": "n3", "status": "OK", "output_sha256": "')
+    _stage_syroj(st, 'd-ne-utf8', b'\xff\xfe\x00{"product_id": "n3"}')
+    _stage_syroj(st, 'e-spisok', '[1, 2, 3]')
+    _stage_syroj(st, 'f-pusto', '')
+    p = _otm(otm, st=str(st))
+    assert p['status'] == 'OK' and p['kartochki']['n1']['konv'] is True and p['ispravleno_konvejerom'] == 1
+    assert p['kartochki']['n3']['konv'] is False and p['kartochki']['n3']['etapy'] == []
+    propusk = '\n'.join(p['stage_propushcheno'])
+    for imya in ('b-musor', 'c-obrezan', 'd-ne-utf8', 'f-pusto'):
+        assert imya in propusk, imya                                                                  # причина для каждого нечитаемого указана
+    assert 'e-spisok' not in propusk and len(p['stage_propushcheno']) == 4                           # читаемый, но чужой формат — просто не считается, не «ошибка чтения»
+    assert all('не читается' in s for s in p['stage_propushcheno'])
+
+
+def test_otmetki_m27_stage_ok_bez_output_sha256_ne_ispravleno(otm):
+    """stage OK, но без sha выхода (нет поля / пусто / null / нет product_id): сверить с моделью на карточке нечем — отметка «исправлено конвейером» не ставится"""
+    st = otm['tmp'] / 'st-bez-sha'
+    _stage_syroj(st, 'a', json.dumps({'stage': 'cvet', 'product_id': 'n1', 'status': 'OK'}))
+    _stage_syroj(st, 'b', json.dumps({'stage': 'cvet', 'product_id': 'n2', 'status': 'OK', 'output_sha256': ''}))
+    _stage_syroj(st, 'c', json.dumps({'stage': 'cvet', 'product_id': 'n3', 'status': 'OK', 'output_sha256': None}))
+    _stage_syroj(st, 'd', json.dumps({'stage': 'cvet', 'status': 'OK', 'output_sha256': otm['sha'][1]}))
+    p = _otm(otm, st=str(st))
+    assert p['ispravleno_konvejerom'] == 0 and not any(v['konv'] for v in p['kartochki'].values())
+    h, _ = _schitat(otm['out'])
+    assert ' data-konv="1"' not in h and 'class="bd bd-konv"' not in h
+    assert 'исправлено конвейером 0,' in h
+    assert p['starye_podmeny'] == 2                                                                   # n1 и n3 (data-izm=1) остаются «старыми подменами»: без sha отметки нет
