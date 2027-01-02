@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type postgresT from "postgres";
 import { TRIAL_DB_LOCK_WAIT_MS, lockTrialDb, type TrialDbLock } from "./_trial-db-lock";
+import { loginScreenSource, loginStepSource } from "./_lk-login-source";
 
 // Z177-n53 (владелец, TG 399/485): вход через бота кабинета и ОДНО поле кода — на НАСТОЯЩЕЙ Postgres, Телеграм подменён (`fetch` к api.telegram.org пишет сообщения).
 //  1) свой контакт в боте → сразу код входа (тот же путь, что у кнопки на сайте); чужой контакт — отказ; неизвестный номер — «Номер запомнили» без кода;
@@ -316,7 +317,7 @@ describe.skipIf(!URL)("Z177-n53: вход через бота и одно пол
   // ---------- 3. тексты ----------
   it("тексты бота называют кнопки сайта точно: каждая «…» кнопка из бота есть в LoginForm; старого «Получить код» без «в Телеграме» нет", () => {
     const bot = readFileSync("lib/lk/tg-bot.ts", "utf8");
-    const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
+    const form = loginScreenSource();   // Z4044: кнопки — в общих шагах входа
     expect(bot).not.toMatch(/Вернитесь на сайт и нажмите/);
     expect(bot).not.toMatch(/«Получить код»/);
     expect(bot).toContain("«Получить код в Телеграме»");
@@ -325,16 +326,16 @@ describe.skipIf(!URL)("Z177-n53: вход через бота и одно пол
   });
 
   it("экран входа: «Войти постоянным кодом» есть на шагах «телефон», «код», «бот»; подпись поля на шаге кода — «Код из Телеграма или постоянный код»", () => {
-    const form = readFileSync("components/lk/LoginForm.tsx", "utf8");
-    const at = (a: string, b: string) => form.slice(form.indexOf(a), form.indexOf(b));
-    const code = at('if (step === "code")', 'if (step === "bot")');
-    const botStep = at('if (step === "bot")', 'if (step === "perm")');
-    const phoneStep = form.slice(form.lastIndexOf("return shell("));
-    for (const [name, src] of [["код", code], ["бот", botStep], ["телефон", phoneStep]] as const) {
-      expect(src, `шаг «${name}»`).toContain("Войти постоянным кодом");
-      expect(src, `шаг «${name}»: кнопка не спрятана условием`).not.toMatch(/botOff|isHidden|hidden/);
+    // Z4044: шаги — отдельные файлы `components/lk/login/*`; кнопка стоит на своей строке, не внутри условия «бот выключен»
+    const code = loginStepSource("code");
+    const perm = (s: string) => s.split("\n").find((l) => /\{(PHONE|CODE|BOT)_STEP_TEXT\.perm(anent)?\}<\/Button>/.test(l)) ?? "";
+    for (const [name, src] of [["код", code], ["бот", loginStepSource("bot")], ["телефон", loginStepSource("phone")]] as const) {
+      const line = perm(src);
+      expect(line, `шаг «${name}»: кнопки «Войти постоянным кодом» нет`).toMatch(/^\s*<Button /);
+      expect(line, `шаг «${name}»: кнопка не спрятана условием`).not.toMatch(/botOff|isHidden|hidden|&&/);
+      expect(src, `шаг «${name}»`).toMatch(/perm(anent)?: "Войти постоянным кодом"/);
     }
-    expect(code).toContain('codeField("Код из Телеграма или постоянный код", "tg")');
+    expect(code).toContain('field: "Код из Телеграма или постоянный код"');
   });
 
   // ---------- 4. одно поле кода: кабинет ----------

@@ -297,11 +297,19 @@ describe("ошибки, закрытый вход, поля", () => {
 });
 
 describe("слова шага — те же, что в форме входа", () => {
-  it("заголовок, пояснение, подписи полей и кнопок взяты из LoginForm дословно", () => {
-    for (const t of [PERM_STEP_TEXT.title, PERM_STEP_TEXT.lead, PERM_STEP_TEXT.botOff, PERM_STEP_TEXT.code, PERM_STEP_TEXT.getTg, PERM_STEP_TEXT.writeUs, PERM_STEP_TEXT.askConnect]) {
-      expect(FORM, t).toContain(t);
-    }
-    expect(FORM).toContain(`"${PERM_STEP_TEXT.phone}"`);
-    expect(FORM).toContain(`"${PERM_STEP_TEXT.phonePlaceholder}"`);
+  // Z4044 (№37): слова прежней формы записаны здесь руками; форма теперь берёт шаг из общего файла и своих копий слов не держит.
+  it("заголовок, пояснение, подписи полей и кнопок — дословно как в прежней форме; форма подключает шаг, а не рисует свой", () => {
+    expect(PERM_STEP_TEXT.title).toBe("Вход постоянным кодом");
+    expect(PERM_STEP_TEXT.lead).toBe("Телефон и постоянный код из 6 цифр, который вам выдали. Бот не нужен.");
+    expect(PERM_STEP_TEXT.botOff).toBe("Код из Телеграма пока не подключён — войдите постоянным кодом.");
+    expect(PERM_STEP_TEXT.phone).toBe("Телефон");
+    expect(PERM_STEP_TEXT.phonePlaceholder).toBe("+7 900 123-45-67");
+    expect(PERM_STEP_TEXT.code).toBe("Постоянный код");
+    expect(PERM_STEP_TEXT.getTg).toBe("Получить код в Телеграме");
+    expect(PERM_STEP_TEXT.writeUs).toBe("Написать нам");
+    expect(PERM_STEP_TEXT.askConnect).toBe("Попросите, чтобы вам подключили телефон.");
+    expect(FORM).toContain('from "@/components/lk/login/PermanentStep"');
+    expect(FORM).toContain("<PermanentStep");
+    for (const t of [PERM_STEP_TEXT.title, PERM_STEP_TEXT.lead, PERM_STEP_TEXT.botOff, PERM_STEP_TEXT.getTg, PERM_STEP_TEXT.askConnect]) expect(FORM.includes(t), `в форме своя копия «${t}»`).toBe(false);
   });
 });
