@@ -38,11 +38,12 @@ const tour = (id: string, moved: readonly string[] = [], x = 100) => JSON.string
 
 describe.skipIf(!URL)("потолок автофото на тур: тур у потолка — задача не ставится, деньги компании не тронуты (real postgres)", () => {
   type Sql = ReturnType<typeof postgresT>;
-  let sql: Sql;
+  let sql: Sql = undefined as unknown as Sql;      // открывается в beforeAll; afterAll проверяет, что он был открыт
   let lock: TrialDbLock | undefined;
   let enqueue: typeof import("@/lib/trial/auto-photos-queue")["enqueueAutoPhotos"];
   let run: (jobId: string, rebuildId: string, json: string, rules?: typeof RULES) => ReturnType<typeof enqueue>;
   let n = 0;
+  let ready = false;
   const RUN = `${process.pid}${Date.now().toString(36)}`;
 
   /** Стереть только наше (по приставке): задания вместе с партиями и задачами фото (внешние ключи «каскадом»), журнал, компании. */
@@ -69,15 +70,16 @@ describe.skipIf(!URL)("потолок автофото на тур: тур у п
       for (const f of (await fs.readdir(initDir)).filter((x) => /^\d{3}-.*\.sql$/.test(x) && !x.startsWith("002-")).sort()) await tx.unsafe(await fs.readFile(path.join(initDir, f), "utf8"));
     });
     await wipe();
+    ready = true;
     const { db } = await import("@/lib/db");
     enqueue = (await import("@/lib/trial/auto-photos-queue")).enqueueAutoPhotos;
     run = (jobId, rebuildId, json, rules = RULES) => db().transaction((tx) => enqueue(tx, { jobId, version: 1, rebuildId, json }, rules));
   }, TRIAL_DB_LOCK_WAIT_MS + 60_000);
   afterAll(async () => {
     try {
-      if (sql) await wipe();
+      if (ready) await wipe();
     } finally {
-      await sql?.end({ timeout: 5 }).catch(() => undefined);
+      await (sql as Sql | undefined)?.end({ timeout: 5 }).catch(() => undefined);
       await lock?.release().catch(() => undefined);
     }
   });
