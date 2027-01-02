@@ -48,6 +48,12 @@ describe("judgeAge: давность по времени снимка", () => {
     expect(judgeAge("2026-12-29T16:07:14+00:00", T0 + 90 * 60_000, 3)).toEqual({ kind: "ok", iso: "2026-12-29T16:07:14.000Z", ageMin: 90 });
     expect(judgeAge("2026-12-29 18:07:14+02", T0, 3)).toMatchObject({ kind: "ok", iso: "2026-12-29T16:07:14.000Z" });
   });
+  it("минуты округляются ВНИЗ: 90 мин 30 с — это 90, а не 91 (и не «по-школьному»: 90 мин 59 с — тоже 90)", () => {
+    expect(judgeAge(at(T0), T0 + 90 * 60_000 + 30_000, 3)).toMatchObject({ kind: "ok", ageMin: 90 });
+    expect(judgeAge(at(T0), T0 + 90 * 60_000 + 59_999, 3)).toMatchObject({ kind: "ok", ageMin: 90 });
+    expect(judgeAge(at(T0), T0 + 90 * 60_000 + 1, 3)).toMatchObject({ kind: "ok", ageMin: 90 });
+    expect(judgeAge(at(T0), T0 + 29_000, 3)).toMatchObject({ kind: "ok", ageMin: 0 });
+  });
   it("нет времени или не время — bad_time, а не «устарел» и не «свежий»", () => {
     for (const v of [null, undefined, "", "вчера", "2026-13-45", "31.12.2026"]) expect(judgeAge(v, T0, 3), String(v)).toEqual({ kind: "bad_time" });
   });
@@ -91,6 +97,10 @@ describe("магазины: нет / повреждён / старый / све�
   it("время в файле не время — broken/bad_time; время из будущего — broken/time_in_future", async () => {
     expect(await readPipelineMagaziny({ dir: await dirWith({ [MAGAZINY_FILE]: (j) => { j.sdelano = "вчера вечером"; } }), now: T0 })).toEqual({ status: "broken", reason: "bad_time" });
     expect(await readPipelineMagaziny({ dir: await dirWith(), now: T0 - 3 * HOUR })).toEqual({ status: "broken", reason: "time_in_future" });
+  });
+  it("минуты давности доходят до ответа читателя тоже вниз: 90 мин 30 с назад — ageMin 90", async () => {
+    const r = await readPipelineMagaziny({ dir: await dirWith(), now: T0 + 90 * 60_000 + 30_000 });
+    expect(r).toMatchObject({ status: "ok", ageMin: 90 });
   });
   it("файл появился позже — следующий вопрос видит его (ответ «нет» не запоминается)", async () => {
     const dir = await dirWith({}, [MAGAZINY_FILE]);
@@ -155,6 +165,50 @@ describe("один товар по номеру", () => {
     expect(await readPipelineProduct("777_1", { dir, now: T0 })).toEqual({ status: "missing", reason: "no_file" });
     await fs.writeFile(path.join(dir, tovaryFile(99272)), "мусор");
     expect(await readPipelineProduct("99272_5001", { dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+  });
+});
+
+// Z4424: «нет файла» и «файл есть, но нельзя прочитать» — разные ответы, и различие — цель читателя. Ошибка доступа (нет прав) — это «есть, но нельзя» (broken), не «нет» (missing).
+// Права (chmod) не действуют на владельца-root: там тесты пропускаются с причиной (на cpu1 и в CI тесты идут не под root).
+const ROOT = typeof process.getuid === "function" && process.getuid() === 0;
+const NO_RIGHTS = " [пропуск, если запуск под root: chmod 000 на него не действует — отказа доступа не будет]";
+
+describe("нет прав: «нельзя прочитать» — это broken, а не «файла нет»", () => {
+  it.skipIf(ROOT)("файл без прав (chmod 000): broken/bad_file, не missing" + NO_RIGHTS, async () => {
+    const dir = await dirWith();
+    const file = path.join(dir, MAGAZINY_FILE);
+    await fs.chmod(file, 0o000);
+    try {
+      expect(await readPipelineMagaziny({ dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+      await fs.chmod(path.join(dir, tovaryFile(HOFF)), 0o000);
+      expect(await readPipelineTovary(HOFF, { dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+      expect(await readPipelineProduct(HOFF_ID, { dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+    } finally {
+      await fs.chmod(file, 0o600);
+      await fs.chmod(path.join(dir, tovaryFile(HOFF)), 0o600);
+    }
+  });
+  it.skipIf(ROOT)("папка без права входа (chmod 000; «узнать, есть ли файл» сама даёт EACCES): broken/bad_file, не missing" + NO_RIGHTS, async () => {
+    const dir = await dirWith();
+    await fs.chmod(dir, 0o000);
+    try {
+      expect(await readPipelineMagaziny({ dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+      expect(await readPipelineTovary(HOFF, { dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+      expect(await readPipelineProduct(HOFF_ID, { dir, now: T0 })).toEqual({ status: "broken", reason: "bad_file" });
+      const st = await readPipelineState(HOFF, { dir, now: T0 });
+      expect([st.magaziny.status, st.tovary.status, st.worst]).toEqual(["broken", "broken", "broken"]);
+      expect(readPhrase(st.magaziny)).toContain("повреждён");
+      expect(readPhrase(st.magaziny)).not.toContain("ещё нет");
+    } finally {
+      await fs.chmod(dir, 0o700);
+    }
+  });
+  it("контроль «нет» остаётся «нет»: если вместо папки снимка лежит обычный файл (ENOTDIR) или папки нет (ENOENT) — missing/no_file, не broken", async () => {
+    const notDir = path.join(tmp, `ne-papka-${++n}`);
+    await fs.writeFile(notDir, "я файл, а не папка");
+    expect(await readPipelineMagaziny({ dir: notDir, now: T0 })).toEqual({ status: "missing", reason: "no_file" });
+    expect(await readPipelineTovary(HOFF, { dir: notDir, now: T0 })).toEqual({ status: "missing", reason: "no_file" });
+    expect(await readPipelineMagaziny({ dir: path.join(tmp, "net-papki-vovse"), now: T0 })).toEqual({ status: "missing", reason: "no_file" });
   });
 });
 
