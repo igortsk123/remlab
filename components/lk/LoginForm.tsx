@@ -2,33 +2,71 @@
 
 // Вход партнёра по телефону (владелец, TG 5225/5226): телефон → код из Телеграм-бота; второй способ — постоянный код из 6 цифр.
 // Та же форма служит входом в «Админ» (`admin`, Z144, TG 5762): другие адреса запросов и два текста; ничего больше не отличается.
-// Состояния: «телефон», «код из Телеграма», «подключите бота» (человек ещё не открывал бота), «постоянный код».
+// Z4044 (план Астры №37, О3 «Вход»): форма СОБРАНА из общих шагов `components/lk/login/*` (телефон 033, код 034, постоянный код 035, бот 036) и общей модели
+// состояний `lib/lk/login-state.ts` (031). Здесь остались только: рамка (знак, карточка), часы, и «обработчики» — запрос кода и проверка кода; у кабинета и у «Админ»
+// они разные (адреса и тело запроса), шаги одни. Слова экрана живут в шагах и в `LOGIN_ERRORS`, не здесь. Состояния: «телефон», «код из Телеграма»,
+// «подключите бота» (человек ещё не открывал бота), «постоянный код».
 // Экран не выдаёт, подключён ли телефон: «неверный телефон или код» — одна фраза. Кнопка всегда активна: пустое поле — подсказка у поля.
 // Дизайнер d1, круг 1 (24.12): на шаге кода — «Неверный код»; закрытый вход — не ошибка поля, а плашка со временем и неактивной кнопкой;
 // бот открывается кнопкой; номер везде одного вида «+7 900 123-45-67»; вход сам на 6-й цифре.
 
-import { useEffect, useState } from "react";
-import { Button } from "@/components/base/buttons/button";
+import { useEffect, useReducer, useState } from "react";
 import { BrandMark } from "@/components/lk/BrandMark";
-import { Input } from "@/components/base/input/input";
+import { BotStep } from "@/components/lk/login/BotStep";
+import { CodeStep } from "@/components/lk/login/CodeStep";
+import { PermanentStep } from "@/components/lk/login/PermanentStep";
+import { PhoneStep, clock, phoneAfterBlur } from "@/components/lk/login/PhoneStep";
 import { LK_BOT_LABEL } from "@/lib/lk/bot-name";
-import { formatPhone, normalizePhone } from "@/lib/lk/phone";
+import { initialLoginState, reduceLogin, type LoginEvent, type LoginRequest, type LoginStep, type LoginWay } from "@/lib/lk/login-state";
+import { normalizePhone } from "@/lib/lk/phone";
 
-const TEXT = {
-  emptyPhone: "Введите номер телефона.",
-  badPhone: "Проверьте номер: он должен быть вида +7 900 123-45-67.",
-  emptyCode: "Введите 6 цифр кода.",
-  badCode: "Код — это 6 цифр.",
-  wrong: "Неверный телефон или код. Проверьте и попробуйте ещё раз.",
-  wrongTg: "Неверный код. Проверьте код из бота или введите постоянный код.",
-  server: "Не получилось. Попробуйте ещё раз.",
-  blocked: (at: string) => `Слишком много попыток. Вход откроется в ${at}.`,
+/** Запрос к серверу: статус и тело ответа (не JSON — пустой объект). Подменяется в тестах. */
+export type LoginPost = (url: string, body: unknown) => Promise<{ status: number; json: Record<string, unknown> }>;
+
+export const loginPost: LoginPost = async (url, body) => {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 };
-const RESEND_SEC = 60;   // как на сервере: код в бота — не чаще раза в минуту (`TG_RESEND_SEC`)
-const LOCK_FALLBACK_SEC = 15 * 60;
 
-type Step = "phone" | "code" | "bot" | "perm";
-type Kind = "tg" | "perm";
+/** Ответ сервера не 200 → событие формы. Поля — как в ответе (`retryAfterSec`, `error: "locked"`); `way` — каким способом вводили код (для текста 401). */
+function failedEvent(status: number, json: Record<string, unknown>, way: LoginWay | null, during: LoginRequest, now: number): LoginEvent {
+  const retry = Number(json.retryAfterSec);
+  return { type: "failed", status, now, retryAfterSec: Number.isFinite(retry) && retry > 0 ? retry : undefined, locked: json.error === "locked", way, during };
+}
+
+/**
+ * Обработчик «запросить код в Телеграм» (шаг телефона и «Отправить код ещё раз»): у кабинета — `/api/lk/login`, у «Админ» — `/admin/enter` (`action: "request"`).
+ * Ответ «ушёл» → шаг кода; «нужен бот» → шаг бота; «бота нет» → постоянный код (`botOff`); иначе — ошибка или закрытый вход.
+ */
+export async function requestCodeFlow(o: { admin: boolean; phoneText: string; post: LoginPost; now: () => number }): Promise<{ events: LoginEvent[]; botOff: boolean }> {
+  try {
+    const { status, json } = o.admin ? await o.post("/admin/enter", { action: "request", phone: o.phoneText }) : await o.post("/api/lk/login", { phone: o.phoneText });
+    if (status === 200) {
+      if (json.state === "sent") return { events: [{ type: "code-sent" }], botOff: false };
+      if (json.state === "need_bot") return { events: [{ type: "need-bot" }], botOff: false };
+      return { events: [{ type: "bot-off" }], botOff: true };
+    }
+    return { events: [failedEvent(status, json, null, "request", o.now())], botOff: false };
+  } catch {
+    return { events: [{ type: "network-error" }], botOff: false };
+  }
+}
+
+/**
+ * Обработчик «проверить код»: у кабинета — `/api/lk/login/verify` (и проверенный путь возврата `next`), у «Админ» — `/admin/enter` (`action: "verify"`).
+ * Вход удался — `goto` (куда перейти), событий нет; иначе — событие ошибки или закрытого входа.
+ */
+export async function verifyCodeFlow(o: { admin: boolean; next: string | null; phoneText: string; code: string; way: LoginWay; post: LoginPost; now: () => number }): Promise<{ events: LoginEvent[]; goto: string | null }> {
+  try {
+    const { status, json } = o.admin
+      ? await o.post("/admin/enter", { action: "verify", phone: o.phoneText, code: o.code, kind: o.way })
+      : await o.post("/api/lk/login/verify", { phone: o.phoneText, code: o.code, kind: o.way, ...(o.next ? { next: o.next } : {}) });
+    if (status === 200 && typeof json.next === "string") return { events: [], goto: json.next };
+    return { events: [failedEvent(status, json, o.way, "check", o.now())], goto: null };
+  } catch {
+    return { events: [{ type: "network-error" }], goto: null };
+  }
+}
 
 function Logo({ admin }: { admin: boolean }) {
   return (
@@ -39,307 +77,131 @@ function Logo({ admin }: { admin: boolean }) {
   );
 }
 
-
-async function post(url: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, unknown> };
-}
-
-function StepNo({ n }: { n: number }) {
-  return (
-    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-primary text-xs font-semibold text-brand-secondary">
-      {n}
-    </span>
-  );
-}
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+const CARD = "flex w-full max-w-[420px] flex-col gap-5 rounded-2xl border border-secondary bg-white p-6 shadow-xs sm:p-8";
 
 export function LoginForm({ contact, botLink, admin = false, next = null }: { contact: string | null; botLink: string | null; admin?: boolean; /** Проверенный путь возврата после входа партнёра (`safeNext`); у «Админ» не используется. */ next?: string | null }) {
-  const [step, setStep] = useState<Step>("phone");
+  const [s, dispatch] = useReducer(reduceLogin, initialLoginState);
   const [phoneText, setPhoneText] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [botOff, setBotOff] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [wait, setWait] = useState(0);
-  const [until, setUntil] = useState<number | null>(null);
   const [now, setNow] = useState(0);
-  const phone = normalizePhone(phoneText);
-  const blocked = until !== null && now < until;
+  const ticking = s.resendIn > 0 || s.blockedUntil !== null;
 
   useEffect(() => {
-    if (wait <= 0) return;
-    const t = setTimeout(() => setWait((w) => w - 1), 1000);
-    return () => clearTimeout(t);
-  }, [wait]);
-
-  useEffect(() => {
-    if (until === null) return;
-    setNow(Date.now());
+    if (!ticking) return;
     const t = setInterval(() => {
       const n = Date.now();
       setNow(n);
-      if (n >= until) setUntil(null);
+      dispatch({ type: "tick", now: n });
     }, 1000);
     return () => clearInterval(t);
-  }, [until]);
+  }, [ticking]);
 
-  const go = (s: Step) => {
-    setStep(s);
-    setError(null);
+  const go = (step: LoginStep) => {
     setCode("");
+    dispatch({ type: "go", step });
+  };
+  /** Правка поля убирает ошибку поля (как было в форме). */
+  const clearError = () => {
+    if (s.error !== null) dispatch({ type: "go", step: s.step });
   };
 
-  function phoneProblem(): string | null {
-    if (phoneText.trim() === "") return TEXT.emptyPhone;
-    return phone ? null : TEXT.badPhone;
+  /** Запросить код в Телеграм (`resend` — кнопка «Отправить код ещё раз»). Модель решает, можно ли слать: пустой и неверный номер, запрос в пути, закрытый вход — запрос не уходит. */
+  async function requestCode(resend = false) {
+    const ev: LoginEvent = resend ? { type: "resend", now: Date.now() } : { type: "submit-phone", phoneText, now: Date.now() };
+    const after = reduceLogin(s, ev);
+    dispatch(ev);
+    if (!after.waiting || s.waiting) return;
+    const r = await requestCodeFlow({ admin, phoneText, post: loginPost, now: Date.now });
+    if (r.botOff) setBotOff(true);
+    if (r.events.some((e) => e.type === "code-sent")) setCode("");
+    setNow(Date.now());
+    for (const e of r.events) dispatch(e);
   }
-  /** Ответ не 200: закрытый вход — плашка со временем (не ошибка поля); иначе текст ошибки. */
-  function fail(status: number, j: Record<string, unknown>, kind: Kind | null): void {
-    if (status === 429) {
-      setUntil(Date.now() + Math.max(1, Number(j.retryAfterSec) || (j.error === "locked" ? LOCK_FALLBACK_SEC : 60)) * 1000);
+
+  /** Проверить код: `tg` — поле шага кода (принимает и постоянный), `perm` — шаг постоянного кода. */
+  async function enter(way: LoginWay, value: string) {
+    if (!normalizePhone(phoneText)) {
+      dispatch({ type: "submit-phone", phoneText, now: Date.now() });   // номер неверный — ошибка поля номера, запрос не уходит
       return;
     }
-    setError(status === 401 ? (kind === "tg" ? TEXT.wrongTg : TEXT.wrong) : TEXT.server);
-  }
-
-  /** Запросить код в Телеграм: «ушёл» → шаг кода; «нужен бот» → шаг бота; «бота нет» → постоянный код с пояснением. */
-  async function requestCode() {
-    if (busy || blocked) return;
-    const p = phoneProblem();
-    if (p) return setError(p);
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const { status, json } = admin ? await post("/admin/enter", { action: "request", phone: phoneText }) : await post("/api/lk/login", { phone: phoneText });
-      if (status === 200) {
-        const state = json.state;
-        if (state === "sent") {
-          setStep("code");
-          setCode("");
-          setWait(RESEND_SEC);
-        } else if (state === "need_bot") setStep("bot");
-        else {
-          setBotOff(true);
-          setStep("perm");
-          setNotice("Код из Телеграма пока не подключён — войдите постоянным кодом.");
-        }
-      } else if (status === 400) setError(TEXT.badPhone);
-      else fail(status, json, null);
-    } catch {
-      setError(TEXT.server);
+    const ev: LoginEvent = { type: "submit-code", code: value, now: Date.now() };
+    const after = reduceLogin(s, ev);
+    dispatch(ev);
+    if (!after.waiting || s.waiting) return;
+    const r = await verifyCodeFlow({ admin, next, phoneText, code: value.trim(), way, post: loginPost, now: Date.now });
+    if (r.goto !== null) {
+      window.location.assign(r.goto);
+      return;
     }
-    setBusy(false);
+    setNow(Date.now());
+    for (const e of r.events) dispatch(e);
   }
 
-  async function enter(kind: Kind, value: string = code) {
-    if (busy || blocked) return;
-    const p = phoneProblem();
-    if (p) return setError(p);
-    const c = value.trim();
-    if (c === "") return setError(TEXT.emptyCode);
-    if (!/^\d{6}$/.test(c)) return setError(TEXT.badCode);
-    setBusy(true);
-    setError(null);
-    try {
-      const { status, json } = admin
-        ? await post("/admin/enter", { action: "verify", phone: phoneText, code: c, kind })
-        : await post("/api/lk/login/verify", { phone: phoneText, code: c, kind, ...(next ? { next } : {}) });
-      if (status === 200 && typeof json.next === "string") {
-        window.location.assign(json.next);
-        return;
-      }
-      fail(status, json, kind);
-    } catch {
-      setError(TEXT.server);
-    }
-    setBusy(false);
-  }
+  const blockedAt = s.blockedUntil !== null ? clock(s.blockedUntil) : "";
+  const step =
+    s.step === "code" ? (
+      <CodeStep
+        state={s}
+        now={now}
+        phoneText={phoneText}
+        botLabel={LK_BOT_LABEL}
+        botLink={botLink}
+        blockedAt={blockedAt}
+        code={code}
+        onCodeChange={(d) => {
+          setCode(d);
+          clearError();
+        }}
+        onSubmit={(c) => void enter("tg", c)}
+        onResend={() => void requestCode(true)}
+        onChangePhone={() => go("phone")}
+        onPerm={() => go("perm")}
+      />
+    ) : s.step === "bot" ? (
+      <BotStep state={s} now={now} botLabel={LK_BOT_LABEL} botLink={botLink} blockedAt={blockedAt} onReady={() => void requestCode()} onChangePhone={() => go("phone")} onPerm={() => go("perm")} />
+    ) : s.step === "perm" ? (
+      <PermanentStep
+        state={s}
+        now={now}
+        botOff={botOff}
+        phoneText={phoneText}
+        onPhoneChange={(t) => {
+          setPhoneText(t);
+          clearError();
+        }}
+        code={code}
+        onCodeChange={(d) => {
+          setCode(d);
+          clearError();
+        }}
+        onSubmit={(_phone, c) => void enter("perm", c)}
+        onInvalid={(key) => dispatch(key === "emptyPhone" || key === "badPhone" ? { type: "submit-phone", phoneText, now: Date.now() } : { type: "submit-code", code, now: Date.now() })}
+        onGetTg={() => go("phone")}
+        contact={contact}
+        blockedAt={blockedAt}
+      />
+    ) : (
+      <PhoneStep
+        admin={admin}
+        state={s}
+        now={now}
+        phoneText={phoneText}
+        onPhoneChange={(t) => {
+          setPhoneText(t);
+          clearError();
+        }}
+        onPhoneBlur={() => setPhoneText(phoneAfterBlur(phoneText))}
+        onSubmit={() => void requestCode()}
+        onPermanent={() => go("perm")}
+        contact={contact}
+      />
+    );
 
-  const card = "flex w-full max-w-[420px] flex-col gap-5 rounded-2xl border border-secondary bg-white p-6 shadow-xs sm:p-8";
-  const shell = (children: React.ReactNode, onSubmit: () => void) => (
+  return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-primary px-4 py-10">
       <Logo admin={admin} />
-      <form
-        className={card}
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          onSubmit();
-        }}
-      >
-        {children}
-      </form>
+      <div className={CARD}>{step}</div>
     </div>
-  );
-  const head = (title: string, text: React.ReactNode) => (
-    <div>
-      <div role="heading" aria-level={1} className="text-display-xs font-semibold text-primary">{title}</div>
-      <p className="mt-3 text-sm leading-6 text-tertiary">{text}</p>
-    </div>
-  );
-  const errorLine = error && (
-    <p role="alert" className="-mt-3 text-sm font-medium text-error-primary">
-      {error}
-    </p>
-  );
-  const blockedPlate = blocked && until !== null && (
-    <p role="alert" className="rounded-lg border border-secondary bg-secondary px-3 py-2 text-sm font-medium text-primary">
-      {TEXT.blocked(clock(until))}
-    </p>
-  );
-  const phoneField = (
-    <Input
-      label="Телефон"
-      type="tel"
-      autoComplete="tel"
-      inputMode="tel"
-      placeholder="+7 900 123-45-67"
-      isInvalid={error !== null}
-      value={phoneText}
-      onChange={(v) => {
-        setPhoneText(v);
-        setError(null);
-      }}
-      onBlur={() => {
-        if (phone) setPhoneText(formatPhone(phone));
-      }}
-      autoFocus
-    />
-  );
-  const codeField = (label: string, kind: Kind) => (
-    <Input
-      label={label}
-      type={kind === "perm" ? "password" : "text"}
-      autoComplete={kind === "perm" ? "current-password" : "one-time-code"}
-      inputMode="numeric"
-      maxLength={6}
-      placeholder="6 цифр"
-      isInvalid={error !== null}
-      value={code}
-      onChange={(v) => {
-        const d = v.replace(/\D/g, "");
-        setCode(d);
-        setError(null);
-        if (d.length === 6 && phone && !busy && !blocked) void enter(kind, d);
-      }}
-      autoFocus
-    />
-  );
-  const submit = (label: string) => (
-    <Button type="submit" size="lg" color="primary" isLoading={busy} isDisabled={blocked} className="w-full">
-      {label}
-    </Button>
-  );
-  const openBot = (label: string) =>
-    botLink && (
-      <Button href={botLink} target="_blank" rel="noopener noreferrer" size="lg" color="secondary" className="w-full">
-        {label}
-      </Button>
-    );
-  const noAccess = (
-    <p className="text-center text-sm text-tertiary">
-      Нет доступа?{" "}
-      {contact ? (
-        <a href={`mailto:${contact}?subject=${encodeURIComponent("Доступ к кабинету RemLab")}`} className="font-semibold text-brand-secondary outline-focus-ring hover:underline focus-visible:outline-2">
-          Написать нам
-        </a>
-      ) : (
-        <span>Попросите, чтобы вам подключили телефон.</span>
-      )}
-    </p>
-  );
-
-  if (step === "code") {
-    return shell(
-      <>
-        {head("Введите код из Телеграма", <>Мы отправили код в Телеграм (бот {LK_BOT_LABEL}) на номер <span className="font-semibold text-secondary">{phone ? formatPhone(phone) : phoneText}</span>. Он действует 10 минут и сработает один раз. Не пришёл? Откройте бота: код и кнопка входа уже ждут в чате. Если бот попросит номер — нажмите «Поделиться номером». В это же поле подходит и постоянный код.</>)}
-        {openBot("Открыть бота в Телеграме")}
-        {codeField("Код из Телеграма или постоянный код", "tg")}
-        {errorLine}
-        {blockedPlate}
-        {submit("Войти")}
-        <div className="flex flex-col">
-          {wait > 0 ? (
-            <p role="status" className="flex min-h-11 items-center justify-center text-sm text-secondary">Отправить код ещё раз можно через {wait}&nbsp;с</p>
-          ) : (
-            <Button size="md" color="link-color" className="min-h-11 self-center" isDisabled={busy || blocked} onPress={() => void requestCode()}>
-              Отправить код ещё раз
-            </Button>
-          )}
-          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("phone")}>Изменить номер</Button>
-          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
-        </div>
-      </>,
-      () => void enter("tg"),
-    );
-  }
-
-  if (step === "bot") {
-    return shell(
-      <>
-        {head("Подключите Телеграм-бота", "Один раз — чтобы бот знал, куда присылать коды. Номер в боте должен совпадать с тем, который вы дали нам.")}
-        <ol className="flex flex-col gap-3 text-sm text-secondary">
-          <li className="flex gap-3"><StepNo n={1} /><span>Откройте в Телеграме бота <b className="font-semibold">{LK_BOT_LABEL}</b>.</span></li>
-          <li className="flex gap-3"><StepNo n={2} /><span>Нажмите «Start» (или «Запустить»).</span></li>
-          <li className="flex gap-3"><StepNo n={3} /><span>Нажмите «Поделиться номером».</span></li>
-        </ol>
-        {openBot("Открыть бота в Телеграме")}
-        {errorLine}
-        {blockedPlate}
-        {submit("Готово — получить код")}
-        <div className="flex flex-col">
-          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("phone")}>Изменить номер</Button>
-          <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
-        </div>
-      </>,
-      () => void requestCode(),
-    );
-  }
-
-  if (step === "perm") {
-    return shell(
-      <>
-        {head("Вход постоянным кодом", "Телефон и постоянный код из 6 цифр, который вам выдали. Бот не нужен.")}
-        {notice && <p role="status" className="rounded-lg border border-secondary bg-secondary px-3 py-2 text-sm text-secondary">{notice}</p>}
-        {phoneField}
-        {codeField("Постоянный код", "perm")}
-        {errorLine}
-        {blockedPlate}
-        {submit("Войти")}
-        {!botOff && (
-          <Button
-            size="md"
-            color="link-color"
-            className="min-h-11 self-center"
-            onPress={() => {
-              setNotice(null);
-              go("phone");
-            }}
-          >
-            Получить код в Телеграме
-          </Button>
-        )}
-        {noAccess}
-      </>,
-      () => void enter("perm"),
-    );
-  }
-
-  return shell(
-    <>
-      {head(admin ? "Вход в «Админ»" : "Вход в кабинет партнёра", admin ? "Введите номер телефона администратора — пришлём код в Телеграм. Ключ и пароль не нужны." : "Введите номер телефона, который вы дали нам при подключении, — пришлём код в Телеграм. Пароль не нужен.")}
-      {phoneField}
-      {errorLine}
-      {blockedPlate}
-      {submit("Получить код в Телеграме")}
-      <Button size="md" color="link-color" className="min-h-11 self-center" onPress={() => go("perm")}>Войти постоянным кодом</Button>
-      {noAccess}
-      <Button size="md" color="link-color" href={admin ? "/lk/vhod" : "/admin/vhod"} className="min-h-11 self-center" data-testid="vhod-other">{admin ? "Вход для партнёров" : "Вход для администратора"}</Button>
-    </>,
-    () => void requestCode(),
   );
 }
