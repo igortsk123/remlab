@@ -1721,6 +1721,8 @@ jobs:
       - if: matrix.part == 1
         run: python tools/scout/tests/test_mesh_ready_photo.py   # готовность меша по product_photo_current (прежний SQL байт-в-байт, выключатель по потребителю, все прежние проверки) и mesh_scheduler._queue гасит постановку при ревизии текущего фото (T-20261118-04/22; смысл на базе — mesh_ready_photo_dbtest.py, pakardev)
       - if: matrix.part == 1
+        run: python tools/scout/tests/test_mesh_ready_photo_same.py   # Z4615: фото сменилось, вид тот же → ревизия годна для нового фото по вердикту на пару хешей; рубильник ВЫКЛ — SQL готовности/stale/планировщика побайтно прежний (golden), настоящий SQL на маленьком наборе (тот же вид — готов; другой цвет/товар, сменилось ещё раз, ориентация, карантин, нет фото — нет), признаки и пороги вердикта на синтетических кадрах, текст записи (numpy/pillow/opencv — набор job)
+      - if: matrix.part == 1
         run: python tools/scout/tests/test_mesh_ready_phase.py   # фазы гейта «сеты только с мешами»: по умолчанию shadow (только отчёт, ничего не режет), опечатка не включает жёсткую, цифры покрытия
       # экзамен ячейки в test_room_guards ставит набор солвером (`planner.models` → pydantic, shapely) — пакеты солвера здесь (T-20261106-95)
       - if: matrix.part == 1

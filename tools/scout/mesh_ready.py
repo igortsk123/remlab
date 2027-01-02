@@ -51,6 +51,25 @@ def photo_current_on(consumer: str | None = None) -> bool:
     return bool(p.get('bank_ready' if consumer == 'bank_ready' else 'others', False))
 
 
+SAME_TABLE = 'photo_same_verdict'     # вердикты «фото сменилось, вид тот же» (db/init/107; пишет photo_same_judge.py --sql)
+
+
+def photo_same_on() -> bool:
+    """Z4615: рубильник «ревизия годна и для сменившегося фото, если вид тот же» — `rules/mesh-ready.json:photo_same_verdict.on`. Только строгое `true`; нет файла/поля — ВЫКЛ."""
+    return (rules().get('photo_same_verdict') or {}).get('on') is True
+
+
+def photo_match_sql(base: str, sha_expr: str, on: bool | None = None, same_table: str = SAME_TABLE) -> str:
+    """Z4615: ОДНО место условия «ревизия `r` годна для ТЕКУЩЕГО фото». `base` — прежнее условие («хеш в ключе ревизии — префикс текущего `sha_expr`»),
+    которое вызывающий собрал как раньше; рубильник ВЫКЛ → возвращается `base` БЕЗ ИЗМЕНЕНИЯ (побайтно прежний SQL). ВКЛ → `base` ИЛИ вердикт 'same' на пару
+    хешей: старое фото ревизии (16 знаков из ключа) + ПОЛНЫЙ хеш текущего фото. Сменилось фото ещё раз — хеш другой, вердикт не действует. 'colour'/'other' не годят.
+    `on=None` — по рубильнику; `same_table` — чем заменить таблицу (сухой счёт подставляет VALUES). Требует алиас `r` (asset_revisions) у вызывающего."""
+    if not (photo_same_on() if on is None else on):
+        return base
+    return (f"({base} or exists (select 1 from {same_table} v where v.sku = r.sku and v.verdict = 'same' "
+            f"and v.old_sha16 = split_part(r.revision_key,'|',2) and v.new_sha = {sha_expr}))")
+
+
 def revision_current_sql(sku_expr: str, sha_expr: str, pipeline: str | None = None) -> str:
     """Условие `exists (…)`: у товара есть ГОДНАЯ ревизия ТЕКУЩЕГО фото — не legacy, accepted|generated, хеш фото в ключе ревизии (16 знаков)
     — префикс текущего `sha_expr` (полного); `pipeline` — ещё и версия конвейера в ключе. Одно правило у готовности и у планировщика
@@ -59,10 +78,10 @@ def revision_current_sql(sku_expr: str, sha_expr: str, pipeline: str | None = No
     pv = f" and split_part(r.revision_key,'|',3) = {q(pipeline)}" if pipeline else ''
     return ("exists (select 1 from asset_revisions r "
             f"where r.sku = {sku_expr} and {REV_OK} "
-            f"and coalesce({sha_expr},'') <> '' and {sha_expr} like split_part(r.revision_key,'|',2) || '%'{pv})")
+            f"and coalesce({sha_expr},'') <> '' and " + photo_match_sql(f"{sha_expr} like split_part(r.revision_key,'|',2) || '%'", sha_expr) + f"{pv})")
 
 
-def ready_sql(photo_current: bool = False, cols: tuple = ('r.sku',)) -> str:
+def ready_sql(photo_current: bool = False, cols: tuple = ('r.sku',), same: bool | None = None, same_table: str = SAME_TABLE) -> str:
     """SQL готовности: SKU (представитель), у которого есть годная ревизия ТЕКУЩЕГО фото и решённая ориентация ЭТОГО ЖЕ glb.
     `photo_current=False` — прежний текст (хеш фото — `mesh_demand.source_sha`); `True` — хеш фото из `product_photo_current`
     (канон `photo_hash`, им же пользуется `mesh_bind.enforce_ready_invariant`): готовность не зависит от того, есть ли у товара
@@ -98,7 +117,7 @@ def ready_sql(photo_current: bool = False, cols: tuple = ('r.sku',)) -> str:
         # выполнялось НИКОГДА, и предикат готовности возвращал пустоту для всех 405 ревизий.
         # Смысл проверки при этом верный и сохраняется: меш, сделанный по СТАРОМУ фото, годным
         # не считается — просто сверяем ту часть хеша, которая есть в обоих местах.
-        f"  and {sha} like split_part(r.revision_key, '|', 2) || '%' "
+        "  and " + photo_match_sql(f"{sha} like split_part(r.revision_key, '|', 2) || '%'", sha, same, same_table) + " "
         "  and o.status in ('auto_resolved','human_resolved') "
         "  and coalesce(o.resolution->>'unusable','') <> 'true' "
         f"group by {', '.join(cols)}")

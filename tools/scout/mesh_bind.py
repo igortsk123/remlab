@@ -286,15 +286,21 @@ def enforce_ready_invariant() -> tuple[int, int]:
     ревизии (16 знаков) совпадает с `product_photo_current.source_sha`. Иначе — `stale`: модель есть,
     но сделана по старой картинке (или фото ещё не захешировано). Раньше `bind_ready()` ставил ready
     по «самому свежему model.glb на диске», и `mesh_ready()` с `products.mesh_status` спорили.
+    Z4615: условие «ревизия годна для текущего фото» — одно место `mesh_ready.photo_match_sql` (рубильник `mesh-ready.json:photo_same_verdict.on`, выкл — текст как был).
     → (стало stale, вернулось в ready)."""
-    out = sql("""begin;
+    out = sql(ready_invariant_sql())
+    nums = [int(x.split()[1]) for x in out if x.startswith(('stale ', 'ready '))]
+    return (nums + [0, 0])[:2]
+
+
+_INV_SQL = """begin;
 create temp table _inv on commit drop as
 select p.shop_mid, p.external_id,
        exists (select 1 from asset_revisions r
                  join product_photo_current c on c.sku = r.sku
                 where r.sku = p.shop_mid||':'||p.external_id
                   and r.status in ('accepted','generated') and r.origin <> 'legacy-local'
-                  and c.source_sha like split_part(r.revision_key,'|',2)||'%') as ok
+                  and @ФОТО_ТО_ЖЕ@) as ok
   from products p where p.mesh_uri is not null
    and coalesce(p.mesh_family_rep, p.shop_mid||':'||p.external_id) = p.shop_mid||':'||p.external_id;
 update products p set mesh_status = 'stale' from _inv i
@@ -307,9 +313,14 @@ update products p set mesh_status = 'quarantine' from _inv i
 update products p set mesh_status = 'ready' from _inv i
  where p.shop_mid = i.shop_mid and p.external_id = i.external_id and i.ok and p.mesh_status is distinct from 'ready';
 select 'ready '||count(*) from _inv where ok;
-commit;""")
-    nums = [int(x.split()[1]) for x in out if x.startswith(('stale ', 'ready '))]
-    return (nums + [0, 0])[:2]
+commit;"""
+
+
+def ready_invariant_sql(same: bool | None = None) -> str:
+    """Текст SQL инварианта `mesh_status='ready'` (Z4615): условие «ревизия годна для текущего фото» берётся из `mesh_ready.photo_match_sql`;
+    рубильник ВЫКЛ (или `same=False`) — текст побайтно прежний (тест golden). `same=None` — по рубильнику."""
+    from mesh_ready import photo_match_sql  # noqa: PLC0415 — лениво: mesh_ready тянет mesh_queue (свой db), а mesh_bind живёт со своим sql
+    return _INV_SQL.replace('@ФОТО_ТО_ЖЕ@', photo_match_sql("c.source_sha like split_part(r.revision_key,'|',2)||'%'", 'c.source_sha', same))
 
 
 def report() -> None:
