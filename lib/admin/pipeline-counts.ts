@@ -51,8 +51,6 @@ export type PipelineCounts = {
   stoppedAt: StageCounts;
   /** Товары, у которых слово «готов» не сходится с этапами (модель есть, а этап не пройден): считаются как готовые, но выносятся отдельно. */
   readyWithOpenStage: number;
-  /** Сумма четырёх групп равна «поступило» (у правильного подсчёта всегда да). */
-  sumsUp: boolean;
 };
 
 function emptyStages(): StageCounts {
@@ -61,7 +59,7 @@ function emptyStages(): StageCounts {
 
 /** Подсчёт по строкам товаров одного магазина. Каждая строка — ровно в одну группу. */
 export function countProducts(rows: readonly SnimokTovar[]): PipelineCounts {
-  const c: PipelineCounts = { arrived: rows.length, ready: 0, waiting: 0, stopped: 0, notNeeded: 0, waitingAt: emptyStages(), stoppedAt: emptyStages(), readyWithOpenStage: 0, sumsUp: false };
+  const c: PipelineCounts = { arrived: rows.length, ready: 0, waiting: 0, stopped: 0, notNeeded: 0, waitingAt: emptyStages(), stoppedAt: emptyStages(), readyWithOpenStage: 0 };
   for (const t of rows) {
     const g = groupOf(t);
     if (g === "ready") {
@@ -80,8 +78,14 @@ export function countProducts(rows: readonly SnimokTovar[]): PipelineCounts {
       }
     }
   }
-  c.sumsUp = c.ready + c.waiting + c.stopped + c.notNeeded === c.arrived;
   return c;
+}
+
+const sumOf = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
+
+/** Итоги сходятся: поступило = готовые + ждущие + остановленные + «не нужна»; ждущие и остановленные целиком разложены по этапам. Годится для любого объекта счётчиков (в том числе собранного из частей). */
+export function countsAgree(c: PipelineCounts): boolean {
+  return c.ready + c.waiting + c.stopped + c.notNeeded === c.arrived && sumOf(c.waitingAt) === c.waiting && sumOf(c.stoppedAt) === c.stopped;
 }
 
 // ── Сверка со списком магазинов ──────────────────────────────────────────────

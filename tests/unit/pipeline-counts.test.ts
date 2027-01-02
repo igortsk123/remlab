@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { SnimokTovar } from "@/contracts/magaziny";
-import { countProducts, firstOpenStage, groupOf, readPipelineCounts, reconcile } from "@/lib/admin/pipeline-counts";
+import { countProducts, countsAgree, firstOpenStage, groupOf, readPipelineCounts, reconcile } from "@/lib/admin/pipeline-counts";
 import { MAGAZINY_FILE, resetSnapshotCache, tovaryFile } from "@/lib/admin/magaziny/snimok";
 
 // Счётчики по магазину (план Астры №1004, Z4161): поступившие = готовые + ждущие + остановленные + «не нужна», сверка со строкой магазина в списке.
@@ -42,8 +42,9 @@ describe("countProducts: итоги сходятся", () => {
   const rows = [READY, READY, READY, WAIT_MODEL, WAIT_MODEL, STOP_VYBOR, STOP_VYBOR, STOP_MODEL, STOP_GAB, NOT_NEEDED];
   it("поступило = готовые + ждущие + остановленные + не нужна, по группам верные числа", () => {
     const c = countProducts(rows);
-    expect(c).toMatchObject({ arrived: 10, ready: 3, waiting: 2, stopped: 4, notNeeded: 1, sumsUp: true });
+    expect(c).toMatchObject({ arrived: 10, ready: 3, waiting: 2, stopped: 4, notNeeded: 1 });
     expect(c.ready + c.waiting + c.stopped + c.notNeeded).toBe(c.arrived);
+    expect(countsAgree(c)).toBe(true);
   });
   it("где стоят: по первому не пройденному этапу, сумма по этапам = число ждущих / остановленных", () => {
     const c = countProducts(rows);
@@ -55,15 +56,26 @@ describe("countProducts: итоги сходятся", () => {
   });
   it("остановлен, но ни один этап не «не прошёл» — в отдельную строку none, не теряется", () => {
     const c = countProducts([row("ne_goden", OK5), row("goden_net_modeli", OK5)]);
-    expect(c).toMatchObject({ stopped: 1, waiting: 1, sumsUp: true });
+    expect(c).toMatchObject({ stopped: 1, waiting: 1 });
     expect([c.stoppedAt.none, c.waitingAt.none]).toEqual([1, 1]);
   });
   it("«готов», но этап не пройден — считается готовым и отдельно выносится (слову снимка не противим, но не прячем)", () => {
     const c = countProducts([row("model_est", ["fail", "wait", "wait", "wait", "ok"]), READY]);
-    expect(c).toMatchObject({ ready: 2, readyWithOpenStage: 1, sumsUp: true });
+    expect(c).toMatchObject({ ready: 2, readyWithOpenStage: 1 });
   });
   it("пустой магазин: всё по нулям и сходится", () => {
-    expect(countProducts([])).toMatchObject({ arrived: 0, ready: 0, waiting: 0, stopped: 0, notNeeded: 0, sumsUp: true });
+    const c = countProducts([]);
+    expect(c).toMatchObject({ arrived: 0, ready: 0, waiting: 0, stopped: 0, notNeeded: 0 });
+    expect(countsAgree(c)).toBe(true);
+  });
+  it("countsAgree ловит неверные итоги: лишний товар в группе, потерянный товар, неразложенные по этапам", () => {
+    const c = countProducts([READY, WAIT_MODEL, STOP_VYBOR, NOT_NEEDED]);
+    expect(countsAgree(c)).toBe(true);
+    expect(countsAgree({ ...c, ready: c.ready + 1 })).toBe(false);
+    expect(countsAgree({ ...c, arrived: c.arrived + 1 })).toBe(false);
+    expect(countsAgree({ ...c, notNeeded: 0 })).toBe(false);
+    expect(countsAgree({ ...c, waitingAt: { ...c.waitingAt, model: 0 } })).toBe(false);
+    expect(countsAgree({ ...c, stoppedAt: { ...c.stoppedAt, vybor: 2 } })).toBe(false);
   });
 });
 
@@ -121,7 +133,7 @@ describe("readPipelineCounts: из файлов снимка", () => {
     const r = await readPipelineCounts(HOFF, { dir: await dirWith(), now: T0 + HOUR });
     expect(r.status).toBe("ok");
     if (r.status === "ok") {
-      expect(r.data.counts).toMatchObject({ arrived: 7, ready: 2, waiting: 1, stopped: 3, notNeeded: 1, readyWithOpenStage: 1, sumsUp: true });
+      expect(r.data.counts).toMatchObject({ arrived: 7, ready: 2, waiting: 1, stopped: 3, notNeeded: 1, readyWithOpenStage: 1 });
       expect(r.data.counts.stoppedAt).toMatchObject({ vybor: 2, model: 1 });
       expect(r.data.check).toEqual({ kind: "match" });
       expect(r.data.magazin).toBe("hoff.ru");
