@@ -25,6 +25,7 @@ import os
 import re
 import sys
 import mesh_photo as MP  # noqa: E402
+import catalog_rules as CR  # noqa: E402 — ЕДИНОЕ условие «живой товар», за рубильником rules/zhivoe.json (Z4591)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -57,6 +58,14 @@ select p.shop_mid||':'||p.external_id, coalesce(p.name,''), coalesce(p.shop,''),
    and p.w_cm is not null and p.d_cm is not null and {MP.photo_sql('p')} is not null
    and e.payload->'model'->'styles'->>s.style in ('высокая','средняя')
  order by coalesce(e.quality,0) desc, 1"""
+
+_RUG_OLD = "p.in_stock and p.status = 'active'"
+
+
+def rug_sql() -> str:
+    """`RUG_SQL` как был; при включённом рубильнике живости (`rules/zhivoe.json:vitrina`) условие наличия — `catalog_rules.alive_sql()`."""
+    assert _RUG_OLD in RUG_SQL
+    return RUG_SQL.replace(_RUG_OLD, CR.zhivoe_ili_kak_bylo(_RUG_OLD))
 
 
 def base_role(role: str) -> str:
@@ -198,7 +207,7 @@ def load_pool() -> list[dict]:
         out.append({**p, 'mid': mid, 'eid': eid})
     from mesh_queue import db
     have = set()
-    for r in db(RUG_SQL):
+    for r in db(rug_sql()):
         if len(r) != 9:
             continue
         sku, name, shop, img, url, price, w, d, style = r

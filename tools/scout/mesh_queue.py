@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import photo_hash as PH  # noqa: E402 — хеш фото считает только он (план mesh-14)
 import pool_gate as PG  # noqa: E402 — граница качества 0.65 включительно (план mesh-14)
+import catalog_rules as CR  # noqa: E402 — ЕДИНОЕ условие «живой товар» (Z4591)
 import mesh_photo as MP  # noqa: E402 — ЕДИНОЕ правило выбора фото меша: HD, иначе превью (ADR-0452)
 import mesh_card_dims as MD  # noqa: E402 — ЕДИНОЕ правило «размеры задания = размеры карточки» (Z188)
 
@@ -278,7 +279,7 @@ def demand_reserve() -> dict[str, dict]:
              regexp_replace(coalesce(p.name,''), E'[\\n\\r\\x1f]', ' ', 'g')
         from products p
         join product_enrichment e using (shop_mid, external_id)
-       where p.cat_role in ({roles}) and p.in_stock and {MP.photo_sql('p')} is not null
+       where p.cat_role in ({roles}) and {CR.alive_sql()} and {MP.photo_sql('p')} is not null
          and e.status='active' and e.payload is not null and {PG.quality_ok('e.quality')}
        order by p.cat_role, e.quality desc, p.shop_mid, p.external_id
     """)
@@ -324,7 +325,7 @@ def demand_from_cut_pool() -> dict[str, dict]:
         # прежней цепочкой вырезки, и мы отправляем на меш то, что сегодня забраковали бы.
         f"   and a.assessor_version = {q(ASSESSOR_VERSION)} "
         f" where a.verdict = 'ok' and p.cat_role not in ({ex}) "
-        "   and p.in_stock and p.status='active'")
+        f"   and {CR.alive_sql()}")
     out = {}
     for r in rows:
         if len(r) != 5:

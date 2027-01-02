@@ -71,6 +71,9 @@ ZAGLUSHKA_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="72"
 PSQL = ['docker', 'exec', '-i', 'remlab-devdb', 'psql', '-U', 'remlab', '-d', os.environ.get('REMLAB_DEVDB_NAME', 'remlab'),
         '-q', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-F', '\t']
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import catalog_rules as CR  # noqa: E402 — ЕДИНОЕ условие «живой товар», за рубильником rules/zhivoe.json (Z4591)
+
 PLAN_SQL = ("begin read only; "
             "select p.shop_mid||':'||p.external_id, coalesce(p.image_url_hd,''), coalesce(p.image_url,''), coalesce(c.source_sha,'') "
             "from products p left join product_photo_current c on c.sku = p.shop_mid||':'||p.external_id "
@@ -154,8 +157,17 @@ class tick_lock:
             self.f.close()
 
 
+_PLAN_OLD = "p.status = 'active' and p.in_stock"
+
+
+def plan_sql() -> str:
+    """`PLAN_SQL` как был; при включённом рубильнике живости (`rules/zhivoe.json:vitrina`) — `catalog_rules.alive_sql()` (мёртвые фото не качаем)."""
+    assert _PLAN_OLD in PLAN_SQL
+    return PLAN_SQL.replace(_PLAN_OLD, CR.zhivoe_ili_kak_bylo(_PLAN_OLD))
+
+
 def plan_rows() -> list[list[str]]:
-    r = subprocess.run(PSQL, capture_output=True, text=True, input=PLAN_SQL)
+    r = subprocess.run(PSQL, capture_output=True, text=True, input=plan_sql())
     if r.returncode != 0:
         raise RuntimeError(r.stderr[:400])
     return [ln.split('\t') for ln in r.stdout.strip().split('\n') if ln and ln not in ('BEGIN', 'COMMIT')]

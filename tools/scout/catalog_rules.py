@@ -11,10 +11,42 @@
 """
 from __future__ import annotations
 
+import json
+import os
+
 # ФОТО РЕАЛЬНО СКАЧАЛОСЬ (план conv-05, ADR-0261). Поле пишет ОДИН писатель — `img_alive.py --sync-db`;
 # здесь — единственная формулировка правила для SQL всех потребителей (оценка стиля, очередь моделей,
 # отбор в комплекты, пул замен). NULL = «не проверяли» — не блокирует (новинки не теряем), считается в отчёте.
 PHOTO_OK_SQL = "coalesce(p.photo_alive, true)"
+
+ZHIVOE_RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules', 'zhivoe.json')
+
+
+def alive_sql(fresh_days: int | None = None) -> str:
+    """«ЖИВОЙ ТОВАР» — ОДНО условие для всех отборов каталога (Z4591, №7 цель 1; отчёт Z4574: в каталоге 40 909 active, живых 33 018 = 80,7 %).
+    Живой = `active` И в наличии И есть адрес фото (HD, иначе превью) И фото не мертво по базе (`PHOTO_OK_SQL`: NULL = не проверяли — не блокирует).
+    `fresh_days` — свежесть фида (`last_seen` не старше N суток): по умолчанию None = НЕ проверяем (срок даст задача про основу фида). Псевдоним таблицы — `p`.
+    Мёртвое съедает хеш, вырезку и деньги на модели — поэтому очередь меша и отбор пачек берут ТОЛЬКО это условие, а не своё `p.in_stock`."""
+    cond = ("p.status = 'active' and p.in_stock and coalesce(nullif(p.image_url_hd, ''), nullif(p.image_url, '')) is not null "
+            f"and {PHOTO_OK_SQL}")
+    if fresh_days is not None:
+        cond += f" and p.last_seen >= current_date - {int(fresh_days)}"
+    return cond
+
+
+def vitrina_tolko_zhivoe(path: str | None = None) -> bool:
+    """Рубильник `rules/zhivoe.json:vitrina` — места, влияющие на витрину и подбор (compose2, demo_fill, lk_thumbs), берут `alive_sql()` только при true.
+    По умолчанию ВЫКЛ (включает директор); файла нет или он битый — ВЫКЛ (как было)."""
+    try:
+        with open(path or ZHIVOE_RULES, encoding='utf-8') as f:
+            return json.load(f).get('vitrina') is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def zhivoe_ili_kak_bylo(old_sql: str, path: str | None = None) -> str:
+    """Условие витрины/подбора: рубильник вкл → `alive_sql()`, выкл → прежний текст `old_sql` без изменений."""
+    return alive_sql() if vitrina_tolko_zhivoe(path) else old_sql
 
 
 def products_shown_sql() -> str:
@@ -25,8 +57,7 @@ def products_shown_sql() -> str:
     (`state = gone`) всё, что не `active` — товар, выпавший из фида (`archived`), но ещё `in_stock` по странице магазина. Отбор без этого условия ставил в комнату модель такого
     товара, а карточка к ней не прикреплялась: в списке строка «Диван · 220×90 см» без цены и «В магазин», не в сумме, «Заменить» отказывает (422 bad_item).
     Условие показа и условие карточки — ОДНО: что отбор может взять, то карточка и покажет (`availability()` ниже читает ту же запись)."""
-    return ("p.in_stock and p.status = 'active' and p.cat_role is not null and coalesce(nullif(p.image_url_hd, ''), nullif(p.image_url, '')) is not null "
-            f"and {PHOTO_OK_SQL}")
+    return f"{alive_sql()} and p.cat_role is not null"
 
 
 def availability(media: dict | None) -> str:

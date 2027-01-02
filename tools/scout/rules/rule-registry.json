@@ -1680,6 +1680,31 @@
       "check_field": null,
       "enabled": false,
       "note": "Условие: provider=cpu1 в rules/cutout-provider.json И CUTOUT_CPU1≠0 И нет stop-файла И отпечаток весов закреплён. cpu1 недоступна (код 125/126) или нет ответа — кадр ждёт следующего дня, fal не зовётся (zapas_fal жёстко false); чужой отпечаток весов — вся пачка отвергнута и stop-файл. Стекло и зеркало (cutout_glaz, правило glass_like) на cpu1 не режутся."
+    },
+    {
+      "rule_id": "R-ZHIVOE-VITRINA",
+      "title": "Только живое: подсчёт «богатых ступеней» подбора (compose2), ковры дозаполнения (demo_fill) и превью ЛК (lk_thumbs) берут ОДНО условие `catalog_rules.alive_sql()` (в наличии + фото не 404 + есть адрес фото). Выключено: vitrina=false — SQL как был; включает директор. Очередь меша и отбор пачек берут его сразу (показа владельцу там нет)",
+      "state": "proposed",
+      "source": [
+        "отчёт Z4574 п.6 (/home/pakar/remlab-logs/T-20270102-tysyacha-dalshe/otchet-zhivost-katalog.md): в каталоге 40 909 active, живых 33 018 (80,7 %)",
+        "Z4591 (p14): код, №7 цель 1"
+      ],
+      "applies": {
+        "types": [
+          "all"
+        ]
+      },
+      "executor": "p14 (Z4591)",
+      "consumer": "tools/scout/catalog_rules.py:zhivoe_ili_kak_bylo",
+      "runtime": "off",
+      "test": "tools/scout/tests/test_zhivoe.py",
+      "test_positive": "tools/scout/tests/test_zhivoe.py::test_vitrina_vkl_berut_zhivoe",
+      "test_negative": "tools/scout/tests/test_zhivoe.py::test_vitrina_vykl_sql_kak_bylo",
+      "run_id": null,
+      "flag": "tools/scout/rules/zhivoe.json#vitrina",
+      "check_field": null,
+      "enabled": false,
+      "note": "Условие: vitrina=true в rules/zhivoe.json. Свежесть фида (last_seen) — параметр alive_sql(fresh_days), по умолчанию выкл: срок даст задача про основу фида. Срок «3 суток» и null у gipfel (фото ни разу не проверены, сайт отвечает 403) — решения директора (Z4574 ❓)."
     }
   ],
   "_active_rule": "active = consumer определён (ast) и вызывается боевым кодом + runtime=enforce и флаг включён + тест в CI + test_positive и test_negative на пример типа + run_id прогона. Без любого — trial (rule_registry_audit: ошибка). run_id — папка прогона в ~/remlab-logs, где правило отработало; проверка прогона структурная (--run): extra.rules[] с rule_id, type, digest, applied|abstain.",

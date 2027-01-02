@@ -10,6 +10,7 @@ import numpy as np
 from style_tags import tag, style_ok
 from item_function import fits_role, subtype
 import enrich_bridge as EB   # проверенное моделью обогащение каталога (К2): подтип, стиль, качество
+import catalog_rules as _CR  # ЕДИНОЕ условие «живой товар», за рубильником rules/zhivoe.json (Z4591)
 import pool_gate as PG       # граница качества 0.65 включительно — одно место (план mesh-14)
 import compose_gates as _CG  # ворота фото/меша — fail-closed (план conv-13 п.2)
 import bank_tiers as _PT   # ОДИН resolver ступеней цены (T-20261118-61/6)
@@ -62,7 +63,7 @@ def _load_rich():
     import subprocess as _sp
     if _PT.bank_segments_on():   # ступени банка — границы роли из правила (`bank_tiers.tier_band`), не литералы 30/60 тыс.
         q=("select p.cat_role, p.price_rub from products p join product_enrichment e using (shop_mid, external_id)"
-           " where p.cat_role is not null and p.status='active' and p.in_stock"
+           " where p.cat_role is not null and " + _CR.zhivoe_ili_kak_bylo("p.status='active' and p.in_stock") +
            " and e.payload is not null and " + PG.quality_ok('e.quality') + ";")
         r=_sp.run(PSQL,input=q,capture_output=True,text=True)
         _rp={}
@@ -78,7 +79,7 @@ def _load_rich():
     q=("select p.cat_role, "
        +", ".join(f"count(*) filter (where {c})" for c in _TIER_BAND_SQL.values())
        +" from products p join product_enrichment e using (shop_mid, external_id)"
-       " where p.cat_role is not null and p.status='active' and p.in_stock"
+       " where p.cat_role is not null and " + _CR.zhivoe_ili_kak_bylo("p.status='active' and p.in_stock") +
        " and e.payload is not null and " + PG.quality_ok('e.quality') + " group by 1;")
     r=_sp.run(PSQL,input=q,capture_output=True,text=True)
     for line in r.stdout.strip().split('\n'):
