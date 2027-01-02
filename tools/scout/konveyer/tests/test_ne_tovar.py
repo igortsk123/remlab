@@ -273,5 +273,74 @@ def test_vkl_glaz_sloj_zagotovka_ne_meshaet():
     assert r.status == 'proshla' and r.pasport['put']['ne_tovar']['podozrenie'] is False and r.pasport['vhod']['foto'] == [K.sha_fayla(cut)]
 
 
+# ---------------------------------------------------------------- Z4577, возврат приёмки (п.6): границы порогов признаков — на крошечных PNG (≤ 100 КБ)
+def png(imya, razmer, risunok):
+    """risunok — список (рамка, цвет RGBA); пустое место прозрачное. Возвращает путь."""
+    im = Image.new('RGBA', razmer, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for box, cvet in risunok:
+        d.rectangle(box, fill=cvet)
+    p = os.path.join(TMP, imya)
+    im.save(p)
+    assert os.path.getsize(p) <= 100 * 1024
+    return p
+
+
+def test_porog_chernogo_39_chernoe_40_net():
+    """«Почти чёрное» — максимум каналов СТРОГО меньше 40: (39,39,39) — чёрное, (40,0,0) и (0,0,40) — нет (мутант «порог 40→80» и «< → <=» не проходят)."""
+    assert S.priznaki_ne_tovar(png('ch39.png', (60, 40), [((0, 0, 59, 39), (39, 39, 39, 255))])) == {'fill': 1.0, 'black': 1.0}
+    assert S.priznaki_ne_tovar(png('ch40k.png', (60, 40), [((0, 0, 59, 39), (40, 0, 0, 255))])) == {'fill': 1.0, 'black': 0.0}
+    assert S.priznaki_ne_tovar(png('ch40s.png', (60, 40), [((0, 0, 59, 39), (0, 0, 40, 255))]))['black'] == 0.0
+    assert S.priznaki_ne_tovar(png('ch40z.png', (60, 40), [((0, 0, 59, 39), (0, 40, 0, 255))]))['black'] == 0.0
+
+
+def test_dolya_chernogo_tolko_vnutri_siluehta_chetvert():
+    """Чёрная четверть силуэта (25×40 из 100×40) и светлые три четверти: black = 0.25; прозрачное чёрное (альфа 0) в силуэт не входит."""
+    p = png('chet.png', (100, 40), [((0, 0, 24, 39), (0, 0, 0, 255)), ((25, 0, 99, 39), (200, 200, 200, 255))])
+    assert S.priznaki_ne_tovar(p) == {'fill': 1.0, 'black': 0.25}
+    assert S.priznaki_ne_tovar(png('chet0.png', (100, 40), [((0, 0, 99, 39), (200, 200, 200, 255)), ((0, 0, 24, 39), (0, 0, 0, 0))])) == {'fill': 1.0, 'black': 0.0}      # рамка сузилась до видимых 75 колонок, прозрачная «чернота» не считается
+
+
+def test_porog_alfy_128_v_siluete_127_net():
+    """Маска — альфа СТРОГО больше 127: силуэт с альфой 128 виден (заполнение 1.0), с альфой 127 — пустая маска → None (мутант «порог альфы 127→10» и «> → >=» не проходят)."""
+    assert S.priznaki_ne_tovar(png('a128.png', (60, 40), [((0, 0, 59, 39), (210, 60, 60, 128))])) == {'fill': 1.0, 'black': 0.0}
+    assert S.priznaki_ne_tovar(png('a127.png', (60, 40), [((0, 0, 59, 39), (210, 60, 60, 127))])) is None
+    assert S.priznaki_ne_tovar(png('a10.png', (60, 40), [((0, 0, 59, 39), (210, 60, 60, 10))])) is None
+
+
+def test_poluprozrachnoe_za_silujetom_ne_rastyagivaet_ramku():
+    """Тень с альфой 127 справа от предмета (альфа 255) в рамку не входит: заполнение 1.0, а не доля от рамки вместе с тенью."""
+    p = png('ten.png', (100, 40), [((0, 0, 29, 39), (210, 60, 60, 255)), ((60, 0, 99, 39), (0, 0, 0, 127))])
+    assert S.priznaki_ne_tovar(p) == {'fill': 1.0, 'black': 0.0}
+
+
+def test_zapolnenie_ramki_izvestnoj_figury_rovno_ozhidaemomu():
+    """Г-образная фигура в квадрате 100×100: блок 50×100 + блок 50×50 = 7500 из рамки 10000 → 0.75; две равные плашки с пустым зазором 20×40+20×40 из рамки 60×40 → 0.667."""
+    g = png('g.png', (100, 100), [((0, 0, 49, 99), (210, 60, 60, 255)), ((50, 0, 99, 49), (210, 60, 60, 255))])
+    assert S.priznaki_ne_tovar(g) == {'fill': 0.75, 'black': 0.0}
+    dve = png('dve.png', (60, 40), [((0, 0, 19, 39), (210, 60, 60, 255)), ((40, 0, 59, 39), (210, 60, 60, 128))])
+    assert S.priznaki_ne_tovar(dve)['fill'] == round(1600 / 2400, 3) == 0.667
+
+
+def test_razmer_px_iz_pravila_dohodit_do_priznakov(monkeypatch):
+    """Подмена: ne_tovar отдаёт признакам именно `razmer_px` правила; нет ключа или 0 → 480 (мутант «размер жёстко 480» не проходит)."""
+    videno = []
+    monkeypatch.setattr(S, 'priznaki_ne_tovar', lambda path, size=480: videno.append(size) or {'fill': 1.0, 'black': 0.0})
+    cut = png('rz.png', (60, 40), [((0, 0, 59, 39), (210, 60, 60, 255))])
+    S.ne_tovar(cut, 'шкаф', {'on': True, 'razmer_px': 123, 'kod': []})
+    S.ne_tovar(cut, 'шкаф', {'on': True, 'kod': []})
+    S.ne_tovar(cut, 'шкаф', {'on': True, 'razmer_px': 0, 'kod': []})
+    assert videno == [123, 480, 480]
+
+
+def test_razmer_px_menyaet_miniatyuru_a_ne_tolko_peredaetsya():
+    """Настоящий эффект: рамка из линий в 2 px на кадре 1000×1000 при размере 1000 читается (тонкое заполнение), при размере 48 линии на миниатюре бледнеют ниже порога альфы → None."""
+    ris = [((0, 0, 999, 1), (210, 60, 60, 255)), ((0, 998, 999, 999), (210, 60, 60, 255)), ((0, 0, 1, 999), (210, 60, 60, 255)), ((998, 0, 999, 999), (210, 60, 60, 255))]
+    p = png('ramka.png', (1000, 1000), ris)
+    polnyj = S.priznaki_ne_tovar(p, 1000)
+    assert polnyj is not None and polnyj['fill'] < 0.02
+    assert S.priznaki_ne_tovar(p, 48) is None
+
+
 if __name__ == '__main__':
     sys.exit(pytest.main([os.path.abspath(__file__), '-q', '-p', 'no:cacheprovider']))
