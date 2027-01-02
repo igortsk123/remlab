@@ -155,6 +155,15 @@ describe("форма: общие шаги, разные обработчики",
   const html = (admin: boolean) => renderToStaticMarkup(createElement(LoginForm, { contact: null, botLink: null, admin }));
   const src = readFileSync("components/lk/LoginForm.tsx", "utf8");
 
+  it("форма отдаёт путь возврата next в проверку кода, а не свой (иначе партнёр после входа теряет /try или /lk/…)", () => {
+    expect(src).toMatch(/await verifyCodeFlow\(\{ admin, next, phoneText,/);
+  });
+
+  it("после входа форма идёт ровно туда, куда сказал сервер (r.goto), и больше нигде не переходит сама", () => {
+    expect(src.match(/window\.location\.assign\(/g)).toHaveLength(1);
+    expect(src).toContain("window.location.assign(r.goto);");
+  });
+
   it("первый экран — шаг «Телефон» у обоих входов; различаются надпись и два текста шага", () => {
     const partner = html(false);
     const admin = html(true);
