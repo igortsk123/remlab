@@ -23,11 +23,11 @@
 | `estimate.md` | estimate | Смета — калькуляторы, /go/ реф | `../domain/pricing-works-ru.md` | 2026-12-16 |
 | `etazhi-plans.md` | etazhi-plans | Этажи — РФ-планы → 3D | `../domain/etazhi-vneshnee-issledovanie-2026-11-26.md` | 2026-12-26 |
 | `furniture.md` | furniture | Мебель — сеты, визуализация | `../domain/viz-fidelity-playbook.md` | 2027-01-01 |
-| `goals.md` | goals | Цели v0.4 — сценарий, монетизация | `../plans/MASTER-cost-first.md` | 2026-12-11 |
+| `goals.md` | goals | Цели v0.4 — сценарий, монетизация | `../plans/MASTER-cost-first.md` | 2027-01-02 |
 | `knowledge-db.md` | knowledge-db | Source-KB из книг — спека, KB0–KB9 | `../../remlab_knowledge_db_v1/spec/SPEC_source_kb_v1.md` | 2026-11-06 |
 | `layout.md` | layout | Расстановка: правила, зоны, прод-ядро | `../domain/occupancy-rules.md` | 2026-12-04 |
 | `leads.md` | leads | Лид-канал — заявка, TG-бот | — | 2026-10-18 |
-| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2027-01-01 |
+| `lessons.md` | lessons | Уроки перед планированием — что НЕ сработало | `../lessons/README.md` | 2027-01-02 |
 | `lr-composition.md` | lr-composition | Композиция гостиной — доли | `../domain/lr-composition-guide.md` | 2026-11-18 |
 | `manager-links.md` | manager-links | Ссылка менеджера покупателю | `../domain/manager-links.md` | 2026-12-14 |
 | `market.md` | market | Рынок RU/UK — спрос, монетизация | `../domain/market-research.md` | 2026-12-25 |
@@ -48,7 +48,7 @@
 | `stablegen-paint.md` | stablegen-paint | Покраска мешей v3 — этапы, код, статус | `../plans/paint-photo-fill-01.md` | 2026-12-28 |
 | `stock-and-dims.md` | stock-and-dims | Размеры: наличие, честность, парсер, footprint | `../domain/stock-and-dims.md` | 2026-12-28 |
 | `styles.md` | styles | Стили — паспорта, скоринг, сеты | `../domain/interior-styles.md` | 2026-11-18 |
-| `trial-ramka.md` | trial-ramka | Правка рамкой /try (Z44) | `../plans/etazhi-dorabotka-01.md` | 2026-12-18 |
+| `trial-ramka.md` | trial-ramka | Правка рамкой /try (Z44) | `../plans/etazhi-dorabotka-01.md` | 2027-01-02 |
 | `try-isklyucheniya.md` | try-isklyucheniya | Исключения /try | `../domain/try-isklyucheniya.md` | 2026-12-24 |
 | `user-flow.md` | user-flow | Stage 1 UX-flow, аналитика | `../domain/user-flow-details.md` | 2026-12-13 |
 | `bedroom.md` | bedroom | Спальня — каталог, наборы, показ, детская | `../domain/pipeline-order-details.md` | 2026-11-24 |

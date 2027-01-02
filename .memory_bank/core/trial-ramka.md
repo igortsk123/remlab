@@ -3,7 +3,7 @@ tier: 1
 topic: trial-ramka
 scope: Правка рамкой /try (Z44)
 tier2: ../plans/etazhi-dorabotka-01.md
-updated: 2026-12-18
+updated: 2027-01-02
 importance: high
 source: manual
 status: working
@@ -12,7 +12,7 @@ review_after: "2027-01-15"
 
 # Правка рамкой на /try (Z44) — Tier 1
 
-Владелец 17.12 (TG 6408–6714, 6965/6966); заменяет «Доработать» 08.12 (`plans/etazhi-dorabotka-01.md`): текста человека нет, рамок несколько, слияние — кодом. Экран — `tools/scout/flat215-demo/index.html`.
+Владелец 17.12 (TG 6408–6714, 6965/6966); заменяет «Доработать» 08.12 (`plans/etazhi-dorabotka-01.md`, план — partial с 02.01): текста человека нет, рамок несколько, слияние — кодом. Экран — `tools/scout/flat215-demo/index.html`.
 
 ## Экран
 - Одна «Редактировать»: ручное (прежнее не убирать) + рамки; табы «Вручную | Автоматом»; минимум текста.
