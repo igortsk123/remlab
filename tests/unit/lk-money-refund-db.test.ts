@@ -99,7 +99,7 @@ describe.skipIf(!URL)("возврат резерва до готовности �
   const CHARGED: Row[] = [{ kind: "reserve", qty: -1 }, { kind: "charge", qty: 0 }];
   const view = (partnerId: string) => L.limit.limitView(partnerId);
   const events = async (jobId: string) =>
-    (await m.sql`select type, payload->>'reason' as reason from partner_webhook_outbox where job_id = ${jobId} order by id`) as unknown as { type: string; reason: string | null }[];
+    (await m.sql`select type, payload->>'reason' as reason from partner_webhook_outbox where job_id = ${jobId} and type like 'plan.%' order by id`) as unknown as { type: string; reason: string | null }[];
   const status = async (jobId: string) => String((await m.sql`select status from trial_jobs where id = ${jobId}`)[0]!.status);
   const retention = () => L.dbMod.db().transaction((tx) => L.retention.trialRetention(tx, new Date(), process.env));
   /** Вернулось ровно одно: резерв закрыт возвратом, остаток целый, придержанного нет. */
@@ -187,8 +187,8 @@ describe.skipIf(!URL)("возврат резерва до готовности �
     await lease(dead, { attempt: 2, max: 2, leaseSec: -60 });
     await lease(spare, { attempt: 1, max: 2, leaseSec: -60 });
     await lease(live, { attempt: 2, max: 2, leaseSec: 600 });
-    expect(await L.worker.exhaustExpired()).toBe(1);
-    expect(await L.worker.exhaustExpired()).toBe(0);   // повтор — нечего закрывать
+    expect(await L.worker.exhaustExpired()).toBeGreaterThanOrEqual(1);   // функция работает по всей базе: считаем только свои строки ниже
+    await L.worker.exhaustExpired();   // повтор — своё задание второй раз не закрывается (ниже журнал прежний)
     expect(await rowsOf(dead)).toEqual(REFUNDED);
     expect(String((await m.sql`select error_code from trial_jobs where id = ${dead}`)[0]!.error_code)).toBe("lease_lost");
     expect(await rowsOf(spare)).toEqual(RESERVED);
@@ -204,8 +204,8 @@ describe.skipIf(!URL)("возврат резерва до готовности �
     const online = await accept(c, "q-onl", { speed: "online", at: new Date(Date.now() - 48 * 3_600_000) });
     await m.sql`insert into trial_jobs (id, status, input_mime, input_bytes, partner_speed, created_at)
       values ('lkm-job-np-q', 'queued', 'image/png', 1, 'queue', now() - interval '30 hours')`;   // обычный /try: партнёра нет
-    expect(await L.worker.failOverdueQueue()).toBe(1);
-    expect(await L.worker.failOverdueQueue()).toBe(0);
+    expect(await L.worker.failOverdueQueue()).toBeGreaterThanOrEqual(1);
+    await L.worker.failOverdueQueue();
     expect(await rowsOf(old)).toEqual(REFUNDED);
     expect(await status(old)).toBe("failed");
     expect(await rowsOf(fresh)).toEqual(RESERVED);
@@ -244,14 +244,14 @@ describe.skipIf(!URL)("возврат резерва до готовности �
 
   // ── отмена и истечение статусом (расчёт — таймерный settleAll) ─────────────────────────────────────
   it.each([["отменено", "cancelled", "cancelled"], ["срок вышел до готовности", "expired", "expired"], ["сбой", "failed", "error"]] as const)(
-    "%s до готовности: таймерный расчёт возвращает резерв один раз, партнёру — plan.failed с причиной «%s»",
+    "%s до готовности: таймерный расчёт возвращает резерв один раз, партнёру — plan.failed (причина — в проверке)",
     async (_imya, st, reason) => {
       const c = await company(10);
       const jobId = await accept(c, `t-${st}`);
       await m.sql`update trial_jobs set status = ${st} where id = ${jobId}`;
       expect(await rowsOf(jobId)).toEqual(RESERVED);   // статус поставлен, расчёта ещё не было
-      expect(await L.limit.settleAll()).toBe(1);
-      expect(await L.limit.settleAll()).toBe(0);
+      expect(await L.limit.settleAll()).toBeGreaterThanOrEqual(1);
+      await L.limit.settleAll();
       await expectRefunded(c, jobId);
       expect(await events(jobId)).toEqual([{ type: "plan.failed", reason }]);
     },
@@ -262,7 +262,7 @@ describe.skipIf(!URL)("возврат резерва до готовности �
     const a = await accept(c, "p-q");
     const b = await accept(c, "p-r");
     await lease(b);
-    expect(await L.limit.settleAll()).toBe(0);
+    await L.limit.settleAll();
     expect(await L.settle.settleIfOn(L.dbMod.db(), sql`${a}`)).toBe(true);
     expect(await rowsOf(a)).toEqual(RESERVED);
     expect(await rowsOf(b)).toEqual(RESERVED);
@@ -270,7 +270,7 @@ describe.skipIf(!URL)("возврат резерва до готовности �
   });
 
   // ── один итог на задание ──────────────────────────────────────────────────────────────────────
-  it("после возврата позднее «готово» (гонка результата с отказом) расхода не добавляет: итог один — возврат", async () => {
+  it("после возврата позднее «готово» (гонка результата с отказом) расхода не добавляет: в журнале денег итог один — возврат (состояние искусственное, в бою done после отказа невозможен)", async () => {
     const c = await company(10);
     const jobId = await accept(c, "late-done");
     const f = await lease(jobId);
@@ -282,7 +282,7 @@ describe.skipIf(!URL)("возврат резерва до готовности �
     expect(await m.balance(c)).toBe(10);
   });
 
-  it("после списания срок тура не возвращает: done с отметкой → charge, потом expired и таймер — возврата нет, остаток 9", async () => {
+  it("после списания срок тура не возвращает: done с отметкой → charge, потом expired и таймер — возврата в журнале нет, остаток 9 (состояние искусственное)", async () => {
     const c = await company(10);
     const jobId = await accept(c, "ch-then-exp");
     await m.sql`update trial_jobs set status = 'done', error_code = ${DONE_MARK} where id = ${jobId}`;
