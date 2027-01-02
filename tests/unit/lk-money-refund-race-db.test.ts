@@ -134,7 +134,7 @@ describe.skipIf(!URL)("возврат резерва: сбой расчёта, s
     expect(err).toHaveBeenCalledTimes(1);
     const line = String(err.mock.calls[0]?.[0]);
     expect(line).toContain("расчёт генерации не записан");
-    expect(line).toMatch(/догонит таймер \(\w+/);                 // в журнале только имя или код ошибки…
+    expect(line).toMatch(/догонит таймер \(\w+( \w+)?\)$/);                 // в журнале только имя или код ошибки…
     expect(line).not.toContain("z4470");                        // …а не текст базы (в нём бывают куски запроса)
     expect(await L.settle.settleIfOn(L.dbMod.db(), sql`${jobId}`)).toBe(false);   // прямой повторный расчёт при сломанной базе — false, а не исключение
     expect(await rowsOf(jobId)).toEqual(RESERVED);
@@ -149,6 +149,8 @@ describe.skipIf(!URL)("возврат резерва: сбой расчёта, s
     expect(await rowsOf(jobId)).toEqual(REFUNDED);             // второй прогон таймера — ни строки, ни сообщения
     expect(await events(jobId)).toEqual([{ type: "plan.failed", reason: "error" }]);
     expect(await m.balance(c)).toBe(10);
+    expect(await L.settle.settleIfOn(L.dbMod.db(), sql`${jobId}`)).toBe(true);   // расчёт повторили вручную: молча отброшен (on conflict), а не ошибка базы
+    expect(await rowsOf(jobId)).toEqual(REFUNDED);
     expect(await L.worker.failJob({ ...f, code: "internal", retryable: false })).toBe("lease_lost");   // тот же сбой воркер прислал ещё раз: задание уже закрыто
     expect(await rowsOf(jobId)).toEqual(REFUNDED);
   });
@@ -276,13 +278,14 @@ describe.skipIf(!URL)("возврат резерва: сбой расчёта, s
     const c = await company(20);
     const jobs: { id: string; attempt: number; leaseToken: string }[] = [];
     for (let i = 0; i < 8; i++) jobs.push(await lease(await accept(c, `race-${i}`), { leaseSec: 600 }));
-    await Promise.all(jobs.flatMap((f) => [
+    const res = await Promise.all(jobs.flatMap((f) => [
       L.worker.acceptResult({ ...f, furniture: true }, `{"ok":true}`, `h-${f.id}`),
       L.dbMod.db().transaction(async (tx) => {
         await tx.execute(sql`update trial_jobs set status = 'expired' where id = ${f.id} and status in ('queued', 'running')`);
-        await L.settle.settleIfOn(tx, sql`${f.id}`);
+        return L.settle.settleIfOn(tx, sql`${f.id}`);
       }),
     ]));
+    for (const r of res) if (typeof r === "boolean") expect(r).toBe(true);   // повторный расчёт уже закрытого задания не ошибка (on conflict)
     await L.limit.settleAll();
     let charged = 0;
     for (const f of jobs) {
