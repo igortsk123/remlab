@@ -143,11 +143,11 @@ const REASON_TEXT: Record<MissingReason | BrokenReason, string> = {
 
 /** Человеческая фраза: чем отличается «нет», «повреждено» и «устарело» (на экран; число часов — без «~»). */
 export function readPhrase(r: PipelineRead<unknown>): string {
-  if (r.status === "ok" || r.status === "stale") {
+  if (!("reason" in r)) {
     if (r.status === "ok") return "Данные свежие";
     const h = Math.floor(r.ageMin / 60);
     return `Данные устарели: обновлены ${h >= 1 ? `${h} ч` : `${r.ageMin} мин`} назад (норма — до ${r.staleAfterH} ч)`;
   }
-  if (r.status === "missing" && r.reason === "no_product" && r.snapshotStale) return `${REASON_TEXT.no_product}; данные устарели, товар мог появиться позже`;
+  if (r.status === "missing" && r.reason === "no_product" && r.snapshotStale === true) return `${REASON_TEXT.no_product}; данные устарели, товар мог появиться позже`;
   return REASON_TEXT[r.reason];
 }
